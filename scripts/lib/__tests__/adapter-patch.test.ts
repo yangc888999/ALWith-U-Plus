@@ -41,6 +41,31 @@ const resumeSession = method("  async resumeSession(request, onSubscribed", "  a
   readAdditionalDirectories: (_cwd: string, directories: string[]) => directories,
   hostThreadOptions: () => ({}), readSessionLineage: async () => null
 }).resumeSession
+const threadItemEntryPages = method("  async* threadItemEntryPages(threadId, options = {}) {", "  async* threadReplayTurnPages(", {
+  HISTORY_PAGE_ITEMS: 100,
+  REPLAY_MAX_BYTES: 8 * 1024 * 1024,
+  replayEntrySize: (value: unknown): number =>
+    typeof value === "string"
+      ? value.length
+      : Array.isArray(value)
+        ? value.reduce((total, entry) => total + (typeof entry === "string" ? entry.length : 0), 0)
+        : 0,
+  withHistoryTimeout: (page: Promise<unknown>) => page,
+  historyPages: async function* (
+    _threadId: string,
+    _method: string,
+    requestPage: (cursor: string | null) => Promise<{ data: unknown[]; nextCursor: string | null }>,
+    endsHistory?: (page: unknown[]) => boolean
+  ) {
+    let cursor: string | null = null
+    for (;;) {
+      const page = await requestPage(cursor)
+      yield page.data
+      if (page.nextCursor === null || endsHistory?.(page.data) === true) return
+      cursor = page.nextCursor
+    }
+  }
+}).threadItemEntryPages
 const rebind = method("  async rebindSessionProvider(session, model, force", "  async enqueueProviderUpdate(", {
   ModelId: { fromString: (model: string) => ({ model }) }, RequestError: requestErrors,
   isMissingRolloutError: () => false, isThreadNotMaterializedError: () => false,
@@ -186,6 +211,44 @@ test("legacy exec tool calls are normalized without touching the exec literals t
   }
 })
 
+test("large paginated replays request only a bounded newest history window", () => {
+  expect(source).toContain("var REPLAY_MAX_ITEMS = 1500;")
+  expect(source).toContain("var REPLAY_MAX_BYTES = 8 * 1024 * 1024;")
+  expect(source).toContain("function replayEntrySize(value)")
+  expect(source).toContain("maxItems: REPLAY_MAX_ITEMS")
+  expect(source).toContain("const pageSize = Math.min(HISTORY_PAGE_ITEMS, 25);")
+  expect(source).toContain('sortDirection: "desc"')
+  expect(source).toContain("entry.item.type === \"userMessage\"")
+})
+
+test("bounded replay keeps the oldest item at a complete user-turn boundary", async () => {
+  const pages = [
+    [
+      { item: { type: "agentMessage", id: "latest-answer", text: "answer" } },
+      { item: { type: "userMessage", id: "latest-question", content: [{ text: "question" }] } },
+      { item: { type: "agentMessage", id: "older-answer", text: "answer" } },
+      { item: { type: "userMessage", id: "older-question", content: [{ text: "question" }] } }
+    ]
+  ]
+  let listCall = 0
+  const result: unknown[][] = []
+  for await (const page of threadItemEntryPages.call({
+    threadItemsList: async () => {
+      listCall += 1
+      return listCall === 1 ? { data: [{ item: { id: "latest-answer" } }], nextCursor: null } : { data: pages[0], nextCursor: null }
+    }
+  }, "session", { maxItems: 3 })) {
+    result.push(page)
+  }
+  expect(result).toHaveLength(1)
+  expect((result[0] as Array<{ item: { id: string } }>).map((entry) => entry.item.id)).toEqual([
+    "older-question",
+    "older-answer",
+    "latest-question",
+    "latest-answer"
+  ])
+})
+
 test("streamed Responses frames only rename tool-call items named exec", () => {
   const frame = (item: Record<string, unknown>) => JSON.stringify({ type: "response.output_item.added", item })
   const rename = (item: Record<string, unknown>) => JSON.parse(normalizeResponsesFrame(frame(item)) as string).item.name
@@ -236,6 +299,23 @@ test("a shared-runtime gateway with identical routing changes model in place on 
   expect(fixture.calls.resumes).toHaveLength(0)
   expect(fixture.calls.unsubscribes).toHaveLength(0)
   expect(fixture.calls.settings).toEqual([{ threadId: "same-thread", model: "same-config-enterprise/DS4.1" }])
+})
+
+test("a shared-runtime gateway changes model in place while the session is busy", async () => {
+  const fixture = rebindFixture()
+  fixture.routing.gateways.set("same-config-enterprise", {
+    ...fixture.routing.gateway("custom-enterprise"), id: "same-config-enterprise", name: "Same config enterprise",
+    bearerToken: "different-token", config: { model_catalog_json: "/tmp/other-catalog.json" }
+  })
+  fixture.agent.isSessionBusy = () => true
+  fixture.agent.activePrompts.set(fixture.session.sessionId, { completion: new Promise(() => {}) })
+
+  await fixture.switch("gateway:same-config-enterprise:DS4.1")
+
+  expect(fixture.calls.settings).toEqual([{ threadId: "same-thread", model: "same-config-enterprise/DS4.1" }])
+  expect(fixture.calls.resumes).toHaveLength(0)
+  expect(fixture.calls.unsubscribes).toHaveLength(0)
+  expect(fixture.calls.reservations).toBe(0)
 })
 
 test("same logical gateway is a no-op unless forced", async () => {

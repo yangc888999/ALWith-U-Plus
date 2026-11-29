@@ -417,10 +417,10 @@ test("the shared resolver keeps every enabled row in the user's order and with t
   // v1.0.3：目录只是推荐子集，没列出 Terra 不等于它下架，两行都要在。
   expect(rows.map((row) => row.id)).toEqual(["gpt-6.1-sol", "gpt-6.1-terra"])
   expect(rows[1].label).toBe("Terra (mine)")
-  // A blank saved label falls back to the catalog; a saved effort ladder wins over the catalog's.
+  // A blank saved label falls back to the catalog; the live effort ladder wins over a stale saved one.
   expect(rows[0]).toMatchObject({
     label: "GPT-6.1-Sol",
-    efforts: ["low", "high"],
+    efforts: ["low", "medium"],
     defaultEffort: "medium"
   })
 })

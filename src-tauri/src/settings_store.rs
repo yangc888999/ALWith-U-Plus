@@ -337,6 +337,9 @@ fn setting_validity(key: &str, value: &Value) -> Option<bool> {
         // 「这个设置项未被识别」 and, because the value never reaches the projection, the live
         // layout preview keeps reading the default and never follows the switches.
         | "workspace.previewVisible"
+        // Host-side palette/surface injection into the embedded third-party BI. Off keeps the
+        // BI's own theme, so a future BI UI change cannot be broken by our dark overrides.
+        | "workspace.onlineBiAdaptiveTheme"
         | "workspace.sidebarAutoCollapse"
         | "memory.injectOnNewSession"
         | "chat.composerPredictions"

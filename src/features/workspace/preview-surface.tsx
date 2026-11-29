@@ -1,10 +1,12 @@
 import { Allotment, type AllotmentHandle, LayoutPriority } from "allotment"
 import { FolderTree } from "lucide-react"
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react"
+import { type ReactNode, type RefObject, useCallback, useContext, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import "allotment/dist/style.css"
+import { WorkspacePreviewActionsContext } from "./context"
 import { resolveRatioToPixels, saveWorkspaceLayout } from "./layout-preferences"
 import { useWorkspaceLayout } from "./use-workspace-layout"
 
@@ -33,7 +35,15 @@ export function PreviewSurface({
   editorRef?: RefObject<HTMLDivElement | null>
 }): ReactNode {
   const { t } = useTranslation()
+  const treeLabel = t(treeVisible ? "workspace.hideTree" : "workspace.showTree")
   const { treeRatio, previewRatio } = useWorkspaceLayout()
+  // Stable slot for the WYSIWYG mode buttons; a new object from the provider must not re-attach
+  // the ref on every render (that would loop on the state update it triggers).
+  const setPreviewActionsTarget = useContext(WorkspacePreviewActionsContext)?.setTarget
+  const attachPreviewActions = useCallback(
+    (node: HTMLDivElement | null) => setPreviewActionsTarget?.(node),
+    [setPreviewActionsTarget]
+  )
   const root = useRef<HTMLDivElement | null>(null)
   const allotment = useRef<AllotmentHandle | null>(null)
   const [containerWidth, setContainerWidth] = useState(0)
@@ -65,6 +75,39 @@ export function PreviewSurface({
     appliedTreePx.current = treePx
     allotment.current?.resize([containerWidth - treePx, treePx])
   }, [treePx, containerWidth])
+  useEffect(() => {
+    const editor = editorRef?.current
+    if (editor === undefined || editor === null) return
+    let host: HTMLDivElement | null = null
+    const attach = (): void => {
+      const actions = editor.querySelector<HTMLElement>(".alwith-editor-toolbar-actions")
+      if (actions === null) {
+        if (host !== null) {
+          host.remove()
+          host = null
+          attachPreviewActions(null)
+        }
+        return
+      }
+      if (host === null || host.parentElement !== actions) {
+        host?.remove()
+        host = document.createElement("div")
+        host.className = "workspace-preview-actions workspace-document-actions alwith-wysiwyg-toolbar"
+        host.setAttribute("role", "toolbar")
+        host.setAttribute("aria-label", t("workspace.edit"))
+        actions.append(host)
+        attachPreviewActions(host)
+      }
+    }
+    attach()
+    const observer = new MutationObserver(attach)
+    observer.observe(editor, { childList: true, subtree: true })
+    return () => {
+      observer.disconnect()
+      host?.remove()
+      attachPreviewActions(null)
+    }
+  }, [attachPreviewActions, editorRef, t])
   return (
     <div ref={root} className="file-workspace-preview-surface h-full min-h-0 w-full">
       <Allotment
@@ -100,21 +143,29 @@ export function PreviewSurface({
               // beside the project name or document tabs. It stays in one stable place whether
               // the tree is visible or collapsed and cannot cover title-bar controls.
               trailing: (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="workspace-preview-tree-toggle"
-                  data-testid="tree-toggle"
-                  aria-expanded={treeVisible}
-                  aria-label={t(treeVisible ? "workspace.hideTree" : "workspace.showTree")}
-                  title={t(treeVisible ? "workspace.hideTree" : "workspace.showTree")}
-                  onClick={() => {
-                    if (!treeVisible && onShowProjectTree !== undefined) onShowProjectTree()
-                    else onTreeVisibleChange(!treeVisible)
-                  }}
-                >
-                  <FolderTree />
-                </Button>
+                <>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          className="workspace-preview-tree-toggle"
+                          data-testid="tree-toggle"
+                          aria-expanded={treeVisible}
+                          aria-label={treeLabel}
+                          onClick={() => {
+                            if (!treeVisible && onShowProjectTree !== undefined) onShowProjectTree()
+                            else onTreeVisibleChange(!treeVisible)
+                          }}
+                        >
+                          <FolderTree />
+                        </Button>
+                      }
+                    />
+                    <TooltipContent side="bottom">{treeLabel}</TooltipContent>
+                  </Tooltip>
+                </>
               )
             })}
           </div>

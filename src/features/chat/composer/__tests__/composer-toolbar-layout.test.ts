@@ -42,15 +42,17 @@ test("composer is a distinct card inside the chat column", () => {
     /\[data-composer\] > \[data-chat-drop-zone\] > \.relative:has\(> form > \.codex-composer-surface\)\s*\{([^}]*)\}/.exec(
       styles
     )?.[1] ?? ""
-  expect(shell).toContain("border: 0")
+  expect(shell).toContain("border: 1px solid")
   expect(shell).toContain("border-radius: 1.25rem")
   expect(shell).toContain("background: color-mix")
   expect(shell).toContain("box-shadow:")
   expect(shell).toContain("inset 0 1px 0")
   expect(shell).not.toContain("background: transparent")
   expect(shell).toContain("background-image: none")
+  expect(shell).toContain("--composer-chrome-fill: color-mix")
   expect(styles).toMatch(/\[data-chat-drop-zone\] > \[data-composer\]:has\(form > \.codex-composer-surface\)/)
-  // Both children are transparent: no second fill can disagree with the first by construction.
+  // The writing surface stays transparent; only the status/attachment band above it carries the
+  // faint tonal wash, so the composer remains one card instead of becoming a stack of panels.
   const surface = /\[data-composer\] \.codex-composer-surface\s*\{([^}]*)\}/.exec(styles)?.[1] ?? ""
   const header =
     /\[data-composer\] > \[data-chat-drop-zone\] \.relative > \[data-chat-input-header\]\s*\{([^}]*)\}/.exec(
@@ -60,7 +62,10 @@ test("composer is a distinct card inside the chat column", () => {
   expect(surface).toContain("background: transparent")
   expect(surface).toContain("box-shadow: none")
   expect(header).toContain("background-color: transparent")
-  // The header is context, not another painted surface.
+  // The visible header row gets the shared wash; the writing surface does not.
+  expect(styles).toMatch(
+    /\[data-composer\] > \[data-chat-drop-zone\] > \.relative > \[data-chat-input-header\]:has\(button, span\)\s*\{[^}]*background-color: var\(--composer-chrome-fill\)/
+  )
   expect(header).toContain("box-shadow: none")
   // No gap and no side inset — either would carve the block into stripes of page colour.
   expect(header).toMatch(/margin: 0/)
@@ -72,6 +77,9 @@ test("composer is a distinct card inside the chat column", () => {
   expect(dropZone).toContain("width: var(--chat-composer-width)")
   expect(dropZone).toContain("max-width: var(--chat-composer-width)")
   expect(dropZone).not.toContain("max-width: 56rem")
+  const toolbar = /\[data-composer\] \.chat-composer-toolbar\s*\{([^}]*)\}/.exec(styles)?.[1] ?? ""
+  expect(toolbar).not.toContain("background-color: var(--composer-chrome-fill")
+  expect(toolbar).not.toContain("border-radius: 0 0 calc(1.25rem - 1px)")
   // An empty row must not leave a bare strip (and its divider) above the input.
   expect(styles).toMatch(/\[data-chat-input-header\]:not\(:has\(button, span\)\)\s*\{\s*display: none;/)
 })
@@ -92,15 +100,18 @@ test("transcript and composer share one adaptive width while the turn rail float
   )
 })
 
-test("a populated composer status row has its own tint and hairline", () => {
+test("a populated composer status row uses the quiet functional tone without a divider", () => {
   const status =
     /\[data-composer\] > \[data-chat-drop-zone\] > \.relative > \[data-chat-input-header\]:has\(button, span\)\s*\{([^}]*)\}/.exec(
       styles
     )?.[1] ?? ""
-  expect(status).toContain("background-image: linear-gradient")
-  expect(status).toContain("var(--foreground) 6%")
-  expect(status).toContain("box-shadow: inset 0 -1px 0")
-  expect(status).toContain("border-radius: calc(1.25rem - 1px)")
+  expect(status).toContain("background-color: var(--composer-chrome-fill)")
+  expect(status).toContain("background-image: none")
+  expect(status).toContain("box-shadow: none")
+  // The band keeps its own breathing room and a small transparent gap before the textarea.
+  expect(status).toContain("padding: 4px 12px 6px")
+  expect(status).toContain("margin-bottom: 6px")
+  expect(status).not.toContain("linear-gradient")
 })
 
 test("the effort ladder is never dropped by a width breakpoint", () => {
@@ -206,9 +217,9 @@ test("the resting send key matches WorkBuddy while active action glyphs invert",
 })
 
 test("the welcome composer keeps one fixed footprint across tabs", () => {
-  expect(styles).toMatch(/min-height: var\(--composer-input-min, 7\.5rem\)/)
+  expect(styles).toMatch(/min-height: var\(--composer-input-min, 6\.5rem\)/)
   expect(styles).toMatch(
-    /\.welcome-hero-composer \[data-composer\] > \[data-chat-drop-zone\] > \.relative:has\(> form > \.codex-composer-surface\)\s*\{[^}]*min-height: 10\.5rem/
+    /\.welcome-hero-composer \[data-composer\] > \[data-chat-drop-zone\] > \.relative:has\(> form > \.codex-composer-surface\)\s*\{[^}]*min-height: 9rem/
   )
   expect(styles).not.toMatch(
     /data-welcome-mode="chat"\] \.welcome-hero-composer \[data-composer\] \.alwith-composer-textarea/

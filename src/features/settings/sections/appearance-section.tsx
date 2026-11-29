@@ -1,5 +1,5 @@
 import { Slider } from "@base-ui/react/slider"
-import { CheckIcon, MonitorIcon, MoonIcon, SunIcon } from "lucide-react"
+import { CheckIcon, MonitorIcon } from "lucide-react"
 import { useEffect, useState, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -99,10 +99,13 @@ function LayoutShareRow({
         className="flex-1"
       >
         <Slider.Control className="relative flex h-5 w-full items-center">
-          <Slider.Track className="relative h-1 w-full rounded-full bg-muted">
-            <Slider.Indicator
-              className="absolute h-full rounded-full"
-              style={{ background: "var(--settings-accent)" }}
+          <Slider.Track
+            className="layout-share-track relative h-1 w-full overflow-hidden rounded-full"
+          >
+            <span
+              className="layout-share-fill absolute inset-y-0 left-0 rounded-full"
+              style={{ width: `${draft}%` }}
+              aria-hidden="true"
             />
           </Slider.Track>
           <Slider.Thumb
@@ -118,7 +121,66 @@ function LayoutShareRow({
 
 type AppearancePresetId = "light" | "dark" | "system" | "yup-red" | "emerald"
 
-function AppearancePresetPicker({
+type AppearancePreview = "light" | "dark" | "split"
+
+type AppearanceChoice = {
+  id: AppearancePresetId
+  label: string
+  preview: AppearancePreview
+  accent?: string
+  active: boolean
+}
+
+function ThemePreview({ preview, accent }: { preview: AppearancePreview; accent?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "relative block aspect-[4/3] w-full overflow-hidden rounded-lg border",
+        preview === "dark" ? "border-white/10 bg-[#2b2b2b]" : "border-black/10 bg-[#f4f4f4]"
+      )}
+    >
+      {preview === "split" ? (
+        <>
+          <span className="absolute inset-y-0 right-0 w-1/2 bg-[#2b2b2b]" />
+          <MonitorIcon className="absolute left-1/2 top-1/2 size-5 -translate-x-1/2 -translate-y-1/2 text-muted-foreground" />
+        </>
+      ) : (
+        <>
+          <span
+            className={cn(
+              "absolute left-2 top-2 h-1.5 w-8 rounded-full",
+              preview === "dark" ? "bg-white/25" : "bg-black/10"
+            )}
+          />
+          <span
+            className={cn(
+              "absolute left-2 top-5 h-7 w-9 rounded-md",
+              preview === "dark" ? "bg-white/10" : "bg-black/5"
+            )}
+          />
+          <span
+            className={cn(
+              "absolute left-[3.25rem] right-2 top-5 h-1.5 rounded-full",
+              preview === "dark" ? "bg-white/20" : "bg-black/10"
+            )}
+          />
+          <span
+            className={cn(
+              "absolute left-[3.25rem] right-2 top-8 h-1.5 rounded-full",
+              preview === "dark" ? "bg-white/10" : "bg-black/5"
+            )}
+          />
+        </>
+      )}
+      {accent !== undefined && (
+        <span className="absolute inset-x-2 bottom-2 h-1.5 rounded-full" style={{ background: accent }} />
+      )}
+    </span>
+  )
+}
+
+export function AppearancePresetPicker({
   theme,
   resolvedTheme,
   accent,
@@ -130,81 +192,70 @@ function AppearancePresetPicker({
   onSelect: (preset: AppearancePresetId) => void
 }) {
   const { t } = useTranslation()
-  const presets: Array<{
-    id: AppearancePresetId
-    label: string
-    icon?: typeof SunIcon
-    swatch: string
-    active: boolean
-  }> = [
+  const neutralAccent = accent === "snow-white" || accent === "elegant-black"
+  const presets: AppearanceChoice[] = [
     {
       id: "light",
       label: t("settings.themeLight"),
-      icon: SunIcon,
-      swatch: "#f5f5f5",
-      active: theme === "light" && accent === "snow-white"
+      preview: "light",
+      active: theme === "light" && neutralAccent
     },
     {
       id: "dark",
       label: t("settings.themeDark"),
-      icon: MoonIcon,
-      swatch: "#242424",
-      active: theme === "dark" && accent === "elegant-black"
+      preview: "dark",
+      active: theme === "dark" && neutralAccent
     },
     {
       id: "system",
       label: t("settings.themeSystem"),
-      icon: MonitorIcon,
-      swatch: resolvedTheme === "dark" ? "#242424" : "#f5f5f5",
-      active: theme === "system" && (accent === "snow-white" || accent === "elegant-black")
+      preview: "split",
+      active: theme === "system" && neutralAccent
     },
     {
       id: "yup-red",
       label: t("settings.accent.yupRed"),
-      swatch: "var(--accent-preset-yup-red)",
+      preview: resolvedTheme === "dark" ? "dark" : "light",
+      accent: "var(--accent-preset-yup-red)",
       active: accent === "yup-red"
     },
     {
       id: "emerald",
       label: t("settings.accent.emerald"),
-      swatch: "var(--accent-preset-emerald)",
+      preview: resolvedTheme === "dark" ? "dark" : "light",
+      accent: "var(--accent-preset-emerald)",
       active: accent === "emerald"
     }
   ]
   return (
-    <div role="group" aria-label={t("settings.appearanceCard")} className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-      {presets.map((preset) => {
-        const Icon = preset.icon
-        return (
+    <div role="group" aria-label={t("settings.allThemes")}>
+      <p className="mb-2 text-xs font-medium text-foreground">{t("settings.allThemes")}</p>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+        {presets.map((preset) => (
           <button
             key={preset.id}
             type="button"
             aria-pressed={preset.active}
             onClick={() => onSelect(preset.id)}
             className={cn(
-              "group flex min-h-20 flex-col items-center justify-center gap-2 rounded-xl border p-2 text-xs font-medium transition-colors",
+              "group flex min-w-0 flex-col gap-2 rounded-xl border p-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               preset.active
-                ? "border-foreground/30 bg-muted text-foreground shadow-sm"
-                : "border-transparent text-muted-foreground hover:border-border hover:bg-muted/55 hover:text-foreground"
+                ? "border-[var(--settings-accent)] bg-muted text-foreground shadow-sm"
+                : "border-transparent text-foreground/80 hover:border-border hover:bg-muted/55 hover:text-foreground"
             )}
           >
-            <span
-              className="grid size-9 place-items-center rounded-full ring-1 ring-border/70"
-              style={{ background: preset.swatch }}
-            >
-              {preset.active ? (
-                <CheckIcon className="size-5 text-white drop-shadow-sm" aria-hidden="true" />
-              ) : Icon !== undefined ? (
-                <Icon
-                  className={cn("size-4", preset.id === "light" ? "text-foreground" : "text-white/80")}
-                  aria-hidden="true"
-                />
-              ) : null}
+            <span className="relative block w-full">
+              <ThemePreview preview={preset.preview} accent={preset.accent} />
+              {preset.active && (
+                <span className="absolute right-1.5 top-1.5 grid size-5 place-items-center rounded-full bg-[var(--settings-accent)] text-[var(--settings-accent-ink)] shadow-sm">
+                  <CheckIcon className="size-3.5" strokeWidth={3} aria-hidden="true" />
+                </span>
+              )}
             </span>
-            <span>{preset.label}</span>
+            <span className="truncate text-center">{preset.label}</span>
           </button>
-        )
-      })}
+        ))}
+      </div>
     </div>
   )
 }
@@ -229,7 +280,9 @@ export function AppearanceSection() {
   const { t } = useTranslation()
   const layout = useWorkspaceLayout()
   const [uiFont, setUiFont] = useState<UiFont>(DEFAULT_UI_FONT)
-  const [fontSizes, setFontSizes] = useState<FontSizes>({ ...FONT_SIZE_DEFAULTS })
+  const [fontSizes, setFontSizes] = useState<FontSizes>({
+    ...FONT_SIZE_DEFAULTS
+  })
   useEffect(() => {
     let active = true
     void loadPreferences().then((preferences) => {
@@ -262,7 +315,11 @@ export function AppearanceSection() {
   const columnDefs: Array<{ key: LayoutShare; label: string; shown: boolean }> = [
     { key: "navigation", label: t("settings.layoutNavigation"), shown: true },
     { key: "chat", label: t("settings.layoutChat"), shown: true },
-    { key: "preview", label: t("settings.layoutPreview"), shown: previewShown },
+    {
+      key: "preview",
+      label: t("settings.layoutPreview"),
+      shown: previewShown
+    },
     { key: "tree", label: t("settings.layoutTree"), shown: treeShown }
   ]
   const shownColumns = columnDefs.filter((column) => column.shown)
@@ -296,17 +353,17 @@ export function AppearanceSection() {
     switch (preset) {
       case "light":
         setTheme("light")
-        setAccent("snow-white")
+        setAccent("snow-white", { auto: true })
         return
       case "dark":
         setTheme("dark")
-        setAccent("elegant-black")
+        setAccent("elegant-black", { auto: true })
         return
       case "system":
         setTheme("system")
-        // The main window's neutral-pair synchronizer follows future macOS changes. Seed the
-        // current resolved colour here so the selection is immediately coherent in this window.
-        setAccent(resolvedTheme === "dark" ? "elegant-black" : "snow-white", { auto: true })
+        setAccent(resolvedTheme === "dark" ? "elegant-black" : "snow-white", {
+          auto: true
+        })
         return
       case "yup-red":
         setAccent("yup-red")
@@ -345,7 +402,10 @@ export function AppearanceSection() {
                 toast.error(error instanceof Error ? error.message : String(error))
               )
             }}
-            items={UI_FONT_OPTIONS.map((option) => ({ label: t(option.labelKey), value: option.id }))}
+            items={UI_FONT_OPTIONS.map((option) => ({
+              label: t(option.labelKey),
+              value: option.id
+            }))}
           >
             <SelectTrigger className="w-[170px]" aria-label={t("settings.uiFont")}>
               <SelectValue />
@@ -457,7 +517,9 @@ export function AppearanceSection() {
           </div>
           <div
             className="mt-2 grid"
-            style={{ gridTemplateColumns: visibleSegments.map((segment) => `${segment.pct}fr`).join(" ") }}
+            style={{
+              gridTemplateColumns: visibleSegments.map((segment) => `${segment.pct}fr`).join(" ")
+            }}
           >
             {visibleSegments.map((segment) => (
               <LayoutLegend key={segment.key} seg={segment.key} label={segment.label} />
@@ -517,7 +579,9 @@ export function AppearanceSection() {
           </div>
           <div
             className="mt-2 grid"
-            style={{ gridTemplateColumns: `${chatPercents.navigation}fr ${chatPercents.chat}fr` }}
+            style={{
+              gridTemplateColumns: `${chatPercents.navigation}fr ${chatPercents.chat}fr`
+            }}
           >
             <LayoutLegend seg="navigation" label={t("settings.layoutNavigation")} />
             <LayoutLegend seg="chat" label={t("settings.layoutChat")} />
@@ -649,7 +713,10 @@ export function AppearanceSection() {
               if (value === "compact" || value === "full") setConversationDetail(value)
             }}
             items={[
-              { label: t("settings.conversationDetailCompact"), value: "compact" },
+              {
+                label: t("settings.conversationDetailCompact"),
+                value: "compact"
+              },
               { label: t("settings.conversationDetailFull"), value: "full" }
             ]}
           >

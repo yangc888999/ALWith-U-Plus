@@ -344,6 +344,27 @@
   width: auto;
 }
 
+/* Paint the progress as an explicit child. A gradient keyed by a custom property was invisible
+   in dark neutral accents once the accent was close to the track; the width is now inline and the
+   fill colour is guaranteed to lift away from the muted rail. */
+:root {
+  --layout-slider-fill: var(--settings-accent);
+  --layout-slider-rail: var(--muted);
+}
+.dark {
+  /* 65% foreground keeps a visible rail even for the elegant-black accent. */
+  --layout-slider-fill: color-mix(in oklab, var(--foreground) 65%, var(--settings-accent));
+  /* Base UI's track paints a transparent background in this settings surface; give the unfilled
+     rail an explicit tonal contrast so it cannot disappear into the card in dark mode. */
+  --layout-slider-rail: color-mix(in oklab, var(--foreground) 16%, transparent);
+}
+.layout-share-track {
+  background: var(--layout-slider-rail) !important;
+}
+.layout-share-fill {
+  background-color: var(--layout-slider-fill);
+}
+
 /* A switch belongs on its title's line. Centring the control against a two-line description put it
    visually below the label it belongs to (2026-11-17); `align-self` also covers the grid rows that
    `.settings-row-aligned` and the switch override turn back into flex. */

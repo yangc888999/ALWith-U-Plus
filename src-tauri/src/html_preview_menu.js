@@ -8,18 +8,80 @@
     // The injected report annotator draws its own floating "批注" bubble above a selection.
     // The host's selection bar already carries 评论, so the native bubble is always hidden; the
     // same (hidden) bubble is clicked programmatically below to open the original editor.
-    // The preview column has a bottom status strip, so the report's default 24px bottom offset
-    // leaves the FAB half clipped. Pull the FAB and its panel inward; the report opened in a
-    // normal browser keeps its own layout because this style exists only in the host preview.
+    // The report's floating FAB is replaced by the host's clean 点评 control. The native panel is
+    // only shown after the host detects existing annotations and remains offset above the preview
+    // status strip. The report opened in a normal browser keeps its own layout.
     style.textContent =
       '.anno-bubble{display:none!important;}' +
-      '.anno-fab{bottom:72px!important;right:36px!important;}' +
+      '.anno-fab{display:none!important;}' +
+      'html[data-alwith-annotations-empty="true"] .anno-panel,' +
+      'html[data-alwith-annotations-hidden="true"] .anno-panel{display:none!important;}' +
       '.anno-panel{bottom:138px!important;right:36px!important;}' +
-      '@media (max-width:640px){.anno-fab{bottom:64px!important;right:20px!important;}' +
-      '.anno-panel{bottom:124px!important;right:20px!important;}}';
+      '@media (max-width:640px){.anno-panel{bottom:124px!important;right:20px!important;}}';
     (document.head || document.documentElement).appendChild(style);
   }
   ensureCommentStyle();
+  var annotationsHidden = false;
+  var lastAnnotationState = '';
+  function annotationCount() {
+    var badge = document.getElementById('annoBadge');
+    var text = badge ? String(badge.textContent || '').replace(/[^0-9]/g, '') : '';
+    var count = text ? parseInt(text, 10) : 0;
+    if (!count) count = document.querySelectorAll('.anno-mark').length;
+    return count;
+  }
+  function applyAnnotationVisibility() {
+    var count = annotationCount();
+    var state = count + ':' + (annotationsHidden ? '1' : '0');
+    document.documentElement.setAttribute('data-alwith-annotations-empty', count === 0 ? 'true' : 'false');
+    document.documentElement.setAttribute('data-alwith-annotations-hidden', annotationsHidden ? 'true' : 'false');
+    var panel = document.getElementById('annoPanel');
+    if (annotationsHidden && panel) panel.classList.remove('open');
+    if (state === lastAnnotationState) return;
+    lastAnnotationState = state;
+    try {
+      window.parent.postMessage({
+        source: 'alwith-preview',
+        type: 'annotations',
+        frameToken: window.location.href,
+        count: count
+      }, '*');
+    } catch (error) {}
+  }
+  function setAnnotationVisibility(visible, openPanel) {
+    annotationsHidden = visible !== true;
+    applyAnnotationVisibility();
+    var panel = document.getElementById('annoPanel');
+    if (openPanel === true && !annotationsHidden && annotationCount() > 0 && panel) panel.classList.add('open');
+  }
+  document.documentElement.setAttribute('data-alwith-annotations-empty', 'true');
+  document.addEventListener('click', function (event) {
+    var target = event.target;
+    if (!target || !target.closest || !target.closest('#annoClose')) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    annotationsHidden = true;
+    applyAnnotationVisibility();
+    try {
+      window.parent.postMessage({
+        source: 'alwith-preview',
+        type: 'annotations-hidden',
+        frameToken: window.location.href
+      }, '*');
+    } catch (error) {}
+  }, true);
+  var annotationTimer;
+  function scheduleAnnotationCheck() {
+    clearTimeout(annotationTimer);
+    annotationTimer = setTimeout(applyAnnotationVisibility, 80);
+  }
+  new MutationObserver(scheduleAnnotationCheck).observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    characterData: true
+  });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', applyAnnotationVisibility);
+  applyAnnotationVisibility();
   // The hosting page never sees events inside this frame, so right-click and text selection are
   // both forwarded: contextmenu opens the translated menu, selection drives the copy/quote pill.
   document.addEventListener('contextmenu', function (event) {
@@ -129,7 +191,12 @@
   window.addEventListener('message', function (event) {
     if (event.source !== window.parent) return;
     var data = event.data;
-    if (!data || data.source !== 'alwith-preview-host' || data.type !== 'comment') return;
+    if (!data || data.source !== 'alwith-preview-host') return;
+    if (data.type === 'comments-visibility') {
+      setAnnotationVisibility(data.visible === true, data.open === true);
+      return;
+    }
+    if (data.type !== 'comment') return;
     try {
       // The report annotator already created its (CSS-hidden) bubble when the reader selected
       // the text. Clicking that bubble keeps its original range and avoids replaying a synthetic

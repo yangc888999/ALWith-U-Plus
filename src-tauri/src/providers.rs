@@ -8,7 +8,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, OnceLock},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use tauri::{AppHandle, Manager, State};
 use tauri3_specta::Event;
@@ -109,6 +109,12 @@ impl CustomModel {
 struct CustomProvider {
     id: String,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    icon: Option<String>,
+    /// Model API ids that advertise the upstream priority/fast service tier. Kept at provider level
+    /// so importing profiles does not force every existing CustomModel literal to grow a field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    fast_models: Vec<String>,
     base_url: String,
     models: Vec<CustomModel>,
     api_key: String,
@@ -169,6 +175,10 @@ pub struct Metadata {
 pub struct PublicCustomProvider {
     id: String,
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    fast_models: Vec<String>,
     base_url: String,
     models: Vec<CustomModel>,
 }
@@ -189,6 +199,7 @@ struct Inner {
 pub struct Providers {
     path: PathBuf,
     catalog_dir: PathBuf,
+    profile_mtime: Mutex<Option<SystemTime>>,
     inner: tokio::sync::Mutex<Inner>,
     /// Account-managed state: the signed-in account, its cached provider, and the admission gate
     /// that pins sessions to it. Restored from upstream 8f7f701e.
@@ -215,10 +226,75 @@ pub struct CustomInput {
     #[serde(default)]
     id: Option<String>,
     name: String,
+    #[serde(default, alias = "iconUrl", alias = "icon_url")]
+    icon: Option<String>,
+    #[serde(default)]
+    fast_models: Option<Vec<String>>,
     #[serde(default)]
     api_key: Option<String>,
     base_url: String,
     models: Vec<CustomModel>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProviderProfileFile {
+    #[serde(default = "profile_version")]
+    version: u32,
+    providers: Vec<ProviderProfile>,
+}
+
+fn profile_version() -> u32 {
+    1
+}
+
+#[cfg(unix)]
+fn restrict_profile_permissions(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+}
+
+#[cfg(not(unix))]
+fn restrict_profile_permissions(_path: &Path) {}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProviderProfile {
+    #[serde(default)]
+    id: Option<String>,
+    name: String,
+    #[serde(default)]
+    protocol: Option<String>,
+    #[serde(alias = "base_url")]
+    base_url: String,
+    #[serde(default, alias = "apiToken", alias = "api_token", alias = "token")]
+    api_key: Option<String>,
+    #[serde(default)]
+    api_key_env: Option<String>,
+    #[serde(default, alias = "iconUrl", alias = "icon_url")]
+    icon: Option<String>,
+    models: Vec<ProviderProfileModel>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProviderProfileModel {
+    #[serde(alias = "api_id", alias = "id", alias = "modelId", alias = "model_id")]
+    api_id: String,
+    #[serde(default, alias = "name", alias = "modelName", alias = "model_name")]
+    label: Option<String>,
+    #[serde(default, alias = "context_window")]
+    context_window: Option<u64>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default, alias = "reasoning_levels")]
+    reasoning_levels: Option<Vec<String>>,
+    #[serde(default, alias = "default_reasoning_level")]
+    default_reasoning_level: Option<String>,
+    #[serde(default, alias = "fast_mode")]
+    fast_mode: Option<bool>,
+    #[serde(default)]
+    enabled: Option<bool>,
 }
 #[derive(Clone, PartialEq)]
 enum AppliedProvider {
@@ -277,6 +353,13 @@ impl Providers {
     pub fn load(app: &AppHandle) -> Result<Self, Box<dyn std::error::Error>> {
         let directory = app.path().app_data_dir()?;
         let path = directory.join("runtime-providers.json");
+        let profile_path = directory.join("provider-profiles.json");
+        if !profile_path.exists() {
+            // Leave a discoverable, empty staging file for agents. It is not the credential store;
+            // the watcher only merges validated providers from it.
+            let _ = std::fs::write(&profile_path, br#"{"version":1,"providers":[]}"#);
+            restrict_profile_permissions(&profile_path);
+        }
         let mut saved: Saved = match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Saved::default(),
@@ -312,6 +395,7 @@ impl Providers {
         Ok(Self {
             path,
             catalog_dir: directory.join("provider-catalogs"),
+            profile_mtime: Mutex::new(None),
             inner: tokio::sync::Mutex::new(Inner {
                 saved,
                 applied: BTreeMap::new(),
@@ -360,6 +444,8 @@ impl Inner {
                 .map(|provider| PublicCustomProvider {
                     id: provider.id.clone(),
                     name: provider.name.clone(),
+                    icon: provider.icon.clone(),
+                    fast_models: provider.fast_models.clone(),
                     base_url: provider.base_url.clone(),
                     models: provider.models.clone(),
                 })
@@ -374,6 +460,8 @@ impl Inner {
                     vec![PublicCustomProvider {
                         id: provider.id.clone(),
                         name: provider.name.clone(),
+                        icon: None,
+                        fast_models: Vec::new(),
                         base_url: provider.base_url.clone(),
                         models: provider.models.clone(),
                     }]
@@ -680,14 +768,31 @@ fn update_custom(saved: &Saved, input: CustomInput, expected_revision: u64) -> R
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut custom_providers = saved.custom_providers.clone();
+    let previous = custom_providers.get(&id).cloned();
+    let icon = input.icon.or_else(|| previous.as_ref().and_then(|provider| provider.icon.clone()));
+    let requested_fast = input.fast_models;
     let api_key = match input.api_key {
         Some(value) if !value.trim().is_empty() => value.trim().to_string(),
         Some(_) => return Err("API key cannot be empty".into()),
         None => custom_providers.get(&id).ok_or("Configure an API key first")?.api_key.clone(),
     };
+    let known: BTreeSet<String> = models.iter().map(|model| model.api_id.clone()).collect();
+    let fast_models = requested_fast
+        .unwrap_or_else(|| previous.map(|provider| provider.fast_models).unwrap_or_default())
+        .into_iter()
+        .filter(|model| known.contains(model))
+        .collect();
     custom_providers.insert(
         id.clone(),
-        CustomProvider { id, name: name.to_string(), base_url: normalize_base_url(&input.base_url)?, models, api_key },
+        CustomProvider {
+            id,
+            name: name.to_string(),
+            icon,
+            fast_models,
+            base_url: normalize_base_url(&input.base_url)?,
+            models,
+            api_key,
+        },
     );
     Ok(Saved {
         revision: saved.revision.checked_add(1).ok_or("Provider revision exhausted")?,
@@ -697,6 +802,149 @@ fn update_custom(saved: &Saved, input: CustomInput, expected_revision: u64) -> R
         managed: saved.managed.clone(),
         deepseek_default_closed: saved.deepseek_default_closed,
     })
+}
+
+/// Reads the AI-maintained provider profile file and merges every well-formed provider into the
+/// existing custom-provider store. The file is intentionally separate from `runtime-providers.json`
+/// so an agent can rewrite it without touching built-in credentials or unrelated providers.
+fn import_profile_file(saved: &Saved, path: &Path) -> Result<Option<Saved>, String> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("Could not read provider profile: {error}")),
+    };
+    let profile: ProviderProfileFile =
+        serde_json::from_slice(&bytes).map_err(|error| format!("Invalid provider profile JSON: {error}"))?;
+    if profile.version != profile_version() {
+        return Err(format!("Unsupported provider profile version: {}", profile.version));
+    }
+    if profile.providers.is_empty() {
+        return Ok(None);
+    }
+    let mut custom_providers = saved.custom_providers.clone();
+    for profile_provider in profile.providers {
+        if let Some(protocol) = profile_provider.protocol.as_deref() {
+            if protocol != "responses" {
+                return Err(format!(
+                    "Provider \"{}\" uses protocol {protocol}; this build accepts only responses",
+                    profile_provider.name
+                ));
+            }
+        }
+        let previous = profile_provider
+            .id
+            .as_ref()
+            .and_then(|id| custom_providers.get(id).cloned())
+            .or_else(|| custom_providers.values().find(|provider| provider.name == profile_provider.name).cloned());
+        let id = previous
+            .as_ref()
+            .map(|provider| provider.id.clone())
+            .or(profile_provider.id)
+            .unwrap_or_else(|| format!("custom_{}", uuid::Uuid::new_v4().simple()));
+        if !id.starts_with("custom_") {
+            return Err("Custom provider ID is invalid".into());
+        }
+        let name = profile_provider.name.trim();
+        if name.is_empty() {
+            return Err("Provider name cannot be empty".into());
+        }
+        if profile_provider.models.is_empty() {
+            return Err(format!("Provider \"{name}\" has no models"));
+        }
+        let api_key = profile_provider
+            .api_key
+            .as_deref()
+            .filter(|key| !key.trim().is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                profile_provider
+                    .api_key_env
+                    .as_deref()
+                    .filter(|key| !key.trim().is_empty())
+                    .and_then(|key| std::env::var(key).ok())
+                    .filter(|key| !key.trim().is_empty())
+            })
+            .or_else(|| previous.as_ref().map(|provider| provider.api_key.clone()))
+            .ok_or_else(|| format!("Provider \"{name}\" needs apiKey or apiKeyEnv"))?;
+        let icon = profile_provider
+            .icon
+            .filter(|icon| !icon.trim().is_empty())
+            .or_else(|| previous.as_ref().and_then(|provider| provider.icon.clone()));
+        if icon.as_ref().is_some_and(|icon| icon.len() > 2048) {
+            return Err(format!("Provider \"{name}\" icon is too long"));
+        }
+        let has_fast_metadata = profile_provider.models.iter().any(|model| model.fast_mode.is_some());
+        let mut ids = BTreeSet::new();
+        let mut fast_models = Vec::new();
+        let models = profile_provider
+            .models
+            .into_iter()
+            .map(|profile_model| {
+                let api_id = profile_model.api_id.trim().to_string();
+                let label = profile_model.label.unwrap_or_else(|| api_id.clone()).trim().to_string();
+                if api_id.is_empty() || label.is_empty() {
+                    return Err("Model id and label cannot be empty".to_string());
+                }
+                if !ids.insert(api_id.clone()) {
+                    return Err(format!("Duplicate model id: {api_id}"));
+                }
+                if profile_model.fast_mode == Some(true) {
+                    fast_models.push(api_id.clone());
+                }
+                let mut model = CustomModel {
+                    label,
+                    api_id,
+                    context_window: profile_model.context_window,
+                    description: profile_model.description.filter(|description| !description.trim().is_empty()),
+                    reasoning_levels: profile_model.reasoning_levels,
+                    default_reasoning_level: profile_model.default_reasoning_level,
+                    default_reasoning_level_explicit: true,
+                    enabled: profile_model.enabled,
+                };
+                if model.context_window == Some(0) {
+                    return Err(format!("Model {} contextWindow must be greater than zero", model.api_id));
+                }
+                normalize_reasoning(&mut model)?;
+                Ok(model)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        if !has_fast_metadata {
+            fast_models = previous
+                .as_ref()
+                .map(|provider| {
+                    provider
+                        .fast_models
+                        .iter()
+                        .filter(|id| ids.contains(*id))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
+        custom_providers.insert(
+            id.clone(),
+            CustomProvider {
+                id,
+                name: name.to_string(),
+                icon,
+                fast_models,
+                base_url: normalize_base_url(&profile_provider.base_url)?,
+                models,
+                api_key,
+            },
+        );
+    }
+    if custom_providers == saved.custom_providers {
+        return Ok(None);
+    }
+    Ok(Some(Saved {
+        revision: saved.revision.checked_add(1).ok_or("Provider revision exhausted")?,
+        credentials: saved.credentials.clone(),
+        custom_providers,
+        built_in_model_overrides: saved.built_in_model_overrides.clone(),
+        managed: saved.managed.clone(),
+        deepseek_default_closed: saved.deepseek_default_closed,
+    }))
 }
 
 fn remove_custom(saved: &Saved, id: &str, expected_revision: u64) -> Result<Saved, String> {
@@ -873,6 +1121,65 @@ pub async fn providers_save_custom(
     let snapshot = state.inner.lock().await.snapshot();
     let _ = snapshot.emit(&app);
     Ok(snapshot)
+}
+
+/// Imports `provider-profiles.json` written by an agent or a deployment script. The file is merged
+/// into custom providers; it never changes built-in credentials. Polling by the frontend is cheap:
+/// unchanged mtimes return without touching the provider store.
+#[tauri3_specta::command]
+pub async fn providers_import_profile(
+    app: AppHandle, state: State<'_, Providers>,
+) -> Result<bool, String> {
+    let directory = app.path().app_data_dir().map_err(|error| error.to_string())?;
+    let path = directory.join("provider-profiles.json");
+    let metadata = match std::fs::metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.to_string()),
+    };
+    restrict_profile_permissions(&path);
+    let modified = metadata.modified().ok();
+    {
+        let previous_mtime = *state.profile_mtime.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if modified.is_some() && modified == previous_mtime {
+            return Ok(false);
+        }
+    }
+    let next = {
+        let inner = state.inner.lock().await;
+        match import_profile_file(&inner.saved, &path) {
+            Ok(Some(saved)) => saved,
+            Ok(None) => {
+                *state.profile_mtime.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = modified;
+                return Ok(false);
+            }
+            Err(error) => {
+                // Mark the file as seen so one malformed edit does not retry forever; the agent
+                // can fix it and touch the file again.
+                *state.profile_mtime.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = modified;
+                return Err(error);
+            }
+        }
+    };
+    let runtime = app.state::<crate::runtime::RuntimeState>();
+    let admission = try_apply_admission(&runtime.admission);
+    {
+        let mut inner = state.inner.lock().await;
+        persist(&state.path, &next)?;
+        inner.saved = next;
+        inner.error = None;
+    }
+    if admission.is_ok() {
+        if let Ok(client) = runtime.current() {
+            let _ = apply_locked(&app, &client).await;
+        }
+    } else {
+        schedule_apply(&app);
+    }
+    *state.profile_mtime.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = modified;
+    let snapshot = state.inner.lock().await.snapshot();
+    let _ = snapshot.emit(&app);
+    Ok(true)
 }
 #[tauri3_specta::command]
 pub async fn providers_remove_custom(
@@ -1108,6 +1415,7 @@ async fn reconcile_target(
                                 "label": model.label,
                                 "description": model.description,
                                 "contextWindow": model.context_window,
+                                "fastMode": provider.fast_models.iter().any(|id| id == &model.api_id),
                             })).collect()
                         }),
                         json!({"model_catalog_json": catalog}),
@@ -1992,6 +2300,9 @@ fn custom_catalog(provider: &CustomProvider) -> Result<Value, String> {
             object.remove("default_reasoning_level");
             object.insert("slug".into(), json!(model.api_id));
             object.insert("display_name".into(), json!(model.label));
+            if provider.fast_models.iter().any(|id| id == &model.api_id) {
+                object.insert("additional_speed_tiers".into(), json!(["priority"]));
+            }
             object.insert(
                 "description".into(),
                 json!(model.description.clone().unwrap_or_else(|| "Custom model via the Responses API.".into())),
@@ -3597,6 +3908,8 @@ mod tests {
         let input = CustomInput {
             id: Some("custom_existing".into()),
             name: "Private gateway".into(),
+            icon: None,
+            fast_models: None,
             api_key: Some("private-test-secret".into()),
             base_url: "https://gateway.example.test/v1/".into(),
             models: vec![CustomModel {
@@ -3634,6 +3947,8 @@ mod tests {
         let duplicate = CustomInput {
             id: None,
             name: "Duplicate".into(),
+            icon: None,
+            fast_models: None,
             api_key: Some("key".into()),
             base_url: "https://gateway.example.test/v1".into(),
             models: vec![
@@ -3677,12 +3992,72 @@ mod tests {
     }
 
     #[test]
+    fn provider_profiles_merge_responses_metadata_and_reject_chat_completions() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("provider-profiles.json");
+        std::fs::write(
+            &path,
+            serde_json::to_vec_pretty(&json!({
+                "version": 1,
+                "providers": [{
+                    "id": "custom_profile",
+                    "name": "Profile Vendor",
+                    "protocol": "responses",
+                    "baseUrl": "https://profile.example/v1",
+                    "apiKey": "profile-secret",
+                    "icon": "https://profile.example/icon.svg",
+                    "models": [{
+                        "label": "Profile Pro",
+                        "api_id": "profile-pro",
+                        "contextWindow": 256000,
+                        "reasoningLevels": ["low", "medium", "high"],
+                        "defaultReasoningLevel": "high",
+                        "fastMode": true
+                    }]
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let saved = import_profile_file(&Saved::default(), &path).unwrap().unwrap();
+        let provider = saved.custom_providers.get("custom_profile").unwrap();
+        assert_eq!(provider.name, "Profile Vendor");
+        assert_eq!(provider.icon.as_deref(), Some("https://profile.example/icon.svg"));
+        assert_eq!(provider.fast_models, vec!["profile-pro"]);
+        assert_eq!(provider.models[0].context_window, Some(256_000));
+        assert_eq!(
+            provider.models[0].reasoning_levels.as_ref().unwrap(),
+            &vec!["low".to_string(), "medium".to_string(), "high".to_string()]
+        );
+        assert_eq!(provider.models[0].default_reasoning_level.as_deref(), Some("high"));
+
+        std::fs::write(
+            &path,
+            serde_json::to_vec_pretty(&json!({
+                "version": 1,
+                "providers": [{
+                    "name": "Chat Only",
+                    "protocol": "chatCompletions",
+                    "baseUrl": "https://chat.example/v1",
+                    "apiKey": "secret",
+                    "models": [{ "api_id": "chat-model" }]
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(import_profile_file(&Saved::default(), &path).is_err());
+    }
+
+    #[test]
     fn removing_a_custom_provider_builds_a_new_revision_without_mutating_the_saved_snapshot() {
         let saved = update_custom(
             &Saved::default(),
             CustomInput {
                 id: Some("custom_private".into()),
                 name: "Private gateway".into(),
+                icon: None,
+                fast_models: None,
                 api_key: Some("private-test-secret".into()),
                 base_url: "https://gateway.example.test/v1".into(),
                 models: vec![CustomModel {
@@ -3728,6 +4103,8 @@ mod tests {
         let provider = CustomProvider {
             id: "litellm".into(),
             name: "LiteLLM".into(),
+            icon: None,
+            fast_models: Vec::new(),
             base_url: "https://ai-gateway.example/v1".into(),
             api_key: "k".into(),
             models: vec![CustomModel {
@@ -4022,6 +4399,8 @@ mod tests {
             CustomInput {
                 id: Some("custom_private".into()),
                 name: "Private gateway".into(),
+                icon: None,
+                fast_models: None,
                 api_key: Some("private-test-secret".into()),
                 base_url: "https://gateway.example.test/v1".into(),
                 models: vec![CustomModel {
@@ -4066,7 +4445,8 @@ mod tests {
                     "id": "model-a",
                     "label": "Model A",
                     "description": "Fast",
-                    "contextWindow": 128000
+                    "contextWindow": 128000,
+                    "fastMode": false
                 }])
             );
             let catalog_path = params["_meta"]["codex"]["config"]["model_catalog_json"].as_str().unwrap();
@@ -4275,6 +4655,8 @@ mod tests {
             CustomInput {
                 id: Some("custom_private".into()),
                 name: "Private gateway".into(),
+                icon: None,
+                fast_models: None,
                 api_key: Some("private-test-secret".into()),
                 base_url: "https://gateway.example.test/v1".into(),
                 models: vec![CustomModel {
@@ -4625,6 +5007,8 @@ mod tests {
             CustomProvider {
                 id: "custom_a".into(),
                 name: "A".into(),
+                icon: None,
+                fast_models: Vec::new(),
                 base_url: "https://a.test/v1".into(),
                 models: vec![model_with_window("tiny", Some(500_000), None)],
                 api_key: "key".into(),

@@ -68,15 +68,20 @@ export function commentsHidden(): boolean {
   return localStorage.getItem(COMMENTS_HIDDEN_KEY) === "1"
 }
 
-export function setCommentsHidden(hidden: boolean): void {
-  localStorage.setItem(COMMENTS_HIDDEN_KEY, hidden ? "1" : "0")
+/** Applies the column switch without changing the reader's saved preference. */
+export function applyCommentsVisibility(hidden: boolean): void {
   if (hidden) collapseCommentColumn()
   // The CSS rule keys off this attribute, so the column disappears even though the drive module
   // keeps it mounted.
   document.documentElement.dataset.commentsHidden = hidden ? "true" : "false"
 }
 
+export function setCommentsHidden(hidden: boolean): void {
+  localStorage.setItem(COMMENTS_HIDDEN_KEY, hidden ? "1" : "0")
+  applyCommentsVisibility(hidden)
+}
+
 /** Applies the stored switch on boot, before the first drive document renders. */
 export function applyStoredCommentsVisibility(): void {
-  document.documentElement.dataset.commentsHidden = commentsHidden() ? "true" : "false"
+  applyCommentsVisibility(commentsHidden())
 }

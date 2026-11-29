@@ -14,7 +14,13 @@ import { expect, test, vi } from "vitest"
 import { client } from "@/lib/client"
 import { initI18n } from "@/lib/i18n"
 
-import { ModelEntry, modelEntryKind, modelGateOf, pickerOptionsWithPendingEffort } from "../model-entry"
+import {
+  ModelEntry,
+  compactModelChoiceNames,
+  modelEntryKind,
+  modelGateOf,
+  pickerOptionsWithPendingEffort
+} from "../model-entry"
 
 vi.mock("../draft-model-select", () => ({
   DraftModelSelect: () => <div data-testid="draft-picker" />
@@ -75,6 +81,31 @@ test("a conversation gets the menu while its options load, and the recovery pick
   expect(modelEntryKind(null, "session")).toBe("none")
 })
 
+test("the package menu fallback gets compact provider names without changing values", () => {
+  const option = {
+    ...modelOption,
+    currentValue: "gateway:qwen:deepseek-v4.1-flash-1017",
+    options: [{
+      groupId: "qwen",
+      name: "Qwen",
+      options: [
+        { value: "gateway:qwen:deepseek-v4.1-flash-1017", name: "Deepseek v4.1 Flash" },
+        { value: "gateway:qwen:deepseek-v4.1-flash-1102", name: "自定义稳定版" }
+      ]
+    }]
+  }
+  const compacted = compactModelChoiceNames([option])[0] as unknown as {
+    currentValue: string
+    options: Array<{ options: Array<{ value: string; name: string }> }>
+  }
+  expect(compacted.currentValue).toBe(option.currentValue)
+  expect(compacted.options[0].options).toEqual([
+    { value: "gateway:qwen:deepseek-v4.1-flash-1017", name: "4.1 Flash" },
+    { value: "gateway:qwen:deepseek-v4.1-flash-1102", name: "自定义稳定版" }
+  ])
+  expect(option.options[0].options[0].name).toBe("Deepseek v4.1 Flash")
+})
+
 test("the gate names one reason, and only ready enables the control", () => {
   const ready = sessionWith([modelOption], { attached: true })
   expect(modelGateOf(ready)).toBe("ready")
@@ -87,7 +118,7 @@ test("the gate names one reason, and only ready enables the control", () => {
   expect(modelGateOf(sessionWith([modelOption], { attached: true, readOnly: true }))).toBe("read-only")
 })
 
-test("a pending model keeps its own effort ladder visible and selected", () => {
+test("a pending native model absent from the session catalog hides effort until it lands", () => {
   const model = {
     ...modelOption,
     currentValue: "gpt-6.2-sol",
@@ -108,9 +139,41 @@ test("a pending model keeps its own effort ladder visible and selected", () => {
   const selected = pending.find((option) => option.category === "thought_level") as unknown as {
     currentValue: string
     options: Array<{ value: string }>
+  } | undefined
+  // The thread's picker does not list the pending model, so its saved ladder cannot be trusted:
+  // `gpt-6.2-sol` stored `xhigh` while this thread only accepts low/high/max. Wait for the switch
+  // to publish the real ladder instead of parking a value the engine rejects.
+  expect(selected).toBeUndefined()
+})
+
+test("a pending model already in the session catalog keeps its own effort ladder", () => {
+  const model = {
+    ...modelOption,
+    currentValue: "gpt-6.1-sol",
+    options: [{
+      value: "gpt-6.1-sol",
+      name: "GPT 6.1 Sol",
+      _meta: { alwith: { supportedReasoningEfforts: ["low", "medium"], defaultReasoningEffort: "low" } }
+    }]
   }
-  expect(selected.currentValue).toBe("high")
-  expect(selected.options.map((option) => option.value)).toEqual(["low", "high"])
+  const effort = {
+    ...effortOption,
+    currentValue: "low",
+    options: [
+      { value: "low", name: "Low" },
+      { value: "medium", name: "Medium" }
+    ]
+  }
+  const pending = pickerOptionsWithPendingEffort([model, effort], "gpt-6.1-sol", {
+    model: "gpt-6.1-sol",
+    effort: "medium"
+  })
+  const selected = pending.find((option) => option.category === "thought_level") as unknown as {
+    currentValue: string
+    options: Array<{ value: string }>
+  }
+  expect(selected.currentValue).toBe("medium")
+  expect(selected.options.map((option) => option.value)).toEqual(["low", "medium"])
 })
 
 test("a failed draft preparation renders the draft picker", () => {

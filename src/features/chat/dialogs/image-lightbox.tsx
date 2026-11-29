@@ -81,6 +81,12 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
   const path = localPath(image.uri) ?? localPath(image.alt) ?? materialized
   const data = /^data:(image\/[^;,]+);base64,([\s\S]*)$/.exec(image.src)
   const name = image.uri ? chatFileName(image.uri) : `image.${data?.[1]?.split("/")[1] ?? "png"}`
+  const mime = data?.[1]?.toLowerCase() ?? null
+  const extension = path?.split(/[?#]/, 1)[0]?.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase() ?? null
+  // The Tauri image API can only decode formats enabled in the Rust image crate. Path-only images
+  // have no MIME, so use their extension; unsupported formats never expose a broken copy action.
+  const copyable = mime !== null ? /^image\/(png|jpe?g|webp)$/.test(mime) : /^(png|jpe?g|webp)$/.test(extension ?? "")
+  const downloadable = data !== null
   const fit =
     natural.width && bounds.width
       ? Math.min(1, Math.max(1, bounds.width - 48) / natural.width, Math.max(1, bounds.height - 48) / natural.height)
@@ -130,16 +136,15 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
     })
   }
   const copyImage = (): void => {
+    if (!copyable) return
     setMenu(null)
     void run(async () => {
-      if (data !== null) {
-        const bytes = Uint8Array.from(atob(data[2]), (char) => char.charCodeAt(0))
-        await writeImage(bytes)
-      } else {
-        const target = await materialize()
-        if (target === null) return
-        await writeImage(target)
-      }
+      // The clipboard plugin accepts a path or raw RGBA, not encoded PNG/JPEG bytes. A data URL
+      // has to land on disk first; passing its base64 payload directly produced
+      // "expected RGBA image data, found raw bytes" for generated images.
+      const target = await materialize()
+      if (target === null) return
+      await writeImage(target)
       toast.success(t("chat.image.copied"))
     })
   }
@@ -237,28 +242,32 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
-          <Button
-            variant="outline"
-            size="icon"
-            className="rounded-full"
-            disabled={(!path && data === null) || busy}
-            aria-label={t("chat.image.copy")}
-            title={t("chat.image.copy")}
-            onClick={copyImage}
-          >
-            <CopyIcon />
-          </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            className="rounded-full"
-            disabled={!data || busy}
-            aria-label={t("chat.content.download", { name })}
-            title={t("chat.content.download", { name })}
-            onClick={() => data && void run(() => downloadChatFile(image.uri ?? name, data[2]))}
-          >
-            {busy ? <LoaderCircleIcon className="motion-safe:animate-spin" /> : <DownloadIcon />}
-          </Button>
+          {copyable && (
+            <Button
+              variant="outline"
+              size="icon"
+              className="rounded-full"
+              disabled={busy}
+              aria-label={t("chat.image.copy")}
+              title={t("chat.image.copy")}
+              onClick={copyImage}
+            >
+              <CopyIcon />
+            </Button>
+          )}
+          {downloadable && (
+            <Button
+              variant="outline"
+              size="icon"
+              className="rounded-full"
+              disabled={busy}
+              aria-label={t("chat.content.download", { name })}
+              title={t("chat.content.download", { name })}
+              onClick={() => data && void run(() => downloadChatFile(image.uri ?? name, data[2]))}
+            >
+              {busy ? <LoaderCircleIcon className="motion-safe:animate-spin" /> : <DownloadIcon />}
+            </Button>
+          )}
         </div>
       </header>
       <div
@@ -292,6 +301,7 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
               }
               onError={() => setFailed(true)}
               onContextMenu={(event) => {
+                if (!copyable) return
                 event.preventDefault()
                 event.stopPropagation()
                 setMenu({ x: event.clientX, y: event.clientY })
@@ -324,7 +334,7 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
           </Button>
         </>
       )}
-      {menu !== null && (
+      {menu !== null && copyable && (
         <div
           data-image-menu=""
           role="menu"

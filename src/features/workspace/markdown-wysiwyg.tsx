@@ -11,10 +11,7 @@
 import type { Editor } from "@milkdown/core"
 import { commandsCtx, editorViewCtx, remarkStringifyOptionsCtx } from "@milkdown/core"
 import type { Ctx } from "@milkdown/ctx"
-import type {
-  MarkdownIntegration,
-  PreviewContext
-} from "@alwith/module-editor/previews"
+import type { MarkdownIntegration, PreviewContext } from "@alwith/module-editor/previews"
 import {
   blockquoteSchema,
   bulletListSchema,
@@ -46,10 +43,12 @@ import {
   Quote,
   SquareCode,
   Strikethrough,
-  Underline
+  Underline,
+  X
 } from "lucide-react"
 import type { ReactNode } from "react"
-import { useEffect, useState, useSyncExternalStore } from "react"
+import { useContext, useEffect, useState, useSyncExternalStore } from "react"
+import { createPortal } from "react-dom"
 
 import {
   deleteTableColumnCommand,
@@ -66,7 +65,8 @@ import {
   wysiwygMarkdownCommands
 } from "./markdown-commands"
 import { underlineRemark, underlineSchema, withUnderlineHandler } from "./markdown-underline"
-import { Toolbar, type ToolbarItem } from "./components/Toolbar"
+import { Toolbar, ToolbarButton, type ToolbarItem } from "./components/Toolbar"
+import { WorkspacePreviewActionsContext } from "./context"
 import {
   createSnapshotStore,
   EMPTY_FORMAT_STATE,
@@ -191,14 +191,56 @@ interface ToolbarButtonSpec {
 function buttonSpecs(labels: WysiwygLabels): ToolbarButtonSpec[] {
   return [
     { command: "bold", label: labels.bold, icon: <Bold />, pressed: "bold" },
-    { command: "italic", label: labels.italic, icon: <Italic />, pressed: "italic" },
-    { command: "underline", label: labels.underline, icon: <Underline />, pressed: "underline" },
-    { command: "strike", label: labels.strikethrough, icon: <Strikethrough />, pressed: "strike" },
-    { command: "inlineCode", label: labels.inlineCode, icon: <Code />, pressed: "code", separator: true },
-    { command: "codeBlock", label: labels.codeBlock, icon: <SquareCode />, pressed: "codeBlock" },
-    { command: "blockquote", label: labels.blockquote, icon: <Quote />, pressed: "blockquote", separator: true },
-    { command: "bulletList", label: labels.bulletList, icon: <List />, pressed: "ul" },
-    { command: "orderedList", label: labels.orderedList, icon: <ListOrdered />, pressed: "ol" },
+    {
+      command: "italic",
+      label: labels.italic,
+      icon: <Italic />,
+      pressed: "italic"
+    },
+    {
+      command: "underline",
+      label: labels.underline,
+      icon: <Underline />,
+      pressed: "underline"
+    },
+    {
+      command: "strike",
+      label: labels.strikethrough,
+      icon: <Strikethrough />,
+      pressed: "strike"
+    },
+    {
+      command: "inlineCode",
+      label: labels.inlineCode,
+      icon: <Code />,
+      pressed: "code",
+      separator: true
+    },
+    {
+      command: "codeBlock",
+      label: labels.codeBlock,
+      icon: <SquareCode />,
+      pressed: "codeBlock"
+    },
+    {
+      command: "blockquote",
+      label: labels.blockquote,
+      icon: <Quote />,
+      pressed: "blockquote",
+      separator: true
+    },
+    {
+      command: "bulletList",
+      label: labels.bulletList,
+      icon: <List />,
+      pressed: "ul"
+    },
+    {
+      command: "orderedList",
+      label: labels.orderedList,
+      icon: <ListOrdered />,
+      pressed: "ol"
+    },
     { command: "outdent", label: labels.outdent, icon: <IndentDecrease /> },
     { command: "indent", label: labels.indent, icon: <IndentIncrease /> }
   ]
@@ -303,14 +345,19 @@ function MarkdownToolbar({
 
   const canEdit = state.canEdit
   const formatDisabled = !editing || !canEdit
-  // The edit button is disabled only when the surface can never be edited (e.g. a read-only doc);
-  // once editing is allowed it stays clickable so the user can leave edit mode again.
-  const editDisabled = !canEdit && !editing
+  // `canEdit` is supplied by the optional Drive collaboration integration. It starts as false while
+  // that integration establishes its write lease, even for an otherwise writable Markdown file.
+  // It must gate formatting commands, but not the reader's entry into edit mode: the authoritative
+  // document-level permission is `readOnly`, and using the transient collaboration state here left
+  // the 编辑 button permanently greyed out after the probe completed without another editor update.
+  const editDisabled = readOnly
 
   const editIcon = editing ? <Check /> : <Pencil />
   const editLabel = editing ? labels.finishEditHtml : labels.editHtml
 
-  const items: ToolbarItem[] = [
+  // Markdown writes through the editor controller and keeps its own Save/Cmd+S path; the mode
+  // button says 完成 rather than 保存, so no dirty dot is shown here.
+  const modeItems: ToolbarItem[] = [
     {
       key: "edit-markdown",
       variant: "primary",
@@ -323,22 +370,47 @@ function MarkdownToolbar({
       keepSelection: false,
       onClick: () => setEditing((value) => !value)
     },
-    ...buttonSpecs(labels).map((spec) => ({
-      key: spec.command,
-      icon: spec.icon,
-      title: spec.label,
-      ariaLabel: spec.label,
-      pressed: spec.pressed !== undefined ? state[spec.pressed] : undefined,
-      disabled: formatDisabled || (spec.requires !== undefined && !state[spec.requires]),
-      separator: spec.separator,
-      onClick: () => {
-        const instance = editor()
-        if (instance !== null) runCommand(instance, spec.command)
-      }
-    }))
+    ...(editing
+      ? [
+          {
+            key: "cancel-markdown-edit",
+            variant: "ghost" as const,
+            icon: <X />,
+            label: labels.cancelEdit ?? "Cancel",
+            title: labels.cancelEdit ?? "Cancel",
+            ariaLabel: labels.cancelEdit ?? "Cancel",
+            keepSelection: false,
+            onClick: () => setEditing(false)
+          }
+        ]
+      : [])
   ]
-
-  return <Toolbar ariaLabel="Markdown formatting" items={items} />
+  const formatItems: ToolbarItem[] = buttonSpecs(labels).map((spec) => ({
+    key: spec.command,
+    icon: spec.icon,
+    title: spec.label,
+    ariaLabel: spec.label,
+    pressed: spec.pressed !== undefined ? state[spec.pressed] : undefined,
+    disabled: formatDisabled || (spec.requires !== undefined && !state[spec.requires]),
+    separator: spec.separator,
+    onClick: () => {
+      const instance = editor()
+      if (instance !== null) runCommand(instance, spec.command)
+    }
+  }))
+  const slot = useContext(WorkspacePreviewActionsContext)?.target ?? null
+  if (slot !== null) {
+    return (
+      <>
+        <Toolbar ariaLabel="Markdown formatting" items={formatItems} editing={editing} />
+        {createPortal(
+          modeItems.map(({ key, separator: _separator, ...props }) => <ToolbarButton key={key} {...props} />),
+          slot
+        )}
+      </>
+    )
+  }
+  return <Toolbar ariaLabel="Markdown formatting" items={[...modeItems, ...formatItems]} editing={editing} />
 }
 
 /**

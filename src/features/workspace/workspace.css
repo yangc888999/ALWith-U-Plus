@@ -59,8 +59,8 @@
   background: var(--background);
 }
 .file-workspace-panel {
-  /* The preview wrapper carries the navigation band underneath; the editor paints its own. */
-  background: var(--tree-surface);
+  /* The preview wrapper belongs to column ③, not to the file-tree column ④ next to it. */
+  background: var(--workspace-surface);
   border-radius: 0;
 }
 .file-workspace-chat {
@@ -106,7 +106,8 @@
 .file-workspace-preview-surface .allotment-module_splitViewView__MGZ6O {
   height: 100%;
   min-height: 0;
-  background: var(--tree-surface);
+  /* Structural split wrappers are still preview chrome; only .file-workspace-tree is column ④. */
+  background: var(--workspace-surface);
 }
 .file-workspace-preview-surface .file-workspace-editor,
 .file-workspace-preview-surface .file-workspace-editor > .alwith-editor {
@@ -280,7 +281,9 @@
 
 /* Workspace controls follow the host toolbar rather than primary action styling. */
 .file-workspace-toolbar .workspace-sidebar-toggle {
-  background-color: transparent;
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
   color: var(--sidebar-foreground);
 }
 .windows-workspace-controls {
@@ -295,7 +298,9 @@
 }
 .windows-workspace-controls .workspace-sidebar-toggle {
   color: var(--sidebar-foreground);
-  background-color: transparent;
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
   flex-shrink: 0;
 }
 .windows-workspace-controls .file-workspace-toolbar {
@@ -306,7 +311,36 @@
 }
 .file-workspace-toolbar .workspace-sidebar-toggle:hover,
 .windows-workspace-controls .workspace-sidebar-toggle:hover {
-  background-color: color-mix(in oklab, var(--foreground) 8%, transparent);
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+/* The preview's file-tree toggle is a quiet chrome icon, not a selected button. The ghost
+   variant otherwise paints `aria-expanded:bg-muted` while the tree is open, which reads as an
+   unexplained rounded box around the icon. Keep the hit area but remove every surface. */
+.workspace-preview-tree-toggle,
+.workspace-preview-tree-toggle:hover,
+.workspace-preview-tree-toggle[aria-expanded="true"] {
+  border: 0 !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+.workspace-preview-tree-toggle[aria-expanded="true"] {
+  color: var(--foreground);
+}
+
+/* The HTML comment shortcut is an icon action, not a selected pill. Remove the ghost button's
+   pressed/hover surface so it sits in the same quiet chrome row as the tree toggle. */
+.workspace-preview-comments-toggle,
+.workspace-preview-comments-toggle:hover,
+.workspace-preview-comments-toggle[aria-pressed="true"] {
+  border: 0 !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
 }
 
 /* The host toolbar and context menu own tree commands; never re-show the module toolbar below. */
@@ -345,10 +379,71 @@
   height: 15px;
 }
 .file-workspace-editor .alwith-wysiwyg-toolbar .alwith-markdown-action.alwith-toolbar-btn--primary {
+  height: 28px;
   min-height: 28px;
   padding-inline: 9px;
+  color: var(--wysiwyg-accent);
+  border-color: color-mix(in oklab, var(--wysiwyg-accent) 34%, transparent);
+}
+.file-workspace-editor .alwith-editor-toolbar {
+  min-width: 0;
+}
+/* The package renders Preview / Source as a toggle group and fills the selected icon with
+   `--muted`. In the compact preview chrome that reads as an unexplained grey square. Keep the
+   selected state visible through the accent ink and a small bottom rule instead, while preserving
+   a quiet hover affordance for both buttons. */
+.file-workspace-editor .alwith-editor-mode-toggle button,
+.file-workspace-editor .alwith-editor-mode-toggle button[aria-pressed="true"] {
+  position: relative;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.file-workspace-editor .alwith-editor-mode-toggle button:hover {
+  background: color-mix(in oklab, var(--foreground) 7%, transparent);
   color: var(--foreground);
-  border-color: color-mix(in oklab, var(--foreground) 16%, transparent);
+}
+.file-workspace-editor .alwith-editor-mode-toggle button[aria-pressed="true"] {
+  color: var(--settings-accent);
+}
+.file-workspace-editor .alwith-editor-mode-toggle button[aria-pressed="true"]::after {
+  position: absolute;
+  right: 8px;
+  bottom: 2px;
+  left: 8px;
+  height: 2px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.62;
+  content: "";
+}
+.file-workspace-editor .alwith-editor-toolbar-actions {
+  display: flex;
+  min-width: 0;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+}
+.file-workspace-editor .workspace-document-actions {
+  display: flex;
+  min-width: 0;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+}
+.file-workspace-editor .workspace-document-actions > * {
+  flex: 0 0 auto;
+}
+.file-workspace-editor .alwith-editor-breadcrumbs {
+  min-width: 0;
+  overflow: hidden;
+}
+.file-workspace-editor .alwith-editor-breadcrumbs > span {
+  min-width: 0;
+}
+.file-workspace-editor .alwith-editor-breadcrumbs > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .file-workspace-editor .alwith-wysiwyg-toolbar:has(.alwith-toolbar-btn--primary[aria-pressed="true"]) {
   box-shadow: inset 0 -2px 0 color-mix(in oklab, var(--settings-accent) 48%, transparent);
@@ -382,7 +477,7 @@
   font-weight: 400;
 }
 .file-workspace-panel {
-  background: var(--tree-surface);
+  background: var(--workspace-surface);
 }
 .file-workspace-panel .alwith-editor {
   background: var(--workspace-surface);
@@ -408,6 +503,16 @@
 /* The main window's parent canvas supplies width and translation. Detached chats retain their local viewport. */
 [data-unified-canvas="true"] > .file-workspace-viewport {
   overflow: visible;
+}
+
+/* The file tree popup is owned by @alwith/module-file-tree and mixes its 13px native rows with
+   app menu rows injected through renderActions. Pin both families to the same type scale; Base UI
+   checkbox rows otherwise inherit the larger form-label size instead of the menu's text style. */
+.alwith-tree-menu [data-slot="context-menu-item"],
+.alwith-tree-menu [data-slot="context-menu-checkbox-item"],
+.alwith-tree-menu [data-slot="context-menu-sub-trigger"] {
+  font-size: 13px;
+  line-height: 20px;
 }
 
 /* 评论栏 hidden by the header toggle: the drive module always renders either the collapsed rail or

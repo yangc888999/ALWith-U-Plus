@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "providers": [
+    {
+      "id": "custom_vendor_x",
+      "name": "Vendor X",
+      "protocol": "responses",
+      "baseUrl": "https://api.vendor.example/v1",
+      "apiKey": "sk-replace-me",
+      "icon": "https://api.vendor.example/icon.svg",
+      "models": [
+        {
+          "label": "Vendor X Pro",
+          "api_id": "vendor-x-pro",
+          "contextWindow": 256000,
+          "reasoningLevels": ["low", "medium", "high"],
+          "defaultReasoningLevel": "high",
+          "fastMode": false,
+          "enabled": true
+        }
+      ]
+    }
+  ]
+}

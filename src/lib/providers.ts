@@ -545,6 +545,16 @@ export function getProviderSnapshot(): ProviderSnapshot | null {
   return cachedSnapshot
 }
 
+/** Read-only store subscription for surfaces that only mirror the already-loaded snapshot. */
+export function subscribeProviderSnapshot(listener: () => void): () => void {
+  snapshotListeners.add(listener)
+  return () => snapshotListeners.delete(listener)
+}
+
+export function providerSnapshotValue(): ProviderSnapshot | null {
+  return cachedSnapshot
+}
+
 /** Changes affecting busy provider sessions remain pending in the adapter. */
 function providerApplicationPending(error: unknown): boolean {
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : String(error)
@@ -573,6 +583,11 @@ export function saveProviderKey(
 }
 export function saveCustomProvider(revision: number, input: CustomProviderInput): Promise<ProviderSnapshot> {
   return refreshProviderSnapshot(commands.providersSaveCustom({ input, expectedRevision: revision }))
+}
+
+/** Merge an agent-written `provider-profiles.json`; false means the file did not change. */
+export function importProviderProfile(): Promise<boolean> {
+  return commands.providersImportProfile()
 }
 export function removeCustomProvider(revision: number, providerId: string): Promise<ProviderSnapshot> {
   return refreshProviderSnapshot(commands.providersRemoveCustom({ providerId, expectedRevision: revision }))

@@ -29,7 +29,6 @@ import { groupByDirectory } from "@/lib/groups"
 import { snapshotProjectMemory } from "@/lib/project-memory"
 import { isTemporaryChatDir } from "@/lib/quick-chat"
 
-import { WorkspaceButton } from "../workspace/workspace-button"
 import { ChatActionsMenu } from "./chat-actions-menu"
 import { ChatBranchProvider } from "./chat-branches"
 import {
@@ -298,10 +297,7 @@ function Conversation({
         >
           <div className="ms-1 flex shrink-0 items-center gap-1">
             {headerTarget === undefined ? (
-              <>
-                <WorkspaceButton />
-                <ChatHeaderActions session={session} />
-              </>
+              <ChatHeaderActions session={session} />
             ) : (
               <ChatActionsMenu
                 surface="floating"

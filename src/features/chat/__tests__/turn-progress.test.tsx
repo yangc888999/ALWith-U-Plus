@@ -355,6 +355,9 @@ test("the round badge follows the clock and counts native turns", () => {
   const round = view.container.querySelector("[data-turn-round]")
   expect(round).not.toBeNull()
   expect(round?.previousElementSibling).toBe(clock)
+  // The clock belongs to the state sentence, not a separate flex column pinned to the far edge.
+  // A wide composer must not open a dead gap between "正在思考" and the elapsed time.
+  expect(clock?.closest("[data-turn-state]")).not.toBeNull()
   expect(round?.textContent).toContain("2")
   expect(clock?.parentElement?.getAttribute("title")).toBe("共 2 轮对话")
 })

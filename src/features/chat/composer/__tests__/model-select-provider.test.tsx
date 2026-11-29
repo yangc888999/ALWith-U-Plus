@@ -111,7 +111,7 @@ test("native and gateway catalog groups expose equal icon shells and heading mar
       expect.objectContaining({
         props: expect.objectContaining({
           className: "model-picker-icon",
-          "data-model-group-title": "ChatGPT"
+          groupTitle: "ChatGPT"
         })
       })
     ])
@@ -120,7 +120,7 @@ test("native and gateway catalog groups expose equal icon shells and heading mar
     expect.objectContaining({
       props: expect.objectContaining({
         className: "model-picker-icon",
-        "data-model-group-title": "DeepSeek"
+        groupTitle: "DeepSeek"
       })
     })
   )
@@ -133,7 +133,7 @@ test("native and gateway catalog groups expose equal icon shells and heading mar
     expect.objectContaining({
       props: expect.objectContaining({
         className: "model-picker-icon",
-        "data-model-group-title": undefined
+        groupTitle: null
       })
     })
   )

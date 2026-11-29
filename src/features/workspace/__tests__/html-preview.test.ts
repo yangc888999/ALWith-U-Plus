@@ -189,7 +189,7 @@ test("the shipped HTML bridge forwards the selection and opens the report's own 
     const doc = frame.contentDocument!
     const view = frame.contentWindow!
     doc.body.innerHTML =
-      '<p>First quote</p><p>Second quote</p><button id="annoFab" class="anno-fab">Notes</button><button class="anno-bubble">Comment</button>'
+      '<p>First quote</p><p>Second quote</p><span id="annoBadge" style="display:none">0</span><div id="annoPanel" class="anno-panel"></div><button id="annoFab" class="anno-fab">Notes</button><button class="anno-bubble">Comment</button>'
     const script = doc.createElement("script")
     script.textContent = menuBridge
     doc.head.append(script)
@@ -197,7 +197,31 @@ test("the shipped HTML bridge forwards the selection and opens the report's own 
     const bubble = doc.querySelector<HTMLButtonElement>(".anno-bubble")!
     const open = vi.fn(() => view.getSelection()?.toString())
     bubble.onclick = open
-    expect(view.getComputedStyle(doc.querySelector("#annoFab")!).display).not.toBe("none")
+    expect(view.getComputedStyle(doc.querySelector("#annoFab")!).display).toBe("none")
+    expect(view.getComputedStyle(doc.querySelector("#annoPanel")!).display).toBe("none")
+    doc.querySelector("#annoBadge")!.textContent = "1"
+    await vi.waitFor(() => expect(view.getComputedStyle(doc.querySelector("#annoFab")!).display).toBe("none"))
+    view.dispatchEvent(
+      new MessageEvent("message", {
+        source: view.parent,
+        data: { source: "alwith-preview-host", type: "comments-visibility", visible: false }
+      })
+    )
+    await vi.waitFor(() => expect(view.getComputedStyle(doc.querySelector("#annoPanel")!).display).toBe("none"))
+    view.dispatchEvent(
+      new MessageEvent("message", {
+        source: view.parent,
+        data: { source: "alwith-preview-host", type: "comments-visibility", visible: true, open: true }
+      })
+    )
+    await vi.waitFor(() => expect(view.getComputedStyle(doc.querySelector("#annoPanel")!).display).not.toBe("none"))
+    view.dispatchEvent(
+      new MessageEvent("message", {
+        source: view.parent,
+        data: { source: "alwith-preview-host", type: "comments-visibility", visible: false }
+      })
+    )
+    await vi.waitFor(() => expect(view.getComputedStyle(doc.querySelector("#annoPanel")!).display).toBe("none"))
     expect(view.getComputedStyle(bubble).display).toBe("none")
     const select = (index: number) => {
       const range = doc.createRange()

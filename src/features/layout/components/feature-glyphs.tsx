@@ -50,14 +50,17 @@ export function MeetingsGlyph(props: GlyphProps): ReactElement {
   )
 }
 
-/** A compact BI board: framed canvas, rising bars, and a live trend line. */
+/** A compact BI dashboard: header rail, metric tiles, and a single trend line. */
 export function OnlineBiGlyph(props: GlyphProps): ReactElement {
   return (
     <Glyph data-feature-glyph="online-bi" {...props}>
-      <g transform="translate(12 12) scale(1.15) translate(-12 -12)">
-        <rect x="3.75" y="4.5" width="16.5" height="15" rx="2.4" />
-        <path d="M7.2 15.8v-3.1M11.1 15.8V8.6M15 15.8v-5.2" />
-        <path d="M7.2 8.8h3.9M16.9 7.9l-1.3 1.3-1.2-1.2-1.5 1.5" />
+      <g transform="translate(12 12) scale(1.12) translate(-12 -12)">
+        <rect x="3.5" y="4" width="17" height="16" rx="2.75" />
+        <path d="M3.8 8.25h16.4" />
+        <circle cx="6.3" cy="6.15" r="0.7" fill="currentColor" stroke="none" />
+        <path d="M9.1 6.15h4.65" />
+        <path d="M6.65 16.8v-2.15M10.45 16.8v-4.75M14.25 16.8v-3.2" />
+        <path d="m6.65 12.7 3.8-2.1 3.8 1.25 2.1-2.15" />
       </g>
     </Glyph>
   )

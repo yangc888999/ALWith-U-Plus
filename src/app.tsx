@@ -33,6 +33,7 @@ import { ChatView } from "@/features/chat/chat-view"
 import { DRAFT_SESSION_ID, DraftChat } from "@/features/chat/draft-chat"
 import { chooseFolder } from "@/features/chat/draft-project-picker"
 import { newChatDirectory } from "@/features/chat/new-chat-directory"
+import { NewProjectDialog, type NewProjectRequest } from "@/features/chat/new-project-dialog"
 import { registerSessionJump } from "@/features/chat/session-jump"
 import { useDriveArchive } from "@/features/drive/archive-runtime"
 import { DriveDeleteConfirmation, DrivePage, DriveStatus, useDriveConnection } from "@/features/drive/drive"
@@ -99,7 +100,7 @@ import { notify, watchForNotifications } from "@/lib/notifications"
 import { notifyConversation } from "@/lib/notify"
 import { type Preferences, savePreference } from "@/lib/preferences"
 import { ensureProjectMemory } from "@/lib/project-memory"
-import { applyProvidersWhenIdle } from "@/lib/providers"
+import { applyProvidersWhenIdle, importProviderProfile } from "@/lib/providers"
 import { createChatDirectory, deleteChatOwnDirectory, isTemporaryChatDir } from "@/lib/quick-chat"
 import {
   type CachedRateLimits,
@@ -127,30 +128,52 @@ const STARTUP_RECOVERY_MS = 20_000
 // Pages behind a navigation click. Keeping them out of the startup chunk leaves the first paint
 // with only the chat surface to parse, which is what the window shows anyway; each page's chunk
 // arrives while the click is still being animated. The always-visible shell stays eager.
-const StoryPage = lazy(() => import("@/features/story/story-page").then((module) => ({ default: module.StoryPage })))
+const StoryPage = lazy(() =>
+  import("@/features/story/story-page").then((module) => ({
+    default: module.StoryPage
+  }))
+)
 const ArchivedChatsPage = lazy(() =>
-  import("@/features/sessions/archived-chats-page").then((module) => ({ default: module.ArchivedChatsPage }))
+  import("@/features/sessions/archived-chats-page").then((module) => ({
+    default: module.ArchivedChatsPage
+  }))
 )
 const PluginsPage = lazy(() =>
-  import("@/features/plugins/plugins-page").then((module) => ({ default: module.PluginsPage }))
+  import("@/features/plugins/plugins-page").then((module) => ({
+    default: module.PluginsPage
+  }))
 )
 const ExtensionsSection = lazy(() =>
-  import("@/features/extensions/extensions-section").then((module) => ({ default: module.ExtensionsSection }))
+  import("@/features/extensions/extensions-section").then((module) => ({
+    default: module.ExtensionsSection
+  }))
 )
 // 定时任务 lives on the leading screen now: the sidebar row opened the settings window, which
 // pushed the reader out of the app they were working in (2026-11-08).
 const AutomationPage = lazy(() =>
-  import("@/features/automation/automation-page").then((module) => ({ default: module.AutomationPage }))
+  import("@/features/automation/automation-page").then((module) => ({
+    default: module.AutomationPage
+  }))
 )
 const MeetingsPage = lazy(() =>
-  import("@/features/groups/meetings-page").then((module) => ({ default: module.MeetingsPage }))
+  import("@/features/groups/meetings-page").then((module) => ({
+    default: module.MeetingsPage
+  }))
 )
-const UsagePage = lazy(() => import("@/features/usage/usage-page").then((module) => ({ default: module.UsagePage })))
+const UsagePage = lazy(() =>
+  import("@/features/usage/usage-page").then((module) => ({
+    default: module.UsagePage
+  }))
+)
 const OnlineBiPage = lazy(() =>
-  import("@/features/workspace/online-bi-page").then((module) => ({ default: module.OnlineBiPage }))
+  import("@/features/workspace/online-bi-page").then((module) => ({
+    default: module.OnlineBiPage
+  }))
 )
 const SkillsPage = lazy(() =>
-  import("@/features/plugins/skills-page").then((module) => ({ default: module.SkillsPage }))
+  import("@/features/plugins/skills-page").then((module) => ({
+    default: module.SkillsPage
+  }))
 )
 
 export function App({ initialPreferences }: { initialPreferences: Preferences }) {
@@ -189,12 +212,20 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
   // is deliberately no "last session" restore, because reopening the thread from the previous
   // quit hid the new-task screen that is now the launch surface (2026-11-22).
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // The settings bridge lives for the window's lifetime, while the visible conversation changes.
+  // Reading the id through a ref keeps that one bridge on the conversation the user is actually
+  // looking at; otherwise it published whichever session happened to come first and the settings
+  // effort ladder could disagree with the open chat.
+  const selectedIdRef = useRef(selectedId)
+  selectedIdRef.current = selectedId
+  const republishSettingsBridge = useRef<(() => void) | null>(null)
   // While a picked conversation is being prepared, show an explicit "opening" surface instead of
   // the draft composer. A stalled cloud/engine call must neither look like a dead click nor invite
   // typing into a draft that is about to be replaced.
   const [openingSessionId, setOpeningSessionId] = useState<string | null>(null)
   // Monotonic token: only the last click is allowed to finish its preparation chain.
   const selectionRef = useRef(0)
+  const pendingSessionTitle = useRef<string | null>(null)
   useEffect(() => {
     if (isTauri()) void commands.bridgeSetActiveSession({ sessionId: selectedId })
   }, [selectedId])
@@ -221,6 +252,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
   const providerSnapshot = useProviders()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [hotkeysOpen, setHotkeysOpen] = useState(false)
+  const [newProjectOpen, setNewProjectOpen] = useState(false)
   // Management pages share the leading screen; the offscreen chat stays mounted.
   const [view, setView] = useState<"chat" | "story" | "extension" | WorkbenchPage>("chat")
   const [leadingPage, setLeadingPage] = useState<WorkbenchPage>("overview")
@@ -755,17 +787,21 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
     [knownSessions, newChatInDirectory, select]
   )
 
-  /** 新建项目: pick a directory, then start a chat inside it (four-column layout by default). */
-  const newProject = useCallback(() => {
-    // The old path ran a blocking `osascript` folder dialog from a sync Tauri command. With the
-    // native BI child window above the host it could sit behind BI and freeze the whole app. Use
-    // the async plugin picker, and take the BI overlay out of the way while the dialog is open.
-    void withOnlineBiOverlayHidden(() => chooseFolder(lastDirectory))
-      .then((directory) => {
-        if (directory !== null) newChatInDirectory(directory)
-      })
-      .catch((error: unknown) => toast.error(describeError(error)))
-  }, [lastDirectory, newChatInDirectory])
+  /** 新建项目: collect a name and optional folder first, then open the four-column project draft. */
+  const newProject = useCallback(() => setNewProjectOpen(true), [])
+  const pickProjectFolder = useCallback(
+    () => withOnlineBiOverlayHidden(() => chooseFolder(lastDirectory)),
+    [lastDirectory]
+  )
+  const createProject = useCallback(
+    (request: NewProjectRequest) => {
+      if (request.directory === null) return
+      setNewProjectOpen(false)
+      pendingSessionTitle.current = request.name
+      newChatInDirectory(request.directory)
+    },
+    [newChatInDirectory]
+  )
 
   /**
    * Clears the context of the conversation on screen without leaving it.
@@ -805,6 +841,10 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
 
   const draftCreated = useCallback((id: string) => {
     setSelectedId(id)
+    const title = pendingSessionTitle.current
+    pendingSessionTitle.current = null
+    if (title === null || title.trim() === "") return
+    void client.renameSession(id, title.trim()).catch((error: unknown) => toast.error(describeError(error)))
   }, [])
 
   const selectPendingChat = useCallback(() => {
@@ -1070,7 +1110,11 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
       // window has no agent connection of its own and asks for it here. With no session open
       // (fresh install, all chats closed) the picker falls back to the bundled catalog.
       nativeModels: () => {
-        const session = Object.values(client.state.sessions).find((entry) => entry.configOptions.length > 0)
+        const selected = selectedIdRef.current === null ? undefined : client.state.sessions[selectedIdRef.current]
+        const session =
+          selected !== undefined && selected.configOptions.length > 0
+            ? selected
+            : Object.values(client.state.sessions).find((entry) => entry.configOptions.length > 0)
         if (session !== undefined) {
           const group = nativeGroupModels(session.configOptions)
           // A live session's own picker is the only catalog that may be read as authoritative: it
@@ -1081,6 +1125,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
         return bundledNativeModels.current
       }
     })
+    republishSettingsBridge.current = stopBridge.republish
     // No live session yet (fresh install, all chats closed): the picker's integrated group
     // comes straight from the bundled Codex catalog instead of waiting for a first session.
     void invoke<
@@ -1120,8 +1165,17 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
       .catch(() => {
         // The engine catalog is best-effort; the picker stays provider-only without it.
       })
-    return () => stopBridge.stop()
+    return () => {
+      republishSettingsBridge.current = null
+      stopBridge.stop()
+    }
   }, [])
+
+  // The bridge has no React state of its own; when the visible conversation changes, republish its
+  // catalog so settings immediately follows the same effort ladder as the composer.
+  useEffect(() => {
+    republishSettingsBridge.current?.()
+  }, [selectedId])
 
   // 定时任务：主窗口常驻调度器 + 设置窗口「立即运行」共用一个执行器。
   // 只要 App 开着（主窗口在），到点就新建会话发提示词，完全不依赖设置窗口是否打开；
@@ -1156,7 +1210,11 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
         if (sessionId === "" || !client.holds(sessionId)) {
           sessionId = await client.newSession(cwd, {
             draft: false,
-            meta: { codex: { mode: request.fullAccess ? "agent-full-access" : "workspace-write" } }
+            meta: {
+              codex: {
+                mode: request.fullAccess ? "agent-full-access" : "workspace-write"
+              }
+            }
           })
           created = true
         }
@@ -1319,6 +1377,28 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
   useEffect(() => startFreeModelWatch(), [])
   // 用量页价格自动刷新：启动时到期就跑，之后每 6 小时一次；失败静默，不打断当前操作。
   useEffect(() => startPriceRefresh(), [])
+  // Agents update provider-profiles.json instead of driving the settings form. Polling its
+  // mtime keeps imported providers hot without a filesystem watch dependency.
+  useEffect(() => {
+    if (!isTauri()) return
+    let stopped = false
+    let timer: number | undefined
+    const poll = async (): Promise<void> => {
+      try {
+        if (await importProviderProfile()) toast.success(t("provider.profileImported"))
+      } catch (error: unknown) {
+        console.warn("[providers] profile import failed", error)
+        toast.error(`供应商配置导入失败：${describeError(error)}`)
+      } finally {
+        if (!stopped) timer = window.setTimeout(() => void poll(), 2500)
+      }
+    }
+    timer = window.setTimeout(() => void poll(), 800)
+    return () => {
+      stopped = true
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -1680,7 +1760,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
               ) : leadingPage === "online-bi" ? (
                 <div className="flex min-h-0 flex-1 flex-col">
                   <Suspense fallback={null}>
-                    <OnlineBiPage />
+                    <OnlineBiPage active={view === "online-bi"} />
                   </Suspense>
                 </div>
               ) : leadingPage === "skills" ? (
@@ -1779,6 +1859,12 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
           onSelect={select}
         />
       </MainSidebarLayout>
+      <NewProjectDialog
+        open={newProjectOpen}
+        onOpenChange={setNewProjectOpen}
+        pickFolder={pickProjectFolder}
+        onCreate={createProject}
+      />
     </div>
   )
 }

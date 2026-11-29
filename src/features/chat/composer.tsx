@@ -520,6 +520,16 @@ function ChatComposerImpl({
     >
       <ComposerCaretGuard session={props.session} />
       <ComposerResizeHandle shellRef={shellRef} />
+      {/* The project's 分工 switch floats above the card's top-right corner, like a small
+          conversation-level badge. Keeping it outside the card leaves the input surface clean
+          when there is no quoted context. */}
+      {orchestrationAllowedFor(props.session.cwd) ? (
+        <div className="pointer-events-none absolute -top-8 end-5 z-20">
+          <div className="pointer-events-auto">
+            <OrchestrationControl session={props.session} />
+          </div>
+        </div>
+      ) : null}
       {/* One line, no buttons, no slot taken: it explains the refusals the reader is about to see
           and points at the picker that already sits in the toolbar below. */}
       {accountRecovery && (
@@ -548,19 +558,12 @@ function ChatComposerImpl({
                   <LiveTurnProgressBar session={props.session} />
                 </div>
               </div>
-              <div className="flex w-full min-w-0 items-center justify-between gap-2">
-                {/* A quoted document's name is a reference, not the subject. The second row holds
-                    no progress text, so the chip can take almost half of the composer before the
-                    filename starts truncating. */}
-                <div className="flex max-w-[48%] min-w-0 shrink-0 items-center gap-2 overflow-hidden">
+              {/* A quoted document's name is a reference, not the subject. When there is nothing
+                  quoted the chip renders null and the empty header collapses (see index.css), so
+                  the composer starts at the placeholder instead of leaving an empty top strip. */}
+              <div className="flex w-full min-w-0 items-center gap-2">
+                <div className="flex max-w-full min-w-0 items-center gap-2 overflow-hidden">
                   <ActivePreviewChip />
-                </div>
-                {/* 分工 belongs to a project conversation with a working plan → execute flow. A
-                    chat is a throwaway conversation, and a group discussion is driven by its own
-                    roster; `orchestrationAllowedFor` is the same test the client's runtime gate
-                    applies, so the control can never appear where the runtime would ignore it. */}
-                <div className="flex shrink-0 items-center gap-1">
-                  {orchestrationAllowedFor(props.session.cwd) ? <OrchestrationControl session={props.session} /> : null}
                 </div>
               </div>
             </div>

@@ -80,6 +80,12 @@ export interface ModelConfigSource {
   native?: NativeCatalog | null
   /** A live session's `configOptions`; preferred over `native` when it carries a model list. */
   sessionOptions?: readonly acp.SessionConfigOption[] | null
+  /**
+   * The caller has a shortlist the user explicitly maintained, even when it currently enables
+   * no rows. Effort metadata may still come from a live catalog, but the catalog must not become
+   * the fallback candidate list in that state.
+   */
+  shortlistConfigured?: boolean
   /** Defaults to the mirrored 可用模型 shortlist (`nativeModelOverrides()`). */
   savedOverrides?: CustomModel[] | null
   /** Defaults to the `retired-models` cache. Injecting it keeps this module testable. */
@@ -89,12 +95,18 @@ export interface ModelConfigSource {
 export interface ModelConfigEntry {
   id: string
   label: string
+  /** A saved shortlist row supplied this name; compact aliases must not override it. */
+  labelExplicit: boolean
   groupId: string
   groupName: string
   efforts: string[]
   defaultEffort: string | null
   /** 设置 → 可用模型's acceleration switch for this model. */
   fastMode: boolean
+  /** Gateway models may advertise Fast through their profile; native GPT models default to true. */
+  fastCapable?: boolean
+  /** Provider-supplied icon URL for custom gateway groups. */
+  iconUrl?: string | null
   /** Only `CustomModel.contextWindow` supplies this. Never invented, never defaulted. */
   contextWindow: number | null
   status: ModelAvailability
@@ -208,6 +220,7 @@ export function sessionModelEntries(options: readonly acp.SessionConfigOption[] 
 type NativeRow = {
   id: string
   label: string
+  labelExplicit: boolean
   efforts: string[]
   defaultEffort: string | null
   contextWindow: number | null
@@ -222,15 +235,27 @@ function mergeSaved(
   model: CustomModel,
   entry: { label?: string | null; efforts?: readonly string[]; defaultEffort?: string | null } | undefined
 ): NativeRow {
+  const catalogEfforts = [...(entry?.efforts ?? [])]
+  // The engine's live ladder is the only one that describes what this session will accept.
+  // A saved row can be stale: `gpt-6.2-sol` kept `xhigh` from an older catalog while the thread
+  // advertised only low/high/max, so the picker offered a level every write rejected.
+  // Custom gateway rows never reach this function; their saved ladders stay authoritative.
+  const efforts = catalogEfforts.length > 0 ? catalogEfforts : [...(model.reasoningLevels ?? [])]
   const explicitDefault =
     model.defaultReasoningLevelExplicit === true && model.defaultReasoningLevel !== undefined
       ? model.defaultReasoningLevel
       : undefined
+  const defaultEffort =
+    [explicitDefault, entry?.defaultEffort, model.defaultReasoningLevel].find(
+      (effort): effort is string =>
+        typeof effort === "string" && effort !== "" && (efforts.length === 0 || efforts.includes(effort))
+    ) ?? (efforts[0] ?? null)
   return {
     id: model.api_id,
     label: model.label.trim() !== "" ? model.label : (entry?.label ?? model.api_id),
-    efforts: model.reasoningLevels ?? [...(entry?.efforts ?? [])],
-    defaultEffort: explicitDefault ?? entry?.defaultEffort ?? model.defaultReasoningLevel ?? null,
+    labelExplicit: model.label.trim() !== "",
+    efforts,
+    defaultEffort,
     contextWindow: model.contextWindow ?? null
   }
 }
@@ -243,6 +268,7 @@ function catalogRows(catalog: NativeCatalog["models"], saved: CustomModel[]): Na
     return {
       id: entry.id,
       label: model !== undefined && model.label.trim() !== "" ? model.label : (entry.label ?? entry.id),
+      labelExplicit: model !== undefined && model.label.trim() !== "",
       efforts: model?.reasoningLevels ?? [...(entry.efforts ?? [])],
       defaultEffort:
         model?.defaultReasoningLevelExplicit === true && model.defaultReasoningLevel !== undefined
@@ -350,6 +376,8 @@ export function resolveModelConfig(source: ModelConfigSource): ModelConfigResult
     )
   } else if (status === "unavailable") {
     rows = []
+  } else if (source.shortlistConfigured === true) {
+    rows = []
   } else {
     rows = catalogRows(catalog, saved)
   }
@@ -365,6 +393,7 @@ export function resolveModelConfig(source: ModelConfigSource): ModelConfigResult
     return {
       id: row.id,
       label: row.label,
+      labelExplicit: row.labelExplicit,
       groupId: NATIVE_MODEL_GROUP.id,
       groupName,
       efforts: row.efforts,
@@ -377,19 +406,24 @@ export function resolveModelConfig(source: ModelConfigSource): ModelConfigResult
     }
   })
 
-  // Other groups a live session published (a gateway group the engine routed) are this app's own
-  // list: the engine resolves them per request, so they are available without a catalog diff.
+  // The provider snapshot owns every gateway group whenever it is available; a session's own
+  // gateway rows are an older copy of the same routes. Keeping both duplicated the same model in
+  // the unified list and let the two surfaces disagree on order and labels. A session is only a
+  // fallback for a window that has no provider snapshot yet.
+  const snapshot = source.providerSnapshot
   for (const group of sessionGroups) {
-    if (group.id === NATIVE_MODEL_GROUP.id) continue
+    if (group.id === NATIVE_MODEL_GROUP.id || snapshot !== null) continue
     for (const model of group.models) {
       entries.push({
         id: model.id,
         label: model.label,
+        labelExplicit: false,
         groupId: group.id,
         groupName: group.name,
         efforts: model.efforts,
         defaultEffort: model.defaultEffort,
         fastMode: modelFastModeFor(model.id),
+        fastCapable: false,
         contextWindow: null,
         status: "available",
         retired: retired(model.id),
@@ -398,7 +432,6 @@ export function resolveModelConfig(source: ModelConfigSource): ModelConfigResult
     }
   }
 
-  const snapshot = source.providerSnapshot
   if (snapshot !== null) {
     for (const group of pickerProviderGroups(snapshot)) {
       // Effort ladders and context windows live on the persisted model records, not on the
@@ -414,11 +447,14 @@ export function resolveModelConfig(source: ModelConfigSource): ModelConfigResult
         entries.push({
           id,
           label: model.label ?? model.id,
+          labelExplicit: false,
           groupId: group.id,
           groupName: group.name,
           efforts: record?.reasoningLevels ?? override?.reasoningLevels ?? [],
           defaultEffort: record?.defaultReasoningLevel ?? override?.defaultReasoningLevel ?? null,
           fastMode: modelFastModeFor(id),
+          fastCapable: custom?.fastModels?.includes(model.id) ?? false,
+          iconUrl: custom?.icon ?? null,
           // Only a saved `CustomModel` carries a context window; the engine's catalog does not.
           contextWindow: record?.contextWindow ?? override?.contextWindow ?? null,
           status: "available",

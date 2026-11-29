@@ -410,7 +410,7 @@ export function DraftChat({
           </ChatHeader>
         )}
         <div
-          className="welcome-hero relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6"
+          className="welcome-hero relative flex min-h-0 flex-1 flex-col items-center justify-start overflow-y-auto px-6"
           data-welcome-mode={projectDraft ? "work" : directChatDraft ? "chat" : surface}
           data-project-draft={projectDraft ? "true" : undefined}
           data-direct-chat={directChatDraft ? "true" : undefined}

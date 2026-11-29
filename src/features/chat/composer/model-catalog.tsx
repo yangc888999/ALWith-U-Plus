@@ -12,9 +12,9 @@
  * 该出口的 `modelIconKind` / `modelGroupLabel` / `modelShortLabel` / `modelTriggerLabel`，不再有
  * 任何硬编码模型清单、白名单、别名、星号后缀或「可能不可用」判断。
  *
- * 非原生（网关）组仍保留一层**只增不减**的兼容合并：会话 configOptions 里的网关行是引擎为
- * 该会话准备的运行时路由，未必与 provider snapshot 同步刷新；它们不是用户维护的模型清单，
- * 也绝不覆盖统一出口给出的候选。`ModelSettingsAction`（自定义模型配置入口）保持不变。
+ * 网关组也改为直接消费统一出口：只要「供应商与可用模型」存在，候选就由 provider snapshot 的
+ * enabled 行决定，不再把会话 configOptions 里可能残留的旧网关行并回来。这样设置页、聊天菜单、
+ * 分工和拉会看到的是同一份名单；会话目录只在首启、还没有任何用户配置时作为回退。
  */
 
 import type { ModelMenuGroup, ModelMenuOption, ModelMenuProps } from "@alwith/module-chat/conversation"
@@ -23,6 +23,7 @@ import { NATIVE_MODEL_GROUP } from "@/agent/client"
 import { ModelOptionIcon } from "@/components/model-options/model-option-icon"
 import {
   cleanModelLabel,
+  compactModelLabel,
   modelGroupLabel,
   modelIconKind,
   type ModelOptionsResult,
@@ -136,12 +137,51 @@ function unifiedNativeGroup(sessionNative: ModelGroup | undefined, result: Model
   }
 }
 
-/** 统一图标：直接取 `ModelOptionIcon` 的元素，保证紧凑菜单的分组标题标记与 ①②④ 一致。 */
+/** 统一图标：以 JSX 渲染 `ModelOptionIcon`，保证 Hooks 归属正确且分组标题标记与 ①②④ 一致。 */
 function rowIcon(groupId: string, apiId: string, groupTitle: string | undefined): Row["icon"] {
-  return ModelOptionIcon({
-    kind: modelIconKind(groupId, apiId),
-    groupTitle: groupTitle ?? null,
-    className: "model-picker-icon"
+  const iconUrl =
+    getProviderSnapshot()?.customProviders?.find(
+      (provider) => provider.id === groupId || gatewayRuntimeId(provider.id) === groupId
+    )?.icon ?? null
+  return (
+    <ModelOptionIcon
+      kind={modelIconKind(groupId, apiId)}
+      iconUrl={iconUrl}
+      groupTitle={groupTitle ?? null}
+      className="model-picker-icon"
+    />
+  )
+}
+
+/** One presentation pass for every branch: labels, compact names, icons, group titles. */
+function decorateCatalog(ordered: ModelGroup[]): ModelGroup[] {
+  return ordered.map((group) => {
+    const groupName = modelGroupLabel(group.id, group.name)
+    return {
+      ...group,
+      name: groupName,
+      models: group.models.map((model, index) => {
+        // 用户在「供应商与可用模型」里改的名优先于线程旧目录名与紧凑短名表；历史脏 label 在此清洗。
+        const renamed = displayModelLabel(model.api_id)
+        const label = stripGatewayPrefix(cleanModelLabel(renamed ?? model.label))
+        const supplied = model.shortLabel === undefined || model.shortLabel === null
+          ? null
+          : cleanModelLabel(model.shortLabel)
+        // A different saved label means the reader renamed the model; keep that short label. When
+        // the saved label is only the provider's long catalogue name, however, the compact menu
+        // must not echo `DeepSeek V4.1 Flash` verbatim on a narrow trigger.
+        const shortLabel =
+          compactModelLabel(label) ??
+          supplied ??
+          (modelShortLabel(model.api_id, label) ?? undefined)
+        return {
+          ...model,
+          label,
+          shortLabel,
+          icon: rowIcon(group.id, model.api_id, index === 0 ? groupName : undefined)
+        }
+      })
+    }
   })
 }
 
@@ -159,6 +199,35 @@ export function presentModelCatalog(
   const snapshot = snapshotOverride === undefined ? getProviderSnapshot() : snapshotOverride
   const result = resolveModelOptions({ providerSnapshot: snapshot })
 
+  // A configured shortlist is the candidate list for every surface. Building the menu from the
+  // same `ModelOptionsResult` keeps ids, order, groups and disabled rows identical to settings;
+  // session-only gateway rows used to leak an older list into this one.
+  // A snapshot with no configured rows is not a candidate list. Fall back to the live session's
+  // picker until the user actually maintains one; an explicitly empty shortlist stays empty.
+  if (result.shortlistConfigured || (snapshot !== null && result.groups.length > 0)) {
+    const unified: ModelGroup[] = result.groups.map((group) => ({
+      id: group.id,
+      name: group.name,
+      models: group.options.map((option) => ({
+        api_id: option.id,
+        label: option.label,
+        shortLabel: option.shortLabel ?? undefined,
+        disabled: !option.available
+      }))
+    }))
+    // A snapshot can list gateways before the integrated group is published (or the provider
+    // snapshot has no OpenAI shortlist yet). Keep the live session's ChatGPT group in that gap,
+    // unless the user explicitly disabled every native row.
+    if (!result.shortlistConfigured && !unified.some((group) => group.id === NATIVE_MODEL_GROUP.id)) {
+      const native = unifiedNativeGroup(
+        groups.find((group) => group.id === NATIVE_MODEL_GROUP.id),
+        result
+      )
+      if (native !== null) unified.unshift(native)
+    }
+    return decorateCatalog(unified)
+  }
+
   const sessionNative = groups.find((group) => group.id === NATIVE_MODEL_GROUP.id)
   const gateway = withSnapshotModels(
     groups.filter((group) => group.id !== NATIVE_MODEL_GROUP.id),
@@ -172,30 +241,7 @@ export function presentModelCatalog(
   const native = unifiedNativeGroup(sessionNative, result)
   const ordered = [...(native === null ? [] : [native]), ...gateway]
 
-  return ordered.map((group) => {
-    const groupName = modelGroupLabel(group.id, group.name)
-    return {
-      ...group,
-      name: groupName,
-      models: group.models.map((model, index) => {
-        // 用户在「供应商与可用模型」里改的名优先于线程旧目录名与紧凑短名表；历史脏 label 在此清洗。
-        const renamed = displayModelLabel(model.api_id)
-        const label = stripGatewayPrefix(cleanModelLabel(renamed ?? model.label))
-        const shortLabel =
-          renamed !== null
-            ? label
-            : model.shortLabel !== undefined && model.shortLabel !== null
-              ? cleanModelLabel(model.shortLabel)
-              : (modelShortLabel(model.api_id, label) ?? undefined)
-        return {
-          ...model,
-          label,
-          shortLabel,
-          icon: rowIcon(group.id, model.api_id, index === 0 ? groupName : undefined)
-        }
-      })
-    }
-  })
+  return decorateCatalog(ordered)
 }
 
 /** U's model menu policy: subscription models first, shared icons/labels, settings action. */

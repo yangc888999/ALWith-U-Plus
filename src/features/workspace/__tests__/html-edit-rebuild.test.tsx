@@ -36,6 +36,8 @@ const labels: WysiwygLabels = {
   deleteImage: "Delete image",
   editHtml: "Edit",
   finishEditHtml: "Done",
+  saveHtml: "Save",
+  cancelEdit: "Cancel",
   htmlEditBlocked: "This file cannot be edited",
   htmlDeleted: "Deleted",
   htmlUndoDelete: "Undo"
@@ -156,7 +158,7 @@ async function setup(): Promise<Harness> {
     fireEvent.click(screen.getByRole("button", { name: "Edit" }))
     send("mode", { editing: true })
     send("state", { state: EDITABLE_STATE })
-    await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument())
   }
 
   harness = {
@@ -201,7 +203,7 @@ test("our own save keeps the same iframe element and window while editing, and t
   expect(h.frame()).toBe(frameBefore)
   expect(h.frame().contentWindow).toBe(windowBefore)
   // Still in edit mode, and the toolbar still works.
-  expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument()
+  expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument()
   expect(screen.getByRole("button", { name: "Bold" })).not.toBeDisabled()
   expect(h.context.onError).not.toHaveBeenCalled()
 })
@@ -228,7 +230,7 @@ test("leaving edit mode lifts the freeze so the saved source reaches the preview
   h.send("dirty", { html: EDITED })
   await waitFor(async () => expect(new TextDecoder().decode(await h.fs.readFile("/repo/report.html"))).toBe(EDITED))
   await h.rerenderFromController()
-  fireEvent.click(screen.getByRole("button", { name: "Done" }))
+  fireEvent.click(screen.getByRole("button", { name: "Save" }))
   h.send("mode", { editing: false })
   await waitFor(() => expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument())
   const afterExit = await h.rerenderFromController()

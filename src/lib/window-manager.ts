@@ -4,6 +4,7 @@ import { emitTo } from "@tauri-apps/api/event"
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow"
 
 import i18n from "@/lib/i18n"
+import { centeredWindowPosition } from "@/lib/window-fit"
 
 export type SettingsSection =
   | "mobile"
@@ -52,6 +53,28 @@ function themeBackgroundRGB(): [number, number, number] {
 export type SettingsTarget = { providerId?: string }
 export type SettingsNavigation = { section: SettingsSection; providerId?: string }
 
+/**
+ * Show and foreground a utility window.
+ *
+ * `show()` alone only orders the window on screen; it does not necessarily make it key when the
+ * main window still owns focus, and on macOS a webview created moments ago can lose the focus
+ * request. Raising the level for one frame gives AppKit an explicit order-front request, then the
+ * normal level is restored so the window does not stay above the main one.
+ */
+async function revealWindow(win: WebviewWindow): Promise<void> {
+  const optionalWindow = win as WebviewWindow & {
+    unminimize?: () => Promise<void>
+    setAlwaysOnTop?: (alwaysOnTop: boolean) => Promise<void>
+  }
+  await optionalWindow.unminimize?.().catch(() => {})
+  await win.show()
+  await optionalWindow.setAlwaysOnTop?.(true).catch(() => {})
+  await win.setFocus()
+  if (optionalWindow.setAlwaysOnTop !== undefined) {
+    setTimeout(() => void optionalWindow.setAlwaysOnTop?.(false).catch(() => {}), 160)
+  }
+}
+
 /** Click-again closes: the rail's avatar/gear toggle Settings instead of stacking focus. */
 export async function toggleSettingsWindow(section?: SettingsSection, target: SettingsTarget = {}): Promise<void> {
   const existing = await WebviewWindow.getByLabel("settings")
@@ -68,8 +91,7 @@ export async function openSettingsWindow(section?: SettingsSection, target: Sett
   if (existing) {
     let shown = true
     try {
-      await existing.show()
-      await existing.setFocus()
+      await revealWindow(existing)
     } catch {
       // A hidden Settings window can outlive its native handle (macOS child-window teardown,
       // attach failure, webview reload). show()/setFocus() then reject and the click silently
@@ -84,8 +106,12 @@ export async function openSettingsWindow(section?: SettingsSection, target: Sett
     }
     if (shown) {
       try {
-        if (section !== undefined) await emitTo("settings", SETTINGS_CHANGE_TAB,
-          target.providerId ? { section, providerId: target.providerId } : section)
+        if (section !== undefined)
+          await emitTo(
+            "settings",
+            SETTINGS_CHANGE_TAB,
+            target.providerId ? { section, providerId: target.providerId } : section
+          )
         await emitTo("settings", SETTINGS_RESET_SCROLL, null)
       } catch {
         // The window is already visible; a missed tab switch or scroll reset is harmless.
@@ -93,6 +119,7 @@ export async function openSettingsWindow(section?: SettingsSection, target: Sett
       return
     }
   }
+  const position = await centeredWindowPosition(SETTINGS_DEFAULT_WIDTH, SETTINGS_DEFAULT_HEIGHT).catch(() => null)
   const win = new WebviewWindow("settings", {
     url: `/settings.html?tab=${section ?? "general"}${target.providerId ? `&provider=${encodeURIComponent(target.providerId)}` : ""}`,
     title: i18n.t("settings.title"),
@@ -101,7 +128,8 @@ export async function openSettingsWindow(section?: SettingsSection, target: Sett
     // Build and position the window before the first frame is painted. Showing it while the
     // platform is still placing it made the first click flash at a default frame and then jump.
     visible: false,
-    center: true,
+    center: position === null,
+    ...(position ?? {}),
     // Resizable by dragging any edge; the content column stretches with the window.
     resizable: true,
     // 下限就是设计宽度：再窄就要走「整行竖排」的另一套布局，用户拉到最小仍会觉得「有点不正常」。
@@ -113,16 +141,28 @@ export async function openSettingsWindow(section?: SettingsSection, target: Sett
     fullscreen: false,
     hiddenTitle: true,
     titleBarStyle: "overlay",
-    backgroundColor: themeBackgroundRGB(),
+    backgroundColor: themeBackgroundRGB()
   })
-  void win.once(
-    "tauri://created",
-    () =>
-      void (async () => {
-        await win.show()
-        await win.setFocus()
-      })()
-  )
-  // Safety net for a `tauri://created` that never arrives, or an attach that hangs.
-  setTimeout(() => void win.show().catch(() => undefined), 1500)
+  let reveal: Promise<void> | null = null
+  const showCreatedWindow = (): Promise<void> => (reveal ??= revealWindow(win))
+  await new Promise<void>((resolve, reject) => {
+    let settled = false
+    const finish = (task: Promise<void>): void => {
+      void task.then(
+        () => {
+          if (settled) return
+          settled = true
+          resolve()
+        },
+        (error: unknown) => {
+          if (settled) return
+          settled = true
+          reject(error)
+        }
+      )
+    }
+    void win.once("tauri://created", () => finish(showCreatedWindow()))
+    // Safety net for a `tauri://created` that never arrives, or an attach that hangs.
+    setTimeout(() => finish(showCreatedWindow()), 1500)
+  })
 }

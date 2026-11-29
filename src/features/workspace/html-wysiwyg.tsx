@@ -38,10 +38,12 @@ import {
   SquareCode,
   Strikethrough,
   Underline,
-  Undo2
+  Undo2,
+  X
 } from "lucide-react"
 import type { ReactNode } from "react"
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { createPortal } from "react-dom"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -54,7 +56,8 @@ import {
   DialogTitle
 } from "@/components/ui/dialog"
 
-import { Toolbar, type ToolbarItem } from "./components/Toolbar"
+import { Toolbar, ToolbarButton, type ToolbarItem } from "./components/Toolbar"
+import { WorkspacePreviewActionsContext } from "./context"
 import { writeConflictDraft } from "./conflict-draft"
 import { htmlEditBridgeScript } from "./html-edit-bridge"
 import { acceptFrameMessage, hostMessage, mintNonce, postToFrame } from "./html-edit-protocol"
@@ -296,6 +299,8 @@ function HtmlToolbar({
   const [conflict, setConflict] = useState<{ local: string; current: string; version: string } | null>(null)
   const [conflictError, setConflictError] = useState<string | null>(null)
   const [conflictBusy, setConflictBusy] = useState(false)
+  // React mirror of dirtyRef: the ref drives the flush protocol, the state drives the save dot.
+  const [dirty, setDirty] = useState(false)
   const nonceRef = useRef<string | null>(null)
   const editingRef = useRef(false)
   const dirtyRef = useRef(false)
@@ -332,6 +337,7 @@ function HtmlToolbar({
   useEffect(() => {
     setConflict(null)
     setConflictError(null)
+    setDirty(false)
   }, [documentId])
 
   /** Refresh the editor snapshot after the local write. This is a separate phase: a sync racing
@@ -359,6 +365,12 @@ function HtmlToolbar({
     }
   }
 
+  /** The local write is the only success boundary: the unsaved dot follows the disk, not the frame. */
+  const markSaved = (): void => {
+    dirtyRef.current = false
+    setDirty(false)
+  }
+
   /** Persist the frame's HTML. Serialized saves; a write that lands mid-save is re-flushed after.
    *  The local write is the success boundary; preview refresh and cloud upload are reported
    *  separately. */
@@ -378,6 +390,7 @@ function HtmlToolbar({
       let snapshot = await readStableHtml(options.fs, path)
       if (snapshot.text === html) {
         lastSaved.current = html
+        markSaved()
         saveLog(`local-unchanged path=${path} version=${snapshot.version}`)
         await refreshPreview(current.document.id, path)
         return
@@ -406,6 +419,7 @@ function HtmlToolbar({
       }
       if (!written) throw new Error("File changed on disk; the local draft was not saved")
       lastSaved.current = html
+      markSaved()
       saveLog(`local-write path=${path} version=${snapshot.version} wrote=${written}`)
       await refreshPreview(current.document.id, path)
     } catch (error) {
@@ -457,6 +471,7 @@ function HtmlToolbar({
             const nonce = mintNonce()
             nonceRef.current = nonce
             dirtyRef.current = false
+            setDirty(false)
             lastSaved.current = sessionRef.current?.document.savedText ?? null
             store.current.publish(EMPTY_FORMAT_STATE)
             postToFrame(frame(), hostMessage({ type: "init", nonce }))
@@ -475,6 +490,7 @@ function HtmlToolbar({
           break
         case "dirty":
           dirtyRef.current = true
+          setDirty(true)
           resolveFlushWaiters()
           void save(message.html)
           break
@@ -652,8 +668,17 @@ function HtmlToolbar({
   }
 
   const editDisabled = blocked && !editing
-  const editLabel = editing ? labels.finishEditHtml : labels.editHtml
-  const items: ToolbarItem[] = [
+  // HTML persists the draft with an explicit flush, so the mode button can honestly say 保存.
+  // Markdown has its own controller Save path and keeps 完成 instead (see markdown-wysiwyg).
+  const editLabel = editing ? labels.saveHtml ?? labels.finishEditHtml : labels.editHtml
+  // Leave edit mode without flushing the last buffer: debounced edits are already on disk.
+  const cancelEditing = (): void => {
+    if (nonceRef.current === null) return
+    postToFrame(frame(), hostMessage({ type: "set-mode", nonce: nonceRef.current, editing: false }))
+    sessionRef.current?.setEditing(false)
+    markSaved()
+  }
+  const modeItems: ToolbarItem[] = [
     {
       key: "edit-html",
       variant: "primary",
@@ -663,9 +688,26 @@ function HtmlToolbar({
       ariaLabel: editLabel,
       pressed: editing,
       disabled: editDisabled,
+      dirty: editing && dirty,
       keepSelection: false,
       onClick: () => (editing ? finishEditing() : startEditing())
     },
+    ...(editing
+      ? [
+          {
+            key: "cancel-html-edit",
+            variant: "ghost" as const,
+            icon: <X />,
+            label: labels.cancelEdit ?? "Cancel",
+            title: labels.cancelEdit ?? "Cancel",
+            ariaLabel: labels.cancelEdit ?? "Cancel",
+            keepSelection: false,
+            onClick: cancelEditing
+          }
+        ]
+      : [])
+  ]
+  const formatItems: ToolbarItem[] = [
     {
       key: "undo",
       icon: <Undo2 />,
@@ -686,10 +728,17 @@ function HtmlToolbar({
       onClick: () => runCommand(spec.command)
     }))
   ]
+  const slot = useContext(WorkspacePreviewActionsContext)?.target ?? null
+  const toolbarItems = slot === null ? [...modeItems, ...formatItems] : formatItems
 
   return (
     <>
-      <Toolbar ariaLabel="HTML formatting" items={items} />
+      <Toolbar ariaLabel="HTML formatting" items={toolbarItems} editing={editing} />
+      {slot !== null &&
+        createPortal(
+          modeItems.map(({ key, separator: _separator, ...props }) => <ToolbarButton key={key} {...props} />),
+          slot
+        )}
       <Dialog open={conflict !== null} onOpenChange={(open) => !open && setConflict(null)}>
         <DialogContent className="max-w-4xl" data-testid="html-save-conflict">
           <DialogHeader>

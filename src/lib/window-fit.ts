@@ -128,6 +128,51 @@ function monitorRect(monitor: Monitor): RectPx {
     : { x: monitor.position.x, y: monitor.position.y, width: monitor.size.width, height: monitor.size.height }
 }
 
+/** Centre a logical-size window inside a monitor area, keeping an 8px breathing margin. */
+function centerInsideArea(area: RectPx, width: number, height: number): { x: number; y: number } {
+  const usableWidth = Math.min(width, Math.max(1, area.width - 2 * MARGIN))
+  const usableHeight = Math.min(height, Math.max(1, area.height - 2 * MARGIN))
+  return {
+    x: Math.round(area.x + (area.width - usableWidth) / 2),
+    y: Math.round(area.y + (area.height - usableHeight) / 2)
+  }
+}
+
+/**
+ * Centre a logical-size utility window on the display that currently owns the main window.
+ *
+ * `center: true` in the window config always means the primary display. On a mixed-DPI pair that
+ * puts Settings on a different screen from the app (often behind another window), so the click
+ * looks like it did nothing. Resolve the owning monitor with the same overlap rule as the main
+ * window clamp, then convert its physical work area to logical coordinates for the window config.
+ */
+export async function centeredWindowPosition(
+  width: number,
+  height: number
+): Promise<{ x: number; y: number } | null> {
+  const win = getCurrentWindow()
+  const monitors = await availableMonitors()
+  const entries = monitors
+    .map((monitor) => ({ monitor, area: monitorRect(monitor) }))
+    .filter((entry) => entry.area.width > 0 && entry.area.height > 0)
+  if (entries.length === 0) return null
+  const [outer, position] = await Promise.all([win.outerSize(), win.outerPosition()])
+  const frame = { x: position.x, y: position.y, width: outer.width, height: outer.height }
+  const owner = entries[owningMonitorIndex(entries.map((entry) => entry.area), frame)]
+  if (owner === undefined) return null
+  const scale = owner.monitor.scaleFactor > 0 ? owner.monitor.scaleFactor : 1
+  return centerInsideArea(
+    {
+      x: owner.area.x / scale,
+      y: owner.area.y / scale,
+      width: owner.area.width / scale,
+      height: owner.area.height / scale
+    },
+    width,
+    height
+  )
+}
+
 /**
  * Fits the current window into its own display's work area. Safe to call on every start: a window
  * that already fits produces no IPC write. A maximized or fullscreen window is left entirely alone

@@ -13,15 +13,18 @@ export interface AccentPreset {
   labelKey: string
   /** Representative light-theme colour, used for the picker swatch dot. */
   swatch: string
+  /** Explicit foreground for the dot's check/icon; derived once, never measured at runtime. */
+  ink: "#1a1d24" | "#ffffff"
 }
 
 // Only the two neutral appearance companions and the two supported brand accents remain
 // selectable. Legacy colours are normalized on read so existing preferences stay valid.
 export const ACCENT_PRESETS: AccentPreset[] = [
-  { id: "elegant-black", labelKey: "settings.accent.elegantBlack", swatch: "oklch(0.24 0.006 265)" },
-  { id: "snow-white", labelKey: "settings.accent.snowWhite", swatch: "oklch(0.97 0.004 250)" },
-  { id: "yup-red", labelKey: "settings.accent.yupRed", swatch: "oklch(0.64 0.2 29)" },
-  { id: "emerald", labelKey: "settings.accent.emerald", swatch: "#00c29a" }
+  { id: "elegant-black", labelKey: "settings.accent.elegantBlack", swatch: "oklch(0.24 0.006 265)", ink: "#ffffff" },
+  { id: "snow-white", labelKey: "settings.accent.snowWhite", swatch: "oklch(0.97 0.004 250)", ink: "#1a1d24" },
+  // White on either brand accent is under 3.5:1; dark ink clears 5:1.
+  { id: "yup-red", labelKey: "settings.accent.yupRed", swatch: "oklch(0.64 0.2 29)", ink: "#1a1d24" },
+  { id: "emerald", labelKey: "settings.accent.emerald", swatch: "#00c29a", ink: "#1a1d24" }
 ]
 
 const DEFAULT_ACCENT: AccentId = "emerald"

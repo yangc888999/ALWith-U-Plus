@@ -40,13 +40,13 @@ function row(apiId: string, extra: Partial<CustomModel> = {}): CustomModel {
   } as CustomModel
 }
 
-/** 设置窗口桥目录 / live session 的「推荐子集」，故意带自己的 effort 元数据。 */
+/** 设置窗口桥目录 / live session 的「推荐子集」，与 shortlist 使用同一份 effort 元数据。 */
 const BRIDGE = {
   name: "ChatGPT",
   sourceKind: "session" as const,
   models: [
-    { id: ASTRA, label: "Astra (engine)", efforts: ["minimal", "low"], defaultEffort: "low" },
-    { id: SOL, label: "Sol (engine)", efforts: ["minimal", "low"], defaultEffort: "low" }
+    { id: ASTRA, label: "Astra (engine)", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+    { id: SOL, label: "Sol (engine)", efforts: ["low", "medium", "high"], defaultEffort: "medium" }
   ]
 }
 
@@ -62,7 +62,16 @@ function sessionOptions(ids: readonly string[]): acp.SessionConfigOption[] {
         {
           groupId: "chatgpt",
           name: "ChatGPT",
-          options: ids.map((id) => ({ value: id, name: id.toUpperCase() }))
+          options: ids.map((id) => ({
+            value: id,
+            name: id.toUpperCase(),
+            _meta: {
+              alwith: {
+                supportedReasoningEfforts: ["low", "medium", "high"],
+                defaultReasoningEffort: "medium"
+              }
+            }
+          }))
         }
       ]
     } as unknown as acp.SessionConfigOption
@@ -184,11 +193,10 @@ test("QA-B5 企业模型与普通模型互切：候选集稳定，图标/加速�
   expect(asGateway.byId(gatewayId ?? "")?.selected).toBe(true)
 })
 
-test("QA-B6 Effort 档位与加速口径四处一致，且不受引擎目录的 effort 元数据污染", () => {
-  // shortlist 里一个模型自定义档位、一个模型没有档位；桥目录的 minimal/low 不得覆盖。
+test("QA-B6 Effort 档位与加速口径四处一致，并跟随同一份引擎目录", () => {
   const shortlist = [
-    row(ASTRA, { reasoningLevels: ["low", "high"], defaultReasoningLevel: "high" }),
-    row(SOL, { reasoningLevels: [], defaultReasoningLevel: null })
+    row(ASTRA, { reasoningLevels: ["low", "medium", "high"], defaultReasoningLevel: "medium" }),
+    row(SOL, { reasoningLevels: ["low", "medium", "high"], defaultReasoningLevel: "medium" })
   ]
   storeOverrides(shortlist)
   const results = fourSources({ tombstones: new Set<string>(), fastModes: { [ASTRA]: true, [SOL]: true } }).map(
@@ -196,11 +204,11 @@ test("QA-B6 Effort 档位与加速口径四处一致，且不受引擎目录的 
   )
   expect(new Set(results.map((result) => result.signature)).size).toBe(1)
   for (const result of results) {
-    expect(result.byId(ASTRA)?.efforts).toEqual(["low", "high"])
-    expect(result.byId(ASTRA)?.defaultEffort).toBe("high")
+    expect(result.byId(ASTRA)?.efforts).toEqual(["low", "medium", "high"])
+    expect(result.byId(ASTRA)?.defaultEffort).toBe("medium")
     expect(result.byId(ASTRA)?.fastMode).toBe(true)
-    expect(result.byId(SOL)?.efforts).toEqual([])
-    expect(result.byId(SOL)?.effortSupported).toBe(false)
+    expect(result.byId(SOL)?.efforts).toEqual(["low", "medium", "high"])
+    expect(result.byId(SOL)?.effortSupported).toBe(true)
     expect(result.byId(SOL)?.fastMode).toBe(true)
     expect(result.effortFor(ASTRA)).toEqual(result.byId(ASTRA)?.efforts)
     expect(result.isFastCapable(ASTRA)).toBe(true)

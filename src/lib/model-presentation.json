@@ -2,6 +2,12 @@
   "gpt-6.1-sol": {
     "shortLabel": "6.1-Sol"
   },
+  "gpt-6.2-sol": {
+    "shortLabel": "6.2 Sol"
+  },
+  "gpt-6.2-astra": {
+    "shortLabel": "6.2 Astra"
+  },
   "gpt-6-astra": {
     "shortLabel": "6-Astra"
   },

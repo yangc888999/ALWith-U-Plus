@@ -1,22 +1,22 @@
 import { type Session } from "@alwith/api"
 import { Lightbulb, Play, Users, Zap } from "lucide-react"
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import {
-  hasUsableEffortCatalog,
   NATIVE_MODEL_GROUP,
-  type NativeModel,
   nativeModelCatalog,
   selectedModelId
 } from "@/agent/native-models"
+import { ModelOptionsSelect } from "@/components/model-options/model-options-select"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/alwith-ui/select"
 import { Switch } from "@/components/ui/switch"
 import { RemoteChatClient } from "@/lib/chat-window-client"
 import { client } from "@/lib/client"
 import { describeError } from "@/lib/error-text"
-import { resolveModelOptions } from "@/lib/model-options"
+import { type ModelOption, modelIconKind } from "@/lib/model-options"
 import { orchestrationDefaultsSnapshot, subscribeOrchestrationDefaults } from "@/lib/orchestration-defaults"
 import { pendingPlanFor, subscribePendingPlan } from "@/lib/pending-plan"
 import {
@@ -26,9 +26,11 @@ import {
   setOrchestration,
   subscribeOrchestration
 } from "@/lib/session-orchestration"
+import { useSessionModelOptions } from "@/lib/use-model-options"
 import { cn } from "@/lib/utils"
 
 const PANEL_WIDTH = 320
+const AUTO_EFFORT = "__auto__"
 
 // Preferred planner/worker models when 分工 is first enabled. These are only hints — the live
 // catalog is never hardcoded, and `defaultModelId` falls back to the first/second native GPT row
@@ -37,11 +39,18 @@ const PANEL_WIDTH = 320
 // now resolves to the second live GPT row instead.
 const DEFAULT_PLANNER_MODEL = "gpt-6.1-sol"
 
-function labelOf(models: NativeModel[], value: string): string {
+/** The subset of a unified option the split needs; gateway rows and GPT rows share it. */
+type RoleChoice = Pick<ModelOption, "id" | "label" | "groupId" | "efforts" | "defaultEffort" | "isNative">
+
+function labelOf(models: readonly RoleChoice[], value: string): string {
   return models.find((model) => model.id === value)?.label ?? value
 }
 
-function roleWithModel(role: OrchestrationRoleConfig, model: NativeModel): OrchestrationRoleConfig {
+function hasEffortCatalog(model: RoleChoice): boolean {
+  return model.efforts.length > 0 && model.defaultEffort !== null && model.efforts.includes(model.defaultEffort)
+}
+
+function roleWithModel(role: OrchestrationRoleConfig, model: RoleChoice): OrchestrationRoleConfig {
   return {
     model: model.id,
     effort: role.effort !== null && model.efforts.includes(role.effort) ? role.effort : null,
@@ -84,38 +93,34 @@ export function OrchestrationControl({ session }: { session: Session }): ReactNo
   const reportedIssue = useRef<string | null>(null)
 
   const nativeModels = nativeModelCatalog(session.configOptions)
-  // 与 ① ② ③ ④ 同一个出口：`resolveModelOptions` 用「供应商与可用模型」的 enabled shortlist
-  // 给出完整 GPT 候选（已清洗名称、统一 effort 档位）。会话 picker 只是推荐子集，不再拿它
-  // 裁掉 6.1 Terra / 6 Luna。网关组没有自己的 shortlist，仍由会话目录按请求解析。
+  // 与 ① ② ③ ④ 同一个出口：provider snapshot + 会话目录交给 `resolveModelOptions`，GPT 与
+  // 网关候选、分组名、图标、排序、Effort 全部和设置页逐项一致。旧实现只把 GPT 交给出口，
+  // 网关则从会话目录另拼一份扁平清单，于是同一个模型在设置页和分工里可能顺序、名称甚至
+  // 成员都不同（2026-11-29 现场）。
+  const modelOptions = useSessionModelOptions(session.configOptions)
   const engineGpt = nativeModels.filter((model) => model.groupId === NATIVE_MODEL_GROUP.id)
-  const gptChoices: NativeModel[] = resolveModelOptions({
-    providerSnapshot: null,
-    // 首启还没有 shortlist 时，统一出口允许用会话目录做初始清单；一旦用户维护过
-    // 「供应商与可用模型」，会话推荐子集就被出口自动挡在裁决之外。
-    sessionOptions: session.configOptions
-  })
-    .options.filter((option) => option.isNative)
-    .map((option) => ({
-      id: option.id,
-      label: option.label,
-      groupId: option.groupId,
-      efforts: [...option.efforts],
-      defaultEffort: option.defaultEffort
-    }))
-  const gatewayChoices = nativeModels.filter((model) => model.groupId !== NATIVE_MODEL_GROUP.id)
-  const offered = [...gptChoices, ...gatewayChoices]
+  const gptChoices = modelOptions.options.filter((option) => option.isNative)
   // A split saved before the shortlist changed can still sit on a model that is no longer offered.
   // Dropping it would leave the select blank with no effort ladder, so it stays selectable.
-  const choices =
-    orchestration === null
-      ? offered
-      : (() => {
-          const keep = new Set([orchestration.planner.model, orchestration.worker.model])
-          const missing = nativeModels.filter(
-            (model) => keep.has(model.id) && !offered.some((entry) => entry.id === model.id)
-          )
-          return [...offered, ...missing]
-        })()
+  const retained = useMemo<RoleChoice[]>(() => {
+    if (orchestration === null) return []
+    const keep = new Set([orchestration.planner.model, orchestration.worker.model])
+    return nativeModels
+      .filter((model) => keep.has(model.id) && modelOptions.byId(model.id) === null)
+      .map((model) => ({
+        id: model.id,
+        label: model.label,
+        groupId: model.groupId,
+        efforts: model.efforts,
+        defaultEffort: model.defaultEffort,
+        isNative: model.groupId === NATIVE_MODEL_GROUP.id
+      }))
+  }, [orchestration, nativeModels, modelOptions])
+  const choices: RoleChoice[] = [...modelOptions.options, ...retained]
+  const retainedOptions = {
+    label: t("chat.orchestrationRetainedModels"),
+    options: retained.map((model) => ({ id: model.id, label: model.label, icon: modelIconKind(model.groupId, model.id) }))
+  }
   const savedDefaults = useSyncExternalStore(
     subscribeOrchestrationDefaults,
     orchestrationDefaultsSnapshot,
@@ -125,17 +130,18 @@ export function OrchestrationControl({ session }: { session: Session }): ReactNo
   // select. Falling back inside the GPT group first keeps a fresh split on two GPT models instead
   // of drifting onto a gateway.
   //
-  // `engineGpt` is the session's own catalog, which is also what `gptChoices` was built from — a
-  // model the provider withdrew is in neither list, so a hardcoded default can no longer put a
-  // fresh split's worker on one whose first prompt would be refused.
+  // `engineGpt` is the session's own catalog; a model the provider withdrew is in neither it nor
+  // the unified list, so a hardcoded default can no longer put a fresh split's worker on one whose
+  // first prompt would be refused.
   const defaultModelId = (preferred: string, fallbackIndex: number): string => {
-    const live = (id: string): boolean => engineGpt.some((entry) => entry.id === id)
-    if (choices.some((entry) => entry.id === preferred) && (engineGpt.length === 0 || live(preferred))) return preferred
+    if (modelOptions.byId(preferred)?.available) return preferred
+    const availableGpt = gptChoices.filter((entry) => entry.available)
+    const available = modelOptions.options.filter((entry) => entry.available)
     return (
-      engineGpt[fallbackIndex]?.id ??
-      gptChoices[fallbackIndex]?.id ??
-      choices[fallbackIndex]?.id ??
-      choices[0]?.id ??
+      availableGpt[fallbackIndex]?.id ??
+      availableGpt[0]?.id ??
+      available[fallbackIndex]?.id ??
+      available[0]?.id ??
       preferred
     )
   }
@@ -168,7 +174,7 @@ export function OrchestrationControl({ session }: { session: Session }): ReactNo
     // catalog no longer advertises (a withdrawn model) is still a legitimate choice here.
     const model = choices.find((entry) => entry.id === role.model)
     if (model === undefined) return t("chat.orchestrationRoleUnsupported", { role: label })
-    if (role.effort !== null && !hasUsableEffortCatalog(model))
+    if (role.effort !== null && !hasEffortCatalog(model))
       return t("chat.orchestrationRoleEffortUnavailable", { role: label })
     if (role.effort !== null && !model.efforts.includes(role.effort))
       return t("chat.orchestrationRoleEffortUnsupported", { role: label, effort: role.effort })
@@ -263,7 +269,7 @@ export function OrchestrationControl({ session }: { session: Session }): ReactNo
     setOrchestration(session.id, { planner, worker: roleWithModel(worker, model) })
   }
 
-  const effortDefaultLabel = (model: NativeModel | undefined): string =>
+  const effortDefaultLabel = (model: RoleChoice | undefined): string =>
     model?.defaultEffort === null || model?.defaultEffort === undefined
       ? t("chat.orchestrationEffortDefault")
       : t("chat.orchestrationEffortDefaultWithValue", { effort: model.defaultEffort })
@@ -277,10 +283,10 @@ export function OrchestrationControl({ session }: { session: Session }): ReactNo
         ref={anchor}
         type="button"
         className={cn(
-          "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[10px] transition-colors",
+          "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[10px] shadow-sm transition-colors",
           enabled
-            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-            : "border-transparent bg-muted/45 text-muted-foreground hover:bg-muted/75 hover:text-foreground"
+            ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+            : "border-border bg-card text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground"
         )}
         aria-expanded={open}
         title={enabled ? summary : currentIsNative ? t("chat.orchestrationHint") : t("chat.orchestrationNativeOnly")}
@@ -381,42 +387,49 @@ export function OrchestrationControl({ session }: { session: Session }): ReactNo
                   </button>
                 </div>
                 <div className="grid grid-cols-[minmax(0,1fr)_6.5rem] gap-2">
-                  <select
-                    className="h-8 w-full min-w-0 rounded-lg border border-border bg-background px-2 text-[11.5px] text-foreground transition-colors outline-none focus-visible:border-primary/60 focus-visible:ring-2 focus-visible:ring-primary/15 disabled:cursor-not-allowed disabled:opacity-70"
-                    aria-label={t("chat.orchestrationPlanner")}
+                  <ModelOptionsSelect
+                    result={modelOptions}
                     value={planner.model}
+                    onValueChange={changePlannerModel}
                     disabled={!enabled}
-                    onChange={(event) => changePlannerModel(event.target.value)}
-                  >
-                    {choices.map((choice) => (
-                      <option key={choice.id} value={choice.id}>
-                        {choice.label}
-                      </option>
-                    ))}
-                  </select>
+                    ariaLabel={t("chat.orchestrationPlanner")}
+                    triggerClassName="h-8 w-full min-w-0 text-[11.5px]"
+                    retained={retainedOptions}
+                  />
                   {plannerEfforts.length > 0 && (
-                    <select
-                      className="h-8 w-full min-w-0 rounded-lg border border-border bg-background px-2 text-[11.5px] text-foreground transition-colors outline-none focus-visible:border-primary/60 focus-visible:ring-2 focus-visible:ring-primary/15 disabled:cursor-not-allowed disabled:opacity-70"
-                      aria-label={t("chat.orchestrationPlannerEffort")}
-                      value={planner.effort ?? ""}
+                    <Select
+                      value={planner.effort ?? AUTO_EFFORT}
                       disabled={!enabled}
-                      onChange={(event) =>
+                      items={[
+                        { label: effortDefaultLabel(plannerModel), value: AUTO_EFFORT },
+                        ...plannerEfforts.map((effort) => ({ label: effort, value: effort }))
+                      ]}
+                      onValueChange={(next) => {
+                        const value = next ?? AUTO_EFFORT
                         setOrchestration(session.id, {
                           planner: {
-                            model: planner.model,
-                            effort: event.target.value === "" ? null : event.target.value
+                            ...planner,
+                            effort: value === AUTO_EFFORT ? null : value
                           },
                           worker
                         })
-                      }
+                      }}
                     >
-                      <option value="">{effortDefaultLabel(plannerModel)}</option>
-                      {plannerEfforts.map((effort) => (
-                        <option key={effort} value={effort}>
-                          {effort}
-                        </option>
-                      ))}
-                    </select>
+                      <SelectTrigger
+                        className="h-8 w-full min-w-0 text-[11.5px]"
+                        aria-label={t("chat.orchestrationPlannerEffort")}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={AUTO_EFFORT}>{effortDefaultLabel(plannerModel)}</SelectItem>
+                        {plannerEfforts.map((effort) => (
+                          <SelectItem key={effort} value={effort}>
+                            {effort}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   )}
                 </div>
               </div>
@@ -470,39 +483,46 @@ export function OrchestrationControl({ session }: { session: Session }): ReactNo
                   </button>
                 </div>
                 <div className="grid grid-cols-[minmax(0,1fr)_6.5rem] gap-2">
-                  <select
-                    className="h-8 w-full min-w-0 rounded-lg border border-border bg-background px-2 text-[11.5px] text-foreground transition-colors outline-none focus-visible:border-primary/60 focus-visible:ring-2 focus-visible:ring-primary/15 disabled:cursor-not-allowed disabled:opacity-70"
-                    aria-label={t("chat.orchestrationWorker")}
+                  <ModelOptionsSelect
+                    result={modelOptions}
                     value={worker.model}
                     disabled={!enabled}
-                    onChange={(event) => changeWorkerModel(event.target.value)}
-                  >
-                    {choices.map((choice) => (
-                      <option key={choice.id} value={choice.id}>
-                        {choice.label}
-                      </option>
-                    ))}
-                  </select>
+                    ariaLabel={t("chat.orchestrationWorker")}
+                    triggerClassName="h-8 w-full min-w-0 text-[11.5px]"
+                    onValueChange={changeWorkerModel}
+                    retained={retainedOptions}
+                  />
                   {workerEfforts.length > 0 && (
-                    <select
-                      className="h-8 w-full min-w-0 rounded-lg border border-border bg-background px-2 text-[11.5px] text-foreground transition-colors outline-none focus-visible:border-primary/60 focus-visible:ring-2 focus-visible:ring-primary/15 disabled:cursor-not-allowed disabled:opacity-70"
-                      aria-label={t("chat.orchestrationWorkerEffort")}
-                      value={worker.effort ?? ""}
+                    <Select
+                      value={worker.effort ?? AUTO_EFFORT}
                       disabled={!enabled}
-                      onChange={(event) =>
+                      items={[
+                        { label: effortDefaultLabel(workerModel), value: AUTO_EFFORT },
+                        ...workerEfforts.map((effort) => ({ label: effort, value: effort }))
+                      ]}
+                      onValueChange={(next) => {
+                        const value = next ?? AUTO_EFFORT
                         setOrchestration(session.id, {
                           planner,
-                          worker: { model: worker.model, effort: event.target.value === "" ? null : event.target.value }
+                          worker: { ...worker, effort: value === AUTO_EFFORT ? null : value }
                         })
-                      }
+                      }}
                     >
-                      <option value="">{effortDefaultLabel(workerModel)}</option>
-                      {workerEfforts.map((effort) => (
-                        <option key={effort} value={effort}>
-                          {effort}
-                        </option>
-                      ))}
-                    </select>
+                      <SelectTrigger
+                        className="h-8 w-full min-w-0 text-[11.5px]"
+                        aria-label={t("chat.orchestrationWorkerEffort")}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={AUTO_EFFORT}>{effortDefaultLabel(workerModel)}</SelectItem>
+                        {workerEfforts.map((effort) => (
+                          <SelectItem key={effort} value={effort}>
+                            {effort}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   )}
                 </div>
               </div>

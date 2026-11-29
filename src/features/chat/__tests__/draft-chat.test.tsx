@@ -264,7 +264,7 @@ test("the new-task tabs keep Chat to one composer and open the newest recent con
     expect(greeting).toBeTruthy()
     expect(view.queryByText("How can I help you?")).toBeNull()
     expect(view.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true")
-    expect(view.container.querySelector(".welcome-hero")?.className).toContain("justify-center")
+    expect(view.container.querySelector(".welcome-hero")?.className).toContain("justify-start")
     const draftSurface = view.container.querySelector("[data-chat-drop-zone]")
     expect(draftSurface?.className).toContain("max-w-[var(--chat-column-width)]")
     expect(draftSurface?.className).not.toContain("max-w-[1120px]")

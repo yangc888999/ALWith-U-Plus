@@ -65,6 +65,7 @@ test("installers include Bun and the Codex executable pair with versioned Bun no
     expect(config.bundle.externalBin).toContain(`binaries/${binary}`)
   }
   expect(config.bundle.externalBin).not.toContain("binaries/codex-acp-v2")
+  expect(config.bundle.resources["resources/locales/zh-Hans.lproj"]).toBe("zh-Hans.lproj")
   expect(config.bundle.resources["resources/adapter"]).toBe("adapter")
   expect(config.bundle.resources["resources/licenses"]).toBe("licenses")
   const manifest = JSON.parse(read("package.json")) as { packageManager: string }

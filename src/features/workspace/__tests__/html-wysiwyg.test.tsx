@@ -37,6 +37,8 @@ const labels: WysiwygLabels = {
   deleteImage: "Delete image",
   editHtml: "Edit",
   finishEditHtml: "Done",
+  saveHtml: "Save",
+  cancelEdit: "Cancel",
   htmlEditBlocked: "This file cannot be edited",
   htmlDeleted: "Deleted",
   htmlUndoDelete: "Undo"
@@ -275,7 +277,7 @@ test("entering edit mode sends set-mode true and enables the format buttons once
     } satisfies FormatState
   })
   await waitFor(() => expect(screen.getByRole("button", { name: "Bold" })).not.toBeDisabled())
-  expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument()
+  expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument()
   // The native host is told to suspend rebuilds for this path.
   expect(h.setEditing).toHaveBeenCalledWith(h.document.path, true)
 })
@@ -478,8 +480,8 @@ test("finishing edit mode flushes before leaving, and replays the held rebuild o
   const h = await setup()
   fireEvent.click(screen.getByRole("button", { name: "Edit" }))
   h.send("mode", { editing: true })
-  await waitFor(() => expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument())
-  fireEvent.click(screen.getByRole("button", { name: "Done" }))
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument())
+  fireEvent.click(screen.getByRole("button", { name: "Save" }))
   // Flush is sent first.
   await waitFor(() => expect(h.sent.some((m) => m.type === "flush")).toBe(true))
   // The frame replies dirty (saved) then confirms the mode change.

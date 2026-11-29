@@ -669,6 +669,11 @@ export const commands = {
   onlineBiEmbedSetVisible: (args: { visible: boolean }): Promise<null> =>
     __t3Invoke<null>("online_bi_embed_set_visible", args),
   /**
+   *  Forces a compositor repaint without reloading the dashboard. Used after host clicks, when the
+   *  BI child may have received key/focus changes that leave a stale frame on screen.
+   */
+  onlineBiEmbedRepaint: (): Promise<null> => __t3Invoke<null>("online_bi_embed_repaint"),
+  /**
    *  Applies the host app's appearance without reloading the board or touching its cookie jar.
    */
   onlineBiEmbedSetTheme: (args: { theme: string }): Promise<null> =>
@@ -760,6 +765,12 @@ export const commands = {
     input: CustomInput_Deserialize
     expectedRevision: number
   }): Promise<Snapshot_Serialize> => __t3Invoke<Snapshot_Serialize>("providers_save_custom", args),
+  /**
+   *  Imports `provider-profiles.json` written by an agent or a deployment script. The file is merged
+   *  into custom providers; it never changes built-in credentials. Polling by the frontend is cheap:
+   *  unchanged mtimes return without touching the provider store.
+   */
+  providersImportProfile: (): Promise<boolean> => __t3Invoke<boolean>("providers_import_profile"),
   providersRemoveCustom: (args: { providerId: string; expectedRevision: number }): Promise<Snapshot_Serialize> =>
     __t3Invoke<Snapshot_Serialize>("providers_remove_custom", args),
   providersTest: (args: { providerId: string }): Promise<TestResult_Serialize> =>
@@ -996,6 +1007,7 @@ export type CommandErrors = {
   onlineBiEmbedCurrentUrl: string
   onlineBiEmbedPageState: string
   onlineBiEmbedSetVisible: string
+  onlineBiEmbedRepaint: string
   onlineBiEmbedSetTheme: string
   onlineBiEmbedSetSidebar: string
   onlineBiEmbedCollapseSidebar: string
@@ -1019,6 +1031,7 @@ export type CommandErrors = {
   providersRead: string
   providersSave: string
   providersSaveCustom: string
+  providersImportProfile: string
   providersRemoveCustom: string
   providersTest: string
   providersTestModel: string
@@ -1447,14 +1460,23 @@ export type CustomInput = CustomInput_Serialize | CustomInput_Deserialize
 export type CustomInput_Deserialize = {
   id?: string | null
   name: string
+  fastModels?: string[] | null
   apiKey?: string | null
   baseUrl: string
   models: CustomModel_Deserialize[]
-}
+} & ({
+  icon?: string | null
+} & {
+  iconUrl?: string | null
+} & {
+  icon_url?: string | null
+})
 
 export type CustomInput_Serialize = {
   id: string | null
   name: string
+  icon: string | null
+  fastModels: string[] | null
   apiKey: string | null
   baseUrl: string
   models: CustomModel_Serialize[]
@@ -2146,6 +2168,8 @@ export type PublicCustomProvider = PublicCustomProvider_Serialize | PublicCustom
 export type PublicCustomProvider_Deserialize = {
   id: string
   name: string
+  icon?: string | null
+  fastModels?: string[]
   baseUrl: string
   models: CustomModel_Deserialize[]
 }
@@ -2153,6 +2177,8 @@ export type PublicCustomProvider_Deserialize = {
 export type PublicCustomProvider_Serialize = {
   id: string
   name: string
+  icon?: string
+  fastModels?: string[]
   baseUrl: string
   models: CustomModel_Serialize[]
 }

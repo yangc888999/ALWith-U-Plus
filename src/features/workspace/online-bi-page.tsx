@@ -1,4 +1,12 @@
-import { LinkIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PencilIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react"
+import {
+  LinkIcon,
+  PanelLeftCloseIcon,
+  PanelLeftOpenIcon,
+  PencilIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  Trash2Icon
+} from "lucide-react"
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -15,16 +23,13 @@ import {
   DialogTitle
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import { OnlineBiGlyph } from "@/features/layout/components/feature-glyphs"
 import { cn } from "@/lib/utils"
 
 import { OnlineBiNativeView, type OnlineBiPageState } from "./online-bi-embed"
-import {
-  getOnlineBiEmbedSrcFor,
-  normalizeOnlineBiReportUrl,
-  onlineBiEmbedUrl,
-  saveOnlineBiPath
-} from "./online-bi"
+import { getOnlineBiEmbedSrcFor, normalizeOnlineBiReportUrl, onlineBiEmbedUrl, saveOnlineBiPath } from "./online-bi"
+import { useOnlineBiAdaptiveThemePreference } from "./online-bi-appearance-preference"
 import {
   createOnlineBiTab,
   loadOnlineBiTabs,
@@ -69,7 +74,9 @@ function OnlineBiLoadingSkeleton({
   return (
     <div className="absolute inset-0 z-10 flex flex-col gap-3 bg-background p-4" role="status" aria-label={text}>
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        {!timedOut && <span className="size-3 animate-spin rounded-full border-2 border-current border-r-transparent" />}
+        {!timedOut && (
+          <span className="size-3 animate-spin rounded-full border-2 border-current border-r-transparent" />
+        )}
         {text}
         {timedOut && (
           <Button type="button" variant="outline" size="sm" className="ms-auto h-7" onClick={onRetry}>
@@ -94,12 +101,11 @@ function OnlineBiLoadingSkeleton({
 }
 
 /** Full-page 在线 BI surface on the workbench screen, with persistent report tabs. */
-export function OnlineBiPage() {
+export function OnlineBiPage({ active = true }: { active?: boolean }) {
   const { t } = useTranslation()
   const { resolvedTheme } = useTheme()
-  const [tabsState, setTabsState] = useState<OnlineBiTabsState>(() =>
-    loadOnlineBiTabs(t("onlineBi.defaultTab"))
-  )
+  const [adaptiveTheme, setAdaptiveTheme] = useOnlineBiAdaptiveThemePreference()
+  const [tabsState, setTabsState] = useState<OnlineBiTabsState>(() => loadOnlineBiTabs(t("onlineBi.defaultTab")))
   const activeTab = tabsState.tabs.find((tab) => tab.id === tabsState.activeId)
   const initialUrl = activeTab?.url ?? tabsState.tabs[0]?.url ?? onlineBiEmbedUrl("")
   const [currentUrl, setCurrentUrl] = useState(initialUrl)
@@ -110,7 +116,7 @@ export function OnlineBiPage() {
   const [pageReady, setPageReady] = useState(false)
   const [signedIn, setSignedIn] = useState(false)
   const [loadTimedOut, setLoadTimedOut] = useState(false)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [biSidebarCollapsed, setBiSidebarCollapsed] = useState(false)
   const navigation = useRef(0)
   const firstSidebarReset = useRef(true)
   const tabSidebarIntent = useRef(false)
@@ -183,7 +189,7 @@ export function OnlineBiPage() {
   }, [loading, signedIn])
 
   const setBiSidebar = useCallback((collapsed: boolean): void => {
-    setSidebarCollapsed(collapsed)
+    setBiSidebarCollapsed(collapsed)
     void commands
       .onlineBiEmbedSetSidebar({ collapsed })
       .catch((error: unknown) => console.error("[online-bi] set sidebar", error))
@@ -192,9 +198,9 @@ export function OnlineBiPage() {
   const collapseBiSidebar = useCallback((): void => {
     tabSidebarIntent.current = true
     pendingSidebarCollapse.current = true
+    setBiSidebarCollapsed(true)
     // Update the host icon immediately, but do not eval into a WebView that is about to navigate;
     // the finished event runs the actual collapse on the new document.
-    setSidebarCollapsed(true)
   }, [])
 
   // First open always shows BI's navigation. A collapsed state persisted by a previous custom-tab
@@ -208,10 +214,8 @@ export function OnlineBiPage() {
   useEffect(() => {
     if (!pageReady || !pendingSidebarCollapse.current) return
     pendingSidebarCollapse.current = false
-    void commands
-      .onlineBiEmbedSetSidebar({ collapsed: true })
-      .catch((error: unknown) => console.error("[online-bi] set sidebar", error))
-  }, [pageReady])
+    setBiSidebar(true)
+  }, [pageReady, setBiSidebar])
 
   const openTab = (tab: OnlineBiTab): void => {
     setTabsState((state) => ({ ...state, activeId: tab.id }))
@@ -220,7 +224,12 @@ export function OnlineBiPage() {
   }
 
   const openAddTab = (): void => {
-    setEditor({ mode: "add", id: null, label: reportTitleFromUrl(currentUrl), url: currentUrl })
+    setEditor({
+      mode: "add",
+      id: null,
+      label: reportTitleFromUrl(currentUrl),
+      url: currentUrl
+    })
   }
 
   const openEditTab = (tab: OnlineBiTab): void => {
@@ -266,7 +275,10 @@ export function OnlineBiPage() {
     if (editor.mode === "add") {
       const tab = createOnlineBiTab(label, normalized)
       if (tab === null) return
-      setTabsState((state) => ({ tabs: [...state.tabs, tab], activeId: tab.id }))
+      setTabsState((state) => ({
+        tabs: [...state.tabs, tab],
+        activeId: tab.id
+      }))
       setEditor(null)
       void navigate(tab.url)
       collapseBiSidebar()
@@ -291,9 +303,12 @@ export function OnlineBiPage() {
     if (id === null || id === undefined) return
     const wasActive = tabsState.activeId === id
     const remaining = tabsState.tabs.filter((tab) => tab.id !== id)
-    const fallback = remaining.length > 0
-      ? remaining
-      : [createOnlineBiTab(t("onlineBi.defaultTab"), onlineBiEmbedUrl(""))].filter((tab): tab is OnlineBiTab => tab !== null)
+    const fallback =
+      remaining.length > 0
+        ? remaining
+        : [createOnlineBiTab(t("onlineBi.defaultTab"), onlineBiEmbedUrl(""))].filter(
+            (tab): tab is OnlineBiTab => tab !== null
+          )
     const next = fallback[0]
     if (next === undefined) return
     setTabsState({
@@ -344,7 +359,29 @@ export function OnlineBiPage() {
           >
             <RefreshCwIcon />
           </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="size-8 shrink-0"
+            aria-label={t(biSidebarCollapsed ? "onlineBi.sidebarShow" : "onlineBi.sidebarHide")}
+            title={t(biSidebarCollapsed ? "onlineBi.sidebarShow" : "onlineBi.sidebarHide")}
+            onClick={() => setBiSidebar(!biSidebarCollapsed)}
+          >
+            {biSidebarCollapsed ? <PanelLeftOpenIcon /> : <PanelLeftCloseIcon />}
+          </Button>
         </form>
+        <div
+          className="flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground"
+          title={t("onlineBi.adaptiveThemeHint")}
+        >
+          <span className="whitespace-nowrap">{t("onlineBi.adaptiveTheme")}</span>
+          <Switch
+            checked={adaptiveTheme}
+            onCheckedChange={setAdaptiveTheme}
+            aria-label={t("onlineBi.adaptiveTheme")}
+          />
+        </div>
       </header>
 
       <div className="flex min-w-0 shrink-0 items-center border-b border-border/60 bg-muted/15 px-2 py-1.5">
@@ -406,25 +443,8 @@ export function OnlineBiPage() {
               loading ? "animate-pulse bg-amber-500" : signedOut ? "bg-amber-500" : "bg-emerald-500"
             )}
           />
-          {t(
-            loading
-              ? "onlineBi.statusLoading"
-              : signedOut
-                ? "onlineBi.statusSignedOut"
-                : "onlineBi.statusSignedIn"
-          )}
+          {t(loading ? "onlineBi.statusLoading" : signedOut ? "onlineBi.statusSignedOut" : "onlineBi.statusSignedIn")}
         </span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          className="ms-1 size-7 shrink-0"
-          aria-label={t(sidebarCollapsed ? "onlineBi.sidebarShow" : "onlineBi.sidebarHide")}
-          title={t(sidebarCollapsed ? "onlineBi.sidebarShow" : "onlineBi.sidebarHide")}
-          onClick={() => setBiSidebar(!sidebarCollapsed)}
-        >
-          {sidebarCollapsed ? <PanelLeftOpenIcon /> : <PanelLeftCloseIcon />}
-        </Button>
         <Button
           type="button"
           variant="ghost"
@@ -456,6 +476,7 @@ export function OnlineBiPage() {
           <OnlineBiNativeView
             src={src}
             reload={reload}
+            active={active}
             hidden={editor !== null}
             theme={resolvedTheme}
             onPageState={handlePageState}
@@ -474,7 +495,9 @@ export function OnlineBiPage() {
               {t("onlineBi.label")}
               <Input
                 value={editor?.label ?? ""}
-                onChange={(event) => setEditor((current) => (current === null ? current : { ...current, label: event.target.value }))}
+                onChange={(event) =>
+                  setEditor((current) => (current === null ? current : { ...current, label: event.target.value }))
+                }
                 maxLength={40}
                 placeholder={t("onlineBi.labelPlaceholder")}
               />
@@ -485,11 +508,19 @@ export function OnlineBiPage() {
                 <Input
                   aria-label={t("onlineBi.reportAddress")}
                   value={editor?.url ?? ""}
-                  onChange={(event) => setEditor((current) => (current === null ? current : { ...current, url: event.target.value }))}
+                  onChange={(event) =>
+                    setEditor((current) => (current === null ? current : { ...current, url: event.target.value }))
+                  }
                   spellCheck={false}
                   className="min-w-0 flex-1 font-mono text-xs"
                 />
-                <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={() => void captureCurrentAddress()}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => void captureCurrentAddress()}
+                >
                   <LinkIcon />
                   {t("onlineBi.captureCurrent")}
                 </Button>
@@ -498,7 +529,12 @@ export function OnlineBiPage() {
             <p className="text-[11px] leading-4 text-muted-foreground">{t("onlineBi.addressHint")}</p>
             <DialogFooter className="gap-2 sm:justify-between">
               {editor?.mode === "edit" ? (
-                <Button type="button" variant="ghost" className="text-destructive hover:text-destructive" onClick={removeEditedTab}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="text-destructive hover:text-destructive"
+                  onClick={removeEditedTab}
+                >
                   <Trash2Icon />
                   {t("onlineBi.removeTab")}
                 </Button>

@@ -30,6 +30,7 @@ import {
   preloadTimelineUserMessageNavigationInstrument
 } from "./codex/navigation-audio"
 import { navigationSoundStore } from "./codex/navigation-sound-store"
+import { modelBadgeLabel, splitModelEffort } from "./model-badge-label"
 
 let lastReported: { message: string; at: number } | null = null
 
@@ -59,6 +60,7 @@ const labelCache = new WeakMap<object, Map<string, string>>()
 
 /** Reads a friendly name for a model id from whichever live session still lists it. */
 function modelLabelFor(modelId: string): string {
+  const { modelId: bareId } = splitModelEffort(modelId)
   const sessions = client.store.getState().sessions
   for (const session of Object.values(sessions)) {
     const option = session.configOptions.find((entry) => entry.category === "model" && entry.type === "select")
@@ -80,11 +82,12 @@ function modelLabelFor(modelId: string): string {
       }
       labelCache.set(raw, labels)
     }
-    const hit = labels.get(modelId)
-    if (hit !== undefined) return hit
+    const hit = labels.get(bareId)
+    if (hit !== undefined) return modelBadgeLabel(modelId, () => hit)
   }
-  // No catalog carries it: present the raw id readably ("claude-sonnet-5-5" → "Claude sonnet 5 5").
-  return modelId
+  // No catalog carries it: strip the routing prefix and the effort suffix, then use the same
+  // compact-name contract as the composer instead of echoing an internal id.
+  return modelBadgeLabel(modelId)
 }
 
 /** The 🤖 label under each answer, WorkBuddy style: which model generated this turn. */
