@@ -185,13 +185,30 @@ export function patchAdapter(source: string): string {
     // model name. Only matching non-null gateways genuinely need no work.
     if (!force && target === current && target !== null)
       return;`,
-    `    const sameRoute = targetGateway === currentGateway && target === current && (currentGateway !== null || !currentModel.startsWith("gateway:"));
-    if (!force && sameRoute && currentModel === model)
-      return;`
+    `    const gatewayRouting = (id) => {
+      const gateway = catalog.gateway(id);
+      if (gateway === null) return null;
+      return JSON.stringify({ runtimeId: gateway.runtimeId, baseUrl: gateway.baseUrl });
+    };
+    const sameGatewayConfig = targetGateway !== null && currentGateway !== null && gatewayRouting(targetGateway) === gatewayRouting(currentGateway);
+    const sameRuntime = target !== null && target === current;`
   )
   replace(
     '      throw RequestError.invalidRequest(undefined, "Wait for the current turn before changing its provider");\n    }\n    const reservation =',
-    '      throw RequestError.invalidRequest(undefined, "Wait for the current turn before changing its provider");\n    }\n    if (!force && sameRoute) return;\n    const reservation ='
+    `      throw RequestError.invalidRequest(undefined, "Wait for the current turn before changing its provider");
+    }
+    if (!force && sameRuntime && (targetGateway === currentGateway || sameGatewayConfig)) {
+      if (currentModel !== model && typeof this.codexAcpClient.appServerClient.threadSettingsUpdate === "function") {
+        try {
+          await this.codexAcpClient.appServerClient.threadSettingsUpdate({
+            threadId: session.sessionId,
+            model: catalog.upstreamModel(model)
+          });
+        } catch { /* the per-turn model selection still applies */ }
+      }
+      return;
+    }
+    const reservation =`
   )
   replace(
     `        if (target !== null && metadata.modelProvider !== target) {

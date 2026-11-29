@@ -197,7 +197,7 @@ test("after signing out, permissions and every bot status disappear", async () =
   vi.mocked(commands.larkCliAuthStatus).mockResolvedValueOnce(signedOutAuth)
   render(<LarkCliCard />)
 
-  expect(await screen.findByText(/You're not signed in with your Feishu account/)).toBeVisible()
+  expect(await screen.findByText(/Your Feishu account is not signed in/)).toBeVisible()
   // The whole permission block and its checkbox/authorization chain must be gone.
   expect(screen.queryByText("Your account's permissions")).toBeNull()
   expect(screen.queryByRole("button", { name: /Permission details/ })).toBeNull()

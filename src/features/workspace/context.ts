@@ -5,6 +5,8 @@ export interface FilePosition {
 }
 
 export interface WorkspaceActions {
+  /** False for temporary chats and drafts that must never expose a workspace control. */
+  available?: boolean
   visible: boolean
   viewMode?: boolean
   /** `workspace !== null && cwd !== null`: the button's selected state must match the real columns. */

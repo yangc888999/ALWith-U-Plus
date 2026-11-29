@@ -29,7 +29,7 @@ function systemTheme(): ResolvedTheme {
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = React.useState<Theme>(() => {
     const stored = settingsStore.get<string>("appearance.theme") ?? null
-    return isTheme(stored) ? stored : "system"
+    return isTheme(stored) ? stored : "light"
   })
   const [resolvedTheme, setResolvedTheme] = React.useState<ResolvedTheme>(() =>
     theme === "system" ? systemTheme() : theme
@@ -45,7 +45,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       settingsStore.subscribe((keys) => {
         if (keys.includes("appearance.theme")) {
           const value = settingsStore.get<string>("appearance.theme") ?? null
-          setThemeState(isTheme(value) ? value : "system")
+          setThemeState(isTheme(value) ? value : "light")
         }
       }),
     []

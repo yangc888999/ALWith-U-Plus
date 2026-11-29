@@ -2387,6 +2387,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
   }
 
   private async waitForModelSwitch(id: string): Promise<void> {
+    let attempts = 0
     for (;;) {
       const write = this.modelWrites.get(id)
       if (write !== undefined) {
@@ -2396,7 +2397,12 @@ export class CodexClient extends CodexAcpClient<AppState> {
       const applying = this.pendingModelApplies.get(id)
       const pending = this.state.pendingModels[id]
       if (applying === undefined && pending === undefined) break
-      if (!(await (applying ?? this.applyParkedModel(id, true)))) throw new Error(i18n.t("chat.pendingModelBusy"))
+      if (++attempts > PENDING_MODEL_MAX_ATTEMPTS) throw new Error(i18n.t("chat.pendingModelFailed"))
+      // The first attempt is allowed to bypass a stale backoff window because the reader just hit
+      // Send; later attempts obey the same budget as the normal watcher. `force=true` on every
+      // pass could otherwise retry a permanently refusing provider until the turn timeout.
+      if (!(await (applying ?? this.applyParkedModel(id, attempts === 1))))
+        throw new Error(i18n.t("chat.pendingModelBusy"))
     }
     await this.waitForPendingEffort(id)
   }

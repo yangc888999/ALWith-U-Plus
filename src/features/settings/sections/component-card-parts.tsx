@@ -5,15 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 
-export function ComponentStatusPill({
-  ok,
-  label,
-  busy = false
-}: {
-  ok: boolean
-  label: string
-  busy?: boolean
-}) {
+export function ComponentStatusPill({ ok, label, busy = false }: { ok: boolean; label: string; busy?: boolean }) {
   return (
     <span
       className={cn(
@@ -25,14 +17,29 @@ export function ComponentStatusPill({
             : "border-amber-500/30 text-amber-600"
       )}
     >
-      {busy ? <Spinner className="size-3" /> : ok ? <CheckCircle2Icon className="size-3" /> : <XCircleIcon className="size-3" />}
+      {busy ? (
+        <Spinner className="size-3" />
+      ) : ok ? (
+        <CheckCircle2Icon className="size-3" />
+      ) : (
+        <XCircleIcon className="size-3" />
+      )}
       {label}
     </span>
   )
 }
 
-export function ComponentMetaGrid({ children }: { children: ReactNode }) {
-  return <div className="grid min-w-0 gap-2 sm:grid-cols-2 xl:grid-cols-3">{children}</div>
+export function ComponentMetaGrid({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div
+      className={cn(
+        "grid min-w-0 gap-px overflow-hidden rounded-xl border border-border/60 bg-border/40 sm:grid-cols-2",
+        className
+      )}
+    >
+      {children}
+    </div>
+  )
 }
 
 export function ComponentMeta({
@@ -40,24 +47,29 @@ export function ComponentMeta({
   value,
   sub,
   action,
-  ariaLabel
+  ariaLabel,
+  className
 }: {
   label: string
   value: ReactNode
   sub?: ReactNode
   action?: ReactNode
   ariaLabel?: string
+  className?: string
 }) {
   return (
     <div
       role={ariaLabel === undefined ? undefined : "group"}
       aria-label={ariaLabel}
-      className="min-w-0 rounded-lg border border-border/60 bg-muted/20 p-3"
+      className={cn("min-w-0 bg-card p-3.5", className)}
     >
       <div className="text-[10px] font-medium tracking-[0.05em] text-muted-foreground uppercase">{label}</div>
       <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">{value}</div>
       {sub !== undefined && sub !== "" && (
-        <div className="mt-1 truncate text-[10px] leading-4 text-muted-foreground" title={typeof sub === "string" ? sub : undefined}>
+        <div
+          className="mt-1 truncate text-[10px] leading-4 text-muted-foreground"
+          title={typeof sub === "string" ? sub : undefined}
+        >
           {sub}
         </div>
       )}
@@ -95,13 +107,7 @@ export function ComponentInstallPanel({
           </div>
         )}
       </div>
-      <Button
-        size="sm"
-        className="h-7 shrink-0 px-2.5 text-xs"
-        disabled={busy}
-        aria-busy={busy}
-        onClick={onAction}
-      >
+      <Button size="sm" className="h-7 shrink-0 px-2.5 text-xs" disabled={busy} aria-busy={busy} onClick={onAction}>
         {busy && <Spinner data-icon="inline-start" />}
         {busy ? busyLabel : actionLabel}
       </Button>

@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useRef, useState } from "react"
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
@@ -11,6 +11,7 @@ import {
   DialogTitle
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { suspendOnlineBiOverlay } from "./online-bi"
 export interface DialogRequest {
   title: string
   detail: string
@@ -23,11 +24,16 @@ export function useHostDialog(): { ask: (request: DialogRequest) => Promise<stri
     [input, setInput] = useState("")
   const pending = useRef<{ request: DialogRequest; resolve: (value: string | null) => void }[]>([])
   const active = useRef<((value: string | null) => void) | null>(null)
+  const restoreOverlay = useRef<(() => void) | null>(null)
+  const overlaySuspended = useRef(false)
   const next = useCallback((): void => {
     const item = pending.current.shift()
     if (!item) {
       active.current = null
       setRequest(null)
+      restoreOverlay.current?.()
+      restoreOverlay.current = null
+      overlaySuspended.current = false
       return
     }
     active.current = item.resolve
@@ -35,11 +41,19 @@ export function useHostDialog(): { ask: (request: DialogRequest) => Promise<stri
     setInput(item.request.initial ?? "")
   }, [])
   const ask = useCallback(
-    (value: DialogRequest): Promise<string | null> =>
-      new Promise((resolve) => {
+    (value: DialogRequest): Promise<string | null> => {
+      if (!overlaySuspended.current) {
+        overlaySuspended.current = true
+        void suspendOnlineBiOverlay().then((restore) => {
+          if (overlaySuspended.current) restoreOverlay.current = restore
+          else restore()
+        })
+      }
+      return new Promise((resolve) => {
         pending.current.push({ request: value, resolve })
         if (active.current === null) next()
-      }),
+      })
+    },
     [next]
   )
   function finish(value: string | null): void {
@@ -95,5 +109,14 @@ export function useHostDialog(): { ask: (request: DialogRequest) => Promise<stri
       </DialogContent>
     </Dialog>
   )
+  useEffect(
+    () => () => {
+      restoreOverlay.current?.()
+      restoreOverlay.current = null
+      overlaySuspended.current = false
+    },
+    []
+  )
+
   return { ask, dialog }
 }

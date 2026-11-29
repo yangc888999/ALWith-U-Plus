@@ -76,6 +76,71 @@ test("an IME composition is never interrupted by a streaming caret restore", () 
   }
 })
 
+test("a streaming commit does not rewind a fresh non-end selection", () => {
+  const original = client.state
+  const id = "caret-fresh-selection"
+  const session = { ...createSession(id, "/tmp/caret-fresh"), attached: true, state: "running" as const }
+  client.store.setState({ sessions: { ...original.sessions, [id]: session } })
+  const view = render(<Composer session={session} />)
+  try {
+    const input = screen.getByRole("textbox") as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: "please keep this order" } })
+    input.focus()
+    input.setSelectionRange(7, 7)
+    fireEvent.keyUp(input, { key: "ArrowLeft" })
+
+    // A selection change that races the token commit must not be treated as WebKit's
+    // "selection collapsed to the end" defect. Rewinding it is itself a visible caret jump.
+    input.setSelectionRange(3, 3)
+    const next = applyUpdate(session, {
+      sessionUpdate: "agent_message_chunk",
+      messageId: "answer",
+      content: { type: "text", text: "stream" }
+    })
+    act(() => client.store.setState({ sessions: { ...client.state.sessions, [id]: next } }))
+
+    expect(input.selectionStart).toBe(3)
+    expect(input.selectionEnd).toBe(3)
+  } finally {
+    act(() => client.store.setState(original, true))
+    view.unmount()
+  }
+})
+
+test("a token commit racing the input event restores the typed caret instead of accepting the end", () => {
+  const original = client.state
+  const id = "caret-input-race"
+  const session = { ...createSession(id, "/tmp/caret-race"), attached: true, state: "running" as const }
+  client.store.setState({ sessions: { ...original.sessions, [id]: session } })
+  const view = render(<Composer session={session} />)
+  try {
+    const input = screen.getByRole("textbox") as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: "please keep this order" } })
+    input.focus()
+    input.setSelectionRange(7, 7)
+    fireEvent.keyUp(input, { key: "ArrowLeft" })
+
+    // The browser has written the character but the React input event has not committed yet. The
+    // streamed token then rerenders the controlled textarea and WebKit collapses the selection to
+    // the end. The guard must recover the insertion point, not record the end as the new caret.
+    fireEvent(input, new Event("beforeinput", { bubbles: true }))
+    input.value = "please Xkeep this order"
+    input.setSelectionRange(input.value.length, input.value.length)
+    const next = applyUpdate(session, {
+      sessionUpdate: "agent_message_chunk",
+      messageId: "answer",
+      content: { type: "text", text: "stream" }
+    })
+    act(() => client.store.setState({ sessions: { ...client.state.sessions, [id]: next } }))
+
+    expect(input.selectionStart).toBe(8)
+    expect(input.selectionEnd).toBe(8)
+  } finally {
+    act(() => client.store.setState(original, true))
+    view.unmount()
+  }
+})
+
 test("the live status row sees tools even though the composer gets an items-free projection", () => {
   const original = client.state
   const id = "caret-live-status"

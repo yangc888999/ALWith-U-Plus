@@ -3,22 +3,16 @@ import { describe, expect, test } from "vitest"
 import { ACCENT_PRESETS, normalizeAccentId } from "../accent-store"
 
 describe("accent presets", () => {
-  test("the picker uses the seven ordered work presets", () => {
-    expect(ACCENT_PRESETS.map((preset) => preset.id)).toEqual([
-      "elegant-black",
-      "snow-white",
-      "yup-red",
-      "girly-pink",
-      "lemon-green",
-      "sky-blue",
-      "emerald"
-    ])
+  test("the picker keeps only the restrained work presets", () => {
+    expect(ACCENT_PRESETS.map((preset) => preset.id)).toEqual(["elegant-black", "snow-white", "yup-red", "emerald"])
   })
 
-  test("removed presets migrate to the default brand colour", () => {
-    expect(normalizeAccentId("linen-gray")).toBe("yup-red")
-    expect(normalizeAccentId("warm-brown")).toBe("yup-red")
-    expect(normalizeAccentId("invalid")).toBe("yup-red")
+  test("unknown presets migrate to the restrained default", () => {
+    expect(normalizeAccentId("linen-gray")).toBe("emerald")
+    expect(normalizeAccentId("warm-brown")).toBe("emerald")
+    expect(normalizeAccentId("invalid")).toBe("emerald")
     expect(normalizeAccentId("emerald")).toBe("emerald")
+    expect(normalizeAccentId("sky-blue")).toBe("emerald")
+    expect(normalizeAccentId("yup-red")).toBe("yup-red")
   })
 })

@@ -25,6 +25,9 @@ vi.mock("@/bindings", () => ({
   commands: native.commands,
   events: new Proxy({}, { get: () => ({ name: "stub" }) })
 }))
+vi.mock("@/features/chat/draft-project-picker", () => ({
+  chooseFolder: () => native.commands.pickGroupDirectory()
+}))
 vi.mock("@/lib/window-manager", () => ({ openSettingsWindow: vi.fn(async () => {}) }))
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } })

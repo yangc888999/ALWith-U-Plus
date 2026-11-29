@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { useEffect } from "react"
 import { beforeEach, expect, test, vi } from "vitest"
 
 import { commands } from "@/bindings"
@@ -14,13 +15,19 @@ vi.mock("../online-bi-embed", () => ({
     src,
     reload,
     hidden,
-    theme
+    theme,
+    onPageState
   }: {
     src: string
     reload?: number
     hidden?: boolean
     theme?: string
-  }) => (
+    onPageState?: (state: { ready: boolean; signedIn: boolean; url: string }) => void
+  }) => {
+    useEffect(() => {
+      onPageState?.({ ready: true, signedIn: true, url: src })
+    }, [src, onPageState])
+    return (
     <div
       data-testid="native-bi"
       data-src={src}
@@ -28,7 +35,8 @@ vi.mock("../online-bi-embed", () => ({
       data-hidden={hidden === true ? "true" : "false"}
       data-theme={theme}
     />
-  )
+    )
+  }
 }))
 vi.mock("../online-bi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../online-bi")>()
@@ -45,11 +53,20 @@ beforeEach(() => {
   vi.restoreAllMocks()
 })
 
+test("the host exposes an explicit BI sidebar toggle", async () => {
+  const setSidebar = vi.spyOn(commands, "onlineBiEmbedSetSidebar").mockResolvedValue(null)
+  render(<OnlineBiPage />)
+  fireEvent.click(screen.getByRole("button", { name: "Hide BI sidebar" }))
+  await waitFor(() => expect(setSidebar).toHaveBeenCalledWith({ collapsed: true }))
+  fireEvent.click(screen.getByRole("button", { name: "Show BI sidebar" }))
+  await waitFor(() => expect(setSidebar).toHaveBeenCalledWith({ collapsed: false }))
+})
+
 test("pins the current report address, then edits its label", async () => {
   vi.spyOn(commands, "onlineBiEmbedCurrentUrl").mockResolvedValue(
     "https://bi.finture.id/reports/sales?s=secret&embed=true&page=2"
   )
-  const collapseSidebar = vi.spyOn(commands, "onlineBiEmbedCollapseSidebar").mockResolvedValue(null)
+  const setSidebar = vi.spyOn(commands, "onlineBiEmbedSetSidebar").mockResolvedValue(null)
   const view = render(<OnlineBiPage />)
 
   expect(screen.getByRole("tab", { name: "Personal dashboard" })).toBeInTheDocument()
@@ -69,7 +86,7 @@ test("pins the current report address, then edits its label", async () => {
     )
   )
   fireEvent.click(within(add).getByRole("button", { name: "Confirm" }))
-  await waitFor(() => expect(collapseSidebar).toHaveBeenCalledOnce())
+  await waitFor(() => expect(setSidebar).toHaveBeenCalledWith({ collapsed: true }))
 
   const tab = await screen.findByRole("tab", { name: "销售日报" })
   await waitFor(() => expect(tab).toHaveAttribute("aria-selected", "true"))

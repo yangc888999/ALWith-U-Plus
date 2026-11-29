@@ -59,8 +59,8 @@ const noHandOff: NonNullable<ComposerProps["onHandOff"]> = () => {}
  * transcript update and only when the text is unchanged, so ordinary typing, IME composition,
  * sends and programmatic draft replacement keep their natural selection.
  */
-function ComposerCaretGuard({ sessionId }: { sessionId: string }) {
-  const items = useStore(client.store, (state) => state.sessions[sessionId]?.items)
+function ComposerCaretGuard({ session }: { session: Session }) {
+  const items = useStore(client.store, (state) => state.sessions[session.id]?.items)
   const caret = useRef<{ value: string; start: number; end: number } | null>(null)
   // Touching the selection while an IME is composing cancels the composition in WebKit: a pinyin
   // buffer disappears after its first letter, and the letters that had already been typed vanish.
@@ -68,13 +68,20 @@ function ComposerCaretGuard({ sessionId }: { sessionId: string }) {
   // compositionend, including the trailing input event that commits the composed text.
   const composing = useRef(false)
   const compositionFrame = useRef(0)
+  const lastTypingAt = useRef(0)
   const record = useCallback((event?: Event) => {
     // Some IMEs report the composition only on the input event. Treat that signal exactly like
     // compositionstart so a caret restore can never run inside a composition that we are seeing
     // for the first time on this keystroke.
     if (event instanceof InputEvent && event.isComposing) composing.current = true
+    if ((event?.type === "beforeinput" || event?.type === "input") && !composing.current)
+      lastTypingAt.current = performance.now()
     const field = document.activeElement
     if (!(field instanceof HTMLTextAreaElement) || field.closest("[data-composer]") === null) return
+    // A selection-only event is not allowed to overwrite a pending value change. WebKit emits one
+    // when it incorrectly collapses the controlled textarea to the end, and recording that would
+    // turn the bug into the new "saved" caret.
+    if ((event?.type === "selectionchange" || event?.type === "select") && caret.current?.value !== field.value) return
     caret.current = {
       value: field.value,
       start: field.selectionStart ?? field.value.length,
@@ -102,7 +109,19 @@ function ComposerCaretGuard({ sessionId }: { sessionId: string }) {
         record()
       })
     }
-    const events = ["focusin", "beforeinput", "input", "keyup", "mouseup", "compositionend"] as const
+    // `selectionchange` and `select` matter here: without them a mouse drag or arrow-key move that
+    // happens just before a streamed token commit leaves the guard holding an older caret, and the
+    // correction itself becomes the visible jump the reader is trying to avoid.
+    const events = [
+      "focusin",
+      "beforeinput",
+      "input",
+      "keyup",
+      "mouseup",
+      "select",
+      "selectionchange",
+      "compositionend"
+    ] as const
     for (const event of events) document.addEventListener(event, record, true)
     document.addEventListener("compositionstart", start, true)
     document.addEventListener("compositionend", end, true)
@@ -115,20 +134,56 @@ function ComposerCaretGuard({ sessionId }: { sessionId: string }) {
   }, [record])
 
   useLayoutEffect(() => {
-    // Reading the item list makes this effect run after every streamed token commit.
-    if (items === undefined) return
+    // Reading the live item list makes this effect run after every streamed token commit.
     if (composing.current) return
     const field = document.activeElement
     if (!(field instanceof HTMLTextAreaElement) || field.closest("[data-composer]") === null) return
     const saved = caret.current
     if (saved === null) return
     if (saved.value !== field.value) {
+      // The token commit can race the browser's input event: WebKit has already written the new
+      // character and reset the caret to the end, but our last recorded value is still the old one.
+      // Recover the insertion point from the common prefix/suffix instead of accepting the end as a
+      // fresh caret. Only a recent keystroke is eligible, so programmatic draft replacement keeps
+      // its own selection.
+      if (performance.now() - lastTypingAt.current < 120) {
+        const prefix = saved.start
+        const suffix = saved.value.length - saved.end
+        if (
+          field.value.length >= prefix + suffix &&
+          field.value.startsWith(saved.value.slice(0, prefix)) &&
+          field.value.endsWith(saved.value.slice(saved.end))
+        ) {
+          const insertedEnd = field.value.length - suffix
+          if (
+            insertedEnd >= prefix &&
+            field.selectionStart === field.value.length &&
+            field.selectionEnd === field.value.length
+          ) {
+            field.setSelectionRange(insertedEnd, insertedEnd)
+            record()
+            return
+          }
+        }
+      }
       record()
       return
     }
-    if (field.selectionStart !== saved.start || field.selectionEnd !== saved.end)
-      field.setSelectionRange(saved.start, saved.end)
-  }, [items, record])
+    const start = field.selectionStart ?? field.value.length
+    const end = field.selectionEnd ?? field.value.length
+    if (start === saved.start && end === saved.end) return
+    // The WebKit defect this guard exists for collapses the selection to the very end during a
+    // controlled rerender. Do not rewind every other difference: a caret that is already in the
+    // middle of the draft is a deliberate selection, and moving it back is itself perceived as the
+    // caret jumping while typing.
+    if (start !== field.value.length || end !== field.value.length) {
+      record()
+      return
+    }
+    field.setSelectionRange(saved.start, saved.end)
+    // The composer projection also changes on status/config transitions. WKWebView can reset the
+    // selection on any controlled rerender, not only on a token, so cover both edges.
+  }, [items, session, record])
 
   return null
 }
@@ -463,7 +518,7 @@ function ChatComposerImpl({
       className="relative"
       onContextMenu={openMenu}
     >
-      <ComposerCaretGuard sessionId={sessionId} />
+      <ComposerCaretGuard session={props.session} />
       <ComposerResizeHandle shellRef={shellRef} />
       {/* One line, no buttons, no slot taken: it explains the refusals the reader is about to see
           and points at the picker that already sits in the toolbar below. */}

@@ -81,14 +81,6 @@ export const commands = {
    */
   chatgptResetCredit: (args: { creditId: string | null }): Promise<RedeemResult_Serialize> =>
     __t3Invoke<RedeemResult_Serialize>("chatgpt_reset_credit", args),
-  /**
-   *  把当前外观模式应用到主窗口。
-   *
-   *  幂等：重复切到同一档不会叠加材质（`apply_vibrancy` 自己按 view tag 去重，
-   *  `apply_liquid_glass` 同样按 tag 查找）。
-   */
-  appearanceEffect: (args: { mode: string }): Promise<AppearanceEffect_Serialize> =>
-    __t3Invoke<AppearanceEffect_Serialize>("appearance_effect", args),
   providerQuotaQuery: (args: { providerId: string }): Promise<ProviderQuota_Serialize> =>
     __t3Invoke<ProviderQuota_Serialize>("provider_quota_query", args),
   providerQuotaCached: (): Promise<ProviderQuota_Serialize[]> =>
@@ -249,6 +241,12 @@ export const commands = {
   chatSaveFile: (args: { name: string; data: string }): Promise<boolean> => __t3Invoke<boolean>("chat_save_file", args),
   chatWriteTextAttachment: (args: { name: string; text: string }): Promise<string> =>
     __t3Invoke<string>("chat_write_text_attachment", args),
+  /**
+   *  Materialises a pasted/history image into the app cache so Open / Open in side panel / Copy can
+   *  use the same file-path pipeline as a real attachment. Returns the absolute path.
+   */
+  chatWriteImageAttachment: (args: { name: string; data: string }): Promise<string> =>
+    __t3Invoke<string>("chat_write_image_attachment", args),
   chatReadImage: (args: { path: string; cwd: string }): Promise<ChatImage> =>
     __t3Invoke<ChatImage>("chat_read_image", args),
   /**
@@ -358,23 +356,6 @@ export const commands = {
       scope: string
       path: string
     } | null>("legacy_pick_directory", args),
-  wallpaperList: (): Promise<ImportedImage[]> => __t3Invoke<ImportedImage[]>("wallpaper_list"),
-  wallpaperImport: (args: {
-    locale: string | null
-  }): Promise<{
-    id: string
-    name: string
-    width: number
-    height: number
-  } | null> =>
-    __t3Invoke<{
-      id: string
-      name: string
-      width: number
-      height: number
-    } | null>("wallpaper_import", args),
-  wallpaperRemove: (args: { id: string; locale: string | null }): Promise<boolean> =>
-    __t3Invoke<boolean>("wallpaper_remove", args),
   refreshTokens: (args: { apiBaseUrl: string; refreshToken: string }): Promise<RefreshedTokens> =>
     __t3Invoke<RefreshedTokens>("refresh_tokens", args),
   presentChatWindow: (): Promise<null> => __t3Invoke<null>("present_chat_window"),
@@ -693,13 +674,14 @@ export const commands = {
   onlineBiEmbedSetTheme: (args: { theme: string }): Promise<null> =>
     __t3Invoke<null>("online_bi_embed_set_theme", args),
   /**
-   *  Collapses the BI's own navigation sidebar when a host tab is opened.
-   *
-   *  Streamlit exposes a native collapse button and persists the choice under `stSidebarCollapsed-`.
-   *  Clicking the button is what leaves the reader a visible expand control; writing the storage key
-   *  as well keeps the rule effective when the tab change triggers a full Streamlit document load and
-   *  the button is not mounted yet. The reader can expand it again at any time; this command only
-   *  runs on an explicit tab open, never on every render.
+   *  Expands or collapses the BI's own navigation sidebar. The host uses `false` on the first load
+   *  (so a persisted collapse from a previous tab does not hide the whole navigation) and `true`
+   *  only when a saved tab is opened. The reader also gets an explicit host button for this.
+   */
+  onlineBiEmbedSetSidebar: (args: { collapsed: boolean }): Promise<null> =>
+    __t3Invoke<null>("online_bi_embed_set_sidebar", args),
+  /**
+   *  Backwards-compatible alias used by older frontends.
    */
   onlineBiEmbedCollapseSidebar: (): Promise<null> => __t3Invoke<null>("online_bi_embed_collapse_sidebar"),
   /**
@@ -875,7 +857,6 @@ export type CommandErrors = {
   fetchText: string
   chatgptResetCredits: string
   chatgptResetCredit: string
-  appearanceEffect: string
   providerQuotaQuery: string
   providerQuotaCached: string
   providerQuotaClear: string
@@ -936,6 +917,7 @@ export type CommandErrors = {
   drivePathExists: string
   chatSaveFile: string
   chatWriteTextAttachment: string
+  chatWriteImageAttachment: string
   chatReadImage: string
   chatPreviewFile: string
   chatReadDroppedFile: string
@@ -966,9 +948,6 @@ export type CommandErrors = {
   legacyShareBusiness: string
   legacyDirectories: string
   legacyPickDirectory: string
-  wallpaperList: string
-  wallpaperImport: string
-  wallpaperRemove: string
   refreshTokens: Value
   presentChatWindow: string
   resizeChatWindow: string
@@ -1018,6 +997,7 @@ export type CommandErrors = {
   onlineBiEmbedPageState: string
   onlineBiEmbedSetVisible: string
   onlineBiEmbedSetTheme: string
+  onlineBiEmbedSetSidebar: string
   onlineBiEmbedCollapseSidebar: string
   onlineBiEmbedClose: string
   applySessionProvider: string
@@ -1282,40 +1262,6 @@ export type AppInfo_Serialize = {
   name: string
   bundle_id: string
   icon: string | null
-}
-
-/**
- *  一次切换的结果。`applied` 只说「窗口材质确实按这个模式生效了」，
- *  不表示 CSS 那一半也成功——那一半是纯前端的事。
- */
-export type AppearanceEffect = AppearanceEffect_Serialize | AppearanceEffect_Deserialize
-
-/**
- *  一次切换的结果。`applied` 只说「窗口材质确实按这个模式生效了」，
- *  不表示 CSS 那一半也成功——那一半是纯前端的事。
- */
-export type AppearanceEffect_Deserialize = {
-  mode: string
-  /**  真实材质已经挂到窗口上（或已彻底清除）。 */
-  applied: boolean
-  /**  生效的是哪种材质：`liquidGlass` | `vibrancy` | `none`。前端据此决定要不要叠加 CSS。 */
-  material: string
-  /**  失败/降级原因，仅用于展示与诊断，不参与判断。 */
-  detail?: string | null
-}
-
-/**
- *  一次切换的结果。`applied` 只说「窗口材质确实按这个模式生效了」，
- *  不表示 CSS 那一半也成功——那一半是纯前端的事。
- */
-export type AppearanceEffect_Serialize = {
-  mode: string
-  /**  真实材质已经挂到窗口上（或已彻底清除）。 */
-  applied: boolean
-  /**  生效的是哪种材质：`liquidGlass` | `vibrancy` | `none`。前端据此决定要不要叠加 CSS。 */
-  material: string
-  /**  失败/降级原因，仅用于展示与诊断，不参与判断。 */
-  detail: string | null
 }
 
 export type AutostartStatus = {
@@ -1745,13 +1691,6 @@ export type HttpResponse = {
   body: number[]
 }
 
-export type ImportedImage = {
-  id: string
-  name: string
-  width: number
-  height: number
-}
-
 export type Input = Input_Serialize | Input_Deserialize
 
 export type Input_Deserialize = {
@@ -2016,6 +1955,7 @@ export type OnlineBiCredentials = {
 }
 
 export type OnlineBiPageState = {
+  ready: boolean
   signedIn: boolean
   url: string
 }

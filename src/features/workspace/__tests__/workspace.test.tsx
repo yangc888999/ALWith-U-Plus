@@ -19,26 +19,33 @@ import { initI18n } from "@/lib/i18n"
 import { settingsStore } from "@/lib/settings-store"
 
 import { WorkspaceHeaderContext } from "../context"
-import { FileWorkspace, ownsItsContextMenu } from "../file-workspace"
+import { FileWorkspace, ownsItsContextMenu, sourceReadOnlyForDocument } from "../file-workspace"
 import { DRAFT_DIRECTORY_KEY, projectDirectoryAttempt, type ProjectDirectoryReason } from "../project-directory"
 
 vi.mock("@/features/guide/guide-window", () => ({ openGuideWindow: vi.fn() }))
 
 const native = vi.hoisted(() => ({
   invoke: vi.fn(),
+  dialogOpen: vi.fn(),
   listen: vi.fn((_event: string, _handler: () => void) => Promise.resolve((): void => {})),
   nativeMode: false,
   close: null as ((event: { preventDefault(): void }) => void) | null
 }))
 let clipboardText: string
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: native.dialogOpen }))
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({
   writeText: (text: string): Promise<void> => {
     clipboardText = text
     return Promise.resolve()
   }
 }))
-vi.mock("@/components/theme-provider", () => ({ useTheme: () => ({ resolvedTheme: "light" }) }))
-vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke, isTauri: () => native.nativeMode }))
+vi.mock("@/components/theme-provider", () => ({
+  useTheme: () => ({ resolvedTheme: "light" })
+}))
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: native.invoke,
+  isTauri: () => native.nativeMode
+}))
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
     listen: native.listen,
@@ -51,7 +58,11 @@ vi.mock("@tauri-apps/api/window", () => ({
     }
   })
 }))
-vi.mock("@tauri-apps/api/event", () => ({ listen: native.listen, emit: vi.fn(), emitTo: vi.fn() }))
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: native.listen,
+  emit: vi.fn(),
+  emitTo: vi.fn()
+}))
 vi.mock("@/features/chat/codex/markdown-renderer", () => ({
   CodexMarkdownRenderer: ({ text }: { text: string }) => <article>{text}</article>
 }))
@@ -84,7 +95,12 @@ beforeEach(async () => {
   await initI18n("en")
   authorize = null
   pickedGroupDirectory = null
-  adapter = createMemoryAdapter({ "/a/one.txt": "first", "/b/two.txt": "second" })
+  native.dialogOpen.mockReset()
+  native.dialogOpen.mockResolvedValue(null)
+  adapter = createMemoryAdapter({
+    "/a/one.txt": "first",
+    "/b/two.txt": "second"
+  })
   native.invoke.mockImplementation(
     async (command: string, args: { cwd?: string; path?: string; request?: NativeRequest }): Promise<unknown> => {
       if (command === "draft_directory") return args.cwd
@@ -126,7 +142,9 @@ beforeEach(async () => {
 test("a local HTML outside Drive roots does not get the Drive selection bridge when Drive is enabled", async () => {
   const visibility = vi.spyOn(driveVisibility, "useDriveVisible").mockReturnValue(true)
   try {
-    adapter = createMemoryAdapter({ "/a/local.html": "<body>Local report</body>" })
+    adapter = createMemoryAdapter({
+      "/a/local.html": "<body>Local report</body>"
+    })
     render(<Surface cwd="/a" defaultOpen />)
     fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /local.html/ }))
     await waitFor(() => {
@@ -186,7 +204,10 @@ test("Drive's body portal cannot show a standalone comment before or after the w
 })
 
 test("only an annotatable HTML selection offers comments, never the next Markdown tab", async () => {
-  adapter = createMemoryAdapter({ "/a/report.html": "<body>HTML</body>", "/a/notes.MD": "# Notes" })
+  adapter = createMemoryAdapter({
+    "/a/report.html": "<body>HTML</body>",
+    "/a/notes.MD": "# Notes"
+  })
   render(<Surface cwd="/a" defaultOpen />)
   fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /report.html/ }))
   const frame = await waitFor(() =>
@@ -266,44 +287,60 @@ test("preview selection stays above the iframe, rejects stale frames and clears 
   expect(screen.queryByRole("menu")).toBeNull()
 })
 
-test.each(["selection", "context-menu"])("%s can copy and quote after following an HTML report anchor", async (type) => {
-  const sessionId = `report-anchor-${type}`
-  const file = "/a/report #1.html"
-  adapter = createMemoryAdapter({ [file]: '<h2 id="chapter">Report</h2>' })
-  render(<Surface cwd="/a" sessionId={sessionId} defaultOpen />)
-  fireEvent.doubleClick(await screen.findByRole("treeitem", { name: "report #1.html" }))
-  const frame = await waitFor(() =>
-    required(document.querySelector<HTMLIFrameElement>(".file-workspace-editor iframe[src]"))
-  )
-  const text = "Selected passage"
-  const send = (frameToken: string, source = frame.contentWindow): void => {
-    fireEvent(
-      window,
-      new MessageEvent("message", {
-        source,
-        data: { source: "alwith-preview", type, frameToken, text, rect: { left: 10, bottom: 25, width: 65 }, x: 10, y: 25 }
-      })
+test.each(["selection", "context-menu"])(
+  "%s can copy and quote after following an HTML report anchor",
+  async (type) => {
+    const sessionId = `report-anchor-${type}`
+    const file = "/a/report #1.html"
+    adapter = createMemoryAdapter({ [file]: '<h2 id="chapter">Report</h2>' })
+    render(<Surface cwd="/a" sessionId={sessionId} defaultOpen />)
+    fireEvent.doubleClick(await screen.findByRole("treeitem", { name: "report #1.html" }))
+    const frame = await waitFor(() =>
+      required(document.querySelector<HTMLIFrameElement>(".file-workspace-editor iframe[src]"))
     )
+    const text = "Selected passage"
+    const send = (frameToken: string, source = frame.contentWindow): void => {
+      fireEvent(
+        window,
+        new MessageEvent("message", {
+          source,
+          data: {
+            source: "alwith-preview",
+            type,
+            frameToken,
+            text,
+            rect: { left: 10, bottom: 25, width: 65 },
+            x: 10,
+            y: 25
+          }
+        })
+      )
+    }
+    expect(frame.src).toContain("%23")
+    send(`${frame.src}?other#chapter`)
+    send(`${frame.src.replace("%231", "%232")}#chapter`)
+    send(`${frame.src.replace("/preview/", "/old-token/")}#chapter`)
+    send(`${frame.src}#chapter`, window)
+    expect(screen.queryByRole("menu")).toBeNull()
+    clipboardText = ""
+    send(`${frame.src}#chapter`)
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy" }))
+    await waitFor(() => expect(clipboardText).toBe(text))
+    importDraft(sessionId, {
+      text: "Existing draft",
+      attachments: [],
+      mentions: [],
+      modelId: null
+    })
+    try {
+      send(`${frame.src}#another-chapter`)
+      fireEvent.click(screen.getByRole("menuitem", { name: "Add to chat" }))
+      expect(drafts.get(sessionId)?.text).toBe(`> ${text}\n\nExisting draft`)
+    } finally {
+      importDraft(sessionId, null)
+    }
   }
-  expect(frame.src).toContain("%23")
-  send(`${frame.src}?other#chapter`)
-  send(`${frame.src.replace("%231", "%232")}#chapter`)
-  send(`${frame.src.replace("/preview/", "/old-token/")}#chapter`)
-  send(`${frame.src}#chapter`, window)
-  expect(screen.queryByRole("menu")).toBeNull()
-  clipboardText = ""
-  send(`${frame.src}#chapter`)
-  fireEvent.click(screen.getByRole("menuitem", { name: "Copy" }))
-  await waitFor(() => expect(clipboardText).toBe(text))
-  importDraft(sessionId, { text: "Existing draft", attachments: [], mentions: [], modelId: null })
-  try {
-    send(`${frame.src}#another-chapter`)
-    fireEvent.click(screen.getByRole("menuitem", { name: "Add to chat" }))
-    expect(drafts.get(sessionId)?.text).toBe(`> ${text}\n\nExisting draft`)
-  } finally {
-    importDraft(sessionId, null)
-  }
-})
+)
 
 test("remount restores pinned files, active file and expanded folders without draft persistence", async () => {
   const view = render(<Surface cwd="/a" />)
@@ -311,7 +348,9 @@ test("remount restores pinned files, active file and expanded folders without dr
   const row = await screen.findByRole("treeitem", { name: /one.txt/ })
   fireEvent.doubleClick(row)
   await screen.findByRole("textbox", { name: "Code" })
-  fireEvent.change(screen.getByRole("textbox", { name: "Code" }), { target: { value: "unsaved body" } })
+  fireEvent.change(screen.getByRole("textbox", { name: "Code" }), {
+    target: { value: "unsaved body" }
+  })
   await waitFor(() => expect(localStorage.getItem("workspace:/a")).toContain('"pinned":true'))
   expect(localStorage.getItem("workspace:/a")).not.toContain("unsaved body")
   view.unmount()
@@ -336,15 +375,13 @@ test("Windows moves only the workspace toggle into the title bar and preserves i
         <Surface cwd="/a" />
       </WindowsWorkspaceControlsContext.Provider>
     )
-    fireEvent.click(within(target).getByRole("button", { name: "Open preview area" }))
+    fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
     await screen.findByRole("treeitem", { name: /one.txt/ })
-    expect(within(target).getByRole("button", { name: "Close workspace" })).toHaveAttribute("aria-expanded", "true")
-    fireEvent.click(screen.getByRole("button", { name: "Maximize" }))
-    expect(document.querySelector(".file-workspace-layout")).toHaveAttribute("data-view-mode", "true")
-    fireEvent.click(screen.getByRole("button", { name: "Restore" }))
-    expect(document.querySelector(".file-workspace-layout")).toHaveAttribute("data-view-mode", "false")
-    fireEvent.click(within(target).getByRole("button", { name: "Close workspace" }))
-    expect(within(target).getByRole("button", { name: "Open preview area" })).toHaveAttribute("aria-expanded", "false")
+    expect(screen.getByRole("button", { name: "Close workspace" })).toHaveAttribute("aria-expanded", "true")
+    expect(screen.queryByRole("button", { name: "Maximize" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Close preview" })).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Close workspace" }))
+    expect(screen.getByRole("button", { name: "Open preview area" })).toHaveAttribute("aria-expanded", "false")
     view.unmount()
     expect(target).toBeEmptyDOMElement()
   } finally {
@@ -400,6 +437,13 @@ function Surface({
   )
 }
 
+test("Markdown collaboration keeps its own write lease instead of disabling the Edit toolbar", () => {
+  expect(sourceReadOnlyForDocument("/project/README.md", "collab-owner")).toBe(false)
+  expect(sourceReadOnlyForDocument("/project/report.markdown", "collab-owner")).toBe(false)
+  expect(sourceReadOnlyForDocument("/project/report.html", "collab-owner")).toBe(true)
+  expect(sourceReadOnlyForDocument("/project/README.md", undefined)).toBe(false)
+})
+
 test.each(["tree", "tab"])("copies the %s file path without browser clipboard access", async (surface) => {
   clipboardText = ""
   const browserWrite = vi.fn((): Promise<void> => {
@@ -408,7 +452,10 @@ test.each(["tree", "tab"])("copies the %s file path without browser clipboard ac
     })
   })
   const previousClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard")
-  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: browserWrite } })
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: browserWrite }
+  })
   try {
     render(<Surface cwd="/a" />)
     fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
@@ -432,7 +479,9 @@ test.each([String.raw`\\?\C:\projects\alwith-u`, String.raw`\\?\UNC\server\share
   async (root) => {
     vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32")
     const normalizedRoot = normalizePath(root)
-    adapter = createMemoryAdapter({ [`${normalizedRoot}/folder/bunfig.toml`]: "content" })
+    adapter = createMemoryAdapter({
+      [`${normalizedRoot}/folder/bunfig.toml`]: "content"
+    })
     authorize = () => Promise.resolve(root)
     render(<Surface cwd={root} />)
     fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
@@ -455,7 +504,11 @@ test.each([String.raw`\\?\C:\projects\alwith-u`, String.raw`\\?\UNC\server\share
     fireEvent.click(within(breadcrumbs).getByRole("button", { name: "folder" }))
     await waitFor(() =>
       expect(native.invoke).toHaveBeenCalledWith("workspace_file", {
-        request: expect.objectContaining({ operation: "readDirectory", root, path: normalizedRoot }) as unknown
+        request: expect.objectContaining({
+          operation: "readDirectory",
+          root,
+          path: normalizedRoot
+        }) as unknown
       })
     )
     await waitFor(() =>
@@ -498,7 +551,11 @@ test("an old authorization response cannot open another chat's workspace", async
     })
   const view = render(<Surface cwd="/a" />)
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
-  await waitFor(() => expect(native.invoke).toHaveBeenCalledWith("workspace_open", { path: "/a" }))
+  await waitFor(() =>
+    expect(native.invoke).toHaveBeenCalledWith("workspace_open", {
+      path: "/a"
+    })
+  )
   view.rerender(<Surface cwd="/b" />)
   await act(() => {
     return Promise.try(() => {
@@ -516,7 +573,9 @@ test("switching projects retains unsaved documents and cancelling close retains 
   const view = render(<Surface cwd="/a" />)
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
   fireEvent.click(await screen.findByRole("treeitem", { name: /one.txt/ }))
-  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), { target: { value: "draft" } })
+  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), {
+    target: { value: "draft" }
+  })
   view.rerender(<Surface cwd="/b" />)
   await screen.findByRole("treeitem", { name: /two.txt/ })
   view.rerender(<Surface cwd="/a" />)
@@ -533,7 +592,9 @@ test("native dirty state follows the aggregate across workspace switches", async
   const view = render(<Surface cwd="/a" />)
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
   fireEvent.click(await screen.findByRole("treeitem", { name: /one.txt/ }))
-  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), { target: { value: "changed a" } })
+  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), {
+    target: { value: "changed a" }
+  })
   view.rerender(<Surface cwd="/b" />)
   fireEvent.click(await screen.findByRole("treeitem", { name: /two.txt/ }))
   await screen.findByRole("textbox", { name: "Code" })
@@ -548,7 +609,9 @@ test("native dirty state follows the aggregate across workspace switches", async
   await waitFor(() => expect(document.body).toContainOneByRole("tab", { name: "one.txt" }))
   view.rerender(<Surface cwd="/b" />)
   await waitFor(() => expect(document.body).toContainOneByDisplayValue("second"))
-  fireEvent.change(screen.getByRole("textbox", { name: "Code" }), { target: { value: "changed b" } })
+  fireEvent.change(screen.getByRole("textbox", { name: "Code" }), {
+    target: { value: "changed b" }
+  })
   const notifications = native.invoke.mock.calls.filter(([command]) => command === "workspace_dirty")
   expect(notifications.at(-1)).toEqual(["workspace_dirty", { dirty: true }])
 })
@@ -562,7 +625,9 @@ test("main-window close is left to the resident host without prompting or approv
   render(<Surface cwd="/a" />)
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
   fireEvent.doubleClick(await screen.findByRole("treeitem", { name: "one.txt" }))
-  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), { target: { value: "kept in memory" } })
+  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), {
+    target: { value: "kept in memory" }
+  })
   expect(native.close).toBeNull()
   expect(screen.queryByRole("dialog")).toBeNull()
   expect(native.invoke).not.toHaveBeenCalledWith("workspace_exit")
@@ -574,7 +639,9 @@ test("discarding on explicit quit takes the approved native exit path", async ()
   render(<Surface cwd="/a" />)
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
   fireEvent.click(await screen.findByRole("treeitem", { name: /one.txt/ }))
-  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), { target: { value: "draft" } })
+  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), {
+    target: { value: "draft" }
+  })
   expect(native.close).toBeNull()
   await act(() => Promise.try(() => requestExit()))
   fireEvent.click(await screen.findByRole("button", { name: "Discard" }))
@@ -582,38 +649,24 @@ test("discarding on explicit quit takes the approved native exit path", async ()
   expect(new TextDecoder().decode(await adapter.readFile("/a/one.txt"))).toBe("first")
 })
 
-test("preview controls switch view mode and retain edits across hiding", async () => {
+test("workspace header toggle retains edits without duplicate local preview controls", async () => {
   render(<Surface cwd="/a" />)
   expect(screen.queryByRole("button", { name: "Maximize" })).toBeNull()
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
   fireEvent.click(await screen.findByRole("treeitem", { name: /one.txt/ }))
-  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), { target: { value: "retained draft" } })
-  expect(screen.getByRole("button", { name: "Maximize" }).querySelector(".lucide-maximize-2")).not.toBeNull()
-  fireEvent.click(screen.getByRole("button", { name: "Maximize" }))
+  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), {
+    target: { value: "retained draft" }
+  })
+  expect(screen.queryByRole("button", { name: "Maximize" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "Close preview" })).toBeNull()
   const chat = required(document.querySelector(".file-workspace-chat"))
   expect(chat.querySelector("header")).toHaveTextContent("Conversation")
-  expect(chat.closest(".file-workspace-slide")).toHaveAttribute("aria-hidden", "true")
-  expect(chat.closest(".file-workspace-slide")).toHaveAttribute("inert")
-  expect(document.querySelector(".alwith-workspace-tabbar")).toContainOneByRole("button", {
-    name: "Restore"
-  })
-  const titlebar = within(screen.getByTestId("window-titlebar"))
-  expect(titlebar.getByRole("button", { name: "Open preview area" })).toHaveAttribute("aria-expanded", "true")
+  expect(screen.getByRole("button", { name: "Close workspace" })).toHaveAttribute("aria-expanded", "true")
   const layout = document.querySelector(".file-workspace-layout")
-  expect(layout).toHaveAttribute("data-view-mode", "true")
-  fireEvent.click(titlebar.getByRole("button", { name: "Open preview area" }))
+  fireEvent.click(screen.getByRole("button", { name: "Close workspace" }))
   expect(layout).toHaveAttribute("data-view-mode", "false")
   expect(chat.closest(".file-workspace-slide")).toHaveAttribute("aria-hidden", "false")
   expect(chat.closest(".file-workspace-slide")).not.toHaveAttribute("inert")
-  const tree = screen.getByRole("tree")
-  const editor = screen.getByRole("textbox", { name: "Code" })
-  expect(editor.compareDocumentPosition(tree) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
-  fireEvent.click(screen.getByRole("button", { name: "Maximize" }))
-  fireEvent.click(screen.getByRole("button", { name: "Restore" }))
-  expect(layout).toHaveAttribute("data-view-mode", "false")
-  fireEvent.click(screen.getByRole("button", { name: "Maximize" }))
-  fireEvent.click(screen.getByRole("button", { name: "Close preview" }))
-  expect(screen.queryByRole("button", { name: "Maximize" })).toBeNull()
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
   await waitFor(() => expect(document.body).toContainOneByDisplayValue("retained draft"))
   expect(layout).toHaveAttribute("data-view-mode", "false")
@@ -623,12 +676,12 @@ test("chat reveal requests restore the chat pane without closing the preview or 
   const view = render(<Surface cwd="/a" />)
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
   fireEvent.click(await screen.findByRole("treeitem", { name: "one.txt" }))
-  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), { target: { value: "retained draft" } })
-  fireEvent.click(screen.getByRole("button", { name: "Maximize" }))
+  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), {
+    target: { value: "retained draft" }
+  })
   const layout = required(document.querySelector(".file-workspace-layout"))
-  expect(layout).toHaveAttribute("data-view-mode", "true")
   view.rerender(<Surface cwd="/a" />)
-  expect(layout).toHaveAttribute("data-view-mode", "true")
+  expect(layout).toHaveAttribute("data-view-mode", "false")
   view.rerender(<Surface cwd="/a" chatRevealRequest={1} />)
   await waitFor(() => expect(layout).toHaveAttribute("data-view-mode", "false"))
   expect(screen.getByText("Chat /a")).toBeVisible()
@@ -649,11 +702,30 @@ test("Desktop-style context menu, inline rename cancellation, and search keyboar
   expect(await adapter.stat("/a/one.txt")).not.toBeNull()
   expect(await adapter.stat("/a/cancelled.txt")).toBeNull()
   fireEvent.keyDown(screen.getByRole("tree"), { key: "f", metaKey: true })
-  const search = await screen.findByRole("textbox", { name: "Filter loaded files" })
+  const search = await screen.findByRole("textbox", {
+    name: "Filter loaded files"
+  })
   fireEvent.change(search, { target: { value: "missing" } })
   expect(screen.queryByRole("treeitem", { name: /one.txt/ })).toBeNull()
   fireEvent.keyDown(search, { key: "Escape" })
   expect(document.body).toContainOneByRole("treeitem", { name: /one.txt/ })
+})
+
+test("file tree management actions stay in the context menu after its toolbar is removed", async () => {
+  render(<Surface cwd="/a" />)
+  fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
+  const tree = await screen.findByRole("tree")
+  const header = required(document.querySelector<HTMLElement>(".file-workspace-tree-header"))
+  expect(header).toHaveTextContent("a")
+  expect(within(header).getAllByRole("button")).toHaveLength(1)
+  expect(tree.closest(".alwith-file-tree")?.querySelector(".alwith-tree-toolbar")).not.toBeNull()
+
+  fireEvent.contextMenu(tree)
+  expect(await screen.findByRole("menuitem", { name: "Refresh" })).toBeVisible()
+  expect(screen.getByRole("menuitem", { name: "Collapse all" })).toBeVisible()
+  expect(screen.getByRole("menuitem", { name: "Search files" })).toBeVisible()
+  expect(screen.getByRole("menuitemcheckbox", { name: "Show hidden files" })).toBeVisible()
+  expect(screen.getByRole("menuitemcheckbox", { name: "Show ignored files" })).toBeVisible()
 })
 
 test("reopening the preview reuses the authorized workspace", async () => {
@@ -693,7 +765,15 @@ test("root remains clickable after cancelling a pointer drag outside the tree", 
   render(<Surface cwd="/a" />)
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
   const file = await screen.findByRole("treeitem", { name: "one.txt" })
-  fireEvent(file, new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 10, clientY: 10 }))
+  fireEvent(
+    file,
+    new MouseEvent("pointerdown", {
+      bubbles: true,
+      button: 0,
+      clientX: 10,
+      clientY: 10
+    })
+  )
   fireEvent(document, new MouseEvent("pointermove", { bubbles: true, clientX: 30, clientY: 30 }))
   fireEvent(document, new MouseEvent("pointerup", { bubbles: true }))
   const root = screen.getByRole("treeitem", { name: "a" })
@@ -712,7 +792,7 @@ test("explorer icon toggles the tree while preserving the open document and sele
   expect(document.querySelector(".file-workspace-tree")).toHaveAttribute("data-collapsed", "true")
   expect(document.body).toContainOneByRole("tab", { name: "one.txt" })
   fireEvent.click(screen.getByTestId("tree-toggle"))
-  expect(screen.getByRole("treeitem", { name: "one.txt" })).toHaveAttribute("aria-selected", "true")
+  await waitFor(() => expect(screen.getByRole("treeitem", { name: "one.txt" })).toHaveAttribute("aria-selected", "true"))
   expect(screen.getByRole("navigation", { name: "File path" })).toHaveAttribute("title", "/a/one.txt")
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull()
 })
@@ -734,14 +814,18 @@ test("more than twelve pinned files retain every tab and reload deferred content
 }, 20000)
 
 test("cancelled close-others keeps the dirty document and remaining tabs", async () => {
-  await adapter.writeFile("/a/two.txt", new TextEncoder().encode("second"), { mode: "create" })
+  await adapter.writeFile("/a/two.txt", new TextEncoder().encode("second"), {
+    mode: "create"
+  })
   render(<Surface cwd="/a" />)
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
   fireEvent.doubleClick(await screen.findByRole("treeitem", { name: "one.txt" }))
   await screen.findByRole("textbox", { name: "Code" })
   fireEvent.doubleClick(screen.getByRole("treeitem", { name: "two.txt" }))
   await waitFor(() => expect(screen.getByRole("textbox", { name: "Code" })).toHaveValue("second"))
-  fireEvent.change(screen.getByRole("textbox", { name: "Code" }), { target: { value: "unsaved" } })
+  fireEvent.change(screen.getByRole("textbox", { name: "Code" }), {
+    target: { value: "unsaved" }
+  })
   fireEvent.contextMenu(screen.getByRole("tab", { name: "one.txt" }))
   fireEvent.click(await screen.findByRole("menuitem", { name: "Close others" }))
   await screen.findByRole("dialog")
@@ -756,7 +840,10 @@ test("tab strip accepts horizontal trackpad and vertical wheel scrolling", async
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
   fireEvent.click(await screen.findByRole("treeitem", { name: "one.txt" }))
   const tabs = required(document.querySelector<HTMLElement>(".alwith-workspace-tab-scroll"))
-  Object.defineProperties(tabs, { scrollWidth: { value: 800 }, clientWidth: { value: 200 } })
+  Object.defineProperties(tabs, {
+    scrollWidth: { value: 800 },
+    clientWidth: { value: 200 }
+  })
   fireEvent.wheel(tabs, { deltaX: 60, deltaY: 0 })
   expect(tabs.scrollLeft).toBe(60)
   fireEvent.wheel(tabs, { deltaX: 0, deltaY: 40 })
@@ -766,7 +853,11 @@ test("tab strip accepts horizontal trackpad and vertical wheel scrolling", async
 })
 
 test("Desktop keyboard navigation accumulates shift selection and Home only changes focus", async () => {
-  adapter = createMemoryAdapter({ "/a/alpha.txt": "a", "/a/beta.txt": "b", "/a/gamma.txt": "c" })
+  adapter = createMemoryAdapter({
+    "/a/alpha.txt": "a",
+    "/a/beta.txt": "b",
+    "/a/gamma.txt": "c"
+  })
   render(<Surface cwd="/a" />)
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
   fireEvent.click(await screen.findByRole("treeitem", { name: "alpha.txt" }))
@@ -830,7 +921,11 @@ test("Desktop root context menu omits rename, copy and delete", async () => {
 })
 
 test("single-click replaces a clean preview, double-click pins it, and editing pins it", async () => {
-  adapter = createMemoryAdapter({ "/a/alpha.txt": "a", "/a/beta.txt": "b", "/a/gamma.txt": "c" })
+  adapter = createMemoryAdapter({
+    "/a/alpha.txt": "a",
+    "/a/beta.txt": "b",
+    "/a/gamma.txt": "c"
+  })
   render(<Surface cwd="/a" />)
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
   fireEvent.click(await screen.findByRole("treeitem", { name: "alpha.txt" }))
@@ -840,7 +935,9 @@ test("single-click replaces a clean preview, double-click pins it, and editing p
   await waitFor(() => expect(screen.queryByRole("tab", { name: "alpha.txt" })).toBeNull())
   fireEvent.doubleClick(screen.getByRole("treeitem", { name: "beta.txt" }))
   fireEvent.click(screen.getByRole("treeitem", { name: "alpha.txt" }))
-  fireEvent.change(await screen.findByDisplayValue("a"), { target: { value: "edited" } })
+  fireEvent.change(await screen.findByDisplayValue("a"), {
+    target: { value: "edited" }
+  })
   fireEvent.click(screen.getByRole("treeitem", { name: "gamma.txt" }))
   await screen.findByRole("tab", { name: "gamma.txt" })
   expect(document.body).toContainOneByRole("tab", { name: "beta.txt" })
@@ -888,14 +985,22 @@ test("row drag prevents native text selection without blocking inline rename inp
   render(<Surface cwd="/a" />)
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
   const file = await screen.findByRole("treeitem", { name: "one.txt" })
-  const down = new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 })
+  const down = new MouseEvent("pointerdown", {
+    bubbles: true,
+    cancelable: true,
+    button: 0
+  })
   fireEvent(file, down)
   expect(down.defaultPrevented).toBe(true)
   fireEvent(document, new MouseEvent("pointerup", { bubbles: true }))
   fireEvent.contextMenu(file)
   fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }))
   const input = await screen.findByRole("textbox", { name: "Rename" })
-  const renameDown = new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 })
+  const renameDown = new MouseEvent("pointerdown", {
+    bubbles: true,
+    cancelable: true,
+    button: 0
+  })
   fireEvent(input, renameDown)
   expect(renameDown.defaultPrevented).toBe(false)
 })
@@ -919,13 +1024,23 @@ test("unmount releases a watch that finishes after workspace creation is cancell
     </StrictMode>
   )
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
-  await waitFor(() => expect(native.invoke).toHaveBeenCalledWith("workspace_watch", { path: "/a", enabled: true }))
+  await waitFor(() =>
+    expect(native.invoke).toHaveBeenCalledWith("workspace_watch", {
+      path: "/a",
+      enabled: true
+    })
+  )
   view.unmount()
   await act(async () => {
     required(completeWatch)()
     await pendingWatch
   })
-  await waitFor(() => expect(native.invoke).toHaveBeenCalledWith("workspace_watch", { path: "/a", enabled: false }))
+  await waitFor(() =>
+    expect(native.invoke).toHaveBeenCalledWith("workspace_watch", {
+      path: "/a",
+      enabled: false
+    })
+  )
   expect(localStorage.getItem("workspace:/a")).toBeNull()
   expect(native.invoke.mock.calls.filter(([command]) => command === "workspace_dirty")).toHaveLength(0)
 
@@ -944,13 +1059,17 @@ test("cancelling application exit keeps the dirty document editable and allows a
   render(<Surface cwd="/a" />)
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
   fireEvent.doubleClick(await screen.findByRole("treeitem", { name: "one.txt" }))
-  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), { target: { value: "unsaved" } })
+  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), {
+    target: { value: "unsaved" }
+  })
   await act(() => Promise.try(() => requestExit()))
   fireEvent.click(await screen.findByRole("button", { name: "Cancel" }))
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
   expect(native.invoke.mock.calls.filter(([command]) => command === "workspace_exit")).toHaveLength(0)
   expect(screen.getByRole("textbox", { name: "Code" })).toHaveValue("unsaved")
-  fireEvent.change(screen.getByRole("textbox", { name: "Code" }), { target: { value: "continued editing" } })
+  fireEvent.change(screen.getByRole("textbox", { name: "Code" }), {
+    target: { value: "continued editing" }
+  })
   await act(() => Promise.try(() => requestExit()))
   fireEvent.click(await screen.findByRole("button", { name: "Save" }))
   await waitFor(() => expect(native.invoke).toHaveBeenCalledWith("workspace_exit"))
@@ -965,7 +1084,9 @@ test("saving on exit succeeds when the saved background document is deferred", a
   render(<Surface cwd="/a" />)
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
   fireEvent.doubleClick(await screen.findByRole("treeitem", { name: "file0.txt" }))
-  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), { target: { value: "saved on exit" } })
+  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), {
+    target: { value: "saved on exit" }
+  })
   for (let index = 1; index < 14; index++) {
     fireEvent.doubleClick(screen.getByRole("treeitem", { name: `file${index}.txt` }))
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Code" })).toHaveValue(`body ${index}`))
@@ -985,10 +1106,14 @@ test("edits to an approved project while another exit prompt is open prevent exi
   const view = render(<Surface cwd="/a" />)
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
   fireEvent.doubleClick(await screen.findByRole("treeitem", { name: "one.txt" }))
-  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), { target: { value: "first draft" } })
+  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), {
+    target: { value: "first draft" }
+  })
   view.rerender(<Surface cwd="/b" />)
   fireEvent.doubleClick(await screen.findByRole("treeitem", { name: "two.txt" }))
-  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), { target: { value: "second draft" } })
+  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), {
+    target: { value: "second draft" }
+  })
   await act(() => {
     return Promise.try(() => {
       requestExit()
@@ -1044,8 +1169,8 @@ test("a temporary chat that lands in a project opens the four-column layout", as
 
 test("a temporary chat never shows or opens the workspace, even with its own folder", async () => {
   render(<Surface cwd="/quick/Chat/2026-11-22" reason="temporary" defaultOpen chat />)
-  // No workspace switch is mounted at all: not the tree, comments, or 四方格.
-  expect(screen.queryByTestId("header-tree-toggle")).toBeNull()
+  // No workspace switch is mounted at all: not the tree, comments, or chat-header button.
+  expect(screen.queryByTestId("tree-toggle")).toBeNull()
   expect(screen.queryByTestId("header-comments-toggle")).toBeNull()
   expect(screen.queryByRole("button", { name: "Open preview area" })).toBeNull()
   expect(document.querySelector(".file-workspace-layout")).toHaveAttribute("data-open", "false")
@@ -1073,7 +1198,11 @@ test("project tree shortcut ignores a response belonging to a previous project",
     })
   const view = render(<Surface cwd="/a" />)
   fireEvent.keyDown(window, { key: "E", ctrlKey: true, shiftKey: true })
-  await waitFor(() => expect(native.invoke).toHaveBeenCalledWith("workspace_open", { path: "/a" }))
+  await waitFor(() =>
+    expect(native.invoke).toHaveBeenCalledWith("workspace_open", {
+      path: "/a"
+    })
+  )
   view.rerender(<Surface cwd="/b" />)
   await act(() => Promise.try(() => finish("/a")))
   expect(screen.queryByRole("tree")).toBeNull()
@@ -1084,7 +1213,9 @@ test("project tree shortcut ignores a response belonging to a previous project",
 })
 
 test("new tabs keep the existing preview, support middle close and restore their selection", async () => {
-  await adapter.writeFile("/a/two.txt", new TextEncoder().encode("second"), { mode: "create" })
+  await adapter.writeFile("/a/two.txt", new TextEncoder().encode("second"), {
+    mode: "create"
+  })
   const view = render(<Surface cwd="/a" />)
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
   expect(await screen.findByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true")
@@ -1099,8 +1230,11 @@ test("new tabs keep the existing preview, support middle close and restore their
   fireEvent.click(screen.getByRole("button", { name: "New tab" }))
   await waitFor(() =>
     expect(
-      (JSON.parse(required(localStorage.getItem("workspace:/a"))) as { tabLayout: { activeIndex: number } }).tabLayout
-        .activeIndex
+      (
+        JSON.parse(required(localStorage.getItem("workspace:/a"))) as {
+          tabLayout: { activeIndex: number }
+        }
+      ).tabLayout.activeIndex
     ).toBe(2)
   )
   view.unmount()
@@ -1116,7 +1250,11 @@ test("the new-tab card opens the ALWith U⁺ guide", async () => {
   vi.mocked(openGuideWindow).mockResolvedValueOnce()
   render(<Surface cwd="/a" />)
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
-  fireEvent.click(await screen.findByRole("button", { name: "Discover ALWith U⁺ ALWith U⁺ Guide" }))
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "Discover ALWith U⁺ ALWith U⁺ Guide"
+    })
+  )
   await waitFor(() => expect(openGuideWindow).toHaveBeenCalledTimes(1))
   expect(screen.queryByRole("dialog")).toBeNull()
 })
@@ -1173,12 +1311,11 @@ test("chat reveal navigates the unified canvas back from a split preview", async
   await waitFor(() => expect(navigate).toHaveBeenLastCalledWith("preview"))
   context.selected = 2
   view.rerender(surface(0))
-  fireEvent.click(await screen.findByRole("button", { name: "Maximize" }))
   view.rerender(surface(1))
   await waitFor(() => expect(navigate).toHaveBeenLastCalledWith("chat"))
 })
 
-test("the titlebar restores an expanded workspace before closing it on the next click", async () => {
+test("the titlebar closes the workspace without a duplicate local close control", async () => {
   const setWorkspace = vi.fn()
   const navigate = vi.fn()
   render(
@@ -1199,18 +1336,18 @@ test("the titlebar restores an expanded workspace before closing it on the next 
   )
   fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
   fireEvent.click(await screen.findByRole("treeitem", { name: "one.txt" }))
-  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), { target: { value: "retained edit" } })
-  // Expanded (view mode) exercises the same restore branch as a preview paged onto a third screen.
-  fireEvent.click(screen.getByRole("button", { name: "Maximize" }))
-  expect(setWorkspace).toHaveBeenLastCalledWith({ chat: 0, preview: 1000, visible: true, maximized: true })
-  // In view mode the toolbar toggle is labelled "Open preview area"; its first click restores.
-  fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
-  expect(setWorkspace).toHaveBeenLastCalledWith({ chat: 320, preview: 680, visible: true, maximized: false })
-  expect(navigate).toHaveBeenLastCalledWith("chat")
+  fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), {
+    target: { value: "retained edit" }
+  })
   expect(screen.getByRole("textbox", { name: "Code" })).toHaveValue("retained edit")
   expect(screen.getByRole("button", { name: "Close workspace" })).toHaveAttribute("aria-expanded", "true")
   fireEvent.click(screen.getByRole("button", { name: "Close workspace" }))
-  expect(setWorkspace).toHaveBeenLastCalledWith({ chat: 1000, preview: 0, visible: false, maximized: false })
+  expect(setWorkspace).toHaveBeenLastCalledWith({
+    chat: 1000,
+    preview: 0,
+    visible: false,
+    maximized: false
+  })
   expect(screen.getByRole("button", { name: "Open preview area" })).toHaveAttribute("aria-expanded", "false")
 })
 
@@ -1235,7 +1372,7 @@ test("Windows workspace controls follow the actual canvas screen without resetti
   )
   try {
     const view = render(layout(1))
-    fireEvent.click(within(target).getByRole("button", { name: "Open preview area" }))
+    fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
     fireEvent.click(await screen.findByRole("treeitem", { name: "one.txt" }))
     fireEvent.change(await screen.findByRole("textbox", { name: "Code" }), {
       target: { value: "retained across screens" }
@@ -1243,7 +1380,7 @@ test("Windows workspace controls follow the actual canvas screen without resetti
     for (const selected of [0, 2, 1, 0, 1]) {
       view.rerender(layout(selected))
       if (selected === 1)
-        expect(within(target).getByRole("button", { name: "Close workspace" })).toHaveAttribute("aria-expanded", "true")
+        expect(screen.getByRole("button", { name: "Close workspace" })).toHaveAttribute("aria-expanded", "true")
       else expect(target).toBeEmptyDOMElement()
     }
     expect(screen.getByRole("textbox", { name: "Code" })).toHaveValue("retained across screens")
@@ -1271,14 +1408,13 @@ test("a directory-less (missing) surface starts with the file column closed and 
     expect(slab()).toHaveAttribute("aria-hidden", "true")
     expect(slab()?.hasAttribute("inert")).toBe(true)
     expect(screen.getByTestId("workspace-empty-state")).toHaveAttribute("data-workspace-empty-reason", "missing")
-    // The header toggle and 四方格 must not claim the four columns are open.
-    expect(screen.getByTestId("header-tree-toggle")).toHaveAttribute("aria-expanded", "false")
+    // The chat-header workspace control must not claim the columns are open.
     expect(screen.getByRole("button", { name: "Open preview area" })).toHaveAttribute("aria-expanded", "false")
     expect(info).not.toHaveBeenCalled()
 
     // P0-5 minimum: a click is never a dead end — toast + an opened, actionable empty state.
     await act(async () => {
-      fireEvent.click(screen.getByTestId("header-tree-toggle"))
+      fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
     })
     expect(layout()).toHaveAttribute("data-open", "true")
     expect(slab()).toHaveAttribute("aria-hidden", "false")
@@ -1338,6 +1474,7 @@ test("四方格 on the default two-column, directory-less surface opens the acti
 test("an invalid empty state writes a folder pick under the app's directoryKey, not __draft__", async () => {
   const chosen = "/Users/me/Documents/ALWith/groups/定价会"
   pickedGroupDirectory = chosen
+  native.dialogOpen.mockResolvedValueOnce(chosen)
   const draftBefore = projectDirectoryAttempt(DRAFT_DIRECTORY_KEY)
   render(
     <Surface
@@ -1357,5 +1494,5 @@ test("an invalid empty state writes a folder pick under the app's directoryKey, 
   expect(projectDirectoryAttempt("qa-selected-session")?.invalid).toBeUndefined()
   // The whole point of ④: the draft key is untouched in the "selected but not published" frame.
   expect(projectDirectoryAttempt(DRAFT_DIRECTORY_KEY)).toBe(draftBefore)
-  expect(native.invoke).toHaveBeenCalledWith("pick_group_directory")
+  expect(native.dialogOpen).toHaveBeenCalledWith(expect.objectContaining({ directory: true, multiple: false }))
 })

@@ -36,19 +36,26 @@ test("composer is a distinct card inside the chat column", () => {
   expect(dock).toContain("background: transparent")
   expect(dock).not.toContain("border-block-start: 1px solid")
 
-  // The card is the one raised control at the bottom: a real border, radius and fill separate it
-  // from the transcript instead of letting the input disappear into the page background.
-  const shell = /\[data-composer\] > \[data-chat-drop-zone\] > \.relative:has\(> form > \.codex-composer-surface\)\s*\{([^}]*)\}/.exec(styles)?.[1] ?? ""
-  expect(shell).toContain("border: 1px solid")
+  // The card is the one raised control at the bottom: a filled surface, radius and a single
+  // inset highlight separate it from the transcript without drawing another outline.
+  const shell =
+    /\[data-composer\] > \[data-chat-drop-zone\] > \.relative:has\(> form > \.codex-composer-surface\)\s*\{([^}]*)\}/.exec(
+      styles
+    )?.[1] ?? ""
+  expect(shell).toContain("border: 0")
   expect(shell).toContain("border-radius: 1.25rem")
   expect(shell).toContain("background: color-mix")
   expect(shell).toContain("box-shadow:")
+  expect(shell).toContain("inset 0 1px 0")
   expect(shell).not.toContain("background: transparent")
   expect(shell).toContain("background-image: none")
   expect(styles).toMatch(/\[data-chat-drop-zone\] > \[data-composer\]:has\(form > \.codex-composer-surface\)/)
   // Both children are transparent: no second fill can disagree with the first by construction.
   const surface = /\[data-composer\] \.codex-composer-surface\s*\{([^}]*)\}/.exec(styles)?.[1] ?? ""
-  const header = /\[data-composer\] > \[data-chat-drop-zone\] \.relative > \[data-chat-input-header\]\s*\{([^}]*)\}/.exec(styles)?.[1] ?? ""
+  const header =
+    /\[data-composer\] > \[data-chat-drop-zone\] \.relative > \[data-chat-input-header\]\s*\{([^}]*)\}/.exec(
+      styles
+    )?.[1] ?? ""
   expect(styles).not.toMatch(/\[data-composer\] \[data-chat-input-header\]/)
   expect(surface).toContain("background: transparent")
   expect(surface).toContain("box-shadow: none")
@@ -70,14 +77,12 @@ test("composer is a distinct card inside the chat column", () => {
 })
 
 test("transcript and composer share one adaptive width while the turn rail floats", () => {
-  expect(styles).toContain(
-    "--chat-content-width: min(var(--chat-column-width), calc(100% - var(--chat-rail-gutter)))"
-  )
+  expect(styles).toContain("--chat-content-width: min(var(--chat-column-width), calc(100% - var(--chat-rail-gutter)))")
   expect(styles).toContain("--chat-composer-width: min(var(--chat-column-width), 100%)")
   expect(styles).toContain("--chat-rail-gutter: 2rem")
-  // The rail is an absolute overlay with a 28px hit lane, not a reserved 48px column.
+  // The rail is an absolute overlay with a compact hit lane, not a reserved 48px column.
   expect(styles).toMatch(
-    /\[data-timeline-user-message-navigation-content\] \.timeline-user-message-navigation-row\s*\{\s*width: 28px;/
+    /\[data-timeline-user-message-navigation-content\] \.timeline-user-message-navigation-row\s*\{\s*width: 24px;/
   )
   expect(styles).toMatch(
     /\[data-timeline-user-message-navigation-content\]\s*\{\s*max-width:\s*var\(--chat-content-width\)/
@@ -88,9 +93,10 @@ test("transcript and composer share one adaptive width while the turn rail float
 })
 
 test("a populated composer status row has its own tint and hairline", () => {
-  const status = /\[data-composer\] > \[data-chat-drop-zone\] > \.relative > \[data-chat-input-header\]:has\(button, span\)\s*\{([^}]*)\}/.exec(
-    styles
-  )?.[1] ?? ""
+  const status =
+    /\[data-composer\] > \[data-chat-drop-zone\] > \.relative > \[data-chat-input-header\]:has\(button, span\)\s*\{([^}]*)\}/.exec(
+      styles
+    )?.[1] ?? ""
   expect(status).toContain("background-image: linear-gradient")
   expect(status).toContain("var(--foreground) 6%")
   expect(status).toContain("box-shadow: inset 0 -1px 0")
@@ -158,9 +164,6 @@ test("the accent reaches the main window through the send key, not a global wash
   expect(send).toContain("background-color: var(--settings-accent)")
   expect(send).toContain("color: var(--accent-on)")
   expect(styles).not.toMatch(/\[data-composer\] \.codex-composer-surface:focus-within/)
-  // The whole-window wash must stay a whisper: raising it again is what dyed the neutral
-  // surfaces and fought the white documents.
-  expect(styles).toMatch(/--accent-wash: 1\.2%/)
   // Every accent preset needs a readable foreground on its own fill.
   expect(styles).toMatch(/:root\[data-accent="lemon-green"\][^{]*\{[^}]*--accent-on:/)
   expect(styles).toMatch(/\.dark\s*\{\s*--accent-on:/)
@@ -207,7 +210,9 @@ test("the welcome composer keeps one fixed footprint across tabs", () => {
   expect(styles).toMatch(
     /\.welcome-hero-composer \[data-composer\] > \[data-chat-drop-zone\] > \.relative:has\(> form > \.codex-composer-surface\)\s*\{[^}]*min-height: 10\.5rem/
   )
-  expect(styles).not.toMatch(/data-welcome-mode="chat"\] \.welcome-hero-composer \[data-composer\] \.alwith-composer-textarea/)
+  expect(styles).not.toMatch(
+    /data-welcome-mode="chat"\] \.welcome-hero-composer \[data-composer\] \.alwith-composer-textarea/
+  )
   expect(styles).toMatch(
     /\.welcome-hero-composer \[data-composer\] form > div:has\(\.chat-composer-toolbar\)\s*\{[^}]*flex: 1/
   )

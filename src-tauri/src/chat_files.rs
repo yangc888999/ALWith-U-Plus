@@ -173,6 +173,42 @@ pub async fn chat_write_text_attachment(
     .map_err(|error| error.to_string())?
 }
 
+/// Materialises a pasted/history image into the app cache so Open / Open in side panel / Copy can
+/// use the same file-path pipeline as a real attachment. Returns the absolute path.
+#[tauri3_specta::command]
+pub async fn chat_write_image_attachment(
+    window: tauri::WebviewWindow, name: String, data: String,
+) -> Result<String, String> {
+    if !matches!(window.label(), "main" | "chat") {
+        return Err("Only chat windows can materialize chat images".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|error| error.to_string())?;
+    const LIMIT: usize = 32 * 1024 * 1024;
+    if bytes.len() > LIMIT {
+        return Err("Image exceeds the 32 MiB attachment limit".into());
+    }
+    image::guess_format(&bytes).map_err(|error| error.to_string())?;
+    let name = name.rsplit(['/', '\\']).next().filter(|value| !value.is_empty()).unwrap_or("image.png");
+    let directory =
+        window.app_handle().path().app_cache_dir().map_err(|error| error.to_string())?.join("chat-attachments");
+    let file_name = format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|error| error.to_string())?
+            .as_nanos()
+    );
+    let path = directory.join(format!("{file_name}-{name}"));
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
+        path.to_str().map(str::to_owned).ok_or_else(|| "Invalid attachment path".into())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[cfg(test)]
 #[path = "__tests__/chat_files.rs"]
 mod tests;

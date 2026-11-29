@@ -3,7 +3,6 @@ import { act, fireEvent, render, waitFor, within } from "@testing-library/react"
 import { toast } from "sonner"
 import { afterEach, expect, test, vi } from "vitest"
 
-import { WorkspaceContext } from "@/features/workspace/context"
 import { openPathInApp } from "@/lib/open-with-app"
 
 import * as files from "../../file-actions"
@@ -13,6 +12,10 @@ vi.mock("@/lib/open-with-app", () => ({
   openPathInApp: vi.fn().mockResolvedValue(undefined)
 }))
 vi.mock("@tauri-apps/plugin-opener", async (importOriginal) => ({ ...(await importOriginal<object>()) }))
+const invoke = vi.hoisted(() => vi.fn(async () => "/tmp/materialized.png"))
+vi.mock("@tauri-apps/api/core", () => ({ invoke }))
+const writeImage = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeImage }))
 
 import { initI18n } from "@/lib/i18n"
 
@@ -56,15 +59,10 @@ test("image previews expose a visible close button and still close with Escape",
   await waitFor(() => expect(view.queryByRole("dialog")).toBeNull())
 }, 15_000)
 
-test("preview toolbar zooms, downloads the original, opens its local path and hands it to the side panel", async () => {
+test("preview toolbar zooms, downloads the original and opens its local path", async () => {
   const download = vi.spyOn(files, "downloadChatFile").mockResolvedValue(true)
   const open = vi.spyOn(opener, "openPath").mockResolvedValue()
-  const openFile = vi.fn().mockResolvedValue(undefined)
-  const view = render(
-    <WorkspaceContext value={{ visible: false, toggle: vi.fn(), openFile, openProject: vi.fn(), revealEntry: vi.fn() }}>
-      <ImageLightbox />
-    </WorkspaceContext>
-  )
+  const view = render(<ImageLightbox />)
   mounted.push(view)
   act(() => openImageLightbox("data:image/png;base64,aGVsbG8=", "Portrait", "/tmp/portrait.png"))
   const dialog = view.getByRole("dialog")
@@ -81,29 +79,19 @@ test("preview toolbar zooms, downloads the original, opens its local path and ha
   fireEvent.click(within(dialog).getByRole("button", { name: "Open with" }))
   fireEvent.click(await view.findByRole("menuitem", { name: "Preview" }))
   await waitFor(() => expect(openPathInApp).toHaveBeenCalledWith("com.apple.Preview", "/tmp/portrait.png"))
-  fireEvent.click(within(dialog).getByRole("button", { name: "Open in side panel" }))
-  await waitFor(() => expect(openFile).toHaveBeenCalledWith("/tmp/portrait.png", "/tmp"))
-  await waitFor(() => expect(view.queryByRole("dialog")).toBeNull())
+  expect(within(dialog).queryByRole("button", { name: "Open in side panel" })).toBeNull()
 })
 
-test("a local source path in the title still enables Open and the side panel", async () => {
+test("a local source path in the title still enables Open", async () => {
   const open = vi.spyOn(opener, "openPath").mockResolvedValue()
-  const openFile = vi.fn().mockResolvedValue(undefined)
-  const view = render(
-    <WorkspaceContext value={{ visible: false, toggle: vi.fn(), openFile, openProject: vi.fn(), revealEntry: vi.fn() }}>
-      <ImageLightbox />
-    </WorkspaceContext>
-  )
+  const view = render(<ImageLightbox />)
   mounted.push(view)
   act(() => openImageLightbox("data:image/png;base64,aGVsbG8=", "/tmp/report.html"))
   const dialog = view.getByRole("dialog")
   expect(within(dialog).getByRole("button", { name: "Open" })).not.toBeDisabled()
   fireEvent.click(within(dialog).getByRole("button", { name: "Open" }))
   await waitFor(() => expect(open).toHaveBeenCalledWith("/tmp/report.html"))
-  const sidePanel = within(dialog).getByRole("button", { name: "Open in side panel" })
-  await waitFor(() => expect(sidePanel).not.toBeDisabled())
-  fireEvent.click(sidePanel)
-  await waitFor(() => expect(openFile).toHaveBeenCalledWith("/tmp/report.html", "/tmp"))
+  expect(within(dialog).queryByRole("button", { name: "Open in side panel" })).toBeNull()
 })
 
 test("fit mode leaves sizing to CSS so scrollbars cannot re-trigger the measured fit", async () => {
@@ -127,34 +115,40 @@ test("fit mode leaves sizing to CSS so scrollbars cannot re-trigger the measured
 test("failed file actions report the error and keep the preview usable", async () => {
   vi.spyOn(files, "downloadChatFile").mockRejectedValue(new Error("Disk full"))
   const error = vi.spyOn(toast, "error").mockImplementation(() => "error")
-  const openFile = vi.fn().mockRejectedValue(new Error("Cannot open workspace"))
-  const view = render(
-    <WorkspaceContext value={{ visible: false, toggle: vi.fn(), openFile, openProject: vi.fn(), revealEntry: vi.fn() }}>
-      <ImageLightbox />
-    </WorkspaceContext>
-  )
+  const view = render(<ImageLightbox />)
   mounted.push(view)
   act(() => openImageLightbox("data:image/png;base64,aGVsbG8=", "Portrait", "/tmp/portrait.png"))
   fireEvent.click(view.getByRole("button", { name: "Download portrait.png" }))
   await waitFor(() => expect(error).toHaveBeenCalledWith("Disk full"))
-  await waitFor(() => expect(view.getByRole("button", { name: "Open in side panel" })).not.toBeDisabled())
-  fireEvent.click(view.getByRole("button", { name: "Open in side panel" }))
-  await waitFor(() => expect(error).toHaveBeenCalledWith("Cannot open workspace"))
   expect(view.getByRole("dialog")).toBeDefined()
   fireEvent.click(view.getByRole("button", { name: "Close preview" }))
   await waitFor(() => expect(view.queryByRole("dialog")).toBeNull())
 })
 
-test("inline-only images disable local opening and reset zoom when another image opens", async () => {
+test("inline-only images materialize a local file, allow copy, and reset zoom", async () => {
   const view = render(<ImageLightbox />)
   mounted.push(view)
   act(() => openImageLightbox("data:image/png;base64,aGVsbG8=", "Inline"))
-  expect(view.getByRole("button", { name: "Open" })).toBeDisabled()
-  expect(view.getByRole("button", { name: "Open in side panel" })).toBeDisabled()
+  expect(view.getByRole("button", { name: "Open" })).not.toBeDisabled()
+  expect(view.queryByRole("button", { name: "Open in side panel" })).toBeNull()
   fireEvent.click(view.getByRole("button", { name: "Zoom" }))
   fireEvent.click(view.getByRole("menuitemradio", { name: "200%" }))
   act(() => openImageLightbox("data:image/png;base64,bmV4dA==", "Next"))
   expect(view.getByRole("button", { name: "Zoom" }).textContent).toContain("Fit")
   fireEvent.click(view.getByRole("button", { name: "Close preview" }))
   await waitFor(() => expect(view.queryByRole("dialog")).toBeNull())
+})
+
+
+test("history images open through a materialized cache file and copy from the image context menu", async () => {
+  const open = vi.spyOn(opener, "openPath").mockResolvedValue()
+  const view = render(<ImageLightbox />)
+  mounted.push(view)
+  act(() => openImageLightbox("data:image/png;base64,aGVsbG8=", "image.png"))
+  fireEvent.click(view.getByRole("button", { name: "Open" }))
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("chat_write_image_attachment", expect.any(Object)))
+  await waitFor(() => expect(open).toHaveBeenCalledWith("/tmp/materialized.png"))
+  fireEvent.contextMenu(view.getByRole("dialog").querySelector("img")!)
+  fireEvent.click(view.getByRole("menuitem", { name: "Copy image" }))
+  await waitFor(() => expect(writeImage).toHaveBeenCalled())
 })

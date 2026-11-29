@@ -24,7 +24,6 @@ import i18n from "@/lib/i18n"
 
 import { version as hostVersion } from "../../../package.json"
 import { ensureBundledExtensions } from "./bundled"
-import { createHostCapabilities } from "./capabilities"
 import { commonCapabilities } from "./capabilities/common"
 import { createLegacyHost, createPluginHost } from "./legacy/host"
 import { createExtensionStartup } from "./startup-service"
@@ -52,10 +51,6 @@ export function getRuntime(): ExtensionRuntime {
       [legacy.legacyHostCapability.id]: createLegacyHost((id) =>
         runtime?.snapshot().native?.installations.find((item) => item.id === id)
       ),
-      ...createHostCapabilities((id) => {
-        if (!runtime) throw new Error("Extension runtime is not initialized")
-        return runtime.snapshot().native?.installations.find((item) => item.id === id)
-      }, reportExtensionError),
       [sdk.httpCapability.id]: createTauriHttp({
         allowUrl: (url) =>
           ["https://api.alwith.ai", "https://api-dev.alwith.ai"].includes(url.origin) &&

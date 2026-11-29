@@ -31,6 +31,8 @@ import {
   DialogTitle
 } from "@/components/ui/dialog"
 import { commands } from "@/bindings"
+import { chooseFolder } from "@/features/chat/draft-project-picker"
+import { withOnlineBiOverlayHidden } from "@/features/workspace/online-bi"
 import { groupRoles } from "@/lib/group-roles"
 import { groups as listGroups, newGroupId, setGroup, type GroupConfig } from "@/lib/groups"
 import { groupPreferences } from "@/lib/group-preferences"
@@ -188,8 +190,7 @@ export function CreateMeetingDialog({
         : `${(parentDirectory ?? "~/Documents/ALWith/groups").replace(/\/+$/, "")}/${slugOf(trimmedName)}`
 
   const addFolder = (): void => {
-    void commands
-      .pickGroupDirectory()
+    void withOnlineBiOverlayHidden(() => chooseFolder(null))
       .then((picked) => {
         if (picked === null || picked === "") return
         setMaterialFolders((previous) =>
@@ -202,8 +203,7 @@ export function CreateMeetingDialog({
   }
 
   const pickParent = (): void => {
-    void commands
-      .pickGroupDirectory()
+    void withOnlineBiOverlayHidden(() => chooseFolder(parentDirectory))
       .then((picked) => {
         if (picked !== null && picked !== "") setParentDirectory(picked.replace(/\/+$/, ""))
       })

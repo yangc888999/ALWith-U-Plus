@@ -1,13 +1,15 @@
 :root[data-alwith-bi-theme="dark"] {
-  --c-surface: #171a21 !important;
-  --c-border: #2b303b !important;
-  --c-text-dim: #9aa4b2 !important;
+  --c-text: #ffffff !important;
+  --c-accent: #00c29a !important;
+  --c-surface: #242424 !important;
+  --c-border: #3a3a3a !important;
+  --c-text-dim: #b3b3b3 !important;
   color-scheme: dark !important;
 }
 :root[data-alwith-bi-theme="dark"],
 :root[data-alwith-bi-theme="dark"] body {
-  background: #0f1115 !important;
-  color: #e6e9ef !important;
+  background: #1f1f1f !important;
+  color: #ffffff !important;
 }
 html[data-alwith-bi-theme="dark"] .stApp,
 html[data-alwith-bi-theme="dark"] [data-testid="stAppViewContainer"],
@@ -15,19 +17,19 @@ html[data-alwith-bi-theme="dark"] [data-testid="stMain"],
 html[data-alwith-bi-theme="dark"] [data-testid="stHeader"],
 html[data-alwith-bi-theme="dark"] [data-testid="stMainBlockContainer"],
 html[data-alwith-bi-theme="dark"] .block-container {
-  background: #0f1115 !important;
-  color: #e6e9ef !important;
+  background: #1f1f1f !important;
+  color: #ffffff !important;
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stSidebar"],
 html[data-alwith-bi-theme="dark"] [data-testid="stSidebarContent"] {
-  background: #12141a !important;
-  border-color: #2b303b !important;
+  background: #1f1f1f !important;
+  border-color: #3a3a3a !important;
   box-shadow: none !important;
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stSidebar"] [data-testid="stMarkdown"] p,
 html[data-alwith-bi-theme="dark"] [data-testid="stSidebar"] [data-testid="stMarkdown"] li,
 html[data-alwith-bi-theme="dark"] [data-testid="stSidebar"] label {
-  color: #9aa4b2 !important;
+  color: #b3b3b3 !important;
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stExpander"],
 html[data-alwith-bi-theme="dark"] [data-testid="metric-container"],
@@ -38,16 +40,16 @@ html[data-alwith-bi-theme="dark"] [data-testid="stForm"],
 html[data-alwith-bi-theme="dark"] [data-testid="stAlert"],
 html[data-alwith-bi-theme="dark"] [data-testid="stCodeBlock"],
 html[data-alwith-bi-theme="dark"] [data-testid="stTable"] {
-  background: #171a21 !important;
-  border-color: #2b303b !important;
-  color: #e6e9ef !important;
+  background: #242424 !important;
+  border-color: #3a3a3a !important;
+  color: #ffffff !important;
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stAlert"] * {
-  color: #e6e9ef !important;
+  color: #ffffff !important;
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stDataFrame"] {
-  background: #171a21 !important;
-  border-color: #2b303b !important;
+  background: #242424 !important;
+  border-color: #3a3a3a !important;
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stTextInput"] input,
 html[data-alwith-bi-theme="dark"] [data-testid="stNumberInput"] input,
@@ -63,81 +65,86 @@ html[data-alwith-bi-theme="dark"] [data-testid="stSelectbox"] .react-aria-ComboB
 html[data-alwith-bi-theme="dark"] [data-testid="stMultiSelect"] .react-aria-ComboBox,
 html[data-alwith-bi-theme="dark"] [data-testid="stMultiSelect"] .react-aria-ComboBox > div,
 html[data-alwith-bi-theme="dark"] [role="combobox"] {
-  background: #171a21 !important;
-  border-color: #2b303b !important;
-  color: #e6e9ef !important;
+  background: #242424 !important;
+  border-color: #3a3a3a !important;
+  color: #ffffff !important;
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stSelectbox"] .react-aria-ComboBox input,
 html[data-alwith-bi-theme="dark"] [data-testid="stMultiSelect"] .react-aria-ComboBox input {
   background: transparent !important;
-  color: #e6e9ef !important;
-  -webkit-text-fill-color: #e6e9ef !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stSelectbox"] .react-aria-ComboBox input::placeholder,
 html[data-alwith-bi-theme="dark"] [data-testid="stMultiSelect"] .react-aria-ComboBox input::placeholder {
-  color: #7d8797 !important;
-  -webkit-text-fill-color: #7d8797 !important;
+  color: #8a8a8a !important;
+  -webkit-text-fill-color: #8a8a8a !important;
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stSelectbox"] *,
 html[data-alwith-bi-theme="dark"] [data-testid="stMultiSelect"] *,
 html[data-alwith-bi-theme="dark"] [data-testid="stDateInput"] * {
-  border-color: #2b303b !important;
+  border-color: #3a3a3a !important;
 }
 html[data-alwith-bi-theme="dark"] [role="listbox"],
 html[data-alwith-bi-theme="dark"] [role="option"] {
-  background: #171a21 !important;
-  color: #e6e9ef !important;
+  background: #242424 !important;
+  color: #ffffff !important;
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stBaseButton-secondary"],
 html[data-alwith-bi-theme="dark"] [data-testid="stBaseButton-tertiary"],
 html[data-alwith-bi-theme="dark"] [data-testid="stPopoverButton"],
 html[data-alwith-bi-theme="dark"] [data-testid="stDownloadButton"] button,
 html[data-alwith-bi-theme="dark"] [data-testid="stFormSubmitButton"] button {
-  background: #171a21 !important;
-  border-color: #2b303b !important;
-  color: #e6e9ef !important;
+  background: #242424 !important;
+  border-color: #3a3a3a !important;
+  color: #ffffff !important;
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stBaseButton-primary"],
 html[data-alwith-bi-theme="dark"] [data-testid="stBaseButton-primaryFormSubmit"] {
   background: var(--c-accent) !important;
-  color: #fff !important;
+  color: #061e19 !important;
   border-color: transparent !important;
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stTabs"] > div,
 html[data-alwith-bi-theme="dark"] [data-testid="stTabs"] [role="tablist"] {
-  background: #171a21 !important;
-  border-color: #2b303b !important;
+  background: #242424 !important;
+  border-color: #3a3a3a !important;
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stTabs"] [data-testid="stTab"] {
   background: transparent !important;
-  color: #9aa4b2 !important;
+  color: #b3b3b3 !important;
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] {
-  background: rgba(91, 140, 255, 0.14) !important;
-  color: #7aa2ff !important;
+  background: rgba(0, 194, 154, 0.14) !important;
+  color: #00c29a !important;
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stTabs"] [data-testid="stTab"] p {
   color: inherit !important;
 }
 html[data-alwith-bi-theme="dark"] body div[role="radiogroup"] label[data-testid="stRadioOption"]:not([data-selected="true"]) {
-  background: #171a21 !important;
-  border: 1px solid #2b303b !important;
+  background: #242424 !important;
+  border: 1px solid #3a3a3a !important;
 }
 html[data-alwith-bi-theme="dark"] body div[role="radiogroup"] label[data-testid="stRadioOption"]:not([data-selected="true"]) [data-testid="stMarkdownContainer"] p {
-  color: #c7ced9 !important;
+  color: #d6d6d6 !important;
 }
 html[data-alwith-bi-theme="dark"] body div[role="radiogroup"] label[data-testid="stRadioOption"][data-selected="true"] [data-testid="stMarkdownContainer"] p {
-  color: #ffffff !important;
+  color: #00c29a !important;
+}
+html[data-alwith-bi-theme="dark"] body div[role="radiogroup"] label[data-testid="stRadioOption"][data-selected="true"] {
+  background: rgba(0, 194, 154, 0.16) !important;
+  border-color: #009273 !important;
+  box-shadow: none !important;
 }
 html[data-alwith-bi-theme="dark"] button[data-variant="segmented_control"] {
-  background: #171a21 !important;
-  color: #9aa4b2 !important;
-  border-color: #2b303b !important;
+  background: #242424 !important;
+  color: #b3b3b3 !important;
+  border-color: #3a3a3a !important;
 }
 html[data-alwith-bi-theme="dark"] button[data-variant="segmented_control"][data-selected="true"] {
-  background: rgba(91, 140, 255, 0.16) !important;
-  color: #7aa2ff !important;
-  border-color: #3b5bdb !important;
+  background: rgba(0, 194, 154, 0.16) !important;
+  color: #00c29a !important;
+  border-color: #009273 !important;
 }
 html[data-alwith-bi-theme="dark"] button[data-variant="segmented_control"] p {
   color: inherit !important;
@@ -151,39 +158,75 @@ html[data-alwith-bi-theme="dark"] body div[role="radiogroup"] label[data-testid=
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stFormSubmitButton"] [data-testid="stBaseButton-primaryFormSubmit"] {
   background: var(--c-accent) !important;
-  color: #ffffff !important;
+  color: #061e19 !important;
   border-color: transparent !important;
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stTextInput"] input::placeholder,
 html[data-alwith-bi-theme="dark"] [data-testid="stNumberInput"] input::placeholder,
 html[data-alwith-bi-theme="dark"] [data-testid="stTextArea"] textarea::placeholder {
-  color: #7d8797 !important;
-  -webkit-text-fill-color: #7d8797 !important;
+  color: #8a8a8a !important;
+  -webkit-text-fill-color: #8a8a8a !important;
 }
-html[data-alwith-bi-theme="dark"] iframe[title*="report_doc_view"] {
-  filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(1.05);
-}
+/* No invert/filter on the report iframe: a full-page filter forces WebKit to re-composite a
+   large layer on every scroll and refresh. Reports keep their own legible light theme. */
 html[data-alwith-bi-theme="dark"] .bi-user-badge {
-  background: #171a21 !important;
-  color: #c7ced9 !important;
-  border-color: #2b303b !important;
+  background: #242424 !important;
+  color: #d6d6d6 !important;
+  border-color: #3a3a3a !important;
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stMarkdownContainer"] p,
 html[data-alwith-bi-theme="dark"] [data-testid="stMarkdownContainer"] li,
 html[data-alwith-bi-theme="dark"] label,
 html[data-alwith-bi-theme="dark"] [data-testid="stWidgetLabel"] {
-  color: #e6e9ef !important;
+  color: #ffffff !important;
 }
 html[data-alwith-bi-theme="dark"] [data-testid="stCaptionContainer"],
 html[data-alwith-bi-theme="dark"] [data-testid="stCaptionContainer"] p {
-  color: #9aa4b2 !important;
+  color: #b3b3b3 !important;
 }
-html[data-alwith-bi-theme="dark"] .echarts-container canvas {
-  filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(1.08) !important;
-}
-html[data-alwith-bi-theme="dark"] [data-testid="stDataFrame"] canvas {
-  filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.95) !important;
-}
+/* Canvas filters are intentionally absent: recolouring a whole ECharts/DataFrame layer on every
+   frame is expensive. The surrounding BI chrome is themed, charts keep their native palette. */
 html[data-alwith-bi-theme="dark"] .js-plotly-plot .modebar {
-  background: #171a21 !important;
+  background: #242424 !important;
+}
+
+/* BI's custom Streamlit theme sets text colours on many leaf containers, not only Markdown. A
+   broad but scoped dark override keeps sidebar labels, widget captions and select values readable
+   without touching the light theme. Links use the WorkBuddy brand green. */
+html[data-alwith-bi-theme="dark"] .stApp :is(div, span, p, label, li, small, strong, th, td) {
+  color: #ffffff !important;
+}
+html[data-alwith-bi-theme="dark"] .stApp a {
+  color: #00c29a !important;
+}
+html[data-alwith-bi-theme="dark"] .stApp :is(input, textarea) {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  caret-color: #ffffff !important;
+}
+html[data-alwith-bi-theme="dark"] .stApp :is(input, textarea)::placeholder {
+  color: #8a8a8a !important;
+  -webkit-text-fill-color: #8a8a8a !important;
+}
+
+/* BI's sidebar navigation is outside `.stApp`; its custom menu rows write their own dark text
+   colours with `!important`. The extra `body section` specificity is deliberate: it beats the
+   BI rules such as `section[data-testid="stSidebar"] [class*="st-key-navf_"] button p` without
+   needing to know its generated emotion class names. */
+html[data-alwith-bi-theme="dark"] [data-testid="stSidebar"] :is(div, span, p, label, li, small, strong, button) {
+  color: #ffffff !important;
+}
+html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] [class*="st-key-nav"] button,
+html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] [class*="st-key-nav"] button :is(p, span, div, label, small, strong) {
+  color: #d6d6d6 !important;
+}
+html[data-alwith-bi-theme="dark"] [data-testid="stSidebar"] a {
+  color: #00c29a !important;
+}
+/* Section captions in the BI sidebar use `stCaptionContainer` plus a parent opacity of 0.6.
+   That combination turns the already-muted caption almost black on a dark surface. */
+html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] [data-testid="stCaptionContainer"],
+html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {
+  color: #d6d6d6 !important;
+  opacity: 1 !important;
 }

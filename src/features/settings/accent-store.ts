@@ -5,14 +5,7 @@ import { useEffect } from "react"
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
 
-export type AccentId =
-  | "yup-red"
-  | "lemon-green"
-  | "girly-pink"
-  | "sky-blue"
-  | "emerald"
-  | "snow-white"
-  | "elegant-black"
+export type AccentId = "snow-white" | "elegant-black" | "yup-red" | "emerald"
 
 export interface AccentPreset {
   id: AccentId
@@ -22,19 +15,16 @@ export interface AccentPreset {
   swatch: string
 }
 
-// Order is the order they appear in the picker. Elegant black / pearl white are the two neutral
-// presets; the five colour presets follow. YUP red remains the default brand colour.
+// Only the two neutral appearance companions and the two supported brand accents remain
+// selectable. Legacy colours are normalized on read so existing preferences stay valid.
 export const ACCENT_PRESETS: AccentPreset[] = [
   { id: "elegant-black", labelKey: "settings.accent.elegantBlack", swatch: "oklch(0.24 0.006 265)" },
   { id: "snow-white", labelKey: "settings.accent.snowWhite", swatch: "oklch(0.97 0.004 250)" },
-  { id: "yup-red", labelKey: "settings.accent.yupRed", swatch: "oklch(0.64 0.20 29)" },
-  { id: "girly-pink", labelKey: "settings.accent.girlyPink", swatch: "oklch(0.74 0.14 350)" },
-  { id: "lemon-green", labelKey: "settings.accent.lemonGreen", swatch: "oklch(0.80 0.16 125)" },
-  { id: "sky-blue", labelKey: "settings.accent.skyBlue", swatch: "oklch(0.66 0.13 240)" },
-  { id: "emerald", labelKey: "settings.accent.emerald", swatch: "oklch(0.68 0.12 168)" }
+  { id: "yup-red", labelKey: "settings.accent.yupRed", swatch: "oklch(0.64 0.2 29)" },
+  { id: "emerald", labelKey: "settings.accent.emerald", swatch: "#00c29a" }
 ]
 
-const DEFAULT_ACCENT: AccentId = "yup-red"
+const DEFAULT_ACCENT: AccentId = "emerald"
 
 /** A stored accent from an older build may have been removed from the picker. */
 export function normalizeAccentId(value: string | null | undefined): AccentId {
@@ -74,6 +64,9 @@ export function adoptRemoteAccent(raw: string | null): void {
   if (raw === null) return
   try {
     const parsed = JSON.parse(raw) as { state?: { accent?: AccentId } }
+    // An empty or partial persist payload is not a preference. Normalizing `undefined` to the
+    // default here would make a stray storage event silently reset a deliberate accent.
+    if (parsed.state?.accent === undefined || parsed.state?.accent === null) return
     const next = normalizeAccentId(parsed.state?.accent)
     if (useAccentStore.getState().accent === next) return
     useAccentStore.setState({ accent: next })

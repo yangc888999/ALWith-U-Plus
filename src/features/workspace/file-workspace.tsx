@@ -30,7 +30,14 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager"
 import { confirm } from "@tauri-apps/plugin-dialog"
 import { Effect } from "effect"
 
-import { ContextMenuItem } from "@/components/ui/context-menu"
+import {
+  ContextMenu,
+  ContextMenuCheckboxItem,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger
+} from "@/components/ui/context-menu"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { openFilePreview } from "@/features/chat/dialogs/file-preview-modal"
 import { DRAFT_SESSION_ID } from "@/features/chat/draft-chat"
@@ -58,7 +65,15 @@ import { listen } from "@tauri-apps/api/event"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { open as openDialog } from "@tauri-apps/plugin-dialog"
 import { revealItemsInDir } from "@tauri-apps/plugin-opener"
-import { ChartColumn, FolderOpen, FolderTree, MessageSquare, RefreshCw } from "lucide-react"
+import {
+  ChartColumn,
+  ChevronDown,
+  ChevronRight,
+  FolderClosed,
+  FolderOpen,
+  MessageSquare,
+  RefreshCw
+} from "lucide-react"
 import {
   lazy,
   type MouseEvent as ReactMouseEvent,
@@ -77,7 +92,6 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import { Button } from "@/components/alwith-ui/button"
-import { WindowsWorkspaceControlsContext } from "@/components/alwith-ui/windows-main-window-shell"
 import { useTheme } from "@/components/theme-provider"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { ChatContextMenu, type ContextMenuTarget, selectionRectOf } from "@/features/chat/chat-context-menu"
@@ -85,8 +99,15 @@ import { ChatDirectoryContext } from "@/features/chat/file-actions"
 import { CanvasContext } from "@/features/layout/lib/canvas-context"
 import { isChatOwnDirectory, isTemporaryChatDir } from "@/lib/quick-chat"
 
+import { writeConflictDraft } from "./conflict-draft"
 import { type FilePosition, WorkspaceContext, WorkspaceHeaderContext } from "./context"
 import { useHostDialog } from "./host-dialog"
+import {
+  isMarkdownDocumentPath,
+  MarkdownConflictDialog,
+  type MarkdownConflictState,
+  markdownDraftPath
+} from "./markdown-conflict-dialog"
 import {
   getOnlineBiEmbedSrc,
   ONLINE_BI_URL,
@@ -95,19 +116,10 @@ import {
   stripOnlineBiToken
 } from "./online-bi"
 import { OnlineBiNativeView } from "./online-bi-embed"
-import type { PanelControls } from "./panel-controls-context"
 import { usePreviewExtension } from "./preview-extension"
 import { applyStoredCommentsVisibility, commentsHidden, setCommentsHidden } from "./preview-resources"
 import { PreviewSurface } from "./preview-surface"
-import { writeConflictDraft } from "./conflict-draft"
 import { createResilientWriteFileSystem } from "./resilient-write-fs"
-import {
-  isMarkdownDocumentPath,
-  MarkdownConflictDialog,
-  markdownDraftPath,
-  type MarkdownConflictState
-} from "./markdown-conflict-dialog"
-import { WorkspaceButton } from "./workspace-button"
 import { WorkspaceEditor } from "./workspace-editor"
 import { WorkspacePanels } from "./workspace-panels"
 import "./workspace.css"
@@ -116,7 +128,6 @@ import { createHtmlPreviewHost } from "./html-preview"
 import { createWysiwygHtmlIntegration, freezeHtmlSourceDuringEditing, HTML_EDITING_ATTRIBUTE } from "./html-wysiwyg"
 import { localPreviewProviders } from "./local-previews"
 import { createWysiwygMarkdownIntegration, LARGE_MARKDOWN_BYTES, MARKDOWN_EDITING_ATTRIBUTE } from "./markdown-wysiwyg"
-
 import { MoveToDialog } from "./move-to-dialog"
 import { moveWorkspaceFiles, type WorkspaceMoveOutcome } from "./move-workspace-files"
 import { resolvePreviewResource } from "./preview-resources"
@@ -154,6 +165,123 @@ interface Workspace {
   /** Files the current editor state under the project and the conversation that owns it. */
   persistState: () => void
 }
+
+function FileTreeContextActions({
+  controller,
+  onSearch,
+  onError
+}: {
+  controller: FileTreeController
+  onSearch: () => void
+  onError: (error: unknown) => void
+}): ReactNode {
+  const { t } = useTranslation()
+  const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot)
+  const run = (action: () => Promise<void>): void => {
+    void action().catch(onError)
+  }
+  return (
+    <>
+      <ContextMenuSeparator />
+      <ContextMenuItem onClick={() => run(controller.refresh)}>{t("workspace.refresh")}</ContextMenuItem>
+      <ContextMenuItem onClick={() => controller.collapseAll()}>{t("workspace.collapse")}</ContextMenuItem>
+      <ContextMenuItem onClick={onSearch}>{t("workspace.search")}</ContextMenuItem>
+      {snapshot.filter !== "" && (
+        <ContextMenuItem onClick={() => controller.setFilter("")}>{t("workspace.closeSearch")}</ContextMenuItem>
+      )}
+      <ContextMenuSeparator />
+      <ContextMenuCheckboxItem
+        checked={snapshot.showHidden}
+        onCheckedChange={(checked) => run(() => controller.setShowHidden(checked === true))}
+      >
+        {t("workspace.hidden")}
+      </ContextMenuCheckboxItem>
+      <ContextMenuCheckboxItem
+        checked={snapshot.showIgnored}
+        onCheckedChange={(checked) => run(() => controller.setShowIgnored(checked === true))}
+      >
+        {t("workspace.ignored")}
+      </ContextMenuCheckboxItem>
+    </>
+  )
+}
+
+function projectRootName(path: string): string {
+  return (
+    path
+      .replace(/[\\/]+$/, "")
+      .split(/[\\/]/)
+      .pop() || path
+  )
+}
+
+function ProjectTreeHeader({
+  controller,
+  root,
+  requestName,
+  onError
+}: {
+  controller: FileTreeController
+  root: string
+  requestName: (action: "file" | "directory", current: string) => Promise<string | null>
+  onError: (error: unknown) => void
+}): ReactNode {
+  const { t } = useTranslation()
+  const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot)
+  const rootRow = snapshot.rows.find((row) => row.isRoot)
+  const run = (action: () => Promise<void>): void => {
+    void action().catch(onError)
+  }
+  const create = (kind: "file" | "directory", initial: string): void => {
+    void requestName(kind, initial)
+      .then((name) => {
+        if (name?.trim()) return controller.create(root, name.trim(), kind).then(() => undefined)
+        return undefined
+      })
+      .catch(onError)
+  }
+  const header = (
+    <div className="file-workspace-tree-header" data-file-path={root}>
+      <button
+        type="button"
+        className="file-workspace-tree-root"
+        aria-label={rootRow?.expanded === false ? t("workspace.expand") : t("workspace.collapse")}
+        aria-expanded={rootRow?.expanded ?? true}
+        onClick={() => run(() => controller.toggle(root))}
+      >
+        {rootRow?.expanded === false ? <ChevronRight /> : <ChevronDown />}
+        {rootRow?.expanded === false ? <FolderClosed /> : <FolderOpen />}
+        <span>{rootRow?.name ?? projectRootName(root)}</span>
+      </button>
+    </div>
+  )
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger render={header} />
+      <ContextMenuContent>
+        <ContextMenuItem onClick={() => run(controller.refresh)}>{t("workspace.refresh")}</ContextMenuItem>
+        <ContextMenuItem onClick={() => controller.collapseAll()}>{t("workspace.collapse")}</ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem onClick={() => create("directory", "")}>{t("workspace.newFolder")}</ContextMenuItem>
+        <ContextMenuItem onClick={() => create("file", "Untitled.md")}>{t("workspace.newMarkdown")}</ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  )
+}
+
+/**
+ * Markdown collaboration owns its own write lease and exposes that through the preview
+ * integration. Feeding its live/owner marker back into EditorWorkbench's global read-only prop
+ * makes the toolbar disable itself just after the collaboration session starts. Only non-Markdown
+ * source views stay protected while another surface owns the document.
+ */
+export function sourceReadOnlyForDocument(
+  path: string | null | undefined,
+  collaborationOwnerId: string | undefined
+): boolean {
+  return collaborationOwnerId !== undefined && path !== null && path !== undefined && !isMarkdownDocumentPath(path)
+}
+
 const emptyEditorSnapshot = (): null => null
 const noEditorSubscription = (): (() => void) => () => {}
 function report(error: unknown): void {
@@ -232,7 +360,6 @@ export function FileWorkspace({
   /** A temporary conversation (quick chat): it owns a folder for its own files, but no workspace UI. */
   chat?: boolean
 }) {
-  const windowsControls = useContext(WindowsWorkspaceControlsContext)
   const { resolvedTheme } = useTheme()
   const { t, i18n } = useTranslation(),
     { ask, dialog } = useHostDialog()
@@ -273,7 +400,10 @@ export function FileWorkspace({
   // Which workspace instance has actually been reconciled against which conversation. Tracked by
   // object identity, not by session id alone: leaving a project and coming back rebuilds the
   // workspace from the project record, and that record is not this conversation's view.
-  const applied = useRef<{ workspace: Workspace; session: string | null } | null>(null)
+  const applied = useRef<{
+    workspace: Workspace
+    session: string | null
+  } | null>(null)
   // Set while `applySession` is closing and reopening documents: the editor emits a snapshot for
   // every step of that, and filing those would overwrite the target conversation with the
   // half-restored intermediate state.
@@ -282,9 +412,18 @@ export function FileWorkspace({
   const [sharingPath, setSharingPath] = useState<string | null>(null)
   const [condenseJob, setCondenseJob] = useState<Job | undefined>()
   const [condenseScope, setCondenseScope] = useState<CondenseScope | null>(null)
-  const [moveTarget, setMoveTarget] = useState<{ path: string; kind: "file" | "directory" } | null>(null)
-  const [publishSources, setPublishSources] = useState<{ owner: Workspace; paths: readonly string[] } | null>(null)
-  const [moveSources, setMoveSources] = useState<{ owner: Workspace; paths: readonly string[] } | null>(null)
+  const [moveTarget, setMoveTarget] = useState<{
+    path: string
+    kind: "file" | "directory"
+  } | null>(null)
+  const [publishSources, setPublishSources] = useState<{
+    owner: Workspace
+    paths: readonly string[]
+  } | null>(null)
+  const [moveSources, setMoveSources] = useState<{
+    owner: Workspace
+    paths: readonly string[]
+  } | null>(null)
   const [markdownConflict, setMarkdownConflict] = useState<MarkdownConflictState | null>(null)
   const [markdownConflictBusy, setMarkdownConflictBusy] = useState(false)
   const [markdownConflictError, setMarkdownConflictError] = useState<string | null>(null)
@@ -329,11 +468,10 @@ export function FileWorkspace({
     setMarkdownConflictBusy(true)
     setMarkdownConflictError(null)
     try {
-      await target.owner.fs.writeFile(
-        markdownConflict.path,
-        new TextEncoder().encode(markdownConflict.local),
-        { mode: "replace", expectedVersion: markdownConflict.version }
-      )
+      await target.owner.fs.writeFile(markdownConflict.path, new TextEncoder().encode(markdownConflict.local), {
+        mode: "replace",
+        expectedVersion: markdownConflict.version
+      })
       // The editor still holds the old version marker. This save is a no-op adoption of the
       // bytes that were just written, which clears dirty/externalChange without another write.
       await target.owner.editor.save(target.document.id)
@@ -370,7 +508,6 @@ export function FileWorkspace({
     }),
     []
   )
-  const panelControls = useRef<PanelControls | null>(null)
   const headerTarget = useContext(WorkspaceHeaderContext)
   // Closed by default for embedding tests; the main window asks for the four-column layout.
   const [visible, setVisible] = useState(defaultOpen),
@@ -567,7 +704,10 @@ export function FileWorkspace({
     setVisible(true)
     reportEmptyState()
   }, [sessionId, defaultOpen, cwd, setTreeVisible, reportEmptyState])
-  const [navigation, setNavigation] = useState<{ path: string; position: FilePosition } | null>(null)
+  const [navigation, setNavigation] = useState<{
+    path: string
+    position: FilePosition
+  } | null>(null)
   const editorSnapshot = useSyncExternalStore(
     workspace ? workspace.editor.subscribe : noEditorSubscription,
     workspace ? workspace.editor.getSnapshot : emptyEditorSnapshot
@@ -648,7 +788,10 @@ export function FileWorkspace({
             const settled = target.editor.getSnapshot()
             void sessionStore
               .save(target.root, sessionId, {
-                tabs: settled.documents.map((doc) => ({ path: doc.path, pinned: doc.pinned })),
+                tabs: settled.documents.map((doc) => ({
+                  path: doc.path,
+                  pinned: doc.pinned
+                })),
                 activePath: settled.documents.find((doc) => doc.id === settled.activeId)?.path ?? null
               })
               .catch(report)
@@ -756,7 +899,12 @@ export function FileWorkspace({
         if (!visible || previewExtension !== null || activePath === null || !/\.(html?|xhtml)$/i.test(activePath))
           return
         const box = frame.getBoundingClientRect()
-        const rect = data.rect as { left?: number; top?: number; bottom?: number; width?: number } | null
+        const rect = data.rect as {
+          left?: number
+          top?: number
+          bottom?: number
+          width?: number
+        } | null
         if (text === "" || rect == null) {
           setPreviewSelection(null)
           return
@@ -858,11 +1006,11 @@ export function FileWorkspace({
   // surface "Drive is not running" from these lookups.
   const driveRoot =
     driveVisible && activeDocument
-      ? driveState?.roots.find((root) => containsPath(root.localPath, activeDocument.path)) ?? null
+      ? (driveState?.roots.find((root) => containsPath(root.localPath, activeDocument.path)) ?? null)
       : null
   const driveFile =
     driveVisible && activeDocument
-      ? driveState?.files.find((file) => file.localPath === activeDocument.path) ?? null
+      ? (driveState?.files.find((file) => file.localPath === activeDocument.path) ?? null)
       : null
   // Drive preview integrations belong to documents that actually live in the drive. Handing them
   // to a plain file (memory.md in a local folder) made the collab probe own `editable()`: it stays
@@ -955,7 +1103,9 @@ export function FileWorkspace({
           // Large documents only mount Milkdown after the static preview's own "Edit Markdown"
           // press, so that explicit intent carries into the editor. Everything else opens in
           // preview and waits for the toolbar's Edit button.
-          { startEditing: (document.bytes?.byteLength ?? 0) >= LARGE_MARKDOWN_BYTES }
+          {
+            startEditing: (document.bytes?.byteLength ?? 0) >= LARGE_MARKDOWN_BYTES
+          }
         ),
       htmlIntegration: createWysiwygHtmlIntegration(driveIntegrations.htmlIntegration, {
         fs: workspace.fs,
@@ -1029,7 +1179,9 @@ export function FileWorkspace({
     async (directory: string | null): Promise<Workspace> => {
       const signal = lifecycle.current.signal
       signal.throwIfAborted()
-      const requested = await invoke<string>("draft_directory", { cwd: directory })
+      const requested = await invoke<string>("draft_directory", {
+        cwd: directory
+      })
       signal.throwIfAborted()
       const existing = workspaces.current.get(requested)
       if (existing) return existing
@@ -1056,7 +1208,9 @@ export function FileWorkspace({
                   request: {
                     ...request,
                     ...(request.operation === "writeFile"
-                      ? { collaborationOwnerId: collaborationOwner(request.path) }
+                      ? {
+                          collaborationOwnerId: collaborationOwner(request.path)
+                        }
                       : {})
                   }
                 })
@@ -1068,25 +1222,26 @@ export function FileWorkspace({
               // events into one notification per quiet period.
               const relay = createWatchRelay(changed)
               changeHandlers.current.set(root, relay.schedule)
-              const stop = await listen<{ root: string; paths: string[]; error: string | null }>(
-                "workspace:change",
-                (event) => {
-                  if (event.payload.root !== root) return
-                  if (event.payload.error !== null) {
-                    onError(new Error(event.payload.error))
-                    return
-                  }
-                  // Hold the reload while an agent turn runs: it writes many times and the preview
-                  // must stay readable. The effect below replays the union when the turn ends.
-                  if (busyRef.current) {
-                    const pending = pendingChanges.current.get(root) ?? new Set<string>()
-                    for (const changedPath of event.payload.paths) pending.add(changedPath)
-                    if (pending.size > 0) pendingChanges.current.set(root, pending)
-                    return
-                  }
-                  relay.schedule(event.payload.paths)
+              const stop = await listen<{
+                root: string
+                paths: string[]
+                error: string | null
+              }>("workspace:change", (event) => {
+                if (event.payload.root !== root) return
+                if (event.payload.error !== null) {
+                  onError(new Error(event.payload.error))
+                  return
                 }
-              )
+                // Hold the reload while an agent turn runs: it writes many times and the preview
+                // must stay readable. The effect below replays the union when the turn ends.
+                if (busyRef.current) {
+                  const pending = pendingChanges.current.get(root) ?? new Set<string>()
+                  for (const changedPath of event.payload.paths) pending.add(changedPath)
+                  if (pending.size > 0) pendingChanges.current.set(root, pending)
+                  return
+                }
+                relay.schedule(event.payload.paths)
+              })
               try {
                 await invoke("workspace_watch", { path, enabled: true })
               } catch (error) {
@@ -1269,7 +1424,10 @@ export function FileWorkspace({
           if (restoring.current) return
           const snapshot = editor.getSnapshot(),
             treeSnapshot = tree.getSnapshot()
-          const tabs = snapshot.documents.map((doc) => ({ path: doc.path, pinned: doc.pinned }))
+          const tabs = snapshot.documents.map((doc) => ({
+            path: doc.path,
+            pinned: doc.pinned
+          }))
           const activePath = snapshot.documents.find((doc) => doc.id === snapshot.activeId)?.path ?? null
           const state: WorkspaceState = {
             tabs,
@@ -1358,12 +1516,11 @@ export function FileWorkspace({
   const toggle = useCallback((): void => {
     if (!workspaceAllowed) return
     if (visible) {
-      // Use the layout's effective state, including a preview moved onto the third screen.
-      if (panelControls.current?.expanded) panelControls.current.toggleExpanded()
-      else {
-        setVisible(false)
-        setViewMode(false)
-      }
+      // The chat-header control owns the preview region. Its action must always close that
+      // region; a narrow layout or an earlier divider drag must never turn it into a different
+      // "restore" action and leave the reader wondering why the preview is still present.
+      setVisible(false)
+      setViewMode(false)
     } else {
       if (cwd === null || (isTemporaryChatDir(cwd) && !isChatOwnDirectory(cwd))) {
         // A dead click was the reported bug. Open the column with an actionable explanation
@@ -1372,6 +1529,11 @@ export function FileWorkspace({
         setViewMode(false)
         setVisible(true)
         toast.info(guidance ?? t(emptyHintKey(reason)))
+        return
+      }
+      if (workspace !== null && currentCwd.current === cwd) {
+        setViewMode(false)
+        setVisible(true)
         return
       }
       const generation = ++requestGeneration.current,
@@ -1386,11 +1548,11 @@ export function FileWorkspace({
         })
         .catch(report)
     }
-  }, [cwd, ensure, visible, reportEmptyState, guidance, reason, t, workspaceAllowed])
+  }, [cwd, ensure, visible, workspace, reportEmptyState, guidance, reason, t, workspaceAllowed])
   /**
-   * The one action behind 四方格 (when no directory is bound), the header 文件栏 toggle and the
-   * collapsed-state FolderTree. It ensures the workspace *and* opens/expands the columns; the old
-   * header toggle only flipped `treeVisible`, which did nothing at all when `visible` was false.
+   * The one action behind the chat-header workspace button (when no directory is bound) and the
+   * preview-header file-tree toggle. It ensures the workspace *and* opens/expands the columns;
+   * merely flipping `treeVisible` would do nothing while the preview region is closed.
    */
   const showProjectTree = useCallback((): void => {
     if (!workspaceAllowed) return
@@ -1399,6 +1561,12 @@ export function FileWorkspace({
       setViewMode(false)
       setVisible(true)
       toast.info(guidance ?? t(emptyHintKey(reason)))
+      return
+    }
+    if (workspace !== null && currentCwd.current === cwd) {
+      setVisible(true)
+      setTreeVisible(true)
+      setViewMode(false)
       return
     }
     const generation = ++requestGeneration.current,
@@ -1413,7 +1581,7 @@ export function FileWorkspace({
         setViewMode(false)
       })
       .catch(report)
-  }, [cwd, ensure, setTreeVisible, reportEmptyState, guidance, reason, t, workspaceAllowed])
+  }, [cwd, ensure, setTreeVisible, workspace, reportEmptyState, guidance, reason, t, workspaceAllowed])
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey || event.key.toLowerCase() !== "e")
@@ -1519,7 +1687,10 @@ export function FileWorkspace({
         const approved = new Map(
           [...workspaces.current.values()].map((value) => [
             value,
-            value.editor.getSnapshot().documents.map((doc) => ({ id: doc.id, contentRevision: doc.contentRevision }))
+            value.editor.getSnapshot().documents.map((doc) => ({
+              id: doc.id,
+              contentRevision: doc.contentRevision
+            }))
           ])
         )
         for (const value of approved.keys()) if (!(await value.editor.prepareShutdown())) return
@@ -1580,7 +1751,11 @@ export function FileWorkspace({
           if (path === null) throw new Error("File drop target is missing its path")
           destination = row.dataset.fileKind === "directory" ? path : dirname(path)
         }
-        await invoke("workspace_import", { root: owner.root, destination, paths: payload.paths })
+        await invoke("workspace_import", {
+          root: owner.root,
+          destination,
+          paths: payload.paths
+        })
         await owner.tree.refresh()
       })().catch(report)
     })
@@ -1666,8 +1841,18 @@ export function FileWorkspace({
   const hasWorkspace = workspace !== null
   const directoryReady = hasWorkspace && cwd !== null
   const context = useMemo(
-    () => ({ visible, viewMode, directoryReady, toggle, showProjectTree, openFile, openProject, revealEntry }),
-    [visible, viewMode, directoryReady, toggle, showProjectTree, openFile, openProject, revealEntry]
+    () => ({
+      available: workspaceAllowed,
+      visible,
+      viewMode,
+      directoryReady,
+      toggle,
+      showProjectTree,
+      openFile,
+      openProject,
+      revealEntry
+    }),
+    [workspaceAllowed, visible, viewMode, directoryReady, toggle, showProjectTree, openFile, openProject, revealEntry]
   )
   const treeLabels: FileTreeLabels = {
     files: t("workspace.files"),
@@ -1744,12 +1929,8 @@ export function FileWorkspace({
         workspaceAllowed &&
         createPortal(
           <div className="file-workspace-toolbar">
-            {/* A second copy of the tree toggle for the window header; the tree's own toolbar
-                keeps its toggle so the control is reachable from both places. */}
-            {/* Tooltip, not `title`: the sibling workspace button opens instantly, and a native
-                title next to it reads as a bug. */}
-            {/* Chat-only controls need a real project. 四方格 and 文件栏 stay visible even without
-                one: they are the buttons that explain/repair a missing directory. */}
+            {/* This host toolbar only contains document actions. Workspace visibility belongs to
+                the chat header, and the file-tree visibility belongs to the preview header. */}
             {hasProjectDirectory && !(visible && previewExtension === null && markdownPreview) && (
               <Tooltip>
                 <TooltipTrigger
@@ -1775,29 +1956,6 @@ export function FileWorkspace({
                 </TooltipContent>
               </Tooltip>
             )}
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    className="workspace-explorer-toggle"
-                    data-testid="header-tree-toggle"
-                    aria-label={t(
-                      treeVisible && visible && workspace !== null ? "workspace.hideTree" : "workspace.showTree"
-                    )}
-                    aria-expanded={visible && workspace !== null && treeVisible}
-                    onClick={() => (visible && workspace !== null ? setTreeVisible(!treeVisible) : showProjectTree())}
-                  >
-                    <FolderTree />
-                  </Button>
-                }
-              />
-              <TooltipContent side="bottom">
-                {t(treeVisible && visible && workspace !== null ? "workspace.hideTree" : "workspace.showTree")}
-                <span className="ms-1.5 text-muted-foreground">⌘⇧E</span>
-              </TooltipContent>
-            </Tooltip>
             {hasProjectDirectory && (
               <ChatCondenseEntry
                 cwd={cwd}
@@ -1812,21 +1970,10 @@ export function FileWorkspace({
                 }}
               />
             )}
-            {windowsControls === null && <WorkspaceButton />}
           </div>,
           headerTarget
         )}
-      {showMainControls &&
-        windowsControls !== null &&
-        workspaceAllowed &&
-        createPortal(
-          <div className="file-workspace-toolbar">
-            <WorkspaceButton />
-          </div>,
-          windowsControls
-        )}
       <WorkspacePanels
-        controlsRef={panelControls}
         visible={visible && workspaceAllowed}
         maximized={visible && workspace !== null && viewMode}
         onMaximizedChange={setViewMode}
@@ -1843,147 +1990,179 @@ export function FileWorkspace({
               treeVisible={treeVisible}
               onTreeVisibleChange={setTreeVisible}
               onShowProjectTree={showProjectTree}
-              maximized={viewMode}
-              onMaximize={() => setViewMode((value) => !value)}
-              onClose={() => {
-                setVisible(false)
-                setViewMode(false)
-                closePreviewExtension()
-              }}
               editorRef={previewEditorRef}
               tree={
                 hasWorkspace ? (
-                  <FileTree
-                    controller={workspace.tree}
-                    collapsed={!treeVisible}
-                    explorerControl={
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        className="workspace-explorer-toggle"
-                        data-testid="tree-toggle"
-                        aria-label={t(treeVisible ? "workspace.hideTree" : "workspace.showTree")}
-                        title={t(treeVisible ? "workspace.hideTree" : "workspace.showTree")}
-                        shortcut="CmdOrCtrl+Shift+E"
-                        aria-expanded={treeVisible}
-                        onClick={() => setTreeVisible(!treeVisible)}
-                      >
-                        <FolderTree />
-                      </Button>
-                    }
-                    isDark={resolvedTheme === "dark"}
-                    iconTheme={iconTheme ?? workspace.iconTheme}
-                    activePath={activeDocument ? activeDocument.path : null}
-                    labels={treeLabels}
-                    onError={report}
-                    onOpenFile={(path) => {
-                      closePreviewExtension()
-                      // The tree has no promise slot of its own: report a failed open here instead of
-                      // letting it land in the window's unhandled-rejection handler.
-                      void workspace.treeOpener.open(path).catch(report)
-                    }}
-                    renderActions={(paths) => {
-                      const path = paths[0]
-                      if (
-                        paths.length > 1 &&
-                        driveState?.running &&
-                        paths.every((path) => {
-                          const hit = resolveDriveRoot(path, driveState.roots)
-                          return hit !== null && hit.root.canWrite && path !== hit.base
+                  <>
+                    <ProjectTreeHeader
+                      controller={workspace.tree}
+                      root={workspace.root}
+                      requestName={(action, current) =>
+                        ask({
+                          title: t(action === "directory" ? "workspace.newFolder" : "workspace.newFile"),
+                          detail: workspace.root,
+                          initial: current,
+                          choices: [{ label: t("workspace.confirm"), value: "confirm" }]
                         })
-                      )
-                        return (
-                          <ContextMenuItem onClick={() => setPublishSources({ owner: workspace, paths })}>
-                            {t("workspace.publishTo")}
-                          </ContextMenuItem>
-                        )
-                      return paths.length === 1 &&
-                        path !== undefined &&
-                        driveState?.running &&
-                        driveState.roots.some((root) => containsPath(root.localPath, path)) ? (
-                        <DriveTreeActions
-                          path={path}
-                          isDirectory={workspace.tree
-                            .getSnapshot()
-                            .rows.some((row) => row.path === path && row.kind === "directory")}
-                          onSharing={setSharingPath}
-                          onCondense={(scope) => {
-                            setCondenseJob(undefined)
-                            setCondenseScope(scope)
-                          }}
-                          onMove={(path, kind) => setMoveTarget({ path, kind })}
-                          onPublish={(path) => setPublishSources({ owner: workspace, paths: [path] })}
-                          saveDocument={saveDriveDocument}
-                        />
-                      ) : null
-                    }}
-                    renderDecoration={(row) => (
-                      <DriveBadge
-                        controller={drive}
-                        path={row.path}
-                        isDirectory={row.kind === "directory"}
-                        locale={i18n.language.startsWith("zh") ? "zh-CN" : "en"}
+                      }
+                      onError={report}
+                    />
+                    <div className="file-workspace-tree-body">
+                      <FileTree
+                        controller={workspace.tree}
+                        collapsed={!treeVisible}
+                        isDark={resolvedTheme === "dark"}
+                        iconTheme={iconTheme ?? workspace.iconTheme}
+                        activePath={activeDocument ? activeDocument.path : null}
+                        labels={treeLabels}
+                        onError={report}
+                        onOpenFile={(path) => {
+                          closePreviewExtension()
+                          // The tree has no promise slot of its own: report a failed open here instead of
+                          // letting it land in the window's unhandled-rejection handler.
+                          void workspace.treeOpener.open(path).catch(report)
+                        }}
+                        renderActions={(paths) => {
+                          const path = paths[0]
+                          const searchTree = (): void => {
+                            void ask({
+                              title: t("workspace.search"),
+                              detail: t("workspace.filter"),
+                              initial: workspace.tree.getSnapshot().filter,
+                              choices: [{ label: t("workspace.confirm"), value: "confirm" }]
+                            })
+                              .then((query) => {
+                                if (query !== null) workspace.tree.setFilter(query)
+                              })
+                              .catch(report)
+                          }
+                          if (
+                            paths.length > 1 &&
+                            driveState?.running &&
+                            paths.every((path) => {
+                              const hit = resolveDriveRoot(path, driveState.roots)
+                              return hit !== null && hit.root.canWrite && path !== hit.base
+                            })
+                          )
+                            return (
+                              <>
+                                <FileTreeContextActions
+                                  controller={workspace.tree}
+                                  onSearch={searchTree}
+                                  onError={report}
+                                />
+                                <ContextMenuItem onClick={() => setPublishSources({ owner: workspace, paths })}>
+                                  {t("workspace.publishTo")}
+                                </ContextMenuItem>
+                              </>
+                            )
+                          return (
+                            <>
+                              <FileTreeContextActions
+                                controller={workspace.tree}
+                                onSearch={searchTree}
+                                onError={report}
+                              />
+                              {paths.length === 1 &&
+                                path !== undefined &&
+                                driveState?.running &&
+                                driveState.roots.some((root) => containsPath(root.localPath, path)) && (
+                                  <DriveTreeActions
+                                    path={path}
+                                    isDirectory={workspace.tree
+                                      .getSnapshot()
+                                      .rows.some((row) => row.path === path && row.kind === "directory")}
+                                    onSharing={setSharingPath}
+                                    onCondense={(scope) => {
+                                      setCondenseJob(undefined)
+                                      setCondenseScope(scope)
+                                    }}
+                                    onMove={(path, kind) => setMoveTarget({ path, kind })}
+                                    onPublish={(path) =>
+                                      setPublishSources({
+                                        owner: workspace,
+                                        paths: [path]
+                                      })
+                                    }
+                                    saveDocument={saveDriveDocument}
+                                  />
+                                )}
+                            </>
+                          )
+                        }}
+                        renderDecoration={(row) => (
+                          <DriveBadge
+                            controller={drive}
+                            path={row.path}
+                            isDirectory={row.kind === "directory"}
+                            locale={i18n.language.startsWith("zh") ? "zh-CN" : "en"}
+                          />
+                        )}
+                        onPinFile={(path) => void workspace.treeOpener.open(path, true).catch(report)}
+                        onOpenExternal={openExternal}
+                        onReveal={(path) => revealItemsInDir(path)}
+                        onCopyPath={writeText}
+                        onMove={(paths) => {
+                          return Promise.try(() => {
+                            setMoveSources({ owner: workspace, paths })
+                          })
+                        }}
+                        onImport={async (destination, directory) => {
+                          const paths = await openDialog({
+                            directory,
+                            multiple: true,
+                            title: t(directory ? "workspace.importFolder" : "workspace.importFiles")
+                          })
+                          if (paths === null) return
+                          await invoke("workspace_import", {
+                            root: workspace.root,
+                            destination,
+                            paths
+                          })
+                          await workspace.tree.refresh()
+                        }}
+                        explorerLabels={{
+                          explorer: t("workspace.explorer"),
+                          search: t("workspace.search"),
+                          collapse: t("workspace.collapse"),
+                          more: t("workspace.more"),
+                          ignored: t("workspace.ignored"),
+                          newMarkdown: t("workspace.newMarkdown"),
+                          copyPath: t("workspace.copyPath"),
+                          copyRelativePath: t("workspace.copyRelativePath"),
+                          moveTo: t("workspace.moveTo"),
+                          reveal: t("workspace.reveal"),
+                          importFiles: t("workspace.importFiles"),
+                          importFolder: t("workspace.importFolder"),
+                          open: t("workspace.open"),
+                          closeSearch: t("workspace.closeSearch"),
+                          previousMatch: t("workspace.previousMatch"),
+                          nextMatch: t("workspace.nextMatch")
+                        }}
+                        requestName={(action, current) =>
+                          ask({
+                            title: t(
+                              action === "rename"
+                                ? "workspace.rename"
+                                : action === "file"
+                                  ? "workspace.newFile"
+                                  : "workspace.newFolder"
+                            ),
+                            detail: workspace.root,
+                            initial: current,
+                            choices: [{ label: t("workspace.confirm"), value: "confirm" }]
+                          })
+                        }
+                        confirmDelete={async (paths) =>
+                          (await ask({
+                            title: t("workspace.remove"),
+                            detail: paths.join("\n"),
+                            choices: [{ label: t("workspace.remove"), value: "delete" }]
+                          })) === "delete"
+                        }
                       />
-                    )}
-                    onPinFile={(path) => void workspace.treeOpener.open(path, true).catch(report)}
-                    onOpenExternal={openExternal}
-                    onReveal={(path) => revealItemsInDir(path)}
-                    onCopyPath={writeText}
-                    onMove={(paths) => {
-                      return Promise.try(() => {
-                        setMoveSources({ owner: workspace, paths })
-                      })
-                    }}
-                    onImport={async (destination, directory) => {
-                      const paths = await openDialog({
-                        directory,
-                        multiple: true,
-                        title: t(directory ? "workspace.importFolder" : "workspace.importFiles")
-                      })
-                      if (paths === null) return
-                      await invoke("workspace_import", { root: workspace.root, destination, paths })
-                      await workspace.tree.refresh()
-                    }}
-                    explorerLabels={{
-                      explorer: t("workspace.explorer"),
-                      search: t("workspace.search"),
-                      collapse: t("workspace.collapse"),
-                      more: t("workspace.more"),
-                      ignored: t("workspace.ignored"),
-                      newMarkdown: t("workspace.newMarkdown"),
-                      copyPath: t("workspace.copyPath"),
-                      copyRelativePath: t("workspace.copyRelativePath"),
-                      moveTo: t("workspace.moveTo"),
-                      reveal: t("workspace.reveal"),
-                      importFiles: t("workspace.importFiles"),
-                      importFolder: t("workspace.importFolder"),
-                      open: t("workspace.open"),
-                      closeSearch: t("workspace.closeSearch"),
-                      previousMatch: t("workspace.previousMatch"),
-                      nextMatch: t("workspace.nextMatch")
-                    }}
-                    requestName={(action, current) =>
-                      ask({
-                        title: t(
-                          action === "rename"
-                            ? "workspace.rename"
-                            : action === "file"
-                              ? "workspace.newFile"
-                              : "workspace.newFolder"
-                        ),
-                        detail: workspace.root,
-                        initial: current,
-                        choices: [{ label: t("workspace.confirm"), value: "confirm" }]
-                      })
-                    }
-                    confirmDelete={async (paths) =>
-                      (await ask({
-                        title: t("workspace.remove"),
-                        detail: paths.join("\n"),
-                        choices: [{ label: t("workspace.remove"), value: "delete" }]
-                      })) === "delete"
-                    }
-                  />
+                    </div>
+                  </>
                 ) : (
                   emptyStateNode
                 )
@@ -2043,11 +2222,7 @@ export function FileWorkspace({
                       {onlineBi ? (
                         /* Native view, not an iframe: WKWebView withholds cookies from a
                            cross-site frame, and the dashboard's session is a cookie. */
-                        <OnlineBiNativeView
-                          src={biSrc ?? ONLINE_BI_URL}
-                          reload={biReload}
-                          theme={resolvedTheme}
-                        />
+                        <OnlineBiNativeView src={biSrc ?? ONLINE_BI_URL} reload={biReload} theme={resolvedTheme} />
                       ) : (
                         <ExtensionMount id={previewExtension} />
                       )}
@@ -2064,7 +2239,7 @@ export function FileWorkspace({
                           iconTheme={iconTheme ?? workspace.iconTheme}
                           isDark={resolvedTheme === "dark"}
                           readOnly={driveReadOnly}
-                          sourceReadOnly={driveFile?.state === "collab" || activeCollaborationOwner !== undefined}
+                          sourceReadOnly={sourceReadOnlyForDocument(activeDocument?.path, activeCollaborationOwner)}
                           controller={workspace.editor}
                           labels={editorLabels}
                           compactToolbar
@@ -2216,7 +2391,11 @@ export function FileWorkspace({
               locale={i18n.language.startsWith("zh") ? "zh-CN" : "en"}
               onClose={() => setMoveTarget(null)}
               host={{
-                confirm: (message) => confirm(message, { title: i18n.t("drive.confirmTitle"), kind: "warning" }),
+                confirm: (message) =>
+                  confirm(message, {
+                    title: i18n.t("drive.confirmTitle"),
+                    kind: "warning"
+                  }),
                 prepareMove: async (path) => {
                   for (const owner of workspaces.current.values()) {
                     const ids = owner.editor

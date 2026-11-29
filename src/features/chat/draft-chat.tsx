@@ -5,7 +5,7 @@ import { drafts, importDraft, SessionActions } from "@alwith/module-chat/convers
 import { relativeTime } from "@alwith/module-chat/session-list"
 import { invoke } from "@tauri-apps/api/core"
 import { ArrowUpRightIcon, FolderIcon } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import type { DraftOwner } from "@/agent/client"
@@ -18,7 +18,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from "@/components/ui/alert-dialog"
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { dispatchCollection, reportCollection } from "@/features/collection/store"
 import { useDisplayProfile } from "@/features/profile/use-display-profile"
@@ -60,6 +59,17 @@ const STARTUP_RECOVERY_WINDOW_MS = 20_000
 /** 只有"启动还没成功"这个阶段值得静默重试；静默期之外一律按真实错误处理。
  *  早先只匹配 config.toml 的两种字面量，导致 `alwith-runtime is not running` /
  *  `ECONNREFUSED` 这类更常见的启动失败第一次就上屏（2026-11-08 审计）。 */
+function WelcomeGreeting({ greeting, subtitle }: { greeting: string; subtitle: string }): ReactNode {
+  return (
+    <div className="w-full max-w-4xl text-center" data-welcome-greeting="">
+      <p className="text-[0.8125rem] leading-5 font-medium tracking-[0.01em] text-muted-foreground">{greeting}</p>
+      <h1 className="mt-1 text-[1.125rem] leading-7 font-medium tracking-[-0.01em] text-foreground/85 sm:text-[1.25rem]">
+        {subtitle}
+      </h1>
+    </div>
+  )
+}
+
 function isStartupRecoverableError(error: unknown): boolean {
   if (startupSilent()) return true
   const message = error instanceof Error ? error.message : String(error ?? "")
@@ -409,34 +419,13 @@ export function DraftChat({
               composer without joining its height, so switching Work on/off never moves the hero. */}
           <div className="welcome-hero-core relative flex w-full flex-col items-center">
             {minimalDraft && (
-              <div
-                data-minimal-identity=""
-                className="mb-5 flex w-full max-w-3xl items-center justify-center gap-3 px-2"
-              >
-                {profile !== null && (
-                  <Avatar className="size-9 shrink-0 shadow-sm">
-                    {profile.avatarUrl && <AvatarImage src={profile.avatarUrl} alt="" />}
-                    <AvatarFallback className="bg-primary text-xs text-primary-foreground">
-                      {profile.initials}
-                    </AvatarFallback>
-                  </Avatar>
-                )}
-                <div className="min-w-0 text-left">
-                  <p className="truncate text-sm font-medium text-foreground">{greeting}</p>
-                  <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
-                </div>
+              <div data-minimal-identity="" className="mb-5 w-full">
+                <WelcomeGreeting greeting={greeting} subtitle={subtitle} />
               </div>
             )}
             {!minimalDraft && (
               <div className="flex w-full flex-col items-center gap-5">
-                <div className="w-full max-w-4xl text-center">
-                  <p className="text-[0.8125rem] leading-5 font-medium tracking-[0.01em] text-muted-foreground">
-                    {greeting}
-                  </p>
-                  <h1 className="mt-1 text-[1.125rem] leading-7 font-medium tracking-[-0.01em] text-foreground/85 sm:text-[1.25rem]">
-                    {subtitle}
-                  </h1>
-                </div>
+                <WelcomeGreeting greeting={greeting} subtitle={subtitle} />
                 <div
                   role="tablist"
                   aria-label={t("welcome.startMode")}

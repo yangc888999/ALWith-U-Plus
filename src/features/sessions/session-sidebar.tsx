@@ -27,6 +27,8 @@ import {
   FolderMinusIcon,
   type LucideIcon,
   MessagesSquareIcon,
+  PanelLeftDashedIcon,
+  PanelLeftIcon,
   PuzzleIcon,
   SearchIcon,
   SettingsIcon,
@@ -78,6 +80,7 @@ import { SessionListHostProvider } from "./session-list-host"
 import { SidebarAccountMenu } from "./sidebar-account-menu"
 import { SidebarMenuRow } from "./sidebar-menu-row"
 import { useSessionsUiStore } from "./store"
+import { TitleBarLeadingActions } from "./title-bar-leading"
 import { useActivityNotification } from "./use-activity-notification"
 
 /** U's own hover-card actions on a session row: collections and group membership. */
@@ -288,6 +291,8 @@ type SessionSidebarProps = {
   onViewFiles?: (directory: string, groupId: string) => void
   onSearch: () => void
   onOpenSettings: () => void
+  /** Application-level actions moved to the sidebar footer, matching WorkBuddy's chrome. */
+  onOpenWindow?: () => void
   /** Opens Settings on the profile editor (nickname and avatar). */
   onEditProfile?: () => void
   onOpenPlugins: () => void
@@ -329,6 +334,7 @@ function SidebarPanels({
   onViewFiles,
   onSearch,
   onOpenSettings,
+  onOpenWindow,
   onEditProfile,
   onOpenPlugins,
   onOpenSkills,
@@ -358,7 +364,8 @@ function SidebarPanels({
       ? null
       : { key: "legacy-pending", directory: pendingDirectory, status: "draft" as const })
   const pendingGroup = pending === null ? undefined : pendingChatGroup(pending.directory)
-  const showPending = pending !== null &&
+  const showPending =
+    pending !== null &&
     !(listReady && pending.sessionId !== undefined && listedSessions.some((row) => row.sessionId === pending.sessionId))
   const pendingRow = showPending ? <PendingChatButton row={pending} onSelect={onSelectPending} /> : null
   useEffect(() => {
@@ -399,6 +406,7 @@ function SidebarPanels({
   const railNode = useContext(SidebarRailContext)
   const sidebarToggle = useContext(SidebarToggleContext)
   const expandSidebar = sidebarToggle?.expand
+  const SidebarToggleIcon = sidebarToggle?.docked ? PanelLeftIcon : PanelLeftDashedIcon
   // Projects are all visible by default; "展开显示" only appears after a collapse.
   const [allProjectsShown, setAllProjectsShown] = useState(true)
   // 会话 previews three rows; a project lists its recent conversations, with the rest behind its
@@ -588,6 +596,14 @@ function SidebarPanels({
             {/* Rail items pin to the top; the account entry pins to the bottom, mirroring the
                 expanded panel's footer (account + settings live at the bottom there too). */}
             <div className="flex w-full flex-col items-center gap-2 pt-2">
+              {expandSidebar !== undefined && (
+                <SidebarRailButton
+                  id="rail-expand-sidebar"
+                  label={t("sidebar.pin")}
+                  icon={ChevronRightIcon}
+                  onSelect={expandSidebar}
+                />
+              )}
               {railItems.map((item) => (
                 <SidebarRailButton key={item.id} {...item} />
               ))}
@@ -611,14 +627,27 @@ function SidebarPanels({
         className="h-full min-h-0 shrink-0 bg-transparent [--navigation-row-height:30px] [--spacing:4px]"
       >
         <SidebarHeader className="shrink-0 gap-1 p-1 px-2" data-tauri-drag-region="deep">
-          <div className="flex h-8 items-center gap-0.5 px-1" data-tauri-drag-region="deep">
-            <span className="flex min-w-0 flex-1 items-center gap-1.5" data-tauri-drag-region="deep">
-              <span className="truncate text-sm font-semibold">{t("app.wordmark")}</span>
-              {/* The edition reads as a badge, not as part of the name: red pill, white lettering. */}
-              <span className="shrink-0 rounded-full bg-red-500 px-1.5 py-[1px] text-[10px] leading-[1.2] font-semibold text-white">
-                {t("app.plus")}
-              </span>
-            </span>
+          <div className="sidebar-top-chrome flex h-8 items-center gap-0.5 px-1" data-tauri-drag-region="deep">
+            <span className="min-w-0 flex-1" data-tauri-drag-region="deep" />
+            {sidebarToggle !== null && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      role="switch"
+                      aria-label={t(sidebarToggle.docked ? "sidebar.unpin" : "sidebar.pin")}
+                      aria-checked={sidebarToggle.docked}
+                      onClick={sidebarToggle.toggle}
+                    >
+                      <SidebarToggleIcon />
+                    </Button>
+                  }
+                />
+                <TooltipContent>{t(sidebarToggle.docked ? "sidebar.unpin" : "sidebar.pin")}</TooltipContent>
+              </Tooltip>
+            )}
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -631,6 +660,15 @@ function SidebarPanels({
                 <ShortcutHint label={t("sidebar.search")} shortcut="CmdOrCtrl+K" />
               </TooltipContent>
             </Tooltip>
+          </div>
+          <div className="flex h-8 items-center gap-0.5 px-1" data-tauri-drag-region="deep">
+            <span className="flex min-w-0 flex-1 items-center gap-1.5" data-tauri-drag-region="deep">
+              <span className="truncate text-sm font-semibold">{t("app.wordmark")}</span>
+              {/* The edition reads as a badge, not as part of the name: red pill, white lettering. */}
+              <span className="shrink-0 rounded-full bg-red-500 px-1.5 py-[1px] text-[10px] leading-[1.2] font-semibold text-white">
+                {t("app.plus")}
+              </span>
+            </span>
           </div>
           <div className="flex flex-col gap-1">
             <SidebarMenuRow label={t("sidebar.newTask")} icon={CirclePlusIcon} onPrimary={onNewChat} />
@@ -833,8 +871,13 @@ function SidebarPanels({
             )}
           </div>
         </SidebarContent>
-        <SidebarFooter className="shrink-0 gap-1 p-1 px-2">
+        <SidebarFooter className="pointer-events-auto relative z-50 shrink-0 gap-1 p-1 px-2 [-webkit-app-region:no-drag]">
           <UpdateStatusButton />
+          {onOpenWindow !== undefined && (
+            <div className="flex h-8 items-center justify-end" data-sidebar-global-actions>
+              <TitleBarLeadingActions onOpenWindow={onOpenWindow} />
+            </div>
+          )}
           {/* Hairline between the navigation rows above and the account block: identity is not
             another destination in the list. */}
           <Separator className="mx-1 my-1" />

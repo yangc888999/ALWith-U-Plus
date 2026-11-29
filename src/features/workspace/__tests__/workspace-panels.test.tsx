@@ -40,10 +40,12 @@ test("a closed preview lets the conversation fill the live column", () => {
   )
   // A numeric budget would hold the old pixel width while the window grows. `100%` follows the
   // live content column, so only the conversation changes width during a resize.
-  expect(view.container.querySelector(".file-workspace-slide")).toHaveStyle({ width: "100%" })
+  expect(view.container.querySelector(".file-workspace-slide")).toHaveStyle({
+    width: "100%"
+  })
 })
 
-test("dragging past the minimum keeps preview open on the next screen and reversing restores shared layout", () => {
+test("dragging past the minimum keeps the conversation visible", () => {
   const onVisibleChange = vi.fn()
   const setWorkspace = vi.fn()
   const view = render(
@@ -73,22 +75,41 @@ test("dragging past the minimum keeps preview open on the next screen and revers
   divider.setPointerCapture = vi.fn()
   fireEvent.pointerDown(divider, { button: 0, clientX: 500, pointerId: 1 })
   fireEvent.pointerMove(divider, { clientX: 650, pointerId: 1 })
-  expect(setWorkspace).toHaveBeenLastCalledWith({ chat: 470, preview: 530, visible: true, maximized: false })
+  expect(setWorkspace).toHaveBeenLastCalledWith({
+    chat: 470,
+    preview: 530,
+    visible: true,
+    maximized: false
+  })
   expect(onVisibleChange).not.toHaveBeenCalledWith(false)
   expect(view.getByRole("textbox")).toHaveValue("Retained draft")
   fireEvent.pointerMove(divider, { clientX: 550, pointerId: 1 })
-  expect(setWorkspace).toHaveBeenLastCalledWith({ chat: 370, preview: 630, visible: true, maximized: false })
+  expect(setWorkspace).toHaveBeenLastCalledWith({
+    chat: 370,
+    preview: 630,
+    visible: true,
+    maximized: false
+  })
   fireEvent.pointerUp(divider, { pointerId: 1 })
-  // ArrowLeft grows the preview past chat's floor, which keeps the preview open on the next screen.
+  // The preview can grow only until the conversation reaches its minimum width.
   for (let index = 0; index < 6; index++) fireEvent.keyDown(divider, { key: "ArrowLeft" })
-  expect(setWorkspace).toHaveBeenLastCalledWith({ chat: 1000, preview: 1256, visible: true, maximized: false })
-  // At the maximum a further ArrowRight cannot shrink the preview past the band — it clamps
-  // instead of tearing the layout apart, keeping the preview open on its own screen.
+  expect(setWorkspace).toHaveBeenLastCalledWith({
+    chat: 320,
+    preview: 680,
+    visible: true,
+    maximized: false
+  })
+  // A reverse resize reduces the preview one step while keeping chat above its floor.
   fireEvent.keyDown(divider, { key: "ArrowRight" })
-  expect(setWorkspace).toHaveBeenLastCalledWith({ chat: 1000, preview: 1256, visible: true, maximized: false })
+  expect(setWorkspace).toHaveBeenLastCalledWith({
+    chat: 340,
+    preview: 660,
+    visible: true,
+    maximized: false
+  })
 })
 
-test("hiding navigation preserves a manual split until the divider is adjusted again", () => {
+test("navigation changes preserve a readable chat minimum", () => {
   const setWorkspace = vi.fn()
   const renderPanels = (budget: number) => (
     <CanvasContext.Provider
@@ -116,14 +137,29 @@ test("hiding navigation preserves a manual split until the divider is adjusted a
   const view = render(renderPanels(1000))
   const divider = view.getByRole("separator")
   fireEvent.keyDown(divider, { key: "ArrowLeft" })
-  expect(setWorkspace).toHaveBeenLastCalledWith({ chat: 1000, preview: 1256, visible: true, maximized: false })
+  expect(setWorkspace).toHaveBeenLastCalledWith({
+    chat: 320,
+    preview: 680,
+    visible: true,
+    maximized: false
+  })
   view.rerender(renderPanels(1256))
-  expect(setWorkspace).toHaveBeenLastCalledWith({ chat: 1256, preview: 1256, visible: true, maximized: false })
+  expect(setWorkspace).toHaveBeenLastCalledWith({
+    chat: 320,
+    preview: 936,
+    visible: true,
+    maximized: false
+  })
   fireEvent.keyDown(divider, { key: "ArrowRight" })
-  expect(setWorkspace).toHaveBeenLastCalledWith({ chat: 576, preview: 680, visible: true, maximized: false })
+  expect(setWorkspace).toHaveBeenLastCalledWith({
+    chat: 340,
+    preview: 916,
+    visible: true,
+    maximized: false
+  })
 })
 
-test("dragging left hides chat and reversing the same pointer gesture restores the draft", () => {
+test("dragging never hides the conversation or loses its draft", () => {
   function Fixture() {
     const [maximized, setMaximized] = useState(false)
     return (
@@ -155,16 +191,18 @@ test("dragging left hides chat and reversing the same pointer gesture restores t
   divider.setPointerCapture = vi.fn()
   fireEvent.pointerDown(divider, { button: 0, clientX: 500, pointerId: 1 })
   fireEvent.pointerMove(divider, { clientX: 250, pointerId: 1 })
-  expect(view.queryByRole("textbox")).not.toBeInTheDocument()
-  expect(view.container.querySelector(".file-workspace-slide")).toHaveStyle({ width: "0px" })
-  expect(view.container.querySelector(".file-workspace-preview-slide")).toHaveStyle({ width: "1000px" })
+  expect(view.getByRole("textbox")).toHaveValue("Preserved draft")
+  expect(view.container.querySelector(".file-workspace-slide")).toHaveStyle({
+    width: "320px"
+  })
+  expect(view.container.querySelector(".file-workspace-preview-slide")).toHaveStyle({ width: "680px" })
   fireEvent.pointerMove(divider, { clientX: 500, pointerId: 1 })
   expect(view.getByRole("textbox")).toHaveValue("Preserved draft")
-  expect(view.container.querySelector(".file-workspace-slide")).toHaveStyle({ width: "320px" })
+  expect(view.container.querySelector(".file-workspace-slide")).not.toHaveStyle({ width: "0px" })
   fireEvent.pointerUp(divider, { pointerId: 1 })
 })
 
-test.each([-250, -150])("preview restore after dragging %ipx resets the actual layout", (delta) => {
+test.each([-250, -150])("preview resizing %ipx keeps chat available", (delta) => {
   const setWorkspace = vi.fn()
   const navigate = vi.fn()
   function Fixture() {
@@ -193,9 +231,6 @@ test.each([-250, -150])("preview restore after dragging %ipx resets the actual l
               tree={null}
               treeVisible={false}
               onTreeVisibleChange={vi.fn()}
-              maximized={maximized}
-              onMaximize={() => setMaximized((value) => !value)}
-              onClose={vi.fn()}
               editor={({ trailing }) => (
                 <div>
                   {trailing}
@@ -214,13 +249,18 @@ test.each([-250, -150])("preview restore after dragging %ipx resets the actual l
   fireEvent.pointerDown(divider, { button: 0, clientX: 500, pointerId: 1 })
   fireEvent.pointerMove(divider, { clientX: 500 + delta, pointerId: 1 })
   // Real pointer streams continue after crossing the threshold.
-  fireEvent.pointerMove(divider, { clientX: 500 + delta + Math.sign(delta), pointerId: 1 })
+  fireEvent.pointerMove(divider, {
+    clientX: 500 + delta + Math.sign(delta),
+    pointerId: 1
+  })
   fireEvent.pointerUp(divider, { pointerId: 1 })
-  expect(view.getByRole("button", { name: "Restore" })).toHaveAttribute("aria-pressed", "true")
-  fireEvent.click(view.getByRole("button", { name: "Restore" }))
-  expect(setWorkspace).toHaveBeenLastCalledWith({ chat: 320, preview: 680, visible: true, maximized: false })
-  expect(view.getByRole("button", { name: "Maximize" })).toHaveAttribute("aria-pressed", "false")
-  expect(view.getByRole("textbox", { name: "" })).toHaveValue("Preserved draft")
+  expect(setWorkspace).toHaveBeenLastCalledWith({
+    chat: 320,
+    preview: 680,
+    visible: true,
+    maximized: false
+  })
+  expect(view.container.querySelector("textarea")).toHaveValue("Preserved draft")
   expect(view.getByRole("textbox", { name: "Editor" })).toHaveValue("Preserved edit")
   expect(navigate).toHaveBeenLastCalledWith("chat")
 })

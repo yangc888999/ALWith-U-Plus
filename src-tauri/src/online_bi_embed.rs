@@ -14,7 +14,10 @@
 //! screen coordinates, so the main window's inner position (physical) is divided by the scale
 //! factor and added.
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::{
+    Mutex, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
 
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
@@ -23,8 +26,14 @@ use tauri::{
 
 const LABEL: &str = "online-bi-embed";
 const BI_SESSION_COOKIE: &str = "bi_password_session";
+const BI_SSO_HANDOFF_COOKIE: &str = "__Host-bi-sso-handoff";
+const SSO_SESSION_COOKIE: &str = "KEYCLOAK_SESSION";
 const DARK_THEME_CSS: &str = include_str!("online_bi_theme.css");
 static BI_THEME: OnceLock<Mutex<String>> = OnceLock::new();
+static BI_PAGE_READY: OnceLock<Mutex<bool>> = OnceLock::new();
+type BiRect = (f64, f64, f64, f64);
+static BI_RECT: OnceLock<Mutex<Option<BiRect>>> = OnceLock::new();
+static LAST_SIGNED_IN: AtomicBool = AtomicBool::new(false);
 
 fn theme_state() -> &'static Mutex<String> {
     BI_THEME.get_or_init(|| Mutex::new("light".into()))
@@ -44,9 +53,44 @@ fn current_theme() -> String {
     theme_state().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
 }
 
+fn page_ready_state() -> &'static Mutex<bool> {
+    BI_PAGE_READY.get_or_init(|| Mutex::new(false))
+}
+
+fn remember_page_ready(ready: bool) {
+    *page_ready_state().lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = ready;
+}
+
+fn current_page_ready() -> bool {
+    *page_ready_state().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn remember_rect(x: f64, y: f64, width: f64, height: f64) {
+    if let Ok(mut slot) = BI_RECT.get_or_init(|| Mutex::new(None)).lock() {
+        *slot = Some((x, y, width, height));
+    }
+}
+
+fn current_rect() -> Option<BiRect> {
+    BI_RECT.get_or_init(|| Mutex::new(None)).lock().ok().and_then(|slot| *slot)
+}
+
+/// Re-glue the child window after the main window moves or resizes. It is a separate native
+/// window, so macOS does not move it with the parent automatically.
+pub fn reposition(app: &AppHandle) {
+    let Some(view) = existing(app) else {
+        return;
+    };
+    let Some((x, y, width, height)) = current_rect() else {
+        return;
+    };
+    let _ = place(app, &view, x, y, width, height);
+}
+
 #[derive(Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct OnlineBiPageState {
+    pub ready: bool,
     pub signed_in: bool,
     pub url: String,
 }
@@ -59,17 +103,19 @@ struct OnlineBiPageLoadEvent {
     url: String,
 }
 
+fn is_auth_cookie(name: &str, value: &str) -> bool {
+    !value.is_empty() && matches!(name, BI_SESSION_COOKIE | BI_SSO_HANDOFF_COOKIE | SSO_SESSION_COOKIE)
+}
+
 fn page_state(view: &WebviewWindow) -> OnlineBiPageState {
     let url = view.url().map(|value| value.to_string()).unwrap_or_default();
-    // The BI platform sets this HttpOnly cookie only after a successful password/OAuth sign-in.
-    // Reading it from the native view's own cookie jar avoids scraping the third-party DOM.
-    let signed_in = tauri::Url::parse("https://bi.finture.id/")
-        .ok()
-        .and_then(|origin| view.cookies_for_url(origin).ok())
-        .is_some_and(|cookies| {
-            cookies.iter().any(|cookie| cookie.name() == BI_SESSION_COOKIE && !cookie.value().is_empty())
-        });
-    OnlineBiPageState { signed_in, url }
+    // Password sign-in sets `bi_password_session`; the current SSO flow sets the Keycloak session
+    // on the SSO host plus a first-party handoff cookie on bi.finture.id. Reading every cookie in
+    // this dedicated native view's jar is safe: it only ever loads BI and its SSO provider.
+    let signed_in =
+        view.cookies().is_ok_and(|cookies| cookies.iter().any(|cookie| is_auth_cookie(cookie.name(), cookie.value())));
+    LAST_SIGNED_IN.store(signed_in, Ordering::Relaxed);
+    OnlineBiPageState { ready: current_page_ready(), signed_in, url }
 }
 
 fn parsed(url: &str) -> Result<tauri::Url, String> {
@@ -85,9 +131,20 @@ fn place(app: &AppHandle, view: &tauri::WebviewWindow, x: f64, y: f64, width: f6
     let main = app.get_window("main").ok_or("main window is missing")?;
     let scale = main.scale_factor().map_err(|error| error.to_string())?;
     let origin = main.inner_position().map_err(|error| error.to_string())?;
+    let inner = main.inner_size().map_err(|error| error.to_string())?;
+    if !(x.is_finite() && y.is_finite() && width.is_finite() && height.is_finite()) {
+        return Err("invalid online BI geometry".into());
+    }
+    let max_width = (inner.width as f64 / scale).max(2.0);
+    let max_height = (inner.height as f64 / scale).max(2.0);
+    let x = x.clamp(0.0, (max_width - 2.0).max(0.0));
+    let y = y.clamp(0.0, (max_height - 2.0).max(0.0));
+    let width = width.clamp(2.0, (max_width - x).max(2.0));
+    let height = height.clamp(2.0, (max_height - y).max(2.0));
     view.set_position(LogicalPosition::new((origin.x as f64) / scale + x, (origin.y as f64) / scale + y))
         .map_err(|error| error.to_string())?;
     view.set_size(LogicalSize::new(width, height)).map_err(|error| error.to_string())?;
+    remember_rect(x, y, width, height);
     Ok(())
 }
 
@@ -136,10 +193,23 @@ fn prefill_login_email(email: &str) -> String {
 fn theme_script(theme: &str) -> String {
     let theme = normalized_theme(theme);
     let css = serde_json::to_string(DARK_THEME_CSS).unwrap_or_else(|_| "\"\"".into());
+    let iframe_css = serde_json::to_string(
+        r#"
+        html, body { background: #1f1f1f !important; color: #ffffff !important; color-scheme: dark !important; }
+        body :is(div, span, p, label, li, small, strong, button) { color: #ffffff !important; }
+        table, thead, tbody, tr, th, td { background: #1f1f1f !important; color: #ffffff !important; border-color: #3a3a3a !important; }
+        tr:nth-child(even), tr:nth-child(even) td { background: #242424 !important; }
+        th { background: #242424 !important; }
+        button { color: #ffffff !important; }
+        a { color: #00c29a !important; }
+        "#,
+    )
+    .unwrap_or_else(|_| "\"\"".into());
     let template = r#"
 (() => {
   const theme = "__THEME__";
   const css = __CSS__;
+  const iframeCss = __IFRAME_CSS__;
   let bootTries = 0;
   const boot = () => {
   const root = document.documentElement;
@@ -156,7 +226,63 @@ fn theme_script(theme: &str) -> String {
   style.textContent = css;
   (document.head || root).appendChild(style);
 
+  const activeTheme = () => document.documentElement.getAttribute('data-alwith-bi-theme') === 'dark' ? 'dark' : 'light';
+  const isReportFrame = (frame) => frame.hasAttribute('srcdoc') || frame.title === 'st.iframe';
+
+  function themeFrame(frame) {
+    try {
+      if (!isReportFrame(frame)) return;
+      const doc = frame.contentDocument;
+      if (!doc) return;
+      const frameRoot = doc.documentElement;
+      if (!frameRoot) return;
+      if (activeTheme() === 'dark') {
+        frameRoot.setAttribute('data-alwith-bi-theme', 'dark');
+        let frameStyle = doc.getElementById('alwith-bi-theme');
+        if (!frameStyle) {
+          frameStyle = doc.createElement('style');
+          frameStyle.id = 'alwith-bi-theme';
+        }
+        frameStyle.textContent = iframeCss;
+        (doc.head || frameRoot).appendChild(frameStyle);
+      } else {
+        frameRoot.removeAttribute('data-alwith-bi-theme');
+        doc.getElementById('alwith-bi-theme')?.remove();
+      }
+    } catch (_) {
+      // Sandboxed report iframes without same-origin access keep their own palette.
+    }
+  }
+
+  function bindFrame(frame) {
+    if (!isReportFrame(frame) || frame.dataset.alwithThemeBound) return;
+    frame.dataset.alwithThemeBound = 'true';
+    // The document-level capture listener below handles iframes created after this call.
+    // This per-frame hook is a fallback for browsers/WebKit versions that do not expose
+    // iframe load events during the capture phase.
+    frame.addEventListener('load', () => window.__alwithBiThemeFrame?.(frame));
+  }
+
+  function themeFrames() {
+    for (const frame of document.querySelectorAll('iframe')) {
+      themeFrame(frame);
+      bindFrame(frame);
+    }
+  }
+
+  // Streamlit replaces report iframes when a board tab changes. Bind once, not per frame, so
+  // newly inserted srcdoc reports inherit the active palette immediately after their first load.
+  window.__alwithBiThemeFrame = themeFrame;
+  if (!window.__alwithBiThemeLoadBound) {
+    window.__alwithBiThemeLoadBound = true;
+    document.addEventListener('load', (event) => {
+      const target = event.target;
+      if (target && target.tagName === 'IFRAME') window.__alwithBiThemeFrame?.(target);
+    }, true);
+  }
+
   function applyPlots() {
+    themeFrames();
     const active = document.documentElement.getAttribute('data-alwith-bi-theme') === 'dark' ? 'dark' : 'light';
     if (active !== 'dark') {
       for (const el of document.querySelectorAll('.js-plotly-plot')) {
@@ -172,51 +298,49 @@ fn theme_script(theme: &str) -> String {
     if (!window.Plotly) return;
     for (const el of document.querySelectorAll('.js-plotly-plot')) {
       const paper = el._fullLayout && el._fullLayout.paper_bgcolor;
-      if (el.__alwithTheme === 'dark' && (paper === '#0f1115' || paper === 'rgb(15, 17, 21)')) continue;
+      if (el.__alwithTheme === 'dark' && (paper === '#1f1f1f' || paper === 'rgb(31, 31, 31)')) continue;
       if (!el.__alwithLightLayout) {
         try { el.__alwithLightLayout = JSON.parse(JSON.stringify(el.layout || {})); }
         catch (_) { el.__alwithLightLayout = {}; }
       }
       try {
         window.Plotly.relayout(el, {
-          paper_bgcolor: '#0f1115',
-          plot_bgcolor: '#0f1115',
-          'font.color': '#e6e9ef',
-          'xaxis.gridcolor': '#2b303b',
-          'xaxis.zerolinecolor': '#2b303b',
-          'xaxis.linecolor': '#2b303b',
-          'xaxis.tickfont.color': '#9aa4b2',
-          'yaxis.gridcolor': '#2b303b',
-          'yaxis.zerolinecolor': '#2b303b',
-          'yaxis.linecolor': '#2b303b',
-          'yaxis.tickfont.color': '#9aa4b2',
-          'legend.font.color': '#e6e9ef',
+          paper_bgcolor: '#1f1f1f',
+          plot_bgcolor: '#1f1f1f',
+          'font.color': '#ffffff',
+          'xaxis.gridcolor': '#3a3a3a',
+          'xaxis.zerolinecolor': '#3a3a3a',
+          'xaxis.linecolor': '#3a3a3a',
+          'xaxis.tickfont.color': '#b3b3b3',
+          'yaxis.gridcolor': '#3a3a3a',
+          'yaxis.zerolinecolor': '#3a3a3a',
+          'yaxis.linecolor': '#3a3a3a',
+          'yaxis.tickfont.color': '#b3b3b3',
+          'legend.font.color': '#ffffff',
           'legend.bgcolor': 'rgba(0,0,0,0)',
-          'hoverlabel.bgcolor': '#1b2230',
-          'hoverlabel.bordercolor': '#2b303b',
-          'hoverlabel.font.color': '#e6e9ef'
+          'hoverlabel.bgcolor': '#2a2a2a',
+          'hoverlabel.bordercolor': '#3a3a3a',
+          'hoverlabel.font.color': '#ffffff'
         });
         el.__alwithTheme = 'dark';
       } catch (_) {}
     }
   }
   applyPlots();
+  // Charts often mount after the first paint. Probe a few bounded times instead of observing the
+  // whole Streamlit body: a subtree MutationObserver plus Plotly.relayout on every mutation kept
+  // WebKit re-resolving styles on large dashboards and made refresh feel frozen.
+  for (const delay of [800, 2_000, 5_000]) setTimeout(applyPlots, delay);
 
-  if (!window.__alwithBiThemeReconciler) {
-    let timer = 0;
-    window.__alwithBiThemeReconciler = new MutationObserver(() => {
-      clearTimeout(timer);
-      timer = setTimeout(applyPlots, 600);
-    });
-    window.__alwithBiThemeReconciler.observe(document.body || document.documentElement, {
-      childList: true,
-      subtree: true
-    });
-  }
   if (!window.__alwithBiThemeStyleObserver && document.head) {
     window.__alwithBiThemeStyleObserver = new MutationObserver(() => {
-      if (!document.getElementById('alwith-bi-theme')) {
+      const current = document.getElementById('alwith-bi-theme');
+      if (!current) {
         (document.head || document.documentElement).appendChild(style);
+      } else if (document.head.lastElementChild !== current) {
+        // Keep the app palette after the BI's own styles. The custom BI menu writes its
+        // dark text with !important rules, so source order matters when specificity ties.
+        document.head.appendChild(current);
       }
     });
     window.__alwithBiThemeStyleObserver.observe(document.head, { childList: true });
@@ -225,7 +349,7 @@ fn theme_script(theme: &str) -> String {
   boot();
 })();
 "#;
-    template.replace("__THEME__", theme).replace("__CSS__", &css)
+    template.replace("__THEME__", theme).replace("__CSS__", &css).replace("__IFRAME_CSS__", &iframe_css)
 }
 
 /// A small stylesheet so the embedded external BI site reads like the app's own surface: a clean
@@ -279,6 +403,7 @@ fn inject_bi_skin() -> String {
 }
 
 /// Creates the window on first call, then only moves/resizes it.
+#[allow(clippy::too_many_arguments)] // Tauri command arguments are the public JS binding shape.
 #[tauri3_specta::command]
 pub async fn online_bi_embed_mount(
     app: AppHandle, url: String, x: f64, y: f64, width: f64, height: f64, email: Option<String>, theme: Option<String>,
@@ -311,18 +436,23 @@ pub async fn online_bi_embed_mount(
             PageLoadEvent::Started => "started",
             PageLoadEvent::Finished => "finished",
         };
-        let state = page_state(&view);
+        let finished = payload.event() == PageLoadEvent::Finished;
+        remember_page_ready(finished);
+        // Never read the cookie jar from this callback. On macOS a synchronous cookie query can
+        // spin the WKWebView run loop while the page is finishing, which blocks this callback and
+        // leaves the host on its skeleton forever. The frontend refreshes the sign-in state through
+        // the async command after the event lands.
+        let url = view.url().map(|value| value.to_string()).unwrap_or_default();
         let _ = view.app_handle().emit(
             "online-bi-embed:page-load",
-            OnlineBiPageLoadEvent { phase, signed_in: state.signed_in, url: state.url },
+            OnlineBiPageLoadEvent { phase, signed_in: LAST_SIGNED_IN.load(Ordering::Relaxed), url },
         );
-        if payload.event() == PageLoadEvent::Started {
+        if finished {
+            let _ = view.eval(theme_script(&current_theme()));
+        } else {
             // Keep the native window out of the way while the next document loads; the host shows
             // its skeleton until the matching `finished` event.
             let _ = view.hide();
-        }
-        if payload.event() == PageLoadEvent::Finished {
-            let _ = view.eval(&theme_script(&current_theme()));
         }
     });
     // A styling patch so the embedded external BI site reads like the app's own surface (clean white
@@ -334,7 +464,10 @@ pub async fn online_bi_embed_mount(
         init_script.push_str(&format!("\n{}", prefill_login_email(&email)));
     }
     builder = builder.initialization_script(init_script);
+    remember_page_ready(false);
     let view = builder.build().map_err(|error| error.to_string())?;
+    view.set_decorations(false).map_err(|error| error.to_string())?;
+    view.set_resizable(false).map_err(|error| error.to_string())?;
     place(&app, &view, x, y, width, height)?;
     if visible { view.show() } else { view.hide() }.map_err(|error| error.to_string())?;
     Ok(())
@@ -346,7 +479,15 @@ pub fn online_bi_embed_navigate(app: AppHandle, url: String) -> Result<(), Strin
     let Some(view) = existing(&app) else {
         return Ok(());
     };
-    view.navigate(parsed(&url)?).map_err(|error| error.to_string())
+    let previous_ready = current_page_ready();
+    remember_page_ready(false);
+    if let Err(error) = view.navigate(parsed(&url)?) {
+        // A failed navigation leaves the previous document on screen; report it as ready again so
+        // the host can drop the skeleton instead of waiting for a Finished event that never comes.
+        remember_page_ready(previous_ready);
+        return Err(error.to_string());
+    }
+    Ok(())
 }
 
 /// The report address the native view is on right now. This is the source of truth for 「取当前地址」:
@@ -360,10 +501,13 @@ pub fn online_bi_embed_current_url(app: AppHandle) -> Result<Option<String>, Str
 /// Current page URL plus the BI sign-in state. The frontend uses this when a page-load event was
 /// missed (for example when the native view was created before React attached its listener).
 #[tauri3_specta::command]
-pub fn online_bi_embed_page_state(app: AppHandle) -> Result<OnlineBiPageState, String> {
-    Ok(existing(&app)
-        .map(|view| page_state(&view))
-        .unwrap_or(OnlineBiPageState { signed_in: false, url: String::new() }))
+pub async fn online_bi_embed_page_state(app: AppHandle) -> Result<OnlineBiPageState, String> {
+    let Some(view) = existing(&app) else {
+        return Ok(OnlineBiPageState { ready: false, signed_in: false, url: String::new() });
+    };
+    // Run the cookie query off the IPC/main-thread callback. It still has to hop back to the
+    // WKWebView event loop, but a worker can wait for that without freezing the app.
+    tauri::async_runtime::spawn_blocking(move || page_state(&view)).await.map_err(|error| error.to_string())
 }
 
 /// Hides the view without destroying it: the session lives in this window's cookie jar.
@@ -382,7 +526,7 @@ pub fn online_bi_embed_set_theme(app: AppHandle, theme: String) -> Result<(), St
     let Some(view) = existing(&app) else {
         return Ok(());
     };
-    view.eval(&theme_script(&theme)).map_err(|error| error.to_string())
+    view.eval(theme_script(&theme)).map_err(|error| error.to_string())
 }
 
 /// Collapses the BI's own navigation sidebar when a host tab is opened.
@@ -392,32 +536,58 @@ pub fn online_bi_embed_set_theme(app: AppHandle, theme: String) -> Result<(), St
 /// as well keeps the rule effective when the tab change triggers a full Streamlit document load and
 /// the button is not mounted yet. The reader can expand it again at any time; this command only
 /// runs on an explicit tab open, never on every render.
+fn sidebar_script(collapsed: bool) -> String {
+    let collapsed = if collapsed { "true" } else { "false" };
+    format!(
+        r#"
+(() => {{
+  const collapsed = {collapsed};
+  try {{
+    localStorage.setItem('stSidebarCollapsed-', String(collapsed));
+    for (let i = 0; i < localStorage.length; i++) {{
+      const key = localStorage.key(i);
+      if (key && key.startsWith('stSidebarCollapsed')) localStorage.setItem(key, String(collapsed));
+    }}
+  }} catch (_) {{}}
+  let tries = 0;
+  const apply = () => {{
+    const selector = collapsed
+      ? '[data-testid="stSidebarCollapseButton"] button, button[aria-label="Collapse sidebar"]'
+      : '[data-testid="stExpandSidebarButton"], button[aria-label="Expand sidebar"]';
+    const button = document.querySelector(selector);
+    if (button) {{
+      button.click();
+      return;
+    }}
+    if (++tries < 40) setTimeout(apply, 150);
+  }};
+  apply();
+}})();
+"#
+    )
+}
+
+/// Expands or collapses the BI's own navigation sidebar. The host uses `false` on the first load
+/// (so a persisted collapse from a previous tab does not hide the whole navigation) and `true`
+/// only when a saved tab is opened. The reader also gets an explicit host button for this.
 #[tauri3_specta::command]
-pub fn online_bi_embed_collapse_sidebar(app: AppHandle) -> Result<(), String> {
+pub fn online_bi_embed_set_sidebar(app: AppHandle, collapsed: bool) -> Result<(), String> {
     let Some(view) = existing(&app) else {
         return Ok(());
     };
-    let script = r#"
-(() => {
-  try {
-    localStorage.setItem('stSidebarCollapsed-', 'true');
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (key && key.startsWith('stSidebarCollapsed')) localStorage.setItem(key, 'true');
-    }
-  } catch (_) {}
-  const button = document.querySelector(
-    '[data-testid="stSidebarCollapseButton"] button, button[aria-label="Collapse sidebar"]'
-  );
-  if (button) button.click();
-})();
-"#;
-    view.eval(script).map_err(|error| error.to_string())
+    view.eval(sidebar_script(collapsed)).map_err(|error| error.to_string())
+}
+
+/// Backwards-compatible alias used by older frontends.
+#[tauri3_specta::command]
+pub fn online_bi_embed_collapse_sidebar(app: AppHandle) -> Result<(), String> {
+    online_bi_embed_set_sidebar(app, true)
 }
 
 /// Drops the view when the preview leaves the BI surface.
 #[tauri3_specta::command]
 pub fn online_bi_embed_close(app: AppHandle) -> Result<(), String> {
+    remember_page_ready(false);
     if let Some(view) = existing(&app) {
         view.close().map_err(|error| error.to_string())?;
     }
@@ -426,7 +596,16 @@ pub fn online_bi_embed_close(app: AppHandle) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalized_theme, theme_script};
+    use super::{is_auth_cookie, normalized_theme, theme_script};
+
+    #[test]
+    fn sso_and_password_sessions_both_count_as_signed_in() {
+        assert!(is_auth_cookie("bi_password_session", "session"));
+        assert!(is_auth_cookie("__Host-bi-sso-handoff", "handoff"));
+        assert!(is_auth_cookie("KEYCLOAK_SESSION", "sso"));
+        assert!(!is_auth_cookie("bi_device_id", "device"));
+        assert!(!is_auth_cookie("__Host-bi-sso-handoff", ""));
+    }
 
     #[test]
     fn theme_script_normalizes_the_theme_and_embeds_the_stylesheet() {
@@ -437,7 +616,11 @@ mod tests {
         let dark = theme_script("dark");
         assert!(dark.contains("const theme = \"dark\";"));
         assert!(dark.contains("data-alwith-bi-theme"));
-        assert!(dark.contains("#0f1115"));
+        assert!(dark.contains("#1f1f1f"));
+        assert!(dark.contains("themeFrames"));
+        assert!(dark.contains("table, thead, tbody, tr, th, td"));
+        assert!(dark.contains("__alwithBiThemeLoadBound"));
+        assert!(dark.contains("__alwithBiThemeFrame"));
 
         let light = theme_script("system");
         assert!(light.contains("const theme = \"light\";"));

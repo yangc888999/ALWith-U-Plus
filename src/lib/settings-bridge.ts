@@ -4,6 +4,8 @@
 // two windows talk over events, as ALwith Desktop's windows do.
 
 import type * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable"
+
+import { withDeadline } from "@/lib/with-deadline"
 import { isTauri } from "@tauri-apps/api/core"
 import { emitTo, listen } from "@tauri-apps/api/event"
 import * as React from "react"
@@ -309,7 +311,7 @@ async function requestAuth(request: AuthRequest, { listen, emitTo }: SettingsEve
   })
   try {
     await emitTo("main", AUTH_REQUEST, request)
-    const { error } = await promise
+    const { error } = await withDeadline(promise, 120_000, `settings auth ${request.action}`)
     if (error !== null) throw new Error(error)
   } finally {
     stop()

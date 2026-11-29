@@ -45,7 +45,8 @@
   "app": {
     "name": "ALWith U⁺",
     "wordmark": "ALWith U",
-    "plus": "Plus"
+    "plus": "Plus",
+    "interfaceRecovered": "The interface recovered after a blocked operation; diagnostics were recorded"
   },
   "guide": {
     "title": "ALWith U⁺ Guide",
@@ -206,6 +207,10 @@
     "addressPlaceholder": "Enter a bi.finture.id report URL or path",
     "open": "Open",
     "refresh": "Refresh",
+    "loadTimeout": "Online BI timed out",
+    "retry": "Retry",
+    "sidebarShow": "Show BI sidebar",
+    "sidebarHide": "Hide BI sidebar",
     "editTab": "Edit tab {{name}}",
     "addTitle": "Pin report",
     "editTitle": "Edit report tab",
@@ -455,6 +460,9 @@
       "openWith": "Open with",
       "openSidePanel": "Open in side panel",
       "localRequired": "This image has no local file. Download it first.",
+      "tempCopyHint": "A temporary copy is saved before opening",
+      "copy": "Copy image",
+      "copied": "Image copied",
       "appsUnavailable": "Could not load applications",
       "view": "View image",
       "previous": "Previous image",
@@ -736,12 +744,6 @@
     "appearanceCard": "Colors & display",
     "appearanceDesc": "Adjust theme, zoom, column layout and conversation display.",
     "themeDesc": "System follows the macOS appearance automatically.",
-    "materialMode": "Window material",
-    "materialModeDesc": "Solid by default; frosted glass is optional and fixed for readability.",
-    "materialSolid": "Solid (default)",
-    "materialAero": "Frosted glass",
-    "materialLiquidGlass": "Liquid Glass",
-    "materialUnavailable": "This system has no window material; falling back to a CSS approximation.",
     "uiFont": "Interface font",
     "uiFontDesc": "Follows the system font unless you select another installed family.",
     "fontSizes": "Interface text sizes",
@@ -795,6 +797,7 @@
     "themeLight": "Light",
     "themeDark": "Dark",
     "themeSystem": "System",
+    "themePresetDesc": "Choose one preset to apply both interface contrast and global accent. System follows macOS automatically.",
     "accentDesc": "Global accent colour: the send key, sidebar selection, mode badges and notes all follow it — the whole interface, not just the settings window.",
     "accent": {
       "yupRed": "YUP Red",
@@ -803,7 +806,7 @@
       "linenGray": "Linen Grey",
       "warmBrown": "Warm Brown",
       "skyBlue": "Sky Blue",
-      "emerald": "Emerald",
+      "emerald": "Brand Green",
       "snowWhite": "Pearl White",
       "elegantBlack": "Elegant Black"
     },
@@ -1024,16 +1027,7 @@
     "groupsDesc": "Define the roles in a meeting and manage the meetings themselves.",
     "sidebarVisible": "Show sidebar",
     "sidebarVisibleDesc": "Project chats open with the sidebar docked; off keeps the icon rail — click an icon to expand.",
-    "close": "Close settings",
-    "materialDesc": {
-      "solid": "Default, clearest, cheapest.",
-      "aero": "Frosted blur, about 18% desktop show-through for clarity and effect.",
-      "glass": "Optional desktop refraction, fixed for readability."
-    },
-    "transparency": "Transparency",
-    "transparencyDesc": "Higher is more transparent. Popovers, borders and the input box stay opaque.",
-    "transparencySolid": "Solid is always opaque.",
-    "transparencySolidValue": "Always opaque"
+    "close": "Close settings"
   },
   "usage": {
     "title": "Plan usage limits",
@@ -2938,7 +2932,7 @@
   },
   "support": {
     "larkTitle": "Lark CLI",
-    "larkDesc": "Installation, version and updates. Message pushes run on the app identity, independent of sign-in.",
+    "larkDesc": "Connects Feishu messages, docs and sheets; message pushes use the app identity.",
     "nodeTitle": "Node.js",
     "nodeDesc": "The runtime for lark-cli and the source of the npm package manager.",
     "npmTitle": "npm",
@@ -2950,7 +2944,7 @@
     "version": "Version",
     "larkVersion": "Lark CLI {{version}}",
     "playwrightTitle": "Playwright browser",
-    "playwrightDesc": "Headless runtime for browser automation tasks. Installs or updates to the latest version and removes older browser revisions. Not shipped with the app bundle.",
+    "playwrightDesc": "Headless browser runtime for web automation and scraping.",
     "playwrightInstalled": "Ready",
     "playwrightNotInstalled": "Not installed",
     "playwrightVersion": "Version",
@@ -2961,7 +2955,10 @@
     "playwrightInstall": "Install",
     "playwrightReleases": "Release notes",
     "playwrightUsage": "Runtime integration",
-    "playwrightUsageHint": "After installation, agent processes use this Headless Shell through PLAYWRIGHT_BROWSERS_PATH; scripts can import the managed package via ALWITH_PLAYWRIGHT_CORE. Keep the project's Playwright version compatible. Reconnect the engine or restart the app if it is already running.",
+    "playwrightInstallNote": "Downloads Playwright Core and Headless Shell into the app folder; not shipped with the client.",
+    "playwrightUsageHint": "Agent processes use this runtime automatically. Keep the project's Playwright version compatible; reconnect the engine or restart the app after installation.",
+    "playwrightAdvanced": "Runtime and technical details",
+    "playwrightEnvHint": "Agent processes receive the runtime through PLAYWRIGHT_BROWSERS_PATH; scripts can also import the managed package through ALWITH_PLAYWRIGHT_CORE.",
     "playwrightInstallSuccess": "Playwright component installed.",
     "playwrightUpdateSuccess": "Playwright component updated.",
     "path": "Path",
@@ -2980,7 +2977,7 @@
     "loggingIn": "Starting authorization…",
     "authStatus": "Sign-in status",
     "signedIn": "Signed in",
-    "notLoggedInHint": "You're not signed in with your Feishu account. Signing in only confirms your identity; to read docs and sheets, tick the permissions below afterwards. Message pushes need no sign-in.",
+    "notLoggedInHint": "Your Feishu account is not signed in. Message pushes still work; sign in to read docs, sheets and confirm permissions.",
     "permissions": "Your account's permissions",
     "permissionsGrantedCount": "{{count}} permissions granted",
     "permissionsRequired": "{{granted}}/{{total}} capabilities ready",

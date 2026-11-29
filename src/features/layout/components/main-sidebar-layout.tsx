@@ -278,6 +278,9 @@ export function MainSidebarLayout({
             lights and the trailing actions. A bare attribute only drags when the pointer hits
             the header element itself, which is exactly the "sometimes it won't move" case. */}
         <header className="main-window-titlebar" data-tauri-drag-region="deep">
+          {/* When the full sidebar is visible its toggle lives in the sidebar's top utility row,
+              beside search. Keep this title-row copy only as the recovery affordance for a
+              collapsed sidebar (and retain the native Windows portal below). */}
           {showMainControls && !titlebar && sidebarToggle}
           {/* The floating-window launcher (a copy of the leading action) docks to the top-right corner. */}
           {onChatScreen && !titlebar && headerTrailing && (

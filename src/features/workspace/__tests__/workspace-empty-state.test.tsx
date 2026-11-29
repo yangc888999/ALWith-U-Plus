@@ -24,6 +24,9 @@ vi.mock("@/bindings", () => ({
   },
   events: new Proxy({}, { get: () => ({ name: "stub" }) })
 }))
+vi.mock("@/features/chat/draft-project-picker", () => ({
+  chooseFolder: () => native.pickGroup()
+}))
 vi.mock("sonner", () => ({
   toast: { info: native.info, error: native.error, success: native.success }
 }))
@@ -90,7 +93,7 @@ test("an invalid directory always offers a manual folder picker that binds the c
 // Task #5 / ②: picking the Groups root used to toast "Project folder bound" while nothing changed.
 // It must now be rejected with a reason and leave an invalid (not successful) binding.
 test("picking the Groups root is rejected with a reason and never reports success", async () => {
-  native.pick.mockResolvedValue(ROOT)
+  native.pickGroup.mockResolvedValue(ROOT)
   const onRetry = vi.fn()
   render(
     <WorkspaceEmptyState reason="missing" bindingKey="qa-root-picked" onRetry={onRetry} />
