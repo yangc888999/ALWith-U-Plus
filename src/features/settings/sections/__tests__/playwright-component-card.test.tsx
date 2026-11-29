@@ -83,21 +83,40 @@ test("an installed component shows the matching headless shell and can check upd
   expect(screen.getByText("Playwright 1.65.0")).toBeTruthy()
   expect(screen.getByText("Headless Shell 1254")).toBeTruthy()
   await waitFor(() =>
-    expect(screen.getByTitle(
-      "/Users/me/.local/lib/alwith/playwright/browsers/chromium_headless_shell-1254/chrome-headless-shell"
-    )).toBeTruthy()
+    expect(
+      screen.getByTitle(
+        "/Users/me/.local/lib/alwith/playwright/browsers/chromium_headless_shell-1254/chrome-headless-shell"
+      )
+    ).toBeTruthy()
   )
   fireEvent.click(screen.getByRole("button", { name: "Check for updates" }))
   await waitFor(() => expect(vi.mocked(commands.playwrightComponentCheckUpdate)).toHaveBeenCalledOnce())
 })
 
 test("an installing component shows a busy status and a disabled install action", async () => {
-  vi.mocked(commands.playwrightComponentInstall).mockImplementationOnce(
-    () => new Promise(() => {})
-  )
+  vi.mocked(commands.playwrightComponentInstall).mockImplementationOnce(() => new Promise(() => {}))
   render(<PlaywrightComponentCard />)
   fireEvent.click(await screen.findByRole("button", { name: "Install" }))
   const busy = await screen.findByRole("button", { name: /Installing/i })
   expect(busy).toBeDisabled()
   expect(screen.getAllByText("Installing…").length).toBeGreaterThan(0)
+})
+
+test("technical runtime details stay collapsed until the reader asks for them", async () => {
+  fixtures.status = {
+    installed: true,
+    version: "1.65.0",
+    browserRevision: "1254",
+    browserVersion: "157.0.0",
+    browserPath: "/Users/me/.local/lib/alwith/playwright/browsers/chromium_headless_shell-1254/chrome-headless-shell",
+    installDir: "/Users/me/.local/lib/alwith/playwright",
+    hint: "Playwright Core 和 Headless Shell 已就绪。"
+  }
+  render(<PlaywrightComponentCard />)
+  await screen.findByText("Ready")
+  const technical = screen.getByText(/PLAYWRIGHT_BROWSERS_PATH/)
+  const details = technical.closest("details")
+  expect(details?.open).toBe(false)
+  fireEvent.click(screen.getByText("Runtime and technical details"))
+  expect(details?.open).toBe(true)
 })

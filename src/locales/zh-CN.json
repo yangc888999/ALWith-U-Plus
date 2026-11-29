@@ -2,7 +2,8 @@
   "app": {
     "name": "ALWith U⁺",
     "wordmark": "ALWith U",
-    "plus": "Plus"
+    "plus": "Plus",
+    "interfaceRecovered": "界面已恢复；刚才有一次操作阻塞，诊断信息已记录"
   },
   "guide": {
     "title": "ALWith U⁺ 指南",
@@ -206,6 +207,10 @@
     "addressPlaceholder": "输入 bi.finture.id 报表地址或路径",
     "open": "打开",
     "refresh": "刷新",
+    "loadTimeout": "在线 BI 加载超时",
+    "retry": "重试",
+    "sidebarShow": "展开 BI 侧栏",
+    "sidebarHide": "收起 BI 侧栏",
     "editTab": "编辑标签「{{name}}」",
     "addTitle": "固定报表",
     "editTitle": "编辑报表标签",
@@ -455,6 +460,9 @@
       "openWith": "打开方式",
       "openSidePanel": "在侧面板中打开",
       "localRequired": "此图片没有本地文件，请先下载。",
+      "tempCopyHint": "会先保存一份临时副本再打开",
+      "copy": "复制图片",
+      "copied": "图片已复制",
       "appsUnavailable": "无法加载应用列表",
       "view": "查看图片",
       "previous": "上一张图像",
@@ -736,12 +744,6 @@
     "appearanceCard": "配色与显示",
     "appearanceDesc": "调整主题、缩放、界面分栏和对话展示方式。",
     "themeDesc": "跟随系统会随 macOS 外观自动切换。",
-    "materialMode": "外观材质",
-    "materialModeDesc": "默认纯色；毛玻璃为可选项，雾面固定清晰优先。",
-    "materialSolid": "纯色（默认）",
-    "materialAero": "毛玻璃",
-    "materialLiquidGlass": "Liquid Glass",
-    "materialUnavailable": "此系统不支持窗口材质，已退回 CSS 近似。",
     "uiFont": "界面显示字体",
     "uiFontDesc": "默认跟随系统，也可以选择其他已安装的字体。",
     "fontSizes": "界面字号",
@@ -790,6 +792,7 @@
     "themeLight": "浅色",
     "themeDark": "深色",
     "themeSystem": "系统",
+    "themePresetDesc": "选择一项即可同时应用界面明暗与全局强调色；跟随系统会自动适配 macOS 外观。",
     "accentDesc": "全局强调色：主界面发送键、侧栏选中态、模式徽章与提示都会跟随。改的是整套界面，不只是设置窗口。",
     "accent": {
       "yupRed": "YUP 红",
@@ -798,7 +801,7 @@
       "linenGray": "亚麻灰",
       "warmBrown": "暖心棕",
       "skyBlue": "晴空蓝",
-      "emerald": "翡冷翠",
+      "emerald": "品牌青绿",
       "snowWhite": "珍珠白",
       "elegantBlack": "雅致黑"
     },
@@ -1024,16 +1027,7 @@
     "autoRetryDesc": "供应商连接超时或断开时，自动重发同一请求，不打断当前回合。",
     "autoNudge": "长时间无输出自动催一句",
     "autoNudgeDesc": "模型超过 90 秒没有输出时，自动发送一条「继续」，每个回合最多两次。",
-    "close": "关闭设置",
-    "materialDesc": {
-      "solid": "默认，清晰优先，最省资源。",
-      "aero": "毛玻璃雾面，约 18% 透出桌面，兼顾清晰与效果。",
-      "glass": "可选，桌面折射，固定清晰优先。"
-    },
-    "transparency": "透明度",
-    "transparencyDesc": "数值越大越透明。弹层、边框与输入框不随透明度变化。",
-    "transparencySolid": "纯色档固定不透明。",
-    "transparencySolidValue": "固定不透明"
+    "close": "关闭设置"
   },
   "usage": {
     "title": "套餐用量限额",
@@ -2938,7 +2932,7 @@
   },
   "support": {
     "larkTitle": "飞书 CLI",
-    "larkDesc": "安装、版本与更新。消息推送由应用身份完成，不受账号登录状态影响。",
+    "larkDesc": "连接飞书消息、文档和表格；消息推送使用应用身份。",
     "nodeTitle": "Node.js",
     "nodeDesc": "lark-cli 的运行时，并提供 npm 包管理。",
     "npmTitle": "npm",
@@ -2950,7 +2944,7 @@
     "version": "版本",
     "larkVersion": "飞书 CLI {{version}}",
     "playwrightTitle": "Playwright 浏览器",
-    "playwrightDesc": "浏览器自动化任务使用的无头运行时；安装/更新到最新版并清理旧浏览器 revision，不随主包分发。",
+    "playwrightDesc": "用于网页自动化与抓取的无头浏览器运行时。",
     "playwrightInstalled": "已就绪",
     "playwrightNotInstalled": "未安装",
     "playwrightVersion": "版本",
@@ -2961,7 +2955,10 @@
     "playwrightInstall": "安装",
     "playwrightReleases": "版本说明",
     "playwrightUsage": "运行时接入",
-    "playwrightUsageHint": "安装后 Agent 进程会通过 PLAYWRIGHT_BROWSERS_PATH 使用该 Headless Shell，也可用 ALWITH_PLAYWRIGHT_CORE 直接引用托管包；项目自己的 Playwright 版本应与其匹配。若应用已在运行，重连引擎或重启应用后生效。",
+    "playwrightInstallNote": "下载 Playwright Core 和 Headless Shell 到应用目录，不随客户端分发。",
+    "playwrightUsageHint": "Agent 会自动使用这个运行时；项目里的 Playwright 版本需要与它匹配。安装后重连引擎或重启应用生效。",
+    "playwrightAdvanced": "运行方式与技术信息",
+    "playwrightEnvHint": "运行时会通过 PLAYWRIGHT_BROWSERS_PATH 注入 Agent 进程；脚本也可以用 ALWITH_PLAYWRIGHT_CORE 引用托管包。",
     "playwrightInstallSuccess": "Playwright 组件已安装。",
     "playwrightUpdateSuccess": "Playwright 组件已更新。",
     "path": "路径",
@@ -2980,7 +2977,7 @@
     "loggingIn": "正在发起授权…",
     "authStatus": "登录状态",
     "signedIn": "已登录",
-    "notLoggedInHint": "还没有登录本人飞书账号。登录只确认身份；要读写文档、表格，登录后在下方的权限清单里勾选申请。消息推送不需要登录。",
+    "notLoggedInHint": "本人账号未登录。消息推送仍可用；登录后可读取文档、表格并确认权限。",
     "permissions": "本人账号权限",
     "permissionsGrantedCount": "已授权 {{count}} 项权限",
     "permissionsRequired": "已具备 {{granted}}/{{total}} 项能力",

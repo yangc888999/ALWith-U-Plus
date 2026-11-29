@@ -1,8 +1,10 @@
-.main-chat-surface.main-workspace-surface,
-[data-wallpaper="active"] .main-chat-surface.main-workspace-surface {
-  background: transparent;
+.main-chat-surface.main-workspace-surface {
+  /* Width and height are owned by the canvas resolver. Do not promote this surface to its own
+     flex-sizing context: doing so breaks the four-column track after a screen switch. */
+  background: var(--chat-surface);
   border-radius: 0;
   margin-inline: 0;
+  padding: 0;
 }
 
 .file-workspace-layout {
@@ -33,11 +35,11 @@
 .file-workspace-slide:first-child:not([aria-hidden="true"]) {
   min-width: 320px;
 }
-/* Desktop's Slab: each region contributes half of the 8px gap. */
+/* Every module spans its column edge-to-edge; the colour change is the only boundary. */
 .file-workspace-slab {
   width: 100%;
   height: 100%;
-  padding-inline: calc(var(--main-surface-gutter) / 2);
+  padding: 0;
   overflow: clip;
 }
 .file-workspace-slide[aria-hidden="true"],
@@ -53,13 +55,66 @@
   height: 100%;
   min-height: 0;
   overflow: clip;
-  border: var(--main-surface-border-width) solid var(--border);
-  border-radius: var(--main-surface-radius);
+  border-radius: 0;
   background: var(--background);
 }
-[data-wallpaper="active"] .file-workspace-chat,
-[data-wallpaper="active"] .file-workspace-panel {
-  background: color-mix(in srgb, var(--background) 88%, transparent);
+.file-workspace-panel {
+  /* The preview wrapper carries the navigation band underneath; the editor paints its own. */
+  background: var(--tree-surface);
+  border-radius: 0;
+}
+.file-workspace-chat {
+  padding-block: 0;
+}
+/* The outer blocks carry the radius; inner module roots must not paint another frame. */
+.file-workspace-editor,
+.file-workspace-tree,
+.file-workspace-editor > .alwith-editor,
+.file-workspace-tree > .alwith-file-tree {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.file-workspace-editor,
+.file-workspace-tree {
+  --background: var(--workspace-surface);
+  border-radius: 0;
+  overflow: clip;
+  box-sizing: border-box;
+  padding-block: 0;
+  background: var(--workspace-surface);
+}
+.file-workspace-editor .alwith-workspace-tabbar {
+  height: var(--workspace-chrome-height);
+}
+.file-workspace-tree {
+  /* Navigation uses the same quiet gray as the session sidebar. */
+  --background: var(--tree-surface);
+  margin-inline-start: 0;
+  background: var(--tree-surface);
+}
+.file-workspace-tree[data-collapsed="true"] {
+  margin-inline-start: 0;
+}
+/* Allotment inserts structural wrappers around each pane. Give the preview subtree a real
+   navigation background, otherwise the empty lower half of the file-tree column falls through to
+   the editor/workspace surface when no file rows are present. The editor explicitly owns its
+   pane again below. */
+.file-workspace-preview-surface,
+.file-workspace-preview-surface .allotment-module_splitView__L-yRc,
+.file-workspace-preview-surface .allotment-module_splitViewContainer__rQnVa,
+.file-workspace-preview-surface .allotment-module_splitViewView__MGZ6O {
+  height: 100%;
+  min-height: 0;
+  background: var(--tree-surface);
+}
+.file-workspace-preview-surface .file-workspace-editor,
+.file-workspace-preview-surface .file-workspace-editor > .alwith-editor {
+  background: var(--workspace-surface);
+}
+.file-workspace-preview-surface .file-workspace-tree,
+.file-workspace-preview-surface .file-workspace-tree > .alwith-file-tree {
+  background: var(--tree-surface);
 }
 .file-workspace-resize {
   position: absolute;
@@ -91,16 +146,84 @@
   min-width: 0;
   min-height: 0;
 }
+.file-workspace-tree > .alwith-file-tree {
+  height: 100%;
+  min-height: 0;
+}
+.file-workspace-tree {
+  --file-tree-row-height: 22px;
+  display: flex;
+  flex-direction: column;
+}
+.file-workspace-tree-header {
+  display: flex;
+  height: var(--workspace-chrome-height);
+  min-height: var(--workspace-chrome-height);
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding-inline: 8px 4px;
+  background: var(--tree-surface);
+}
+.file-workspace-tree-root {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: start;
+}
+.file-workspace-tree-root:hover {
+  color: var(--foreground);
+}
+.file-workspace-tree-root svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.file-workspace-tree-root svg:first-child {
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+}
+.file-workspace-tree-root span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-workspace-tree-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+}
+.file-workspace-tree-body {
+  min-height: 0;
+  flex: 1;
+}
+.file-workspace-tree-body > .alwith-file-tree {
+  height: 100%;
+}
+.file-workspace-tree-body .alwith-tree-row[aria-level="1"] {
+  display: none;
+}
+.file-workspace-tree-body .alwith-tree-row:not([aria-level="1"]) {
+  transform: translateY(calc(-1 * var(--file-tree-row-height)));
+}
+.file-workspace-tree-body .alwith-tree-rows {
+  padding-block-end: 0;
+}
 .file-workspace-panel {
-  --separator-border: var(--border);
+  /* The editor and tree share one colour block; the drag sash only paints while hovering. */
+  --separator-border: transparent;
   --focus-border: var(--ring);
   --sash-hover-size: 2px;
-}
-.file-workspace-tree .alwith-tree-toolbar {
-  height: 40px;
-  flex-shrink: 0;
-  padding-block: 0;
-  border-bottom: 1px solid var(--border);
 }
 .alwith-tree-menu [role="menuitem"] {
   font: inherit;
@@ -186,24 +309,49 @@
   background-color: color-mix(in oklab, var(--foreground) 8%, transparent);
 }
 
-.workspace-explorer-toggle {
-  width: 32px;
-  height: 32px;
-  padding: 3px;
-  border: 0;
+/* The host toolbar and context menu own tree commands; never re-show the module toolbar below. */
+.file-workspace-tree .alwith-file-tree > .alwith-tree-toolbar {
+  display: none !important;
+}
+
+/* The editor's tabs, formatting controls and file tree form one quiet structural layer. The
+   document itself begins only after this layer; no heavy bars or hairlines compete with it. */
+.file-workspace-editor .alwith-workspace-tabbar,
+.file-workspace-editor .alwith-editor-toolbar,
+.file-workspace-editor .alwith-wysiwyg-toolbar {
+  background: var(--workspace-surface);
+  border-bottom: 0;
   box-shadow: none;
-  background: transparent;
+}
+.file-workspace-editor .alwith-wysiwyg-toolbar {
+  min-height: 36px;
+  padding: 4px 10px;
+  gap: 1px;
   color: var(--muted-foreground);
-  flex-shrink: 0;
 }
-.workspace-explorer-toggle:hover {
-  background: var(--accent);
+.file-workspace-editor .alwith-wysiwyg-toolbar .alwith-wysiwyg-separator {
+  height: 12px;
+  margin-inline: 5px;
+  background: color-mix(in oklab, var(--foreground) 12%, transparent);
+}
+.file-workspace-editor .alwith-wysiwyg-toolbar .alwith-markdown-action {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--muted-foreground);
+}
+.file-workspace-editor .alwith-wysiwyg-toolbar .alwith-markdown-action svg {
+  width: 15px;
+  height: 15px;
+}
+.file-workspace-editor .alwith-wysiwyg-toolbar .alwith-markdown-action.alwith-toolbar-btn--primary {
+  min-height: 28px;
+  padding-inline: 9px;
   color: var(--foreground);
+  border-color: color-mix(in oklab, var(--foreground) 16%, transparent);
 }
-/* 文件树头部：保持组件默认顺序，树形开关回到左侧的椭圆按钮里。 */
-.alwith-file-tree .alwith-tree-toolbar {
-  display: flex;
-  align-items: center;
+.file-workspace-editor .alwith-wysiwyg-toolbar:has(.alwith-toolbar-btn--primary[aria-pressed="true"]) {
+  box-shadow: inset 0 -2px 0 color-mix(in oklab, var(--settings-accent) 48%, transparent);
 }
 
 .workspace-new-tab-panel {
@@ -233,12 +381,14 @@
   font-size: 14px;
   font-weight: 400;
 }
-.file-workspace-panel,
+.file-workspace-panel {
+  background: var(--tree-surface);
+}
 .file-workspace-panel .alwith-editor {
-  background: var(--background);
+  background: var(--workspace-surface);
 }
 .file-workspace-tree .alwith-file-tree {
-  background: transparent;
+  background: var(--tree-surface);
 }
 .alwith-workspace-tabbar > [data-slot="button"] {
   width: 32px;

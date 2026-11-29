@@ -14,7 +14,6 @@
 // **exit code 0**，Rust 会把它解析成 `appId=null, identities=[]`。如果不单独识别，界面会
 // 显示「已安装 + 未登录」，点登录只会失败，没有任何出口。
 
-import { QRCodeSVG } from "qrcode.react"
 import { isTauri } from "@tauri-apps/api/core"
 import {
   CheckCircle2Icon,
@@ -25,16 +24,26 @@ import {
   LogInIcon,
   LogOutIcon,
   RefreshCwIcon,
-  SendIcon
+  SendIcon,
+  ShieldCheckIcon
 } from "lucide-react"
+import { QRCodeSVG } from "qrcode.react"
 import { useCallback, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
+import {
+  commands,
+  type LarkAuthIdentity,
+  type LarkAuthLogin,
+  type LarkAuthStatus,
+  type LarkCliStatus,
+  type LarkUpdateCheck,
+  type LarkUserProfile
+} from "@/bindings"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
-import { commands, type LarkAuthIdentity, type LarkAuthLogin, type LarkAuthStatus, type LarkCliStatus, type LarkUpdateCheck, type LarkUserProfile } from "@/bindings"
 import { formatCountdown } from "@/lib/format-countdown"
 import { openExternal } from "@/lib/open"
 
@@ -110,7 +119,13 @@ export function LarkCliCard() {
   const [status, setStatus] = useState<LarkCliStatus | null>(null)
   const [auth, setAuth] = useState<LarkAuthStatus | null>(null)
   const [update, setUpdate] = useState<LarkUpdateCheck | null>(null)
-  const [busy, setBusy] = useState<{ install?: boolean; check?: boolean; update?: boolean; auth?: boolean; logout?: boolean }>({})
+  const [busy, setBusy] = useState<{
+    install?: boolean
+    check?: boolean
+    update?: boolean
+    auth?: boolean
+    logout?: boolean
+  }>({})
   const [login, setLogin] = useState<LarkAuthLogin | null>(null)
   // 本次扫码要补的 scope。空数组 = 普通登录（弹窗标题「登录飞书账号」）；
   // 非空 = 由下方权限勾选链路发起（弹窗标题「申请所需权限」）。两者语义必须分开。
@@ -127,24 +142,22 @@ export function LarkCliCard() {
 
   const load = useCallback((): void => {
     if (!isTauri()) return
-    void Promise.allSettled([commands.larkCliStatus(), commands.larkCliAuthStatus()]).then(
-      ([s, a]) => {
-        if (s.status === "fulfilled") setStatus(s.value)
-        if (a.status === "fulfilled") setAuth(a.value)
-        const hasUser =
-          a.status === "fulfilled" &&
-          a.value.identities.some((identity) => identity.kind === "user" && identity.available)
-        if (!hasUser) {
-          setProfile(null)
-          return
-        }
-        // 只有本人身份才能查自己的资料；失败也不影响 auth status 里的名称 / openId 展示。
-        void commands
-          .larkCliUserProfile()
-          .then(setProfile)
-          .catch(() => setProfile(null))
+    void Promise.allSettled([commands.larkCliStatus(), commands.larkCliAuthStatus()]).then(([s, a]) => {
+      if (s.status === "fulfilled") setStatus(s.value)
+      if (a.status === "fulfilled") setAuth(a.value)
+      const hasUser =
+        a.status === "fulfilled" &&
+        a.value.identities.some((identity) => identity.kind === "user" && identity.available)
+      if (!hasUser) {
+        setProfile(null)
+        return
       }
-    )
+      // 只有本人身份才能查自己的资料；失败也不影响 auth status 里的名称 / openId 展示。
+      void commands
+        .larkCliUserProfile()
+        .then(setProfile)
+        .catch(() => setProfile(null))
+    })
   }, [])
 
   useEffect(() => {
@@ -306,33 +319,18 @@ export function LarkCliCard() {
   // `auth status --json` 在首次安装时返回 `ok:false / not_configured`（exit 0），
   // Rust 会解析成 appId=null、identities=[]。这是「装好了但还没配置应用凭证」。
   const needsAppConfig = authKnown && (auth?.appId ?? null) === null
-  const signedInUser =
-    auth?.identities.find((identity) => identity.kind === "user" && identity.available) ?? null
+  const signedInUser = auth?.identities.find((identity) => identity.kind === "user" && identity.available) ?? null
   // 真实资料优先，auth status 兜底：头像请求失败时名字和 openid 仍然在。
   const displayName = profile?.name || signedInUser?.userName || t("support.identityUser")
   const displayOpenId = profile?.openId || signedInUser?.openId || ""
   const dialogMode = pendingScopes.length > 0 ? "scopes" : "login"
-  const expired =
-    remaining === 0 ||
-    (pollError !== null && /expir|过期|invalid|超时|timed out/i.test(pollError))
+  const expired = remaining === 0 || (pollError !== null && /expir|过期|invalid|超时|timed out/i.test(pollError))
 
   // bot 是组件级凭证（appId + appSecret），不是账号登录态：状态属于组件卡，主账户退出后
   // 依然如实显示，但不进「飞书账号」卡，措辞也不用「已开通」那种像主账号还登录着的说法。
   const botIdentity = auth?.identities.find((identity) => identity.kind === "bot") ?? null
-  const botReady =
-    authKnown &&
-    !needsAppConfig &&
-    (botIdentity?.available ?? false) &&
-    botIdentity?.status === "ready"
-  const botDescription =
-    auth !== null && auth.appId
-      ? t("support.botAppId", { id: auth.appId })
-      : t("support.botNoApp")
-
-  // The permission summary lives in the account meta tile, while the detailed checklist is
-  // rendered below only while the user identity is signed in.
-  const grantedScopes = new Set(signedInUser?.scopes ?? [])
-  const capabilityCount = LARK_CAPABILITIES.filter((entry) => hasCapability(entry, grantedScopes)).length
+  const botReady = authKnown && !needsAppConfig && (botIdentity?.available ?? false) && botIdentity?.status === "ready"
+  const botDescription = auth !== null && auth.appId ? t("support.botAppId", { id: auth.appId }) : t("support.botNoApp")
 
   const accountAction = (() => {
     if (!installed) return null
@@ -358,22 +356,30 @@ export function LarkCliCard() {
     }
     if (signedInUser !== null) {
       return (
-        <div className="flex items-center gap-2 rounded-full border border-border/70 bg-muted/25 py-1 ps-1.5 pe-1">
-          <UserAvatar key={profile?.avatarUrl ?? "initial"} name={displayName} url={profile?.avatarUrl} className="size-6" />
-          <div className="min-w-0 max-w-[9rem]">
-            <div className="truncate text-[10px] font-medium text-foreground">{displayName}</div>
-            <div className="text-[9px] text-emerald-600">{t("support.signedIn")}</div>
+        <div className="flex max-w-full items-center gap-2.5 rounded-2xl border border-border/70 bg-card/70 py-1.5 ps-2 pe-1.5">
+          <UserAvatar
+            key={profile?.avatarUrl ?? "initial"}
+            name={displayName}
+            url={profile?.avatarUrl}
+            className="size-9"
+          />
+          <div className="max-w-[11rem] min-w-0">
+            <div className="truncate text-xs font-medium text-foreground">{displayName}</div>
+            <div className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground">
+              <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+              {t("support.signedIn")}
+            </div>
           </div>
           <Button
             variant="ghost"
-            size="sm"
-            className="h-6 px-1.5 text-[10px]"
+            size="icon-sm"
+            className="size-8 shrink-0 rounded-xl text-muted-foreground hover:text-foreground"
             disabled={busy.logout}
             onClick={logout}
             aria-label={t("support.logout")}
+            title={t("support.logout")}
           >
-            {busy.logout ? <Spinner className="size-3" /> : <LogOutIcon className="size-3" />}
-            {t("support.logout")}
+            {busy.logout ? <Spinner className="size-4" /> : <LogOutIcon className="size-4" />}
           </Button>
         </div>
       )
@@ -544,41 +550,14 @@ export function LarkCliCard() {
                 }
                 sub={botDescription}
               />
-              <ComponentMeta
-                label={signedInUser === null ? t("support.authStatus") : t("support.permissions")}
-                value={
-                  signedInUser === null
-                    ? t("support.accountSignedOut")
-                    : `${capabilityCount} / ${LARK_CAPABILITIES.length}`
-                }
-                sub={
-                  signedInUser === null ? (
-                    t("support.accountSignedOutHint")
-                  ) : (
-                    <span className="flex min-w-0 flex-col">
-                      <span>{t("support.permissionsGrantedCount", { count: grantedScopes.size })}</span>
-                      {displayOpenId !== "" && (
-                        <span className="truncate font-mono" title={displayOpenId}>
-                          {displayOpenId}
-                        </span>
-                      )}
-                    </span>
-                  )
-                }
-              />
             </ComponentMetaGrid>
 
             {appConfigPanel}
 
             {signedInUser !== null && (
-              <div className="pt-1">
-                <div className="text-xs leading-5 font-medium text-foreground">{t("support.permissions")}</div>
-                <p className="mt-1 text-[11px] leading-5 text-muted-foreground">{t("support.identityHelp")}</p>
-                <UserPermissions identity={signedInUser} onRequestScopes={startLogin} />
-              </div>
+              <UserPermissions identity={signedInUser} openId={displayOpenId} onRequestScopes={startLogin} />
             )}
             {signedInUser === null && !needsAppConfig && <SettingsNote>{t("support.notLoggedInHint")}</SettingsNote>}
-            <p className="px-1 text-[10px] leading-4 text-muted-foreground">{t("support.accountDesc")}</p>
           </div>
         )}
       </SettingsCard>
@@ -610,9 +589,11 @@ export function LarkCliCard() {
  */
 function UserPermissions({
   identity,
+  openId,
   onRequestScopes
 }: {
   identity: LarkAuthIdentity
+  openId: string
   onRequestScopes: (scopes: string[]) => void
 }) {
   const { t } = useTranslation()
@@ -634,111 +615,117 @@ function UserPermissions({
     )
 
   return (
-    <div className="px-4 pb-3 pt-2">
-      <div className="overflow-hidden rounded-md border border-border/50">
-        <button
-          type="button"
-          onClick={() => setOpen((v) => !v)}
-          className="flex w-full flex-wrap items-center gap-2 px-2.5 py-2 text-left transition-colors hover:bg-muted/40"
-        >
-          {open ? (
-            <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
-          ) : (
-            <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" />
+    <div className="overflow-hidden rounded-xl border border-border/60 bg-muted/15">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-label={`${t("support.permissions")} — ${t("support.permissionSummary")}`}
+        className="flex w-full flex-wrap items-center gap-2 px-3 py-2.5 text-left transition-colors hover:bg-muted/35"
+      >
+        <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+          <ShieldCheckIcon className="size-3.5" aria-hidden="true" />
+        </span>
+        <span className="min-w-0">
+          <span className="block text-xs font-medium text-foreground">{t("support.permissions")}</span>
+          {openId !== "" && (
+            <span className="block max-w-[18rem] truncate font-mono text-[10px] text-muted-foreground" title={openId}>
+              {openId}
+            </span>
           )}
-          <span className="text-sm font-medium">{t("support.permissionSummary")}</span>
-          <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
-            <span className="rounded-full bg-muted px-2 py-0.5">
-              {t("support.permissionsGrantedCount", { count: granted.size })}
-            </span>
-            <span className="rounded-full bg-muted px-2 py-0.5">
-              {t("support.permissionsRequired", { granted: grantedCount, total: capabilities.length })}
-            </span>
+        </span>
+        <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+          <span className="rounded-full bg-muted px-2 py-0.5">
+            {t("support.permissionsGrantedCount", { count: granted.size })}
           </span>
-        </button>
-        {open && (
-          <div className="border-t border-border/50 px-2.5 py-2">
-            <p className="mb-1.5 text-[11px] leading-4 text-muted-foreground">{t("support.scopeHelp")}</p>
-            <ul className="divide-y divide-border/40">
-              {capabilities.map((entry) => {
-                const scope = entry.scopes[0] ?? ""
-                return (
-                  <li key={scope} className="flex items-center gap-2 py-1.5">
-                    {entry.granted ? (
-                      <CheckCircle2Icon className="size-4 shrink-0 text-emerald-600" />
-                    ) : (
-                      <input
-                        type="checkbox"
-                        className="size-3.5 shrink-0 accent-primary"
-                        checked={checked.includes(scope)}
-                        onChange={() => toggle(scope)}
-                        aria-label={entry.label}
-                      />
-                    )}
-                    <span
-                      className={`min-w-0 flex-1 truncate text-sm ${
-                        entry.granted ? "text-foreground" : "text-muted-foreground"
-                      }`}
-                      title={scope}
-                    >
-                      {entry.label}
-                    </span>
-                    {!entry.granted && (
-                      <span className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-600">
-                        {t("support.permissionMissing")}
-                      </span>
-                    )}
-                  </li>
-                )
-              })}
-            </ul>
-            {missingCount === 0 ? (
-              <p className="mt-2 text-[11px] text-emerald-600">{t("support.allPermissionsReady")}</p>
-            ) : (
-              missing.length > 0 && (
-                <Button
-                  size="sm"
-                  className="mt-2 h-7 px-2 text-xs"
-                  onClick={() => {
-                    onRequestScopes(missing)
-                    setChecked([])
-                  }}
-                >
-                  {t("support.requestScopes", { count: missing.length })}
-                </Button>
-              )
-            )}
-            {extras.length > 0 && (
-              <div className="mt-1.5">
-                <button
-                  type="button"
-                  onClick={() => setShowExtras((v) => !v)}
-                  className="flex w-full items-center gap-1.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  {showExtras ? (
-                    <ChevronDownIcon className="size-3.5" />
+          <span className="rounded-full bg-muted px-2 py-0.5">
+            {t("support.permissionsRequired", { granted: grantedCount, total: capabilities.length })}
+          </span>
+          {open ? (
+            <ChevronDownIcon className="size-4 text-muted-foreground" />
+          ) : (
+            <ChevronRightIcon className="size-4 text-muted-foreground" />
+          )}
+        </span>
+      </button>
+      {open && (
+        <div className="border-t border-border/50 px-3 py-3">
+          <p className="mb-2 text-[11px] leading-4 text-muted-foreground">{t("support.identityHelp")}</p>
+          <p className="mb-2 text-[11px] leading-4 text-muted-foreground">{t("support.scopeHelp")}</p>
+          <ul className="divide-y divide-border/40">
+            {capabilities.map((entry) => {
+              const scope = entry.scopes[0] ?? ""
+              return (
+                <li key={scope} className="flex items-center gap-2 py-1.5">
+                  {entry.granted ? (
+                    <CheckCircle2Icon className="size-4 shrink-0 text-emerald-600" />
                   ) : (
-                    <ChevronRightIcon className="size-3.5" />
+                    <input
+                      type="checkbox"
+                      className="size-3.5 shrink-0 accent-primary"
+                      checked={checked.includes(scope)}
+                      onChange={() => toggle(scope)}
+                      aria-label={entry.label}
+                    />
                   )}
-                  {t("support.othersGranted", { count: extras.length })}
-                </button>
-                {showExtras && (
-                  <ul className="mt-1.5 flex flex-wrap gap-1">
-                    {extras.map((scope) => (
-                      <li
-                        key={scope}
-                        className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
-                      >
-                        {scope}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+                  <span
+                    className={`min-w-0 flex-1 truncate text-sm ${
+                      entry.granted ? "text-foreground" : "text-muted-foreground"
+                    }`}
+                    title={scope}
+                  >
+                    {entry.label}
+                  </span>
+                  {!entry.granted && (
+                    <span className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-600">
+                      {t("support.permissionMissing")}
+                    </span>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+          {missingCount === 0 ? (
+            <p className="mt-2 text-[11px] text-emerald-600">{t("support.allPermissionsReady")}</p>
+          ) : (
+            missing.length > 0 && (
+              <Button
+                size="sm"
+                className="mt-2 h-7 px-2 text-xs"
+                onClick={() => {
+                  onRequestScopes(missing)
+                  setChecked([])
+                }}
+              >
+                {t("support.requestScopes", { count: missing.length })}
+              </Button>
+            )
+          )}
+          {extras.length > 0 && (
+            <div className="mt-1.5">
+              <button
+                type="button"
+                onClick={() => setShowExtras((v) => !v)}
+                className="flex w-full items-center gap-1.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+              >
+                {showExtras ? <ChevronDownIcon className="size-3.5" /> : <ChevronRightIcon className="size-3.5" />}
+                {t("support.othersGranted", { count: extras.length })}
+              </button>
+              {showExtras && (
+                <ul className="mt-1.5 flex flex-wrap gap-1">
+                  {extras.map((scope) => (
+                    <li
+                      key={scope}
+                      className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                    >
+                      {scope}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -786,7 +773,7 @@ function AuthDialog({
                 : t("support.scanQr")}
           </p>
           {scopes.length > 0 && !expired && (
-            <p className="w-full break-all rounded bg-muted/60 px-2 py-1.5 font-mono text-[10px] leading-4 text-muted-foreground">
+            <p className="w-full rounded bg-muted/60 px-2 py-1.5 font-mono text-[10px] leading-4 break-all text-muted-foreground">
               {t("support.requestedScopes", { scopes: scopes.join(" ") })}
             </p>
           )}
@@ -806,7 +793,7 @@ function AuthDialog({
             </div>
           )}
           {remaining !== null && !expired && (
-            <span className="text-[11px] tabular-nums text-muted-foreground">
+            <span className="text-[11px] text-muted-foreground tabular-nums">
               {t("support.qrCountdown", { time: formatCountdown(remaining) })}
             </span>
           )}
@@ -817,7 +804,7 @@ function AuthDialog({
             </div>
           )}
           {error !== null && !expired && (
-            <p className="w-full break-all rounded bg-amber-500/10 px-2 py-1.5 text-[11px] leading-4 text-amber-600">
+            <p className="w-full rounded bg-amber-500/10 px-2 py-1.5 text-[11px] leading-4 break-all text-amber-600">
               {t("support.qrFailed", { message: error })}
             </p>
           )}
@@ -848,4 +835,3 @@ function AuthDialog({
     </Dialog>
   )
 }
-

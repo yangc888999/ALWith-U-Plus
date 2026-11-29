@@ -9,6 +9,7 @@ export function WorkspaceButton() {
   const workspace = useWorkspace()
   const { t } = useTranslation()
   if (workspace === null) return null
+  if (workspace.available === false) return null
   // `visible` alone used to claim the four columns were open while `workspace`/`cwd` were still
   // null — the button looked selected over a two-column layout. Optional for the test contexts that
   // build `WorkspaceActions` by hand; those surfaces always have a ready directory.

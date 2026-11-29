@@ -242,14 +242,14 @@ test("service failure is distinct from empty installations and blocks local acti
   expect(view.actions).toEqual([{ retry: true }])
 })
 
-test("bundled wallpaper can be disabled but has no manual update or uninstall actions", async (): Promise<void> => {
+test("a bundled extension can be disabled but has no manual update or uninstall actions", async (): Promise<void> => {
   const snapshot = state()
-  const builtin = installation("alwith-static-wallpaper", "Wallpaper")
+  const builtin = installation("alwith-static-theme", "Theme")
   builtin.source = "bundled:alwith-u"
   snapshot.native.installations = [builtin]
   const view = setup(snapshot)
   expect(view.queryByText("Built-in")).toBeNull()
-  fireEvent.click(view.getByRole("button", { name: "More actions for Wallpaper" }))
+  fireEvent.click(view.getByRole("button", { name: "More actions for Theme" }))
   const menu = await view.findByRole("menu")
   expect(within(menu).getByRole("menuitem", { name: "Reload" })).toBeTruthy()
   expect(within(menu).queryByRole("menuitem", { name: "Update from folder" })).toBeNull()

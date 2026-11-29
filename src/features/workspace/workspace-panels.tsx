@@ -213,11 +213,11 @@ export function WorkspacePanels({
                     canvas?.setDividerDragging(true)
                   }}
                   onDrag={(dx) => {
-                    // Zero means automatic sizing; retain a positive request across the split threshold.
-                    const requested = Math.max(1, Math.round(dragStart.current + dx))
-                    // Growing preview collapses chat at its minimum; shrinking preview still moves it to the next screen.
-                    const hideChat = dx > 0 && budget - requested <= 320
-                    onMaximizedChange(hideChat)
+                    // The chat column is never collapsible. Clamp preview growth to the chat's
+                    // minimum readable width rather than turning a resize gesture into a hidden
+                    // chat / maximised-preview state.
+                    const requested = Math.max(1, Math.min(Math.round(dragStart.current + dx), Math.max(1, budget - MIN_BLOCK_WIDTH)))
+                    onMaximizedChange(false)
                     const next = resolvePanelWidths(budget, true, requested, fullViewportWidth)
                     dragWidthRef.current = requested
                     setDragWidth(requested)

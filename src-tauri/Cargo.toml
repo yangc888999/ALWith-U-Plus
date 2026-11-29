@@ -1,6 +1,6 @@
 [package]
 name = "alwith-u"
-version = "1.8.0"
+version = "1.8.2"
 description = "An independent desktop client for the OpenAI Codex CLI"
 authors = ["alwith.ai"]
 license = "Apache-2.0"
@@ -49,7 +49,7 @@ serde_json = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "blocking"] }
 # The sanitizing proxy for gateways that reject reasoning history (tiny sync server, one thread per turn).
 tiny_http = "0.12"
-# Tauri 3 keeps its runtime in a separate crate; alpha.4 provides transparency without a private-API feature.
+# Tauri 3 keeps its runtime in a separate crate pinned to the host's alpha runtime.
 tauri = { version = "3.0.0-alpha.6", features = ["protocol-asset", "specta", "tray-icon", "unstable"] }
 specta = { version = "2.0.0-rc.27", features = ["derive", "function"] }
 tauri3-specta = "0.1.0-alpha.3"
@@ -88,14 +88,9 @@ objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSResponder", "NSGra
 
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAShapeLayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGAffineTransform", "CGGeometry", "CGPath"] }
-# Window materials (NSVisualEffectView / macOS 26 NSGlassEffectView) for 外观 → Liquid Glass / Aero.
-# Same crate the Windows build already uses; macOS gets it for the vibrancy + liquid-glass entry points.
-window-vibrancy = "0.8"
-
 [target.'cfg(target_os = "windows")'.dependencies]
 tauri-plugin-decoration = "3"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Controls", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_HiDpi", "Win32_Media_Audio", "Win32_Devices_HumanInterfaceDevice", "Win32_UI_Input", "Win32_UI_Shell"] }
-window-vibrancy = "0.8"
 raw-window-handle = "0.6"
 
 # Exclude third-party adaptation snapshots from our workspace to avoid formatting them; the root package joins automatically.

@@ -20,3 +20,15 @@ test("chat windows can open generated images through the hidden Codex directory"
   expect(paths).toContain("$HOME/.codex/generated_images/**")
   expect(paths).not.toContain("$HOME/.codex/**")
 })
+
+test("chat image previews can copy image bytes through the native clipboard", async () => {
+  const capability = (await Bun.file(
+    new URL("../../../src-tauri/capabilities/default.json", import.meta.url)
+  ).json()) as {
+    windows: string[]
+    permissions: Permission[]
+  }
+  expect(capability.windows).toContain("main")
+  expect(capability.windows).toContain("chat")
+  expect(capability.permissions).toContain("clipboard-manager:allow-write-image")
+})

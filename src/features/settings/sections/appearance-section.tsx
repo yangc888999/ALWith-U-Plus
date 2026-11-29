@@ -13,7 +13,7 @@ import {
   SelectTrigger,
   SelectValue
 } from "@/components/alwith-ui/select"
-import { type Theme, useTheme } from "@/components/theme-provider"
+import { type ResolvedTheme, type Theme, useTheme } from "@/components/theme-provider"
 import {
   NAVIGATION_INSTRUMENT_GROUPS,
   NAVIGATION_SOUND_MODES,
@@ -38,32 +38,25 @@ import { usePreviewVisiblePreference } from "@/features/workspace/preview-visibl
 import { useTreeVisiblePreference } from "@/features/workspace/tree-visible-preference"
 import { useWorkspaceLayout } from "@/features/workspace/use-workspace-layout"
 import {
-  type AppearanceMode,
-  setAppearanceMode,
-  useAppearanceEffect,
-  useAppearanceFailure,
-  useAppearanceMode
-} from "@/lib/appearance-mode"
-import {
   getConversationDetail,
   getQueueSendMode,
   setConversationDetail,
   setQueueSendMode,
   subscribeChatDisplayPreferences
 } from "@/lib/chat-display-preferences"
-import { loadPreferences, savePreference } from "@/lib/preferences"
 import {
   applyFontSizes,
   FONT_SIZE_DEFAULTS,
   FONT_SIZE_OPTIONS,
-  resolveFontSizes,
-  type FontSizes
+  type FontSizes,
+  resolveFontSizes
 } from "@/lib/font-size"
+import { loadPreferences, savePreference } from "@/lib/preferences"
 import { applyUiFont, DEFAULT_UI_FONT, isUiFont, UI_FONT_OPTIONS, type UiFont } from "@/lib/ui-font"
 import { cn } from "@/lib/utils"
 import { setZoomLevel, ZOOM_LEVELS, zoomStore } from "@/lib/zoom"
 
-import { ACCENT_PRESETS, useAccentStore } from "../accent-store"
+import { type AccentId, useAccentStore } from "../accent-store"
 import { PreviewVisibleRow } from "./preview-visible-row"
 import { SettingRow, SettingsCard } from "./shared"
 import { SidebarVisibleRow } from "./sidebar-visible-row"
@@ -123,76 +116,95 @@ function LayoutShareRow({
   )
 }
 
-function ThemeSegmented({
-  value,
-  options,
-  onChange
-}: {
-  value: Theme
-  options: Array<[Theme, string, typeof SunIcon]>
-  onChange: (theme: Theme) => void
-}) {
-  return (
-    <div
-      role="group"
-      aria-label="主题"
-      className="grid w-[300px] max-w-full grid-cols-3 gap-0.5 rounded-lg border border-border bg-muted/40 p-0.5"
-    >
-      {options.map(([theme, label, Icon]) => (
-        <button
-          key={theme}
-          type="button"
-          aria-pressed={value === theme}
-          onClick={() => onChange(theme)}
-          className={cn(
-            "flex h-7 items-center justify-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors",
-            value === theme
-              ? "border-border bg-background text-foreground shadow-sm"
-              : "border-transparent text-muted-foreground hover:text-foreground"
-          )}
-        >
-          <Icon className="size-3.5" aria-hidden="true" />
-          {label}
-        </button>
-      ))}
-    </div>
-  )
-}
+type AppearancePresetId = "light" | "dark" | "system" | "yup-red" | "emerald"
 
-/**
- * 外观材质两档：纯色 / 毛玻璃。
- *
- * 工作工具优先可读性，所以不提供 Liquid Glass 折射，也不提供透明度滑杆；毛玻璃是固定的
- * 雾面材质（原生 vibrancy + CSS 近似），纯色是默认档。
- */
-function MaterialSegmented({ value, onChange }: { value: AppearanceMode; onChange: (mode: AppearanceMode) => void }) {
+function AppearancePresetPicker({
+  theme,
+  resolvedTheme,
+  accent,
+  onSelect
+}: {
+  theme: Theme
+  resolvedTheme: ResolvedTheme
+  accent: AccentId
+  onSelect: (preset: AppearancePresetId) => void
+}) {
   const { t } = useTranslation()
-  const options: Array<[AppearanceMode, string]> = [
-    ["solid", t("settings.materialSolid")],
-    ["aero", t("settings.materialAero")]
+  const presets: Array<{
+    id: AppearancePresetId
+    label: string
+    icon?: typeof SunIcon
+    swatch: string
+    active: boolean
+  }> = [
+    {
+      id: "light",
+      label: t("settings.themeLight"),
+      icon: SunIcon,
+      swatch: "#f5f5f5",
+      active: theme === "light" && accent === "snow-white"
+    },
+    {
+      id: "dark",
+      label: t("settings.themeDark"),
+      icon: MoonIcon,
+      swatch: "#242424",
+      active: theme === "dark" && accent === "elegant-black"
+    },
+    {
+      id: "system",
+      label: t("settings.themeSystem"),
+      icon: MonitorIcon,
+      swatch: resolvedTheme === "dark" ? "#242424" : "#f5f5f5",
+      active: theme === "system" && (accent === "snow-white" || accent === "elegant-black")
+    },
+    {
+      id: "yup-red",
+      label: t("settings.accent.yupRed"),
+      swatch: "var(--accent-preset-yup-red)",
+      active: accent === "yup-red"
+    },
+    {
+      id: "emerald",
+      label: t("settings.accent.emerald"),
+      swatch: "var(--accent-preset-emerald)",
+      active: accent === "emerald"
+    }
   ]
   return (
-    <div
-      role="group"
-      aria-label={t("settings.materialMode")}
-      className="grid w-[300px] max-w-full grid-cols-2 gap-0.5 rounded-lg border border-border bg-muted/40 p-0.5"
-    >
-      {options.map(([mode, label]) => (
-        <button
-          key={mode}
-          type="button"
-          aria-pressed={value === mode}
-          onClick={() => onChange(mode)}
-          className={cn(
-            "flex h-7 items-center justify-center rounded-md border px-2 text-xs font-medium transition-colors",
-            value === mode
-              ? "border-border bg-background text-foreground shadow-sm"
-              : "border-transparent text-muted-foreground hover:text-foreground"
-          )}
-        >
-          {label}
-        </button>
-      ))}
+    <div role="group" aria-label={t("settings.appearanceCard")} className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+      {presets.map((preset) => {
+        const Icon = preset.icon
+        return (
+          <button
+            key={preset.id}
+            type="button"
+            aria-pressed={preset.active}
+            onClick={() => onSelect(preset.id)}
+            className={cn(
+              "group flex min-h-20 flex-col items-center justify-center gap-2 rounded-xl border p-2 text-xs font-medium transition-colors",
+              preset.active
+                ? "border-foreground/30 bg-muted text-foreground shadow-sm"
+                : "border-transparent text-muted-foreground hover:border-border hover:bg-muted/55 hover:text-foreground"
+            )}
+          >
+            <span
+              className="grid size-9 place-items-center rounded-full ring-1 ring-border/70"
+              style={{ background: preset.swatch }}
+            >
+              {preset.active ? (
+                <CheckIcon className="size-5 text-white drop-shadow-sm" aria-hidden="true" />
+              ) : Icon !== undefined ? (
+                <Icon
+                  className={cn("size-4", preset.id === "light" ? "text-foreground" : "text-white/80")}
+                  aria-hidden="true"
+                />
+              ) : null}
+            </span>
+            <span>{preset.label}</span>
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -276,108 +288,52 @@ export function AppearanceSection() {
   }
   const queueMode = useSyncExternalStore(subscribeChatDisplayPreferences, getQueueSendMode, getQueueSendMode)
   const detail = useSyncExternalStore(subscribeChatDisplayPreferences, getConversationDetail, getConversationDetail)
-  const { theme, setTheme } = useTheme()
-  // 外观只有纯色与毛玻璃两档；毛玻璃的透明度固定，不提供滑杆。
-  const materialMode = useAppearanceMode()
-  const materialEffect = useAppearanceEffect()
-  const materialFailure = useAppearanceFailure()
+  const { theme, resolvedTheme, setTheme } = useTheme()
   const zoom = useStore(zoomStore, (state) => state.level)
   const accent = useAccentStore((state) => state.accent)
   const setAccent = useAccentStore((state) => state.setAccent)
+  const selectAppearancePreset = (preset: AppearancePresetId): void => {
+    switch (preset) {
+      case "light":
+        setTheme("light")
+        setAccent("snow-white")
+        return
+      case "dark":
+        setTheme("dark")
+        setAccent("elegant-black")
+        return
+      case "system":
+        setTheme("system")
+        // The main window's neutral-pair synchronizer follows future macOS changes. Seed the
+        // current resolved colour here so the selection is immediately coherent in this window.
+        setAccent(resolvedTheme === "dark" ? "elegant-black" : "snow-white", { auto: true })
+        return
+      case "yup-red":
+        setAccent("yup-red")
+        return
+      case "emerald":
+        setAccent("emerald")
+    }
+  }
   const navigationInstrument = useStore(navigationSoundStore, (state) => state.instrument)
   const navigationSoundMode = useStore(navigationSoundStore, (state) => state.soundMode)
   const navigationInstrumentGroup = NAVIGATION_INSTRUMENT_GROUPS.find((group) =>
     (group.instruments as readonly NavigationInstrument[]).includes(navigationInstrument)
   ) as (typeof NAVIGATION_INSTRUMENT_GROUPS)[number]
-  const themeOptions: Array<[Theme, string, typeof SunIcon]> = [
-    ["light", t("settings.themeLight"), SunIcon],
-    ["system", t("settings.themeSystem"), MonitorIcon],
-    ["dark", t("settings.themeDark"), MoonIcon]
-  ]
   return (
     <>
-      {/* 外观：把「主题色」与「主题与显示」合并为一个模块（用户要求），红框提示 accentHint 已删除。 */}
+      {/* One appearance selector owns both contrast and brand colour; readers should never have
+          to combine a "theme" choice with a second, competing "appearance" choice. */}
       <SettingsCard title={t("settings.appearanceCard")}>
         <div className="px-4 pb-3">
-          <div className="grid grid-cols-4 gap-1 sm:grid-cols-7 sm:gap-2">
-            {ACCENT_PRESETS.map((preset) => {
-              const active = accent === preset.id
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  aria-pressed={active}
-                  aria-label={t(preset.labelKey)}
-                  onClick={() => setAccent(preset.id)}
-                  className={cn(
-                    "group flex flex-col items-center gap-2 rounded-2xl p-2 transition",
-                    active ? "bg-card shadow-sm ring-1 ring-border" : "hover:bg-muted/50"
-                  )}
-                >
-                  <span
-                    className="grid size-9 place-items-center rounded-full ring-1 ring-border/70 transition-transform"
-                    style={{
-                      // Live token, not the light-only constant: the swatch shows what the
-                      // preset looks like under the current appearance (see --accent-preset-*).
-                      background: `var(--accent-preset-${preset.id})`,
-                      boxShadow: active
-                        ? "0 0 0 2px var(--card), 0 0 0 4px var(--settings-accent-ink), inset 0 1px 2px rgba(255,255,255,.45)"
-                        : "inset 0 1px 2px rgba(255,255,255,.4), 0 1px 2px rgba(0,0,0,.10)"
-                    }}
-                  >
-                    {active && (
-                      <CheckIcon
-                        className="size-5"
-                        style={{ color: "#fff", filter: "drop-shadow(0 1px 1.5px rgba(0,0,0,.55))" }}
-                        aria-hidden="true"
-                      />
-                    )}
-                  </span>
-                  <span
-                    className={cn(
-                      "text-[11px] leading-4",
-                      active ? "font-semibold text-foreground" : "text-muted-foreground"
-                    )}
-                  >
-                    {t(preset.labelKey)}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-          <p className="mt-3 text-xs leading-5 text-muted-foreground">{t("settings.accentDesc")}</p>
+          <AppearancePresetPicker
+            theme={theme}
+            resolvedTheme={resolvedTheme}
+            accent={accent}
+            onSelect={selectAppearancePreset}
+          />
+          <p className="mt-3 text-xs leading-5 text-muted-foreground">{t("settings.themePresetDesc")}</p>
         </div>
-        <SettingRow compact title={t("settings.theme")} desc={t("settings.themeDesc")}>
-          <ThemeSegmented value={theme} options={themeOptions} onChange={setTheme} />
-        </SettingRow>
-        <SettingRow
-          compact
-          title={t("settings.materialMode")}
-          desc={t(`settings.materialDesc.${materialMode === "solid" ? "solid" : "aero"}`)}
-        >
-          <div className="flex w-[300px] max-w-full flex-col items-end gap-1">
-            <MaterialSegmented
-              value={materialMode}
-              onChange={(next) => {
-                setAppearanceMode(next)
-                if (next === "solid") {
-                  const dark = document.documentElement.classList.contains("dark")
-                  setAccent(dark ? "elegant-black" : "snow-white", { auto: true })
-                }
-              }}
-            />
-            <p
-              className={cn(
-                "min-h-4 max-w-[300px] text-end text-[11px] leading-4",
-                materialMode !== "solid" && (materialEffect?.applied === false || materialFailure !== null)
-                  ? "text-amber-600 dark:text-amber-400"
-                  : "invisible"
-              )}
-            >
-              {materialFailure ?? materialEffect?.detail ?? t("settings.materialUnavailable")}
-            </p>
-          </div>
-        </SettingRow>
         <SettingRow compact title={t("settings.uiFont")} desc={t("settings.uiFontDesc")}>
           <Select
             value={uiFont}
@@ -449,9 +405,7 @@ export function AppearanceSection() {
               items={FONT_SIZE_OPTIONS.map((size) => ({
                 value: String(size),
                 label:
-                  size === FONT_SIZE_DEFAULTS[key]
-                    ? `${size}px · ${t("settings.fontSizeRecommended")}`
-                    : `${size}px`
+                  size === FONT_SIZE_DEFAULTS[key] ? `${size}px · ${t("settings.fontSizeRecommended")}` : `${size}px`
               }))}
             >
               <SelectTrigger className="w-[150px]" aria-label={t(label)}>

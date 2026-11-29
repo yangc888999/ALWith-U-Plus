@@ -17,7 +17,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { openExternal } from "@/lib/open"
 
 import { ComponentInstallPanel, ComponentMeta, ComponentMetaGrid, ComponentStatusPill } from "./component-card-parts"
-import { SettingsCard, SettingsNote } from "./shared"
+import { SettingsCard, SettingsDetails, SettingsNote } from "./shared"
 
 const PLAYWRIGHT_RELEASES = "https://github.com/microsoft/playwright/releases"
 
@@ -139,7 +139,7 @@ export function PlaywrightComponentCard() {
           <ComponentInstallPanel
             icon={<DownloadIcon className="size-3.5" />}
             title={t("support.playwrightInstall")}
-            description={t("support.playwrightDesc")}
+            description={t("support.playwrightInstallNote")}
             actionLabel={t("support.playwrightInstall")}
             busyLabel={t("support.installing")}
             busy={busy === "install"}
@@ -167,9 +167,13 @@ export function PlaywrightComponentCard() {
               sub="Chromium Headless Shell"
             />
             <ComponentMeta
+              className="sm:col-span-2"
               label={t("support.path")}
               value={
-                <span className="truncate font-mono text-[10px] font-normal" title={status.browserPath ?? status.installDir}>
+                <span
+                  className="min-w-0 flex-1 truncate font-mono text-[10px] font-normal"
+                  title={status.browserPath ?? status.installDir}
+                >
                   {status.browserPath ?? status.installDir}
                 </span>
               }
@@ -192,6 +196,9 @@ export function PlaywrightComponentCard() {
           )}
           {status.hint !== "" && <span className="text-[11px] leading-4 text-muted-foreground">{status.hint}</span>}
           <SettingsNote>{t("support.playwrightUsageHint")}</SettingsNote>
+          <SettingsDetails summary={t("support.playwrightAdvanced")}>
+            <p>{t("support.playwrightEnvHint")}</p>
+          </SettingsDetails>
           <div className="flex justify-end">
             <button
               type="button"

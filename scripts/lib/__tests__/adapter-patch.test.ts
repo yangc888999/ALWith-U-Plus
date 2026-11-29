@@ -60,7 +60,7 @@ function rebindFixture(currentModel = "gateway:custom-enterprise:DS4.1", authPro
     instructions: { text: "keep instructions" }, account: { id: "previous" }, authConfigured: false
   }
   const calls = { resumes: [] as any[], configs: [] as (string | null)[], unsubscribes: [] as any[],
-    releases: 0, reservations: 0, authReads: [] as any[], restarts: 0, closed: 0 }
+    settings: [] as any[], releases: 0, reservations: 0, authReads: [] as any[], restarts: 0, closed: 0 }
   const client: any = {
     providerCatalog: routing, sessionRoute, resumeSession,
     getModelProvider: () => null,
@@ -80,7 +80,8 @@ function rebindFixture(currentModel = "gateway:custom-enterprise:DS4.1", authPro
     getCollaborationMode: () => null,
     appServerClient: {
       threadTurnsList: async () => ({}),
-      threadUnsubscribe: async (params: any) => { calls.unsubscribes.push(params) }
+      threadUnsubscribe: async (params: any) => { calls.unsubscribes.push(params) },
+      threadSettingsUpdate: async (params: any) => { calls.settings.push(params) }
     }
   }
   const agent: any = {
@@ -223,6 +224,18 @@ test("different logical gateways on alwith resume the same thread with the targe
   expect(fixture.session.account).toEqual({ id: "next" })
   expect(fixture.calls.releases).toBe(1)
   expect(fixture.calls.restarts).toBe(0)
+})
+
+test("a shared-runtime gateway with identical routing changes model in place on an active thread", async () => {
+  const fixture = rebindFixture()
+  fixture.routing.gateways.set("same-config-enterprise", {
+    ...fixture.routing.gateway("custom-enterprise"), id: "same-config-enterprise", name: "Same config enterprise",
+    bearerToken: "different-token", config: { model_catalog_json: "/tmp/other-catalog.json" }
+  })
+  await fixture.switch("gateway:same-config-enterprise:DS4.1")
+  expect(fixture.calls.resumes).toHaveLength(0)
+  expect(fixture.calls.unsubscribes).toHaveLength(0)
+  expect(fixture.calls.settings).toEqual([{ threadId: "same-thread", model: "same-config-enterprise/DS4.1" }])
 })
 
 test("same logical gateway is a no-op unless forced", async () => {

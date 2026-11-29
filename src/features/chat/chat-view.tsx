@@ -29,6 +29,7 @@ import { groupByDirectory } from "@/lib/groups"
 import { snapshotProjectMemory } from "@/lib/project-memory"
 import { isTemporaryChatDir } from "@/lib/quick-chat"
 
+import { WorkspaceButton } from "../workspace/workspace-button"
 import { ChatActionsMenu } from "./chat-actions-menu"
 import { ChatBranchProvider } from "./chat-branches"
 import {
@@ -43,14 +44,13 @@ import { ChatHeader } from "./chat-header"
 import { ChatHeaderActions } from "./chat-header-actions"
 import { useChatHost, useTimelineSlots } from "./chat-host"
 import { ChatComposer } from "./composer"
-import { ModelEntry } from "./composer/model-entry"
 import { useComposerSession } from "./composer-session"
+import { ModelEntry } from "./composer/model-entry"
 import { ChatSearch } from "./dialogs/chat-search"
 import { FilePreviewModal } from "./dialogs/file-preview-modal"
 import { ImageLightbox } from "./dialogs/image-lightbox"
 import { ChatDirectoryContext, ChatOpenSessionContext } from "./file-actions"
 import { appendQuote, SelectionMenu } from "./selection-menu"
-import { SendModeSwitch } from "./send-mode-switch"
 import { useOrchestrationProviderWarning } from "./use-orchestration-provider-warning"
 
 type ChatViewProps = {
@@ -193,10 +193,7 @@ function Conversation({
   const deferredItems = useDeferredValue(shownSession.items)
   const transcriptItems =
     shownSession.restoring || shownSession.state !== "running" ? shownSession.items : deferredItems
-  const windowedItems = useMemo(
-    () => sliceLastTurns(transcriptItems, visibleTurns),
-    [transcriptItems, visibleTurns]
-  )
+  const windowedItems = useMemo(() => sliceLastTurns(transcriptItems, visibleTurns), [transcriptItems, visibleTurns])
   const windowedSession = useMemo(() => ({ ...shownSession, items: windowedItems }), [shownSession, windowedItems])
   const hasMoreHistory = windowedItems.length < transcriptItems.length
   // Keep the composer on a projection that only changes when its own controls change. Streaming
@@ -300,9 +297,11 @@ function Conversation({
           title={session.title ?? (session.items.length === 0 ? t("sidebar.newChat") : t("sidebar.untitled"))}
         >
           <div className="ms-1 flex shrink-0 items-center gap-1">
-            <SendModeSwitch />
             {headerTarget === undefined ? (
-              <ChatHeaderActions session={session} />
+              <>
+                <WorkspaceButton />
+                <ChatHeaderActions session={session} />
+              </>
             ) : (
               <ChatActionsMenu
                 surface="floating"
@@ -358,11 +357,7 @@ function Conversation({
       composer={
         <div className="flex flex-col" data-chat-drop-zone>
           <GroupDiscussionBar session={session} />
-          <ChatComposer
-            session={composerSession}
-            voiceResume={voiceResume}
-            modelSelector={composerModelSelector}
-          />
+          <ChatComposer session={composerSession} voiceResume={voiceResume} modelSelector={composerModelSelector} />
         </div>
       }
     >
@@ -460,7 +455,7 @@ export function ChatView(props: ChatViewProps) {
   const openContextMenu = (event: ReactMouseEvent<HTMLDivElement>): void => {
     const target = event.target
     if (!(target instanceof Node)) return
-    if (target instanceof Element && target.closest("[data-composer]") !== null) return
+    if (target instanceof Element && target.closest("[data-composer], [data-image-lightbox]") !== null) return
     event.preventDefault()
     event.stopPropagation()
     setMenu({
@@ -493,7 +488,11 @@ export function ChatView(props: ChatViewProps) {
               sessionId={session.id}
               projectMemory={!isTemporaryChatDir(session.cwd)}
               contextEnabled={
-                session.attached && !session.readOnly && !session.restoring && session.state === "idle" && session.items.length > 0
+                session.attached &&
+                !session.readOnly &&
+                !session.restoring &&
+                session.state === "idle" &&
+                session.items.length > 0
               }
               onCompactContext={() => {
                 void client
@@ -516,12 +515,8 @@ export function ChatView(props: ChatViewProps) {
                 session.state === "idle"
                   ? () => {
                       void snapshotProjectMemory(session.cwd)
-                        .then(() =>
-                          client.prompt(session.id, [{ type: "text", text: t("chat.compressMemoryPrompt") }])
-                        )
-                        .catch((error: unknown) =>
-                          toast.error(error instanceof Error ? error.message : String(error))
-                        )
+                        .then(() => client.prompt(session.id, [{ type: "text", text: t("chat.compressMemoryPrompt") }]))
+                        .catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)))
                     }
                   : undefined
               }

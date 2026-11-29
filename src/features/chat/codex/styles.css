@@ -1,7 +1,26 @@
 @import "@alwith/module-chat/styles.css";
 
+/* The turn rail is an index, not a second scrollbar. With a long conversation its marker stack
+   grew to the full transcript height and visually ran into the composer; cap it to a compact
+   floating strip and let the rail scroll/fade internally when there are more turns. */
+.timeline-user-message-navigation .timeline-user-message-navigation-rail-list {
+  max-height: min(42vh, 20rem);
+}
+
+/* The rail stays inside the transcript viewport. It is an index over the message area, never a
+   persistent stripe that reaches the composer below. */
+[data-chat-scroll] .timeline-user-message-navigation {
+  inset-inline-start: 4px;
+  inset-block-end: 12px;
+  max-height: min(42vh, 20rem);
+}
+
+[data-chat-scroll] .timeline-user-message-navigation-row {
+  width: 24px;
+}
+
 /* Keep Codex-owned activity cards on the host surface. The vendored dark default is a fixed
-   #181818, which becomes an opaque black slab over wallpaper and breaks material continuity. */
+   #181818, which becomes an opaque black slab over the page surface. */
 [data-stream-style="compact"],
 [data-stream-style="codexUI"] {
   --codex-background: var(--background);
@@ -152,7 +171,9 @@
 }
 
 .dark {
-  --chat-input-bg-color: var(--muted);
+  /* WorkBuddy: the composer card is the raised surface; its inner input returns to the page
+     colour instead of adding another grey slab inside the card. */
+  --chat-input-bg-color: var(--background);
   --chat-input-placeholder-color: var(--muted-foreground);
 }
 

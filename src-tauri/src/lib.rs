@@ -7,7 +7,6 @@ mod power;
 #[path = "__tests__/dropped_file_url.rs"]
 mod dropped_file_url_tests;
 
-mod appearance;
 mod auth;
 mod autostart;
 mod bridge;
@@ -52,7 +51,6 @@ mod session_origin;
 mod settings;
 mod settings_store;
 mod skills;
-mod window_effects;
 use atlas_tauri as trackpad;
 mod lark_cli;
 mod playwright_component;
@@ -111,7 +109,6 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(alwith_extension::plugin::init_with_paths(None, native::development_directory()))
         .plugin(drive::plugin())
-        .plugin(appearance::wallpaper::plugin())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
@@ -155,11 +152,17 @@ pub fn run() {
                 match event {
                     // A drag that lands the window on another display rebuilds its size for that
                     // display (debounced). Same-display moves are a no-op.
-                    tauri::WindowEvent::Moved(_) => window::on_main_window_moved(window.app_handle()),
+                    tauri::WindowEvent::Moved(_) => {
+                        window::on_main_window_moved(window.app_handle());
+                        online_bi_embed::reposition(window.app_handle());
+                    }
                     // Keep each display's remembered footprint in step with user resizes. This is
                     // intentionally NOT done on Moved: a cross-display drag has not been resized
                     // yet, so recording it would write the old size against the new work area.
-                    tauri::WindowEvent::Resized(_) => window::note_main_window_geometry(window.app_handle()),
+                    tauri::WindowEvent::Resized(_) => {
+                        window::note_main_window_geometry(window.app_handle());
+                        online_bi_embed::reposition(window.app_handle());
+                    }
                     _ => {}
                 }
             }
@@ -389,7 +392,6 @@ pub fn bindings() -> tauri3_specta::Bindings {
                 usage::fetch_text,
                 reset_credits::chatgpt_reset_credits,
                 reset_credits::chatgpt_reset_credit,
-                window_effects::appearance_effect,
                 provider_quota::provider_quota_query,
                 provider_quota::provider_quota_cached,
                 provider_quota::provider_quota_clear,
@@ -450,6 +452,7 @@ pub fn bindings() -> tauri3_specta::Bindings {
                 drive::drive_path_exists,
                 chat_files::chat_save_file,
                 chat_files::chat_write_text_attachment,
+                chat_files::chat_write_image_attachment,
                 chat_files::chat_read_image,
                 chat_files::chat_preview_file,
                 chat_files::chat_read_dropped_file,
@@ -480,9 +483,6 @@ pub fn bindings() -> tauri3_specta::Bindings {
                 legacy_extensions::business_sharing::legacy_share_business,
                 legacy_extensions::files::legacy_directories,
                 legacy_extensions::files::legacy_pick_directory,
-                appearance::wallpaper::wallpaper_list,
-                appearance::wallpaper::wallpaper_import,
-                appearance::wallpaper::wallpaper_remove,
                 auth::refresh_tokens,
                 chat_window::plugin::present_chat_window,
                 chat_window::plugin::resize_chat_window,
@@ -532,6 +532,7 @@ pub fn bindings() -> tauri3_specta::Bindings {
                 online_bi_embed::online_bi_embed_page_state,
                 online_bi_embed::online_bi_embed_set_visible,
                 online_bi_embed::online_bi_embed_set_theme,
+                online_bi_embed::online_bi_embed_set_sidebar,
                 online_bi_embed::online_bi_embed_collapse_sidebar,
                 online_bi_embed::online_bi_embed_close,
                 session_origin::apply_session_provider,

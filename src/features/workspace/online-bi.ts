@@ -63,6 +63,39 @@ export function onlineBiStoredReportUrl(): string {
   return normalizeOnlineBiReportUrl(`${ONLINE_BI_ORIGIN}${storedOnlineBiPath()}`) ?? ONLINE_BI_DEFAULT_REPORT_URL
 }
 
+/**
+ * Native folder/app dialogs sit below the online-BI child window. Hide that window before opening
+ * one and restore it only if the BI page is still mounted afterwards. Without this, the dialog can
+ * appear behind BI and the app looks frozen even though the main thread is healthy.
+ */
+export async function suspendOnlineBiOverlay(): Promise<() => void> {
+  if (typeof document === "undefined" || !document.documentElement.hasAttribute("data-online-bi-native")) {
+    return () => undefined
+  }
+  const { invoke } = await import("@tauri-apps/api/core")
+  await invoke("online_bi_embed_set_visible", { visible: false }).catch(() => undefined)
+  let restored = false
+  return () => {
+    if (restored) return
+    restored = true
+    if (document.documentElement.hasAttribute("data-online-bi-native")) {
+      window.dispatchEvent(new Event("resize"))
+    }
+  }
+}
+
+export async function withOnlineBiOverlayHidden<T>(task: () => Promise<T>): Promise<T> {
+  // Covers both the workbench page and the four-column preview: every mounted native view sets
+  // this marker. `set_visible(true)` would bypass the lease system, so restore by asking the
+  // active lease to re-sync its own visibility instead.
+  const restore = await suspendOnlineBiOverlay()
+  try {
+    return await task()
+  } finally {
+    restore()
+  }
+}
+
 /** Closes the sign-in window once the frame can take over. */
 export async function closeOnlineBiWindow(): Promise<void> {
   const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow")

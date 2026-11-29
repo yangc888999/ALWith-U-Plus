@@ -2691,8 +2691,12 @@ fn relay(
     } else {
         None
     };
+    // A gateway stream that has produced bytes and then goes silent must end the same turn the UI
+    // names as stalled. The native route keeps its longer idle clock because local tool execution
+    // can legitimately pause the upstream; the gateway path has no such local work.
+    let idle_timeout = if gateway { GATEWAY_IDLE_TIMEOUT } else { STREAM_IDLE_TIMEOUT };
     let watched = OverloadWatch {
-        inner: StreamReader::new(rx, STREAM_IDLE_TIMEOUT, STREAM_HARD_TIMEOUT, client_gone),
+        inner: StreamReader::new(rx, idle_timeout, STREAM_HARD_TIMEOUT, client_gone),
         model: model.to_string(),
         request_id,
         tail: Vec::new(),

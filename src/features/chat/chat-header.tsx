@@ -1,9 +1,8 @@
 import { OverflowMarquee } from "@alwith/module-chat/session-list"
-
-
 import type { ReactNode } from "react"
 import { createPortal } from "react-dom"
 
+import { WorkspaceButton } from "@/features/workspace/workspace-button"
 import { cn } from "@/lib/utils"
 
 /** The floating surface supplies its top bar; the main surface keeps its own header. */
@@ -31,12 +30,13 @@ export function ChatHeader({
         </OverflowMarquee>
       </div>
       {children}
+      {!floating && <WorkspaceButton />}
     </>
   )
   if (floating) return target === null ? null : createPortal(content, target)
   return (
     <header
-      className="@container relative flex min-h-9 shrink-0 flex-wrap items-center gap-1.5 border-b border-border/70 px-3"
+      className="@container relative flex min-h-9 shrink-0 flex-wrap items-center gap-1.5 px-3"
       data-main-chat-header
       data-tauri-drag-region="deep"
     >

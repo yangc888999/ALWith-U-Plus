@@ -21,7 +21,6 @@ vi.mock("@alwith/module-extension/react", () => ({ mountReact: vi.fn(), useHostS
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "main" }) }))
 vi.mock("@/bindings", () => ({ commands: { extensionBundles: ports.bundles } }))
 vi.mock("../bundled", () => ({ ensureBundledExtensions: ports.ensure }))
-vi.mock("../capabilities", () => ({ createHostCapabilities: () => ({}) }))
 vi.mock("../capabilities/common", () => ({ commonCapabilities: {} }))
 vi.mock("../legacy/host", () => ({ createPluginHost: () => ({}), createLegacyHost: () => ({}) }))
 vi.mock("../ui", () => ({}))

@@ -133,7 +133,7 @@ fn cleanup_old_browsers(current_revision: &str) {
 }
 
 fn cleanup_old_browsers_in(root: &Path, current_revision: &str) {
-    let Ok(entries) = std::fs::read_dir(&root) else { return };
+    let Ok(entries) = std::fs::read_dir(root) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
         if !name.starts_with("chromium_headless_shell-")

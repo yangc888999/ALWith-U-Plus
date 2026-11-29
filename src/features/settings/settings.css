@@ -5,11 +5,8 @@
 /* Sidebar: a whisper of the chosen 主题色 at the top, fading into the normal sidebar surface,
    so the panel feels tied to the accent without competing with the cards. */
 .settings-sidebar {
-  background-image: linear-gradient(
-    to bottom,
-    color-mix(in oklab, var(--settings-accent) 10%, var(--sidebar)),
-    var(--sidebar) 55%
-  );
+  background-image: none;
+  background-color: var(--sidebar);
 }
 
 /* Sidebar groups: a quiet label per question, so thirteen pages read as four. A taller row and a
@@ -141,9 +138,17 @@
     color-mix(in oklab, var(--settings-accent) 5%, var(--card))
   );
   box-shadow: inset 3px 0 0 color-mix(in oklab, var(--settings-accent) 65%, transparent);
+  /* Keep the account/status block visually separate from the fact grid that follows. */
+  align-items: center;
+  padding-bottom: 0.875rem;
 }
 .extensions-section .settings-card-title {
   color: var(--settings-accent-ink);
+}
+.extensions-section .settings-card-desc {
+  /* Card descriptions are metadata, not body copy. Match the 11px labels used inside the card. */
+  font-size: calc(var(--settings-font-size, 14px) * 0.7857143);
+  line-height: calc(var(--settings-font-size, 14px) * 1.1428571);
 }
 
 /* The title block claims a real minimum width instead of shrinking to a sliver: below ~24rem the
@@ -571,6 +576,9 @@
 .extensions-section .settings-row-control {
   flex: 0 1 auto;
   max-width: 100%;
+}
+.extensions-section .settings-card-body {
+  padding-top: 0.25rem;
 }
 @media (max-width: 760px) {
   .extensions-section .settings-row {

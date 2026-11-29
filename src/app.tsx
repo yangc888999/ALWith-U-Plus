@@ -18,7 +18,6 @@ import { commands, events } from "@/bindings"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { SidebarInset } from "@/components/ui/sidebar"
-import { WallpaperBackground } from "@/features/appearance/wallpaper/background"
 import { serveAutomationBridge } from "@/features/automation/automation-bridge"
 import {
   executeAutomationRun,
@@ -32,6 +31,7 @@ import type { DeliveryReceipt, OnRunTask } from "@/features/automation/types"
 import { ActionCard, ElicitationFormDialog } from "@/features/chat/action-card"
 import { ChatView } from "@/features/chat/chat-view"
 import { DRAFT_SESSION_ID, DraftChat } from "@/features/chat/draft-chat"
+import { chooseFolder } from "@/features/chat/draft-project-picker"
 import { newChatDirectory } from "@/features/chat/new-chat-directory"
 import { registerSessionJump } from "@/features/chat/session-jump"
 import { useDriveArchive } from "@/features/drive/archive-runtime"
@@ -47,24 +47,23 @@ import { reportExtensionError } from "@/features/extensions/runtime"
 import { useExtensions } from "@/features/extensions/use-extensions"
 import { ClientVersionPopover } from "@/features/layout/components/client-version-popover"
 import { LeadingNavigation } from "@/features/layout/components/leading-navigation"
-import type { WorkbenchFeatureId, WorkbenchPage } from "@/features/layout/components/workbench-features"
-import { WorkbenchOverview } from "@/features/layout/components/workbench-overview"
 import { MainSidebarLayout } from "@/features/layout/components/main-sidebar-layout"
 import { TrailingBoard } from "@/features/layout/components/trailing-board"
+import type { WorkbenchFeatureId, WorkbenchPage } from "@/features/layout/components/workbench-features"
+import { WorkbenchOverview } from "@/features/layout/components/workbench-overview"
 import { CommandPalette } from "@/features/palette/command-palette"
 import { startFreeModelWatch } from "@/features/providers/free-model-watch"
 import { usePendingChat } from "@/features/sessions/pending-chat"
 import { recentMainActivity } from "@/features/sessions/recent-main-activity"
 import { selectSession } from "@/features/sessions/select-session"
 import { SessionSidebar } from "@/features/sessions/session-sidebar"
-import { TitleBarLeadingActions } from "@/features/sessions/title-bar-leading"
 import { syncNeutralAccentWithTheme, useAccentDataAttribute } from "@/features/settings/accent-store"
 import { HotkeysDialog } from "@/features/settings/hotkeys-dialog"
 import { startPriceRefresh } from "@/features/settings/price-refresh"
 import { useVoiceHandoff } from "@/features/voice/use-voice-handoff"
 import { WorkspaceHeaderContext } from "@/features/workspace/context"
 import { FileWorkspace } from "@/features/workspace/file-workspace"
-import { closeOnlineBiWindow } from "@/features/workspace/online-bi"
+import { closeOnlineBiWindow, withOnlineBiOverlayHidden } from "@/features/workspace/online-bi"
 import { usePreviewExtension } from "@/features/workspace/preview-extension"
 import { usePreviewVisiblePreference } from "@/features/workspace/preview-visible-preference"
 import {
@@ -75,7 +74,7 @@ import {
   shouldOpenFourColumns,
   useBoundProjectDirectory
 } from "@/features/workspace/project-directory"
-import { startAppearanceMode, startAppearanceSync } from "@/lib/appearance-mode"
+import { startAppearanceMode } from "@/lib/appearance-mode"
 import { automationSessionRows, automationTitleOf, rememberAutomationSessionId } from "@/lib/automation-sessions"
 import { logBackgroundError, reportBackgroundError } from "@/lib/background-errors"
 import { installChatShortcut } from "@/lib/chat-shortcut"
@@ -90,8 +89,8 @@ import { serveChatClient } from "@/lib/chat-window-client"
 import { useMainWindowSurface } from "@/lib/chat-window-state"
 import { client, markRead, useApp, useSession, watchRunStates } from "@/lib/client"
 import { playCompletionSound, soundForRunState } from "@/lib/completion-sound"
-import { bumpDockBadge, clearDockBadge } from "@/lib/dock-badge"
 import { defaultModelChoice } from "@/lib/default-model"
+import { bumpDockBadge, clearDockBadge } from "@/lib/dock-badge"
 import { describeError } from "@/lib/error-text"
 import { ensureDefaultGroupRoles } from "@/lib/group-roles"
 import { groupSessionRows } from "@/lib/group-sessions"
@@ -112,6 +111,7 @@ import { onHubExit } from "@/lib/runtime"
 import { serveSettingsBridge, type SettingsNativeModels } from "@/lib/settings-bridge"
 import { settingsStore } from "@/lib/settings-store"
 import { markStartupReady, startupSilent } from "@/lib/startup-window"
+import { installUiWatchdog } from "@/lib/ui-watchdog"
 import { useProjectMemory } from "@/lib/use-project-memory"
 import { useProviders } from "@/lib/use-providers"
 import { useReadVisibleSession } from "@/lib/use-read-visible-session"
@@ -222,12 +222,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [hotkeysOpen, setHotkeysOpen] = useState(false)
   // Management pages share the leading screen; the offscreen chat stays mounted.
-  const [view, setView] = useState<
-    | "chat"
-    | "story"
-    | "extension"
-    | WorkbenchPage
-  >("chat")
+  const [view, setView] = useState<"chat" | "story" | "extension" | WorkbenchPage>("chat")
   const [leadingPage, setLeadingPage] = useState<WorkbenchPage>("overview")
   const leading =
     view === "extension" ||
@@ -389,81 +384,84 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
 
   const { pendingChat, setPendingChat, begin, cancel, requestedKey, onListed } = usePendingChat(selectedId)
   const [quickChatDirectoryPending, setQuickChatDirectoryPending] = useState(false)
-  const select = useCallback((sessionRow: SessionSummary) => {
-    cancel()
-    // A failed model choice leaves a transient error toast keyed to that conversation. Opening
-    // the conversation is an explicit reset of that surface; keeping the old failure on screen
-    // made the first chat look permanently broken even after its model was restored.
-    toast.dismiss(`model-choice:${sessionRow.sessionId}`)
-    setQuickChatDirectoryPending(false)
-    // A project opened from history must have its memory file too, not only the ones picked in
-    // the composer: the read-memory action would otherwise find nothing on older projects.
-    void ensureProjectMemory(sessionRow.cwd)
-    // One directory source for the whole surface. A 拉会 session is a project like any other;
-    // binding its cwd here is what makes the four columns, the file tree and the preview appear
-    // on the very first frame instead of waiting for a lookup that never ran.
-    bindProjectDirectory(sessionRow.sessionId, sessionRow.cwd, groupByDirectory(sessionRow.cwd)?.id ?? null)
-    const token = ++selectionRef.current
-    const isCurrent = () => token === selectionRef.current
-    // Codex refuses to resume an archived session; opening one restores it first, as the
-    // official client does. `selectSession` switches the view immediately and prepares the engine
-    // in the background, so no surface-operation lock is held here: holding one made the whole
-    // window inert while a preparation step stalled, which read as a dead click on the sidebar.
-    // The token replaces that lock's one-at-a-time guarantee with last-click-wins.
-    selectSession(
-      sessionRow,
-      {
-        connect: async () => {
-          await client.connect()
-        },
-        unarchive: (id) => client.unarchive(id),
-        release: async (id) => {
-          // Bringing a floating draft back into `main` deletes the current main draft slot. Save
-          // that unsent text/attachments first so clicking the pending row later restores them;
-          // otherwise a screenshot attached before switching disappears with the engine session.
-          const targetIsDraft = client.state.draftSessions[id] !== undefined
-          const outgoingDraftId = targetIsDraft
-            ? Object.keys(client.state.draftSessions).find(
-                (draftId) => client.state.draftSessions[draftId] === "main" && draftId !== id
+  const select = useCallback(
+    (sessionRow: SessionSummary) => {
+      cancel()
+      // A failed model choice leaves a transient error toast keyed to that conversation. Opening
+      // the conversation is an explicit reset of that surface; keeping the old failure on screen
+      // made the first chat look permanently broken even after its model was restored.
+      toast.dismiss(`model-choice:${sessionRow.sessionId}`)
+      setQuickChatDirectoryPending(false)
+      // A project opened from history must have its memory file too, not only the ones picked in
+      // the composer: the read-memory action would otherwise find nothing on older projects.
+      void ensureProjectMemory(sessionRow.cwd)
+      // One directory source for the whole surface. A 拉会 session is a project like any other;
+      // binding its cwd here is what makes the four columns, the file tree and the preview appear
+      // on the very first frame instead of waiting for a lookup that never ran.
+      bindProjectDirectory(sessionRow.sessionId, sessionRow.cwd, groupByDirectory(sessionRow.cwd)?.id ?? null)
+      const token = ++selectionRef.current
+      const isCurrent = () => token === selectionRef.current
+      // Codex refuses to resume an archived session; opening one restores it first, as the
+      // official client does. `selectSession` switches the view immediately and prepares the engine
+      // in the background, so no surface-operation lock is held here: holding one made the whole
+      // window inert while a preparation step stalled, which read as a dead click on the sidebar.
+      // The token replaces that lock's one-at-a-time guarantee with last-click-wins.
+      selectSession(
+        sessionRow,
+        {
+          connect: async () => {
+            await client.connect()
+          },
+          unarchive: (id) => client.unarchive(id),
+          release: async (id) => {
+            // Bringing a floating draft back into `main` deletes the current main draft slot. Save
+            // that unsent text/attachments first so clicking the pending row later restores them;
+            // otherwise a screenshot attached before switching disappears with the engine session.
+            const targetIsDraft = client.state.draftSessions[id] !== undefined
+            const outgoingDraftId = targetIsDraft
+              ? Object.keys(client.state.draftSessions).find(
+                  (draftId) => client.state.draftSessions[draftId] === "main" && draftId !== id
+                )
+              : undefined
+            const outgoingDraft =
+              outgoingDraftId === undefined ? null : await exportDraft(outgoingDraftId).catch(() => null)
+            const transfer = await releaseChatWindow(id)
+            try {
+              await client.transferDraft(id, "main")
+            } finally {
+              if (
+                outgoingDraft !== null &&
+                outgoingDraftId !== undefined &&
+                client.state.draftSessions[outgoingDraftId] === undefined
               )
-            : undefined
-          const outgoingDraft =
-            outgoingDraftId === undefined ? null : await exportDraft(outgoingDraftId).catch(() => null)
-          const transfer = await releaseChatWindow(id)
-          try {
-            await client.transferDraft(id, "main")
-          } finally {
-            if (
-              outgoingDraft !== null &&
-              outgoingDraftId !== undefined &&
-              client.state.draftSessions[outgoingDraftId] === undefined
-            )
-              importDraft(DRAFT_SESSION_ID, outgoingDraft)
+                importDraft(DRAFT_SESSION_ID, outgoingDraft)
+            }
+            return transfer
+          },
+          importDraft,
+          include: (sessionRow) => client.includeSession(sessionRow),
+          open: (id, cwd) => {
+            // Clicking a conversation is an explicit open: the replay breaker must not answer it
+            // with a cached refusal from an earlier attempt (the reader saw a dead click).
+            client.retryReplay("main")
+            return client.open(id, cwd)
+          },
+          show: (id) => {
+            setOpeningSessionId(id)
+            setSurfaceGeneration((value) => value + 1)
+            setView("chat")
+            setSelectedId(id)
+          },
+          onOpenError: (error: unknown) => toast.error(describeError(error)),
+          onSettled: () => {
+            if (isCurrent()) setOpeningSessionId(null)
           }
-          return transfer
         },
-        importDraft,
-        include: (sessionRow) => client.includeSession(sessionRow),
-        open: (id, cwd) => {
-          // Clicking a conversation is an explicit open: the replay breaker must not answer it
-          // with a cached refusal from an earlier attempt (the reader saw a dead click).
-          client.retryReplay("main")
-          return client.open(id, cwd)
-        },
-        show: (id) => {
-          setOpeningSessionId(id)
-          setSurfaceGeneration((value) => value + 1)
-          setView("chat")
-          setSelectedId(id)
-        },
-        onOpenError: (error: unknown) => toast.error(describeError(error)),
-        onSettled: () => {
-          if (isCurrent()) setOpeningSessionId(null)
-        }
-      },
-      isCurrent
-    )
-  }, [cancel])
+        isCurrent
+      )
+    },
+    [cancel]
+  )
 
   // Expose this `select` to the rest of the app as the one entrance for opening a conversation
   // (toasts, command palette, deep links). It is stable (`[]` deps), so registering on mount is enough.
@@ -649,14 +647,9 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
     chooseDraftFolder(directory)
   }
   const newChatInDirectory = useCallback(
-    (
-      cwd?: string | null,
-      collectionId?: string,
-      groupId: string | null = null,
-      existingKey?: string
-    ) => {
+    (cwd?: string | null, collectionId?: string, groupId: string | null = null, existingKey?: string) => {
       const directory = newChatDirectory(cwd === undefined ? (extensionSession.current?.cwd ?? lastDirectory) : cwd)
-      const pendingKey = groupId === null && !isGroupDirectory(directory) ? existingKey ?? begin(directory) : null
+      const pendingKey = groupId === null && !isGroupDirectory(directory) ? (existingKey ?? begin(directory)) : null
       if (pendingKey === null) cancel()
       setQuickChatDirectoryPending(false)
       void operation
@@ -667,9 +660,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
               collectionId === undefined ? null : { id: collectionId, generation: surfaceGeneration + 1 }
             )
             setDraftStartSurface(isTemporaryChatDir(directory) ? initialPreferences.defaultStartSurface : "work")
-            setDraftProjectSession(
-              groupId === null && !isTemporaryChatDir(directory) && !isGroupDirectory(directory)
-            )
+            setDraftProjectSession(groupId === null && !isTemporaryChatDir(directory) && !isGroupDirectory(directory))
             setDraftDirectChat(groupId === null && isTemporaryChatDir(directory))
             // A group draft still owns the meeting folder; binding it here keeps four columns and the
             // group's files visible before the first message creates a session id.
@@ -689,7 +680,16 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
           toast.error(describeError(error))
         })
     },
-    [begin, cancel, chooseDraftFolder, initialPreferences.defaultStartSurface, lastDirectory, operation, setPendingChat, surfaceGeneration]
+    [
+      begin,
+      cancel,
+      chooseDraftFolder,
+      initialPreferences.defaultStartSurface,
+      lastDirectory,
+      operation,
+      setPendingChat,
+      surfaceGeneration
+    ]
   )
 
   /** 「聊天」分组 +：a temporary chat in its own folder under the quick-chat root, skipping the hero. */
@@ -757,13 +757,15 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
 
   /** 新建项目: pick a directory, then start a chat inside it (four-column layout by default). */
   const newProject = useCallback(() => {
-    void commands
-      .pickProjectDirectory()
+    // The old path ran a blocking `osascript` folder dialog from a sync Tauri command. With the
+    // native BI child window above the host it could sit behind BI and freeze the whole app. Use
+    // the async plugin picker, and take the BI overlay out of the way while the dialog is open.
+    void withOnlineBiOverlayHidden(() => chooseFolder(lastDirectory))
       .then((directory) => {
         if (directory !== null) newChatInDirectory(directory)
       })
       .catch((error: unknown) => toast.error(describeError(error)))
-  }, [newChatInDirectory])
+  }, [lastDirectory, newChatInDirectory])
 
   /**
    * Clears the context of the conversation on screen without leaving it.
@@ -1190,7 +1192,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
           const pinned = request.model.trim()
           const defaults = pinned ? null : defaultModelChoice()
           const model = await client.prepareAutomationModel(sessionId, pinned || defaults?.model || null, created)
-          const effort = pinned ? request.effort.trim() : defaults?.effort ?? ""
+          const effort = pinned ? request.effort.trim() : (defaults?.effort ?? "")
           const fast = pinned ? request.fastMode : defaults?.fastMode
           if (effort || fast !== undefined) await client.applyRunOverrides(sessionId, effort, fast)
           // Same thread, many runs: label each run with its timestamp in the visible timeline so
@@ -1199,9 +1201,14 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
           const started = new Date()
           const pad2 = (value: number): string => String(value).padStart(2, "0")
           const runStamp = `${started.getFullYear()}-${pad2(started.getMonth() + 1)}-${pad2(started.getDate())} ${pad2(started.getHours())}:${pad2(started.getMinutes())}`
-          const receipt = await client.promptAndWait(sessionId, [{ type: "text", text: prompt }], {
-            display: [{ type: "text", text: `【${runStamp} 运行】\n${prompt}` }]
-          }, model)
+          const receipt = await client.promptAndWait(
+            sessionId,
+            [{ type: "text", text: prompt }],
+            {
+              display: [{ type: "text", text: `【${runStamp} 运行】\n${prompt}` }]
+            },
+            model
+          )
           return {
             runId: request.runId,
             taskId: request.taskId,
@@ -1299,10 +1306,14 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
 
   // A Dock badge left over from the previous session has no meaning after a relaunch.
   useEffect(() => clearDockBadge(), [])
-  // 外观材质（Liquid Glass / Aero / 纯色）：启动就把存下来的模式落到 DOM 与窗口上。
+  // 克制风格：启动时把页面固定到实体表面，并清理旧材质设置。
   useEffect(() => {
-    startAppearanceMode()
-    startAppearanceSync()
+    const stopAppearance = startAppearanceMode()
+    const stopWatchdog = installUiWatchdog()
+    return () => {
+      stopAppearance()
+      stopWatchdog()
+    }
   }, [])
   // App 开着就检查 OpenRouter 有没有新上架的 :free 模型（开关默认关，设置页可开）。
   useEffect(() => startFreeModelWatch(), [])
@@ -1512,7 +1523,9 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
           onOpenProject={openRecentProject}
           onCreated={draftCreated}
           onPrepareFailed={() =>
-            setPendingChat((current) => (current === null ? current : { ...current, sessionId: undefined, status: "retryable" }))
+            setPendingChat((current) =>
+              current === null ? current : { ...current, sessionId: undefined, status: "retryable" }
+            )
           }
           onSendingChange={(id, sending) => {
             setSubmittingDraftId((current) => (sending ? id : current === id ? null : current))
@@ -1546,230 +1559,226 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
     // and every retry whenever a window request wedged; overlapping requests are already rejected by
     // the surface-operation lock itself, and a stalled one now releases that lock on a watchdog.
     <div className="h-full" aria-busy={busy}>
-      <WallpaperBackground onError={reportExtensionError}>
-        <MainSidebarLayout
-          chatMode={isTemporaryChat}
-          sidebarHidden={leading}
-          // A launch always opens on the new-conversation screen with the sidebar out: the rail is
-          // something the reader collapses on purpose during a session, never a state the app
-          // restores. Reopening into a collapsed rail (or onto a management screen) after a
-          // resize/sleep/display change was the last way the window could come back looking empty
-          // (2026-11-18). The stored preference still drives the Settings switch below.
-          initialPinned
-          screen={leading ? "leading" : "main"}
-          onScreenChange={(screen) => {
-            if (screen === "main") setView("chat")
-            else openLeading()
-          }}
-          sidebar={
-            leading ? null : (
-              <SessionSidebar
-                pendingChat={pendingChat}
-                onSelectPending={selectPendingChat}
-                screen={leading ? "leading" : "main"}
-                leadingPage={leadingPage}
-                selectedId={view === "chat" && mainVisible ? selectedId : null}
-                onSelect={select}
-                onNewChat={newTask}
-                onNewQuickChat={newChat}
-                onNewProject={newProject}
-                onSearch={() => setPaletteOpen(true)}
-                onNewProjectChat={newChatInDirectory}
-                onViewFiles={openMeetingFiles}
-                onOpenSettings={() => void openSettingsWindow()}
-                onEditProfile={() => void openSettingsWindow("account")}
-                onOpenPlugins={openPlugins}
-                onOpenSkills={openSkills}
-                onOpenExtensions={openExtensions}
-                onOpenAutomation={openAutomation}
-                onOpenOverview={openOverview}
-                onOpenGroups={openGroups}
-                drivePanel={<div ref={setDriveSidebar} className="min-h-0 flex-1 overflow-auto" />}
-                onSwitchScreen={() => {
-                  if (leading) setView("chat")
-                  else openLeading()
-                }}
+      <MainSidebarLayout
+        chatMode={isTemporaryChat}
+        sidebarHidden={leading}
+        // A launch always opens on the new-conversation screen with the sidebar out: the rail is
+        // something the reader collapses on purpose during a session, never a state the app
+        // restores. Reopening into a collapsed rail (or onto a management screen) after a
+        // resize/sleep/display change was the last way the window could come back looking empty
+        // (2026-11-18). The stored preference still drives the Settings switch below.
+        initialPinned
+        screen={leading ? "leading" : "main"}
+        onScreenChange={(screen) => {
+          if (screen === "main") setView("chat")
+          else openLeading()
+        }}
+        sidebar={
+          leading ? null : (
+            <SessionSidebar
+              pendingChat={pendingChat}
+              onSelectPending={selectPendingChat}
+              screen={leading ? "leading" : "main"}
+              leadingPage={leadingPage}
+              selectedId={view === "chat" && mainVisible ? selectedId : null}
+              onSelect={select}
+              onNewChat={newTask}
+              onNewQuickChat={newChat}
+              onNewProject={newProject}
+              onSearch={() => setPaletteOpen(true)}
+              onNewProjectChat={newChatInDirectory}
+              onViewFiles={openMeetingFiles}
+              onOpenSettings={() => void openSettingsWindow()}
+              onOpenWindow={() => void openChatWindow().catch((error) => toast.error(describeError(error)))}
+              onEditProfile={() => void openSettingsWindow("account")}
+              onOpenPlugins={openPlugins}
+              onOpenSkills={openSkills}
+              onOpenExtensions={openExtensions}
+              onOpenAutomation={openAutomation}
+              onOpenOverview={openOverview}
+              onOpenGroups={openGroups}
+              drivePanel={<div ref={setDriveSidebar} className="min-h-0 flex-1 overflow-auto" />}
+              onSwitchScreen={() => {
+                if (leading) setView("chat")
+                else openLeading()
+              }}
+            />
+          )
+        }
+        leading={
+          <>
+            <LeadingNavigation
+              activePage={view === "extension" ? null : leadingPage}
+              onOpenOverview={openOverview}
+              onOpenArchives={openArchives}
+              onOpenPlugins={openPlugins}
+              onOpenExtensions={openExtensions}
+              onOpenGroups={() => openGroups(false)}
+              onOpenAutomation={openAutomation}
+              onOpenOnlineBi={openOnlineBi}
+              onOpenUsage={openUsage}
+              onOpenSkills={openSkills}
+            >
+              <ExtensionNavigation
+                host={extensions}
+                manifests={extensionState.native?.installations.map((item) => item.manifest) ?? []}
+                activeView={view === "extension" ? extensionView : null}
+                onOpenSurface={openExtension}
+                onError={reportExtensionError}
               />
-            )
-          }
-          leading={
-            <>
-              <LeadingNavigation
-                activePage={view === "extension" ? null : leadingPage}
-                onOpenOverview={openOverview}
-                onOpenArchives={openArchives}
-                onOpenPlugins={openPlugins}
-                onOpenExtensions={openExtensions}
-                onOpenGroups={() => openGroups(false)}
-                onOpenAutomation={openAutomation}
-                onOpenOnlineBi={openOnlineBi}
-                onOpenUsage={openUsage}
-                onOpenSkills={openSkills}
-              >
-                <ExtensionNavigation
-                  host={extensions}
-                  manifests={extensionState.native?.installations.map((item) => item.manifest) ?? []}
-                  activeView={view === "extension" ? extensionView : null}
-                  onOpenSurface={openExtension}
-                  onError={reportExtensionError}
-                />
-              </LeadingNavigation>
-              <SidebarInset className="main-chat-surface flex min-h-0 flex-col">
-                {leadingPage === "overview" ? (
-                  <WorkbenchOverview onOpen={openWorkbenchPage} />
-                ) : view === "archives" && (
+            </LeadingNavigation>
+            <SidebarInset className="main-chat-surface flex min-h-0 flex-col">
+              {leadingPage === "overview" ? (
+                <WorkbenchOverview onOpen={openWorkbenchPage} />
+              ) : (
+                view === "archives" && (
                   <Suspense fallback={null}>
                     <ArchivedChatsPage />
                   </Suspense>
-                )}
-                {pluginsVisited && (
-                  <div className={leadingPage === "plugins" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-                    <Suspense fallback={null}>
-                      <PluginsPage cwd={directory} active={view === "plugins"} />
-                    </Suspense>
-                  </div>
-                )}
-                {view === "extension" && extensionView !== null ? (
-                  <ExtensionPage id={extensionView} onClose={() => setView("chat")} />
-                ) : leadingPage === "automation" ? (
-                  <div className="min-h-0 flex-1 overflow-auto">
-                    <Suspense fallback={null}>
-                      <AutomationPage onOpenExtensions={openExtensions} />
-                    </Suspense>
-                  </div>
-                ) : leadingPage === "groups" ? (
-                  <div className="min-h-0 flex-1 overflow-auto">
-                    <Suspense fallback={null}>
-                      <MeetingsPage
-                        onSelect={select}
-                        onNewChat={(cwd, groupId) => newChatInDirectory(cwd, undefined, groupId ?? null)}
-                        onViewFiles={openMeetingFiles}
-                        focusRolesRevision={meetingRolesFocus}
-                      />
-                    </Suspense>
-                  </div>
-                ) : leadingPage === "extensions" ? (
-                  <div className="min-h-0 flex-1 overflow-auto">
-                    <div className="mx-auto w-full min-w-0 max-w-6xl px-4 py-6 sm:px-8 sm:py-8">
-                      <Suspense fallback={null}>
-                        <ExtensionsSection onOpenSurface={openExtension} />
-                      </Suspense>
-                    </div>
-                  </div>
-                ) : leadingPage === "usage" ? (
-                  <div className="min-h-0 flex-1 overflow-auto">
-                    <Suspense fallback={null}>
-                      <UsagePage />
-                    </Suspense>
-                  </div>
-                ) : leadingPage === "online-bi" ? (
-                  <div className="flex min-h-0 flex-1 flex-col">
-                    <Suspense fallback={null}>
-                      <OnlineBiPage />
-                    </Suspense>
-                  </div>
-                ) : leadingPage === "skills" ? (
-                  <div className="min-h-0 flex-1 overflow-auto">
-                    <Suspense fallback={null}>
-                      <SkillsPage />
-                    </Suspense>
-                  </div>
-                ) : null}
-              </SidebarInset>
-            </>
-          }
-          trailing={<TrailingBoard />}
-          toolbar={<div ref={setWorkspaceToolbar} hidden={leading} className="main-workspace-toolbar" />}
-          headerTrailing={<div ref={setWorkspaceTrailing} hidden={leading} className="main-workspace-toolbar" />}
-          leadingActions={
-            <TitleBarLeadingActions
-              onOpenWindow={() => void openChatWindow().catch((error) => toast.error(describeError(error)))}
-            />
-          }
-          statusBar={
-            <>
-              <div className="main-extension-status pointer-events-none flex min-w-0 flex-1 items-center gap-2 [-webkit-app-region:no-drag]">
-                <div className="min-w-0 flex-1">
-                  <ExtensionStatusBar views={extensions.views} renderView={(item) => <ExtensionMount id={item.id} />} />
+                )
+              )}
+              {pluginsVisited && (
+                <div className={leadingPage === "plugins" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+                  <Suspense fallback={null}>
+                    <PluginsPage cwd={directory} active={view === "plugins"} />
+                  </Suspense>
                 </div>
-                <div className="flex h-8 shrink-0 items-center">
-                  <DriveStatus />
+              )}
+              {view === "extension" && extensionView !== null ? (
+                <ExtensionPage id={extensionView} onClose={() => setView("chat")} />
+              ) : leadingPage === "automation" ? (
+                <div className="min-h-0 flex-1 overflow-auto">
+                  <Suspense fallback={null}>
+                    <AutomationPage onOpenExtensions={openExtensions} />
+                  </Suspense>
                 </div>
-              </div>
-              <div className="flex size-8 shrink-0 items-center justify-center">
-                <ClientVersionPopover />
-              </div>
-            </>
-          }
-          main={
-            <SidebarInset className="main-chat-surface main-workspace-surface flex min-h-0 flex-col">
-              {!leading && actionCards}
-              <WorkspaceHeaderContext.Provider value={workspaceTrailing ?? workspaceToolbar}>
-                <FileWorkspace
-                  cwd={directory}
-                  sessionId={session?.id ?? null}
-                  chatRevealRequest={chatRevealRequest}
-                  columnsRequest={columnsRequest}
-                  busy={session != null && session.state !== "idle"}
-                  reason={directoryReason}
-                  guidance={directoryGuidance}
-                  invalidDirectory={invalidDirectory}
-                  directoryKey={directoryKey}
-                  // Projects and a conversation's own quick-chat folder open with the preview when
-                  // four columns is on; a brand-new task keeps the workspace and tree shut.
-                  // `readOnly` never suppresses the columns: a recovery session is still a project.
-                  defaultOpen={defaultFourColumns}
-                  draft={selectedId === null || draftSessions[selectedId] !== undefined}
-                  chat={isTemporaryChat}
-                >
-                  <DriveDeleteConfirmation />
-                  <div className="flex min-h-0 flex-1 flex-col">{main}</div>
-                  {driveSidebar &&
-                    createPortal(
-                      <DrivePage
-                        currentSessionId={selectedId}
-                        onSelectSession={select}
-                        currentProject={directory}
-                        onOpenProject={(root) =>
-                          operation.run(
-                            async () => {
-                              await client.discardDraft("main")
-                              flushSync(() => {
-                                chooseDraftFolder(root.localPath)
-                                setDraftProjectSession(true)
-                                setDraftDirectChat(false)
-                                importDraft(DRAFT_SESSION_ID, null)
-                                setSurfaceGeneration((value) => value + 1)
-                                setSelectedId(null)
-                                setView("chat")
-                              })
-                            },
-                            { handoff: true }
-                          )
-                        }
-                      />,
-                      driveSidebar
-                    )}
-                </FileWorkspace>
-              </WorkspaceHeaderContext.Provider>
+              ) : leadingPage === "groups" ? (
+                <div className="min-h-0 flex-1 overflow-auto">
+                  <Suspense fallback={null}>
+                    <MeetingsPage
+                      onSelect={select}
+                      onNewChat={(cwd, groupId) => newChatInDirectory(cwd, undefined, groupId ?? null)}
+                      onViewFiles={openMeetingFiles}
+                      focusRolesRevision={meetingRolesFocus}
+                    />
+                  </Suspense>
+                </div>
+              ) : leadingPage === "extensions" ? (
+                <div className="min-h-0 flex-1 overflow-auto">
+                  <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
+                    <Suspense fallback={null}>
+                      <ExtensionsSection onOpenSurface={openExtension} />
+                    </Suspense>
+                  </div>
+                </div>
+              ) : leadingPage === "usage" ? (
+                <div className="min-h-0 flex-1 overflow-auto">
+                  <Suspense fallback={null}>
+                    <UsagePage />
+                  </Suspense>
+                </div>
+              ) : leadingPage === "online-bi" ? (
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <Suspense fallback={null}>
+                    <OnlineBiPage />
+                  </Suspense>
+                </div>
+              ) : leadingPage === "skills" ? (
+                <div className="min-h-0 flex-1 overflow-auto">
+                  <Suspense fallback={null}>
+                    <SkillsPage />
+                  </Suspense>
+                </div>
+              ) : null}
             </SidebarInset>
-          }
-        >
-          <HotkeysDialog open={hotkeysOpen} onOpenChange={setHotkeysOpen} />
-          {globalFormDialog}
-          <CommandPalette
-            open={paletteOpen}
-            onOpenChange={setPaletteOpen}
-            onNewChat={newTask}
-            onOpenSettings={() => void openSettingsWindow()}
-            onOpenPlugins={openPlugins}
-            onOpenExtensions={openExtensions}
-            onOpenHotkeys={() => setHotkeysOpen(true)}
-            onOpenExtension={openExtension}
-            onSelect={select}
-          />
-        </MainSidebarLayout>
-      </WallpaperBackground>
+          </>
+        }
+        trailing={<TrailingBoard />}
+        toolbar={<div ref={setWorkspaceToolbar} hidden={leading} className="main-workspace-toolbar" />}
+        headerTrailing={<div ref={setWorkspaceTrailing} hidden={leading} className="main-workspace-toolbar" />}
+        statusBar={
+          <>
+            <div className="main-extension-status pointer-events-none flex min-w-0 flex-1 items-center gap-2 [-webkit-app-region:no-drag]">
+              <div className="min-w-0 flex-1">
+                <ExtensionStatusBar views={extensions.views} renderView={(item) => <ExtensionMount id={item.id} />} />
+              </div>
+              <div className="flex h-8 shrink-0 items-center">
+                <DriveStatus />
+              </div>
+            </div>
+            <div className="flex size-8 shrink-0 items-center justify-center">
+              <ClientVersionPopover />
+            </div>
+          </>
+        }
+        main={
+          <SidebarInset className="main-chat-surface main-workspace-surface flex min-h-0 flex-col">
+            {!leading && actionCards}
+            <WorkspaceHeaderContext.Provider value={workspaceTrailing ?? workspaceToolbar}>
+              <FileWorkspace
+                cwd={directory}
+                sessionId={session?.id ?? null}
+                chatRevealRequest={chatRevealRequest}
+                columnsRequest={columnsRequest}
+                busy={session != null && session.state !== "idle"}
+                reason={directoryReason}
+                guidance={directoryGuidance}
+                invalidDirectory={invalidDirectory}
+                directoryKey={directoryKey}
+                // Projects and a conversation's own quick-chat folder open with the preview when
+                // four columns is on; a brand-new task keeps the workspace and tree shut.
+                // `readOnly` never suppresses the columns: a recovery session is still a project.
+                defaultOpen={defaultFourColumns}
+                draft={selectedId === null || draftSessions[selectedId] !== undefined}
+                chat={isTemporaryChat}
+              >
+                <DriveDeleteConfirmation />
+                <div className="flex min-h-0 flex-1 flex-col">{main}</div>
+                {driveSidebar &&
+                  createPortal(
+                    <DrivePage
+                      currentSessionId={selectedId}
+                      onSelectSession={select}
+                      currentProject={directory}
+                      onOpenProject={(root) =>
+                        operation.run(
+                          async () => {
+                            await client.discardDraft("main")
+                            flushSync(() => {
+                              chooseDraftFolder(root.localPath)
+                              setDraftProjectSession(true)
+                              setDraftDirectChat(false)
+                              importDraft(DRAFT_SESSION_ID, null)
+                              setSurfaceGeneration((value) => value + 1)
+                              setSelectedId(null)
+                              setView("chat")
+                            })
+                          },
+                          { handoff: true }
+                        )
+                      }
+                    />,
+                    driveSidebar
+                  )}
+              </FileWorkspace>
+            </WorkspaceHeaderContext.Provider>
+          </SidebarInset>
+        }
+      >
+        <HotkeysDialog open={hotkeysOpen} onOpenChange={setHotkeysOpen} />
+        {globalFormDialog}
+        <CommandPalette
+          open={paletteOpen}
+          onOpenChange={setPaletteOpen}
+          onNewChat={newTask}
+          onOpenSettings={() => void openSettingsWindow()}
+          onOpenPlugins={openPlugins}
+          onOpenExtensions={openExtensions}
+          onOpenHotkeys={() => setHotkeysOpen(true)}
+          onOpenExtension={openExtension}
+          onSelect={select}
+        />
+      </MainSidebarLayout>
     </div>
   )
 }

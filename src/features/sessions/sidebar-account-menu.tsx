@@ -45,7 +45,9 @@ export function SidebarAccountMenu({
     return (
       <Button
         variant="ghost"
-        className="h-8 w-full justify-start gap-2 rounded-[10px] px-2 font-normal text-muted-foreground [corner-shape:superellipse(1.5)] hover:bg-foreground/5"
+        data-sidebar-settings-entry
+        className="h-8 w-full justify-start gap-2 rounded-[10px] px-2 font-normal text-muted-foreground [-webkit-app-region:no-drag] [corner-shape:superellipse(1.5)] hover:bg-foreground/5"
+        onPointerDown={(event) => event.stopPropagation()}
         onClick={onOpenSettings}
       >
         <SettingsIcon className="size-4" />
@@ -89,9 +91,7 @@ export function SidebarAccountMenu({
             {avatar}
             <span className="min-w-0 flex-1">
               <span className="block truncate">{displayName}</span>
-              <span className="mt-0.5 block truncate text-xs font-normal text-muted-foreground">
-                {profile.email}
-              </span>
+              <span className="mt-0.5 block truncate text-xs font-normal text-muted-foreground">{profile.email}</span>
             </span>
           </DropdownMenuLabel>
           <DropdownMenuSeparator />

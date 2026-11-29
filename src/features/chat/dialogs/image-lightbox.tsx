@@ -1,5 +1,6 @@
 import type { ActivityImage } from "@alwith/module-chat/activity-host"
-import { dirname } from "@alwith/module-fs"
+import { invoke } from "@tauri-apps/api/core"
+import { writeImage } from "@tauri-apps/plugin-clipboard-manager"
 import { openPath, revealItemsInDir } from "@tauri-apps/plugin-opener"
 import {
   ChevronDownIcon,
@@ -7,8 +8,8 @@ import {
   ChevronRightIcon,
   DownloadIcon,
   FolderOpenIcon,
+  CopyIcon,
   LoaderCircleIcon,
-  Maximize2Icon,
   XIcon
 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
@@ -26,7 +27,6 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger
 } from "@/components/ui/dropdown-menu"
-import { useWorkspace } from "@/features/workspace/context"
 import { type AppInfo, openPathInApp, readAppsInfo } from "@/lib/open-with-app"
 import { isMac } from "@/lib/platform"
 
@@ -66,7 +66,6 @@ function localPath(uri: string | undefined): string | null {
 
 function ImagePreview({ image, index, count }: { image: PreviewImage; index: number; count: number }) {
   const { t } = useTranslation()
-  const workspace = useWorkspace()
   const viewport = useRef<HTMLDivElement>(null)
   const [bounds, setBounds] = useState({ width: 0, height: 0 })
   const [natural, setNatural] = useState({ width: 0, height: 0 })
@@ -75,9 +74,11 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
   const [apps, setApps] = useState<AppInfo[]>([])
   const [appsError, setAppsError] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [materialized, setMaterialized] = useState<string | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   // Some tool-generated images carry the source file path only in `alt` (the title) and no
   // `uri`; without this the Open / Open in side panel buttons were disabled with no feedback.
-  const path = localPath(image.uri) ?? localPath(image.alt)
+  const path = localPath(image.uri) ?? localPath(image.alt) ?? materialized
   const data = /^data:(image\/[^;,]+);base64,([\s\S]*)$/.exec(image.src)
   const name = image.uri ? chatFileName(image.uri) : `image.${data?.[1]?.split("/")[1] ?? "png"}`
   const fit =
@@ -85,6 +86,16 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
       ? Math.min(1, Math.max(1, bounds.width - 48) / natural.width, Math.max(1, bounds.height - 48) / natural.height)
       : null
   const scale = zoom ?? fit
+  useEffect(() => {
+    if (menu === null) return
+    const close = (): void => setMenu(null)
+    window.addEventListener("pointerdown", close)
+    window.addEventListener("blur", close)
+    return () => {
+      window.removeEventListener("pointerdown", close)
+      window.removeEventListener("blur", close)
+    }
+  }, [menu])
   useEffect(() => {
     const node = viewport.current
     if (!node) return
@@ -103,6 +114,34 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
     } finally {
       setBusy(false)
     }
+  }
+  const materialize = async (): Promise<string | null> => {
+    if (path !== null) return path
+    if (data === null) return null
+    const saved = await invoke<string>("chat_write_image_attachment", { name, data: data[2] })
+    setMaterialized(saved)
+    return saved
+  }
+  const open = (): void => {
+    void run(async () => {
+      const target = await materialize()
+      if (target === null) return
+      await openPath(target)
+    })
+  }
+  const copyImage = (): void => {
+    setMenu(null)
+    void run(async () => {
+      if (data !== null) {
+        const bytes = Uint8Array.from(atob(data[2]), (char) => char.charCodeAt(0))
+        await writeImage(bytes)
+      } else {
+        const target = await materialize()
+        if (target === null) return
+        await writeImage(target)
+      }
+      toast.success(t("chat.image.copied"))
+    })
   }
   const loadApps = (): void => {
     setAppsError(false)
@@ -160,9 +199,9 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
             <Button
               variant="ghost"
               className="rounded-s-full"
-              disabled={!path || busy}
-              title={!path ? t("chat.image.localRequired") : undefined}
-              onClick={() => path && void run(() => openPath(path))}
+              disabled={(!path && data === null) || busy}
+              title={!path && data !== null ? t("chat.image.tempCopyHint") : undefined}
+              onClick={open}
             >
               <FolderOpenIcon />
               {t("actions.open")}
@@ -174,7 +213,7 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
                     variant="ghost"
                     size="icon"
                     className="rounded-e-full"
-                    disabled={!path || busy}
+                    disabled={(!path && data === null) || busy}
                     aria-label={t("chat.image.openWith")}
                   />
                 }
@@ -202,30 +241,23 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
             variant="outline"
             size="icon"
             className="rounded-full"
+            disabled={(!path && data === null) || busy}
+            aria-label={t("chat.image.copy")}
+            title={t("chat.image.copy")}
+            onClick={copyImage}
+          >
+            <CopyIcon />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            className="rounded-full"
             disabled={!data || busy}
             aria-label={t("chat.content.download", { name })}
             title={t("chat.content.download", { name })}
             onClick={() => data && void run(() => downloadChatFile(image.uri ?? name, data[2]))}
           >
             {busy ? <LoaderCircleIcon className="motion-safe:animate-spin" /> : <DownloadIcon />}
-          </Button>
-          <Button
-            variant="outline"
-            className="rounded-full"
-            aria-label={t("chat.image.openSidePanel")}
-            disabled={!path || !workspace || busy}
-            title={!path ? t("chat.image.localRequired") : undefined}
-            onClick={() =>
-              path &&
-              workspace &&
-              void run(async () => {
-                await workspace.openFile(path, dirname(path))
-                closeLightbox()
-              })
-            }
-          >
-            <Maximize2Icon />
-            <span className="hidden 2xl:inline">{t("chat.image.openSidePanel")}</span>
           </Button>
         </div>
       </header>
@@ -259,6 +291,11 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
                 setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })
               }
               onError={() => setFailed(true)}
+              onContextMenu={(event) => {
+                event.preventDefault()
+                event.stopPropagation()
+                setMenu({ x: event.clientX, y: event.clientY })
+              }}
             />
           )}
         </div>
@@ -287,6 +324,25 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
           </Button>
         </>
       )}
+      {menu !== null && (
+        <div
+          data-image-menu=""
+          role="menu"
+          className="fixed z-[80] min-w-36 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+          style={{ left: menu.x, top: menu.y }}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="flex h-8 w-full items-center gap-2 rounded px-2 text-left text-xs hover:bg-foreground/[0.06]"
+            onClick={copyImage}
+          >
+            <CopyIcon className="size-3.5" />
+            {t("chat.image.copy")}
+          </button>
+        </div>
+      )}
     </>
   )
 }
@@ -310,6 +366,7 @@ export function ImageLightbox() {
             moveImage(event.key === "ArrowLeft" ? -1 : 1)
           }
         }}
+        data-image-lightbox=""
         className="flex h-[min(50vh,40rem)] min-h-[16rem] w-[min(50vw,56rem)] max-w-[calc(100vw-2rem)] min-w-[20rem] flex-col gap-0 overflow-hidden rounded-xl bg-popover/95 p-0 shadow-2xl backdrop-blur-md sm:max-w-none data-open:zoom-in-95 data-closed:zoom-out-95"
       >
         {image && (

@@ -1,4 +1,4 @@
-import { LinkIcon, PencilIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react"
+import { LinkIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PencilIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react"
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -52,12 +52,30 @@ function reportTitleFromUrl(url: string): string {
   }
 }
 
-function OnlineBiLoadingSkeleton({ label }: { label: string }) {
+function OnlineBiLoadingSkeleton({
+  label,
+  timedOut,
+  timeoutLabel,
+  retryLabel,
+  onRetry
+}: {
+  label: string
+  timedOut: boolean
+  timeoutLabel: string
+  retryLabel: string
+  onRetry: () => void
+}) {
+  const text = timedOut ? timeoutLabel : label
   return (
-    <div className="absolute inset-0 z-10 flex flex-col gap-3 bg-background p-4" role="status" aria-label={label}>
+    <div className="absolute inset-0 z-10 flex flex-col gap-3 bg-background p-4" role="status" aria-label={text}>
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <span className="size-3 animate-spin rounded-full border-2 border-current border-r-transparent" />
-        {label}
+        {!timedOut && <span className="size-3 animate-spin rounded-full border-2 border-current border-r-transparent" />}
+        {text}
+        {timedOut && (
+          <Button type="button" variant="outline" size="sm" className="ms-auto h-7" onClick={onRetry}>
+            {retryLabel}
+          </Button>
+        )}
       </div>
       <div className="flex min-h-0 flex-1 gap-4">
         <div className="hidden w-40 shrink-0 flex-col gap-2 rounded-lg border border-border/50 bg-muted/20 p-3 sm:flex">
@@ -91,7 +109,12 @@ export function OnlineBiPage() {
   const [editor, setEditor] = useState<TabEditor | null>(null)
   const [pageReady, setPageReady] = useState(false)
   const [signedIn, setSignedIn] = useState(false)
+  const [loadTimedOut, setLoadTimedOut] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const navigation = useRef(0)
+  const firstSidebarReset = useRef(true)
+  const tabSidebarIntent = useRef(false)
+  const pendingSidebarCollapse = useRef(false)
   const loading = src === null || !pageReady
   const signedOut = !loading && !signedIn
 
@@ -108,6 +131,7 @@ export function OnlineBiPage() {
       }
       const request = ++navigation.current
       setPageReady(false)
+      setLoadTimedOut(false)
       setCurrentUrl(normalized)
       setDraft(normalized)
       try {
@@ -132,29 +156,62 @@ export function OnlineBiPage() {
   const handlePageState = useCallback((state: OnlineBiPageState): void => {
     setPageReady(state.ready)
     setSignedIn(state.signedIn)
+    if (state.ready) setLoadTimedOut(false)
+    else if (state.timedOut === true) setLoadTimedOut(true)
   }, [])
 
   useEffect(() => {
-    // The BI login form can finish without a full document load. Poll the native cookie jar only
-    // while the signed-out page is visible, so the host status flips to 已登录 as soon as the
-    // password/OAuth flow completes. Stop immediately once signed in.
+    // The BI login form can finish without a full document load. Probe once when focus or
+    // visibility returns instead of polling the cookie jar every 2.5s: `cookies()` runs on the
+    // native UI thread and repeated polls made refreshes feel sticky.
     if (loading || signedIn) return
-    const timer = window.setInterval(() => {
+    const probe = (): void => {
+      if (document.visibilityState !== "visible") return
       void commands
         .onlineBiEmbedPageState()
         .then((state) => {
           if (state.signedIn) setSignedIn(true)
         })
         .catch(() => {})
-    }, 2_500)
-    return () => window.clearInterval(timer)
+    }
+    window.addEventListener("focus", probe)
+    document.addEventListener("visibilitychange", probe)
+    return () => {
+      window.removeEventListener("focus", probe)
+      document.removeEventListener("visibilitychange", probe)
+    }
   }, [loading, signedIn])
 
-  const collapseBiSidebar = (): void => {
+  const setBiSidebar = useCallback((collapsed: boolean): void => {
+    setSidebarCollapsed(collapsed)
     void commands
-      .onlineBiEmbedCollapseSidebar()
-      .catch((error: unknown) => console.error("[online-bi] collapse sidebar", error))
-  }
+      .onlineBiEmbedSetSidebar({ collapsed })
+      .catch((error: unknown) => console.error("[online-bi] set sidebar", error))
+  }, [])
+
+  const collapseBiSidebar = useCallback((): void => {
+    tabSidebarIntent.current = true
+    pendingSidebarCollapse.current = true
+    // Update the host icon immediately, but do not eval into a WebView that is about to navigate;
+    // the finished event runs the actual collapse on the new document.
+    setSidebarCollapsed(true)
+  }, [])
+
+  // First open always shows BI's navigation. A collapsed state persisted by a previous custom-tab
+  // visit must not make the whole first screen look empty. Only explicit tab opens collapse again.
+  useEffect(() => {
+    if (!pageReady || !firstSidebarReset.current) return
+    firstSidebarReset.current = false
+    if (!tabSidebarIntent.current) setBiSidebar(false)
+  }, [pageReady, setBiSidebar])
+
+  useEffect(() => {
+    if (!pageReady || !pendingSidebarCollapse.current) return
+    pendingSidebarCollapse.current = false
+    void commands
+      .onlineBiEmbedSetSidebar({ collapsed: true })
+      .catch((error: unknown) => console.error("[online-bi] set sidebar", error))
+  }, [pageReady])
 
   const openTab = (tab: OnlineBiTab): void => {
     setTabsState((state) => ({ ...state, activeId: tab.id }))
@@ -362,6 +419,17 @@ export function OnlineBiPage() {
           variant="ghost"
           size="icon-sm"
           className="ms-1 size-7 shrink-0"
+          aria-label={t(sidebarCollapsed ? "onlineBi.sidebarShow" : "onlineBi.sidebarHide")}
+          title={t(sidebarCollapsed ? "onlineBi.sidebarShow" : "onlineBi.sidebarHide")}
+          onClick={() => setBiSidebar(!sidebarCollapsed)}
+        >
+          {sidebarCollapsed ? <PanelLeftOpenIcon /> : <PanelLeftCloseIcon />}
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="size-7 shrink-0"
           aria-label={t("onlineBi.pinCurrent")}
           title={t("onlineBi.pinCurrent")}
           onClick={openAddTab}
@@ -371,7 +439,19 @@ export function OnlineBiPage() {
       </div>
 
       <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
-        {loading && <OnlineBiLoadingSkeleton label={t("settings.onlineBiLoading")} />}
+        {loading && (
+          <OnlineBiLoadingSkeleton
+            label={t("settings.onlineBiLoading")}
+            timedOut={loadTimedOut}
+            timeoutLabel={t("onlineBi.loadTimeout")}
+            retryLabel={t("onlineBi.retry")}
+            onRetry={() => {
+              setLoadTimedOut(false)
+              setPageReady(false)
+              setReload((value) => value + 1)
+            }}
+          />
+        )}
         {src !== null && (
           <OnlineBiNativeView
             src={src}

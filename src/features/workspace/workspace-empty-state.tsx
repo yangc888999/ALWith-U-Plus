@@ -14,6 +14,8 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import { commands } from "@/bindings"
+import { chooseFolder } from "@/features/chat/draft-project-picker"
+import { withOnlineBiOverlayHidden } from "@/features/workspace/online-bi"
 import { Button } from "@/components/ui/button"
 import { describeError } from "@/lib/error-text"
 import { groupByDirectory } from "@/lib/groups"
@@ -75,7 +77,7 @@ export function WorkspaceEmptyState({
   const pickFolder = async (): Promise<void> => {
     setBusy(true)
     try {
-      applyPicked(await commands.pickProjectDirectory())
+      applyPicked(await withOnlineBiOverlayHidden(() => chooseFolder(null)))
     } catch (error) {
       toast.error(describeError(error))
     } finally {
@@ -87,7 +89,7 @@ export function WorkspaceEmptyState({
   const pickMeetingFolder = async (): Promise<void> => {
     setBusy(true)
     try {
-      applyPicked(await commands.pickGroupDirectory())
+      applyPicked(await withOnlineBiOverlayHidden(() => chooseFolder(null)))
     } catch (error) {
       toast.error(describeError(error))
     } finally {

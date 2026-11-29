@@ -145,11 +145,11 @@ test("extensions sit below plugins, select their own leading page and remain ava
 
   // 插件 and 扩展 are destinations of the hover flyout rather than rows of their own, in that order.
   const flyout = await openFlyout()
-  expect(within(flyout).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-    "Plugins",
-    "Extensions",
-    "Skills"
-  ])
+  expect(
+    within(flyout)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent)
+  ).toEqual(["Plugins", "Extensions", "Skills"])
 
   await act(() => Promise.try(() => fireEvent.click(within(flyout).getByRole("menuitem", { name: "Extensions" }))))
   expect(toolbox.getAttribute("aria-current")).toBe("page")
@@ -171,6 +171,37 @@ test("extensions sit below plugins, select their own leading page and remain ava
   const offline = await openFlyout()
   expect(within(offline).getByRole("menuitem", { name: "Plugins" })).toBeTruthy()
   expect(within(offline).getByRole("menuitem", { name: "Extensions" })).toBeTruthy()
+})
+
+test("the footer Settings entry remains a direct clickable action", async () => {
+  const onOpenSettings = vi.fn()
+  const view = render(
+    <MainSidebarLayout
+      initialPinned
+      screen="main"
+      leading={null}
+      main={null}
+      sidebar={
+        <SessionSidebar
+          screen="main"
+          leadingPage="plugins"
+          selectedId={null}
+          onSelect={() => {}}
+          onNewChat={() => {}}
+          onNewProjectChat={() => {}}
+          onSearch={() => {}}
+          onOpenSettings={onOpenSettings}
+          onOpenPlugins={() => {}}
+          onOpenExtensions={() => {}}
+          onOpenAutomation={() => {}}
+          onSwitchScreen={() => {}}
+        />
+      }
+    />
+  )
+
+  fireEvent.click(view.container.querySelector("[data-sidebar-settings-entry]")!)
+  expect(onOpenSettings).toHaveBeenCalledOnce()
 })
 
 test("Drive mounts on first visit and retains input across tab switches until access is lost", async () => {

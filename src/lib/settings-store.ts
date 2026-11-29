@@ -77,7 +77,7 @@ function initializeSettings(): Promise<void> {
   return initialization
 }
 function applyInitialTheme(): void {
-  const theme = settingsStore.get<string>("appearance.theme") ?? "system"
+  const theme = settingsStore.get<string>("appearance.theme") ?? "light"
   const resolved =
     theme === "system" ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : theme
   document.documentElement.classList.toggle("dark", resolved === "dark")
