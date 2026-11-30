@@ -31,16 +31,25 @@ const SSO_SESSION_COOKIE: &str = "KEYCLOAK_SESSION";
 const DARK_THEME_CSS: &str = include_str!("online_bi_theme.css");
 static BI_THEME: OnceLock<Mutex<String>> = OnceLock::new();
 static BI_PAGE_READY: OnceLock<Mutex<bool>> = OnceLock::new();
+static BI_REQUESTED_URL: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 type BiRect = (f64, f64, f64, f64);
 static BI_RECT: OnceLock<Mutex<Option<BiRect>>> = OnceLock::new();
 static LAST_SIGNED_IN: AtomicBool = AtomicBool::new(false);
+// The host may hide the native view for a dialog or while its slot is off-screen. Keep the
+// requested state separately from the AppKit visibility so a focus change can restore an overlay
+// that the parent window raised above, without ever showing a view the host asked to hide.
+static BI_DESIRED_VISIBLE: AtomicBool = AtomicBool::new(false);
 
 fn theme_state() -> &'static Mutex<String> {
     BI_THEME.get_or_init(|| Mutex::new("light".into()))
 }
 
 fn normalized_theme(theme: &str) -> &'static str {
-    if theme == "dark" { "dark" } else { "light" }
+    match theme {
+        "dark" => "dark",
+        "native" => "native",
+        _ => "light",
+    }
 }
 
 fn remember_theme(theme: &str) -> String {
@@ -65,6 +74,20 @@ fn current_page_ready() -> bool {
     *page_ready_state().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+fn requested_url_state() -> &'static Mutex<Option<String>> {
+    BI_REQUESTED_URL.get_or_init(|| Mutex::new(None))
+}
+
+fn current_requested_url() -> Option<String> {
+    requested_url_state().lock().ok().and_then(|url| url.clone())
+}
+
+fn remember_requested_url(url: &str) {
+    if let Ok(mut slot) = requested_url_state().lock() {
+        *slot = Some(url.to_string());
+    }
+}
+
 fn remember_rect(x: f64, y: f64, width: f64, height: f64) {
     if let Ok(mut slot) = BI_RECT.get_or_init(|| Mutex::new(None)).lock() {
         *slot = Some((x, y, width, height));
@@ -85,6 +108,81 @@ pub fn reposition(app: &AppHandle) {
         return;
     };
     let _ = place(app, &view, x, y, width, height);
+    raise_if_desired(app);
+}
+
+/// Puts the BI child window back above the main window without making it key.
+///
+/// `show()` maps to `makeKeyAndOrderFront`, so using it to re-assert geometry steals keyboard
+/// focus from the host. Clicking the host then returns focus to the parent, and on macOS that can
+/// leave the child ordered behind it: the BI frame looks blank even though the webview is alive.
+/// `orderFront:` only restores the stacking order; the next click inside BI still focuses it.
+#[cfg(target_os = "macos")]
+fn order_front_without_focus(view: &WebviewWindow) {
+    let handle = view.clone();
+    if let Err(error) = view.run_on_main_thread(move || {
+        if let Ok(pointer) = handle.ns_window() {
+            // SAFETY: the live Tauri window is retained and accessed on AppKit's main thread.
+            let native = unsafe { &*(pointer as *const objc2_app_kit::NSWindow) };
+            native.orderFront(None);
+        }
+    }) {
+        log::error!("Cannot order the online BI window front: {error}");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn order_front_without_focus(view: &WebviewWindow) {
+    if let Err(error) = view.show() {
+        log::error!("Cannot show the online BI window: {error}");
+    }
+}
+
+fn set_view_visible(view: &WebviewWindow, visible: bool) -> Result<(), String> {
+    if visible {
+        order_front_without_focus(view);
+        Ok(())
+    } else {
+        view.hide().map_err(|error| error.to_string())
+    }
+}
+
+/// macOS 26's WKWebView compositor can stop presenting frames while the DOM stays live (wry#1848).
+/// A one-pixel frame change is the only reliable AppKit-side nudge: it invalidates the backing
+/// layer without navigating, reloading, or touching the BI cookie jar. Restore the exact frame in
+/// the same main-thread turn so the change is not visible as a layout jump.
+#[cfg(target_os = "macos")]
+fn repaint_native(view: &WebviewWindow) {
+    let handle = view.clone();
+    if let Err(error) = view.run_on_main_thread(move || {
+        if let Ok(pointer) = handle.ns_window() {
+            // SAFETY: the live Tauri window is retained and accessed on AppKit's main thread.
+            let native = unsafe { &*(pointer as *const objc2_app_kit::NSWindow) };
+            let frame = native.frame();
+            let mut nudged = frame;
+            nudged.size.width += 1.0;
+            native.setFrame_display(nudged, false);
+            native.setFrame_display(frame, false);
+            native.orderFront(None);
+        }
+    }) {
+        log::error!("Cannot repaint the online BI window: {error}");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn repaint_native(_view: &WebviewWindow) {}
+
+/// Called when the main window becomes key again. The BI child is an OS-level overlay, so it must
+/// be re-ordered above the parent after the click that moved focus back to the host.
+pub fn raise_if_desired(app: &AppHandle) {
+    if !BI_DESIRED_VISIBLE.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Some(view) = existing(app) {
+        order_front_without_focus(&view);
+        repaint_native(&view);
+    }
 }
 
 #[derive(Clone, serde::Serialize, specta::Type)]
@@ -192,6 +290,9 @@ fn prefill_login_email(email: &str) -> String {
 /// `data-alwith-bi-theme` attribute, leaving the BI's original theme untouched.
 fn theme_script(theme: &str) -> String {
     let theme = normalized_theme(theme);
+    if theme == "native" {
+        return native_theme_script();
+    }
     let css = serde_json::to_string(DARK_THEME_CSS).unwrap_or_else(|_| "\"\"".into());
     let iframe_css = serde_json::to_string(
         r#"
@@ -200,6 +301,13 @@ fn theme_script(theme: &str) -> String {
         table, thead, tbody, tr, th, td { background: #1f1f1f !important; color: #ffffff !important; border-color: #3a3a3a !important; }
         tr:nth-child(even), tr:nth-child(even) td { background: #242424 !important; }
         th { background: #242424 !important; }
+        :is([data-testid="stPlotlyChart"], [data-testid="stVegaLiteChart"], [data-testid="stArrowVegaLiteChart"], [data-testid="stChart"], [data-testid="stEChartsChart"], .js-plotly-plot, .stEChartsChart, [class*="echarts"], [class*="chart-container"]) { background: #1f1f1f !important; background-image: none !important; }
+        .js-plotly-plot .main-svg { background: transparent !important; }
+        .js-plotly-plot .bg, .js-plotly-plot .plotbg { fill: #1f1f1f !important; }
+        .js-plotly-plot .gridlayer path, .js-plotly-plot .zerolinelayer path, .js-plotly-plot .axislayer-above path { stroke: #3a3a3a !important; }
+        .js-plotly-plot .axislayer-above .xtick text, .js-plotly-plot .axislayer-above .ytick text, .js-plotly-plot .legendtext, .js-plotly-plot .annotation-text { fill: #e6e9ef !important; }
+        :is([data-testid="stPlotlyChart"], [data-testid="stVegaLiteChart"], [data-testid="stArrowVegaLiteChart"], [data-testid="stChart"], [data-testid="stEChartsChart"], .stEChartsChart, [class*="echarts"], [class*="chart-container"]) canvas, [data-testid="stDataFrame"] canvas { background: #1f1f1f !important; filter: invert(0.88) hue-rotate(180deg); }
+        :is([data-testid="stEChartsChart"], .stEChartsChart, [class*="echarts"]) svg { filter: invert(0.88) hue-rotate(180deg); }
         button { color: #ffffff !important; }
         a { color: #00c29a !important; }
         "#,
@@ -218,6 +326,37 @@ fn theme_script(theme: &str) -> String {
     return;
   }
   root.setAttribute('data-alwith-bi-theme', theme);
+  window.__alwithBiDarkenEnabled = theme === 'dark';
+  if (theme !== 'dark') {
+    for (const el of document.querySelectorAll('[data-alwith-darkened], [data-alwith-selected]')) {
+      el.removeAttribute('data-alwith-darkened');
+      el.removeAttribute('data-alwith-selected');
+      el.style.removeProperty('background-color');
+      el.style.removeProperty('background-image');
+      el.style.removeProperty('border-color');
+      el.style.removeProperty('box-shadow');
+      el.style.removeProperty('color');
+    }
+    for (const el of window.__alwithInlineSurfaces || []) {
+      el.style.removeProperty('background-color');
+      el.style.removeProperty('background-image');
+      el.style.removeProperty('border-color');
+      el.style.removeProperty('box-shadow');
+      el.style.removeProperty('color');
+    }
+    window.__alwithInlineSurfaces?.clear?.();
+  }
+  if (theme !== 'dark') {
+    // Inline selected styles must not survive a switch back to the light BI theme.
+    for (const el of window.__alwithInlineSurfaces || []) {
+      el.style.removeProperty('background-color');
+      el.style.removeProperty('background-image');
+      el.style.removeProperty('border-color');
+      el.style.removeProperty('box-shadow');
+      el.style.removeProperty('color');
+    }
+    window.__alwithInlineSurfaces?.clear?.();
+  }
   let style = document.getElementById('alwith-bi-theme');
   if (!style) {
     style = document.createElement('style');
@@ -346,10 +485,294 @@ fn theme_script(theme: &str) -> String {
     window.__alwithBiThemeStyleObserver.observe(document.head, { childList: true });
   }
   };
+  // macOS 26 WKWebView can freeze its presented frame while the DOM keeps running (wry#1848).
+  // Promote the root to a compositor layer for one frame on each interaction; this invalidates the
+  // stale backing without reloading the Streamlit session or changing layout.
+  const nudgeRepaint = () => {
+    const root = document.documentElement;
+    if (!root) return;
+    root.style.transform = 'translateZ(0)';
+    requestAnimationFrame(() => { root.style.transform = ''; });
+  };
+  if (!window.__alwithBiRepaintBound) {
+    window.__alwithBiRepaintBound = true;
+    document.addEventListener('pointerdown', nudgeRepaint, true);
+    document.addEventListener('click', nudgeRepaint, true);
+  }
+  // Some BI widgets render a light surface through generated emotion classes or inline styles,
+  // which a static stylesheet cannot name. Mark any remaining light button/row in the sidebar or
+  // floating control layer, then let the dark stylesheet repaint it. The selected row also gets
+  // the green selected treatment instead of white-on-white.
+  const isLightSurface = (color) => {
+    const match = String(color || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+    if (!match) return false;
+    const alpha = match[4] === undefined ? 1 : parseFloat(match[4]);
+    return alpha > 0.5 && +match[1] > 215 && +match[2] > 215 && +match[3] > 215;
+  };
+  const selectedOn = (el) =>
+    el.getAttribute('aria-current') === 'page' ||
+    el.getAttribute('aria-selected') === 'true' ||
+    el.getAttribute('aria-pressed') === 'true' ||
+    el.getAttribute('data-selected') === 'true' ||
+    el.getAttribute('data-active') === 'true';
+  const markSelected = (el) => {
+    el.setAttribute('data-alwith-selected', '');
+    // Generated BI skins occasionally beat attribute-selector CSS with their own !important
+    // background. Set the selected fill inline as well; this is the visible state of a report row,
+    // and it is rolled back above when the light theme is restored.
+    paintSurface(el, true);
+    let parent = el.parentElement;
+    while (parent && parent !== document.body) {
+      if (isLightSurface(getComputedStyle(parent).backgroundColor)) {
+        parent.setAttribute('data-alwith-selected', '');
+        break;
+      }
+      parent = parent.parentElement;
+    }
+  };
+  const paintSurface = (el, selected) => {
+    window.__alwithInlineSurfaces ??= new Set();
+    window.__alwithInlineSurfaces.add(el);
+    el.toggleAttribute('data-alwith-selected', selected);
+    el.toggleAttribute('data-alwith-darkened', !selected);
+    el.style.setProperty('background-color', selected ? 'rgba(0, 194, 154, 0.16)' : '#242424', 'important');
+    el.style.setProperty('background-image', 'none', 'important');
+    el.style.setProperty('border-color', selected ? '#009273' : '#3a3a3a', 'important');
+    el.style.setProperty('box-shadow', selected ? 'inset 3px 0 0 0 #00c29a' : 'none', 'important');
+    if (selected) el.style.setProperty('color', '#00c29a', 'important');
+    else el.style.removeProperty('color');
+  };
+  const selectedRowKey = 'alwith-bi-selected-row';
+  const rowLabel = (el) => String(el.textContent || '').replace(/\s+/g, ' ').trim();
+  const rowInSidebar = (el) => {
+    if (!el || typeof el.getBoundingClientRect !== 'function') return false;
+    const box = el.getBoundingClientRect();
+    return (
+      box.width >= 120 &&
+      box.height >= 20 &&
+      box.height <= 90 &&
+      box.left >= 0 &&
+      box.right <= window.innerWidth * 0.42
+    );
+  };
+  const applyRememberedSelection = () => {
+    if (window.__alwithBiDarkenEnabled !== true) return;
+    const wanted = localStorage.getItem(selectedRowKey);
+    if (!wanted) return;
+    for (const el of document.querySelectorAll('button, a, [role="button"]')) {
+      if (rowLabel(el) !== wanted || !rowInSidebar(el)) continue;
+      markSelected(el);
+      return;
+    }
+  };
+  const selectClickedRow = (event) => {
+    if (window.__alwithBiDarkenEnabled !== true || !event || !(event.target instanceof Element)) return;
+    const target = event.target.closest('button, a, [role="button"]');
+    if (!(target instanceof HTMLElement) || !rowInSidebar(target)) return;
+    const label = rowLabel(target);
+    if (label.length < 2) return;
+    localStorage.setItem(selectedRowKey, label);
+    const previous = window.__alwithSelectedRowEl;
+    if (previous && previous !== target && previous.isConnected) paintSurface(previous, false);
+    window.__alwithSelectedRowEl = target;
+    markSelected(target);
+    setTimeout(applyRememberedSelection, 120);
+    setTimeout(applyRememberedSelection, 700);
+  };
+  if (!window.__alwithBiSelectedRowBound) {
+    window.__alwithBiSelectedRowBound = true;
+    document.addEventListener('click', selectClickedRow, true);
+  }
+  let lastPoint = null;
+  const darkenLightSurfaces = () => {
+    if (window.__alwithBiDarkenEnabled !== true) return;
+    const scopes = document.querySelectorAll(
+      '[data-testid="stSidebar"], [data-testid="stElementToolbar"], [role="tooltip"], [data-baseweb="popover"], [data-baseweb="menu"]'
+    );
+    const candidates = new Set();
+    for (const scope of scopes) {
+      candidates.add(scope);
+      for (const el of scope.querySelectorAll('button, a, [role="button"], div')) candidates.add(el);
+    }
+    // The active report row can live outside Streamlit's test-id sidebar (custom BI shells use a
+    // plain div list). Scan only the left rail: clickable/selected nodes whose right edge is still
+    // in the first 42% of the viewport. This stays cheap and never touches chart canvases.
+    const leftEdge = window.innerWidth * 0.42;
+    for (const el of document.querySelectorAll(
+      'button, a, [role="button"], [role="option"], [role="tab"], [aria-current], [aria-selected="true"], [aria-pressed="true"], [data-selected="true"], [data-active="true"]'
+    )) {
+      const box = el.getBoundingClientRect();
+      if (box.width >= 40 && box.height >= 18 && box.left >= 0 && box.right <= leftEdge) candidates.add(el);
+    }
+    // A report row is sometimes an ordinary div with no ARIA state at all. The click point survives
+    // Streamlit's fragment replacement, so re-read just that point after the rerender and walk up
+    // to the painted row. This is far cheaper than scanning every div in the report.
+    if (lastPoint !== null) {
+      let el = document.elementFromPoint(lastPoint.x, lastPoint.y);
+      while (el && el !== document.body) {
+        const box = el.getBoundingClientRect();
+        if (box.width >= 40 && box.height >= 18 && box.height <= 160 && box.left >= 0 && box.right <= leftEdge) {
+          candidates.add(el);
+        }
+        el = el.parentElement;
+      }
+    }
+    for (const el of candidates) {
+      const box = el.getBoundingClientRect();
+      if (box.width < 40 || box.height < 18) continue;
+      if (selectedOn(el)) markSelected(el);
+      if (isLightSurface(getComputedStyle(el).backgroundColor)) {
+        paintSurface(el, selectedOn(el));
+      }
+    }
+  };
+  // Custom report lists occasionally paint selection with a generated class and no useful ARIA
+  // state, and replace the row after the initial theme pass. Sample a few columns in the left rail
+  // instead of walking the whole report: a white compact row under the pointer is the selected
+  // report row, so give it the same emerald treatment as a native selected control.
+  const scanSidebarColumns = () => {
+    if (window.__alwithBiDarkenEnabled !== true) return;
+    const leftEdge = Math.min(window.innerWidth * 0.42, 560);
+    const columns = [window.innerWidth * 0.1, window.innerWidth * 0.16, window.innerWidth * 0.22].filter(
+      (x) => x > 0 && x < leftEdge
+    );
+    for (const x of columns) {
+      for (let y = 60; y < window.innerHeight - 40; y += 18) {
+        let el = document.elementFromPoint(x, y);
+        let depth = 0;
+        while (el && el !== document.body && depth < 8) {
+          const box = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          if (
+            box.width >= 90 &&
+            box.height >= 18 &&
+            box.height <= 96 &&
+            box.left >= 0 &&
+            box.right <= leftEdge &&
+            isLightSurface(style.backgroundColor)
+          ) {
+            markSelected(el);
+            break;
+          }
+          el = el.parentElement;
+          depth += 1;
+        }
+      }
+    }
+  };
+  // A Streamlit click often replaces the row after the click handler returns. Re-run after both
+  // the immediate paint and the fragment swap; keep this scoped to the sidebar, never the page.
+  const observeSidebar = () => {
+    const sidebar = document.querySelector('[data-testid="stSidebar"]');
+    if (!sidebar || sidebar.__alwithDarkenObserved) return;
+    sidebar.__alwithDarkenObserved = true;
+    new MutationObserver(() => {
+      setTimeout(darkenLightSurfaces, 120);
+      setTimeout(darkenLightSurfaces, 650);
+    }).observe(sidebar, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['aria-current', 'aria-selected', 'aria-pressed', 'data-selected', 'data-active', 'class', 'style']
+    });
+  };
+  if (!window.__alwithBiDarkenBound) {
+    window.__alwithBiDarkenBound = true;
+    let retry = 0;
+    const scheduleDarken = (event) => {
+      if (event && Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+        lastPoint = { x: event.clientX, y: event.clientY };
+      }
+      setTimeout(darkenLightSurfaces, 120);
+      clearTimeout(retry);
+      retry = setTimeout(darkenLightSurfaces, 700);
+    };
+    document.addEventListener('click', scheduleDarken, true);
+    document.addEventListener('pointerdown', scheduleDarken, true);
+    document.addEventListener('click', () => setTimeout(scanSidebarColumns, 900), true);
+    setTimeout(darkenLightSurfaces, 600);
+    setTimeout(darkenLightSurfaces, 2000);
+    setTimeout(darkenLightSurfaces, 4500);
+    setTimeout(darkenLightSurfaces, 8000);
+    setTimeout(darkenLightSurfaces, 12000);
+    setTimeout(darkenLightSurfaces, 20000);
+    setTimeout(darkenLightSurfaces, 30000);
+    setTimeout(scanSidebarColumns, 2500);
+    setTimeout(scanSidebarColumns, 5000);
+    setTimeout(scanSidebarColumns, 10000);
+    setTimeout(scanSidebarColumns, 20000);
+    setTimeout(scanSidebarColumns, 30000);
+    setTimeout(applyRememberedSelection, 800);
+    setTimeout(applyRememberedSelection, 2500);
+    setTimeout(applyRememberedSelection, 8000);
+    setTimeout(applyRememberedSelection, 20000);
+    setTimeout(observeSidebar, 800);
+    setTimeout(observeSidebar, 3500);
+  }
+  if (theme === 'dark') {
+    // Re-applying dark after a native-mode visit must repaint rows without rebinding every
+    // listener; the listeners above stay alive for the lifetime of this document.
+    setTimeout(darkenLightSurfaces, 300);
+    setTimeout(scanSidebarColumns, 1_000);
+    setTimeout(applyRememberedSelection, 400);
+    setTimeout(applyRememberedSelection, 1_200);
+  }
   boot();
 })();
 "#;
     template.replace("__THEME__", theme).replace("__CSS__", &css).replace("__IFRAME_CSS__", &iframe_css)
+}
+
+/// Restores the third-party BI document to its own palette. The host's injected skin and all
+/// inline dark-surface corrections are removed together, so turning off 自适应外观配色 leaves no
+/// half-themed residue for the next BI release to fight with.
+fn native_theme_script() -> String {
+    r#"
+(() => {
+  window.__alwithBiDarkenEnabled = false;
+  window.__alwithBiSkinEnabled = false;
+  window.__alwithBiThemeStyleObserver?.disconnect?.();
+  window.__alwithBiThemeStyleObserver = null;
+  const root = document.documentElement;
+  root?.removeAttribute('data-alwith-bi-theme');
+  document.getElementById('alwith-bi-theme')?.remove();
+  document.getElementById('alwith-bi-skin')?.remove();
+  for (const el of document.querySelectorAll('[data-alwith-darkened], [data-alwith-selected]')) {
+    el.removeAttribute('data-alwith-darkened');
+    el.removeAttribute('data-alwith-selected');
+    el.style.removeProperty('background-color');
+    el.style.removeProperty('background-image');
+    el.style.removeProperty('border-color');
+    el.style.removeProperty('box-shadow');
+    el.style.removeProperty('color');
+  }
+  for (const el of window.__alwithInlineSurfaces || []) {
+    el.style.removeProperty('background-color');
+    el.style.removeProperty('background-image');
+    el.style.removeProperty('border-color');
+    el.style.removeProperty('box-shadow');
+    el.style.removeProperty('color');
+  }
+  window.__alwithInlineSurfaces?.clear?.();
+  for (const frame of document.querySelectorAll('iframe')) {
+    try {
+      const doc = frame.contentDocument;
+      if (!doc) continue;
+      doc.documentElement?.removeAttribute('data-alwith-bi-theme');
+      doc.getElementById('alwith-bi-theme')?.remove();
+    } catch (_) {}
+  }
+  for (const el of document.querySelectorAll('.js-plotly-plot')) {
+    const saved = el.__alwithLightLayout;
+    if (saved && window.Plotly) {
+      try { window.Plotly.relayout(el, saved); } catch (_) {}
+    }
+    delete el.__alwithLightLayout;
+    delete el.__alwithTheme;
+  }
+})();
+"#
+    .to_string()
 }
 
 /// A small stylesheet so the embedded external BI site reads like the app's own surface: a clean
@@ -375,6 +798,7 @@ fn inject_bi_skin() -> String {
 (() => {
   const css = __CSS__;
   const id = 'alwith-bi-skin';
+  window.__alwithBiSkinEnabled = true;
   let bootTries = 0;
   const boot = () => {
     const root = document.documentElement;
@@ -383,6 +807,7 @@ fn inject_bi_skin() -> String {
       return;
     }
     const inject = () => {
+      if (window.__alwithBiSkinEnabled !== true) return;
       if (document.getElementById(id)) return;
       const style = document.createElement('style');
       style.id = id;
@@ -411,9 +836,23 @@ pub async fn online_bi_embed_mount(
 ) -> Result<(), String> {
     let theme = remember_theme(theme.as_deref().unwrap_or("light"));
     let visible = visible.unwrap_or(true);
+    BI_DESIRED_VISIBLE.store(visible, Ordering::Relaxed);
     if let Some(view) = existing(&app) {
+        // The native window is a singleton shared by the full-page BI surface and a project's
+        // preview. A new owner may ask for a different report at the same geometry; a mount-only
+        // update would leave the previous report (or a blank document) on screen. Navigate only
+        // when the host request changed, never on resize frames while BI redirects itself.
+        if current_requested_url().as_deref() != Some(url.as_str()) {
+            let previous_ready = current_page_ready();
+            remember_page_ready(false);
+            if let Err(error) = view.navigate(parsed(&url)?) {
+                remember_page_ready(previous_ready);
+                return Err(error.to_string());
+            }
+            remember_requested_url(&url);
+        }
         place(&app, &view, x, y, width, height)?;
-        if visible { view.show() } else { view.hide() }.map_err(|error| error.to_string())?;
+        set_view_visible(&view, visible)?;
         return Ok(());
     }
     // `parent` takes the window's webview, which is also what keeps the child glued to it.
@@ -449,6 +888,12 @@ pub async fn online_bi_embed_mount(
         );
         if finished {
             let _ = view.eval(theme_script(&current_theme()));
+            // A navigation can outlive the frontend's page-load listener (or finish while the host
+            // is between renders). Re-show here from the desired state so the document never stays
+            // hidden after it has finished loading.
+            if BI_DESIRED_VISIBLE.load(Ordering::Relaxed) {
+                order_front_without_focus(&view);
+            }
         } else {
             // Keep the native window out of the way while the next document loads; the host shows
             // its skeleton until the matching `finished` event.
@@ -458,18 +903,25 @@ pub async fn online_bi_embed_mount(
     // A styling patch so the embedded external BI site reads like the app's own surface (clean white
     // cards, system font) instead of the raw Streamlit default. It is the closest we can get to the
     // plugin's look without re-rendering the third-party dashboard ourselves.
-    let mut init_script = inject_bi_skin();
-    init_script.push_str(&format!("\n{}", theme_script(&theme)));
+    let mut init_script = String::new();
+    if theme != "native" {
+        init_script.push_str(&inject_bi_skin());
+        init_script.push('\n');
+        init_script.push_str(&theme_script(&theme));
+    } else {
+        init_script.push_str(&theme_script(&theme));
+    }
     if let Some(email) = email.filter(|value| value.contains('@')) {
         init_script.push_str(&format!("\n{}", prefill_login_email(&email)));
     }
     builder = builder.initialization_script(init_script);
     remember_page_ready(false);
     let view = builder.build().map_err(|error| error.to_string())?;
+    remember_requested_url(&url);
     view.set_decorations(false).map_err(|error| error.to_string())?;
     view.set_resizable(false).map_err(|error| error.to_string())?;
     place(&app, &view, x, y, width, height)?;
-    if visible { view.show() } else { view.hide() }.map_err(|error| error.to_string())?;
+    set_view_visible(&view, visible)?;
     Ok(())
 }
 
@@ -487,6 +939,7 @@ pub fn online_bi_embed_navigate(app: AppHandle, url: String) -> Result<(), Strin
         remember_page_ready(previous_ready);
         return Err(error.to_string());
     }
+    remember_requested_url(&url);
     Ok(())
 }
 
@@ -513,10 +966,21 @@ pub async fn online_bi_embed_page_state(app: AppHandle) -> Result<OnlineBiPageSt
 /// Hides the view without destroying it: the session lives in this window's cookie jar.
 #[tauri3_specta::command]
 pub fn online_bi_embed_set_visible(app: AppHandle, visible: bool) -> Result<(), String> {
+    BI_DESIRED_VISIBLE.store(visible, Ordering::Relaxed);
     let Some(view) = existing(&app) else {
         return Ok(());
     };
-    if visible { view.show() } else { view.hide() }.map_err(|error| error.to_string())
+    set_view_visible(&view, visible)
+}
+
+/// Forces a compositor repaint without reloading the dashboard. Used after host clicks, when the
+/// BI child may have received key/focus changes that leave a stale frame on screen.
+#[tauri3_specta::command]
+pub fn online_bi_embed_repaint(app: AppHandle) -> Result<(), String> {
+    if let Some(view) = existing(&app) {
+        repaint_native(&view);
+    }
+    Ok(())
 }
 
 /// Applies the host app's appearance without reloading the board or touching its cookie jar.
@@ -526,7 +990,13 @@ pub fn online_bi_embed_set_theme(app: AppHandle, theme: String) -> Result<(), St
     let Some(view) = existing(&app) else {
         return Ok(());
     };
-    view.eval(theme_script(&theme)).map_err(|error| error.to_string())
+    let mut script = String::new();
+    if theme != "native" {
+        script.push_str(&inject_bi_skin());
+        script.push('\n');
+    }
+    script.push_str(&theme_script(&theme));
+    view.eval(script).map_err(|error| error.to_string())
 }
 
 /// Collapses the BI's own navigation sidebar when a host tab is opened.
@@ -587,7 +1057,11 @@ pub fn online_bi_embed_collapse_sidebar(app: AppHandle) -> Result<(), String> {
 /// Drops the view when the preview leaves the BI surface.
 #[tauri3_specta::command]
 pub fn online_bi_embed_close(app: AppHandle) -> Result<(), String> {
+    BI_DESIRED_VISIBLE.store(false, Ordering::Relaxed);
     remember_page_ready(false);
+    if let Ok(mut requested) = requested_url_state().lock() {
+        *requested = None;
+    }
     if let Some(view) = existing(&app) {
         view.close().map_err(|error| error.to_string())?;
     }
@@ -611,6 +1085,7 @@ mod tests {
     fn theme_script_normalizes_the_theme_and_embeds_the_stylesheet() {
         assert_eq!(normalized_theme("dark"), "dark");
         assert_eq!(normalized_theme("light"), "light");
+        assert_eq!(normalized_theme("native"), "native");
         assert_eq!(normalized_theme("system"), "light");
 
         let dark = theme_script("dark");
@@ -619,10 +1094,21 @@ mod tests {
         assert!(dark.contains("#1f1f1f"));
         assert!(dark.contains("themeFrames"));
         assert!(dark.contains("table, thead, tbody, tr, th, td"));
+        assert!(dark.contains("stPlotlyChart"));
+        assert!(dark.contains("invert(0.88) hue-rotate(180deg)"));
+        assert!(dark.contains("aria-pressed"));
+        assert!(dark.contains("data-alwith-selected"));
         assert!(dark.contains("__alwithBiThemeLoadBound"));
         assert!(dark.contains("__alwithBiThemeFrame"));
+        assert!(dark.contains("__alwithBiDarkenEnabled"));
 
         let light = theme_script("system");
         assert!(light.contains("const theme = \"light\";"));
+
+        let native = theme_script("native");
+        assert!(native.contains("__alwithBiSkinEnabled = false"));
+        assert!(native.contains("alwith-bi-skin"));
+        assert!(native.contains("removeAttribute('data-alwith-bi-theme')"));
+        assert!(!native.contains("const theme = \"dark\";"));
     }
 }

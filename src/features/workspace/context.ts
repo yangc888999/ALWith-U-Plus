@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react"
+import { createContext, useContext, type ReactNode } from "react"
 export interface FilePosition {
   lineNumber: number
   column: number
@@ -24,3 +24,13 @@ export function useWorkspace(): WorkspaceActions | null {
 }
 
 export const WorkspaceHeaderContext = createContext<HTMLElement | null>(null)
+
+/** Controls the workspace mounts on the trailing (right) edge of the chat column's header. */
+export const WorkspaceChatTrailingContext = createContext<ReactNode>(null)
+
+/** Right-hand preview chrome slot: WYSIWYG mode buttons portal here from the editor surface. */
+export interface PreviewActionsSlot {
+  target: HTMLElement | null
+  setTarget: (node: HTMLElement | null) => void
+}
+export const WorkspacePreviewActionsContext = createContext<PreviewActionsSlot | null>(null)

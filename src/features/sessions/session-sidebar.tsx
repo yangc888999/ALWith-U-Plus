@@ -29,6 +29,7 @@ import {
   MessagesSquareIcon,
   PanelLeftDashedIcon,
   PanelLeftIcon,
+  PlusIcon,
   PuzzleIcon,
   SearchIcon,
   SettingsIcon,
@@ -665,7 +666,10 @@ function SidebarPanels({
             <span className="flex min-w-0 flex-1 items-center gap-1.5" data-tauri-drag-region="deep">
               <span className="truncate text-sm font-semibold">{t("app.wordmark")}</span>
               {/* The edition reads as a badge, not as part of the name: red pill, white lettering. */}
-              <span className="shrink-0 rounded-full bg-red-500 px-1.5 py-[1px] text-[10px] leading-[1.2] font-semibold text-white">
+              <span
+                data-brand-badge
+                className="inline-flex h-4 shrink-0 items-center justify-center rounded-full bg-red-500 px-1.5 text-[10px] leading-none font-semibold text-white"
+              >
                 {t("app.plus")}
               </span>
             </span>
@@ -815,7 +819,7 @@ function SidebarPanels({
                                   start()
                                 }}
                               >
-                                <CirclePlusIcon />
+                                <PlusIcon />
                               </Button>
                             </div>
                             {cwd === pendingGroup && pendingRow}
@@ -843,7 +847,7 @@ function SidebarPanels({
                                 onNewProject()
                               }}
                             >
-                              <CirclePlusIcon />
+                              <PlusIcon />
                             </Button>
                           )}
                         </div>
@@ -881,7 +885,7 @@ function SidebarPanels({
           {/* Hairline between the navigation rows above and the account block: identity is not
             another destination in the list. */}
           <Separator className="mx-1 my-1" />
-          <div className="flex h-8 items-center gap-1">
+          <div className="sidebar-footer-actions flex h-8 items-center gap-1">
             <div className="min-w-0 flex-1">
               <SidebarAccountMenu onOpenSettings={onOpenSettings} onEditProfile={onEditProfile} />
             </div>

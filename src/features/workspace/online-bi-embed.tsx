@@ -4,6 +4,8 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 
 import { useDisplayProfile } from "@/features/profile/use-display-profile"
 
+import { useOnlineBiAdaptiveThemePreference } from "./online-bi-appearance-preference"
+
 // Tauri commands are asynchronous. Without one shared queue, a mount that was already sent can
 // finish after React unmounts this component and after cleanup sent `close`, resurrecting the old
 // child WebView on whichever monitor happened to win the geometry race. Serialising mount/navigate/
@@ -89,7 +91,12 @@ function releaseLease(id: symbol): void {
   leases.delete(id)
   if (leases.size === 0) {
     activeLease = null
-    void enqueueNativeViewOp(() => invoke("online_bi_embed_close")).catch(() => {})
+    // Hide before closing. The native child is outside the DOM, so a close that races a queued
+    // mount can briefly remain above the next page or be resurrected by the older mount.
+    void enqueueNativeViewOp(async () => {
+      await invoke("online_bi_embed_set_visible", { visible: false })
+      await invoke("online_bi_embed_close")
+    }).catch(() => {})
     return
   }
   if (activeLease === id) {
@@ -114,12 +121,15 @@ function releaseLease(id: symbol): void {
 export function OnlineBiNativeView({
   src,
   reload = 0,
+  active = true,
   hidden = false,
   theme = "light",
   onPageState
 }: {
   src: string
   reload?: number
+  /** Whether this lease belongs to the currently active host page. */
+  active?: boolean
   /** Hide the native child while a host dialog needs to sit above it. The cookie jar stays alive. */
   hidden?: boolean
   /** The host app's resolved appearance. */
@@ -127,6 +137,8 @@ export function OnlineBiNativeView({
   /** Reports loading and sign-in changes from the native BI document. */
   onPageState?: (state: OnlineBiPageState) => void
 }): ReactNode {
+  const [adaptiveTheme] = useOnlineBiAdaptiveThemePreference()
+  const effectiveTheme: "light" | "dark" | "native" = adaptiveTheme ? theme : "native"
   const host = useRef<HTMLDivElement>(null)
   const leaseId = useRef(Symbol("online-bi-native-view"))
   // The board asks for the same address we are already signed in with; hand it over so the login
@@ -134,7 +146,7 @@ export function OnlineBiNativeView({
   const email = useDisplayProfile()?.email ?? null
   const emailRef = useRef(email)
   const srcRef = useRef(src)
-  const themeRef = useRef(theme)
+  const themeRef = useRef<"light" | "dark" | "native">(effectiveTheme)
   const onPageStateRef = useRef(onPageState)
   const pageReady = useRef(false)
   const syncRef = useRef<(() => void) | null>(null)
@@ -145,11 +157,17 @@ export function OnlineBiNativeView({
   const firstLoad = useRef(true)
   emailRef.current = email
   srcRef.current = src
-  themeRef.current = theme
+  themeRef.current = effectiveTheme
   onPageStateRef.current = onPageState
   // A real IntersectionObserver starts false and reports the current intersection immediately. In
   // environments without one (tests) keep the old always-visible behaviour.
   const [slotVisible, setSlotVisible] = useState(() => typeof IntersectionObserver === "undefined")
+  // The workbench page stays mounted while the canvas parks on chat, so its `active` prop can lag
+  // the real screen by a frame. The leading panel carries the authoritative `data-active` marker;
+  // observing it hides the OS-level child immediately when the page is no longer the visible one.
+  const [panelActive, setPanelActive] = useState(true)
+  const restoreEligible = useRef(false)
+  restoreEligible.current = active && !hidden && slotVisible && panelActive
 
   const clearFallback = useCallback((): void => {
     if (fallbackTimer.current !== null) {
@@ -158,38 +176,65 @@ export function OnlineBiNativeView({
     }
   }, [])
 
-  const settleFromNativeState = useCallback(function settle(): void {
-    void invoke<{ ready: boolean; signedIn: boolean; url: string }>("online_bi_embed_page_state")
-      .then((state) => {
-        if (!alive.current) return
-        if (!state.ready) {
-          // A missed page-load event is not permission to reveal a half-loaded page. Probe a
-          // bounded number of times; an unreachable BI must not leave an infinite native-cookie
-          // poll running behind the skeleton.
+  useEffect(() => {
+    const panel = host.current?.closest<HTMLElement>('[data-screen-panel="leading"]')
+    if (panel === null || panel === undefined) return
+    const sync = (): void => setPanelActive(panel.hasAttribute("data-active"))
+    sync()
+    const observer = new MutationObserver(sync)
+    observer.observe(panel, { attributes: true, attributeFilter: ["data-active"] })
+    return () => observer.disconnect()
+  }, [])
+
+  const settleFromNativeState = useCallback(
+    function settle(): void {
+      void invoke<{ ready: boolean; signedIn: boolean; url: string }>("online_bi_embed_page_state")
+        .then((state) => {
+          if (!alive.current) return
+          if (!state.ready) {
+            // A missed page-load event is not permission to reveal a half-loaded page. Probe a
+            // bounded number of times; an unreachable BI must not leave an infinite native-cookie
+            // poll running behind the skeleton.
+            if (++settleTries.current < 15) {
+              fallbackTimer.current = window.setTimeout(settle, 2_000)
+            } else if (!timedOut.current) {
+              timedOut.current = true
+              onPageStateRef.current?.({
+                ready: false,
+                signedIn: false,
+                url: "",
+                timedOut: true
+              })
+            }
+            return
+          }
+          clearFallback()
+          pageReady.current = true
+          onPageStateRef.current?.({
+            ready: true,
+            signedIn: state.signedIn,
+            url: state.url
+          })
+          syncRef.current?.()
+        })
+        .catch(() => {
+          if (!alive.current) return
+          // A failed probe must not reveal a native view we cannot prove is ready.
           if (++settleTries.current < 15) {
             fallbackTimer.current = window.setTimeout(settle, 2_000)
           } else if (!timedOut.current) {
             timedOut.current = true
-            onPageStateRef.current?.({ ready: false, signedIn: false, url: "", timedOut: true })
+            onPageStateRef.current?.({
+              ready: false,
+              signedIn: false,
+              url: "",
+              timedOut: true
+            })
           }
-          return
-        }
-        clearFallback()
-        pageReady.current = true
-        onPageStateRef.current?.({ ready: true, signedIn: state.signedIn, url: state.url })
-        syncRef.current?.()
-      })
-      .catch(() => {
-        if (!alive.current) return
-        // A failed probe must not reveal a native view we cannot prove is ready.
-        if (++settleTries.current < 15) {
-          fallbackTimer.current = window.setTimeout(settle, 2_000)
-        } else if (!timedOut.current) {
-          timedOut.current = true
-          onPageStateRef.current?.({ ready: false, signedIn: false, url: "", timedOut: true })
-        }
-      })
-  }, [clearFallback])
+        })
+    },
+    [clearFallback]
+  )
 
   const beginLoading = useCallback((): void => {
     pageReady.current = false
@@ -224,7 +269,11 @@ export function OnlineBiNativeView({
       void invoke<{ ready: boolean; signedIn: boolean; url: string }>("online_bi_embed_page_state")
         .then((state) => {
           if (!alive.current || !pageReady.current) return
-          onPageStateRef.current?.({ ready: true, signedIn: state.signedIn, url: state.url })
+          onPageStateRef.current?.({
+            ready: true,
+            signedIn: state.signedIn,
+            url: state.url
+          })
         })
         .catch(() => undefined)
       syncRef.current?.()
@@ -260,13 +309,24 @@ export function OnlineBiNativeView({
           void enqueueNativeViewOp(() => invoke("online_bi_embed_set_visible", { visible: false })).catch(() => {})
           return
         }
+        // The status bar is HTML chrome above the content, but this child view is an OS-level
+        // window: it always paints above the DOM. Without this clamp the BI window covers the
+        // canvas dots and swallows clicks meant for page navigation.
+        const statusbarTop = document
+          .querySelector<HTMLElement>(".main-window-statusbar")
+          ?.getBoundingClientRect().top
+        const height = statusbarTop === undefined ? box.height : Math.min(box.height, Math.max(0, statusbarTop - box.top))
+        if (height < 2) {
+          void enqueueNativeViewOp(() => invoke("online_bi_embed_set_visible", { visible: false })).catch(() => {})
+          return
+        }
         void enqueueNativeViewOp(() =>
           invoke("online_bi_embed_mount", {
             url: srcRef.current,
             x: box.left,
             y: box.top,
             width: box.width,
-            height: box.height,
+            height,
             email: emailRef.current,
             theme: themeRef.current,
             visible: pageReady.current
@@ -345,12 +405,64 @@ export function OnlineBiNativeView({
 
   // Dialog opening/closing and the canvas moving the slot off-screen both take this path.
   useEffect(() => {
-    markLeaseVisibility(leaseId.current, !hidden && slotVisible)
-  }, [hidden, slotVisible])
+    markLeaseVisibility(leaseId.current, active && !hidden && slotVisible && panelActive)
+  }, [active, hidden, slotVisible, panelActive])
+
+  // Clicking back into the host can hand focus to the main WKWebView. The native BI window is an
+  // OS-level child, so re-assert its geometry and stacking order when the host regains focus; the
+  // Rust side uses `orderFront:` (not `makeKeyAndOrderFront`) and therefore does not steal input.
+  useEffect(() => {
+    if (!active || hidden || !slotVisible || !panelActive) return
+    const restore = (): void => {
+      if (document.visibilityState !== "visible") return
+      syncRef.current?.()
+      void enqueueNativeViewOp(() => invoke("online_bi_embed_repaint")).catch(() => {})
+    }
+    window.addEventListener("focus", restore)
+    document.addEventListener("visibilitychange", restore)
+    return () => {
+      window.removeEventListener("focus", restore)
+      document.removeEventListener("visibilitychange", restore)
+    }
+  }, [active, hidden, slotVisible, panelActive])
+
+  // A click anywhere in the host must never leave the BI surface blank while this page is still
+  // the active route. Focus changes are not enough on macOS: the main webview can already be key,
+  // so no `focus` event fires when a click merely raises it above the native child. Reassert the
+  // lease and geometry on the next frame after every pointer-down; the restore checks the route
+  // again so clicking a sidebar destination still hides BI normally.
+  useEffect(() => {
+    const restore = (): void => {
+      if (!restoreEligible.current) return
+      if (document.querySelector("[data-online-bi-page]") === null) return
+      const panel = document.querySelector('[data-screen-panel="leading"]')
+      if (panel !== null && !panel.hasAttribute("data-active")) return
+      const id = leaseId.current
+      const lease = leases.get(id)
+      if (lease !== undefined && !lease.visible) markLeaseVisibility(id, true)
+      syncRef.current?.()
+      window.setTimeout(() => {
+        if (!restoreEligible.current) return
+        void enqueueNativeViewOp(() => invoke("online_bi_embed_repaint")).catch(() => {})
+      }, 80)
+    }
+    const scheduleRestore = (): void => {
+      if (!restoreEligible.current) return
+      window.setTimeout(restore, 60)
+    }
+    window.addEventListener("pointerdown", scheduleRestore, true)
+    window.addEventListener("pointerup", scheduleRestore, true)
+    window.addEventListener("click", scheduleRestore, true)
+    return () => {
+      window.removeEventListener("pointerdown", scheduleRestore, true)
+      window.removeEventListener("pointerup", scheduleRestore, true)
+      window.removeEventListener("click", scheduleRestore, true)
+    }
+  }, [])
 
   useEffect(() => {
-    void enqueueNativeViewOp(() => invoke("online_bi_embed_set_theme", { theme })).catch(() => {})
-  }, [theme])
+    void enqueueNativeViewOp(() => invoke("online_bi_embed_set_theme", { theme: effectiveTheme })).catch(() => {})
+  }, [effectiveTheme])
 
   return <div ref={host} className="h-full w-full bg-background" />
 }

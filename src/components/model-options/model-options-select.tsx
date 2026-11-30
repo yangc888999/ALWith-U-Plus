@@ -18,7 +18,7 @@ import {
   SelectTrigger,
   SelectValue
 } from "@/components/alwith-ui/select"
-import { type ModelOptionsResult, modelTriggerLabel } from "@/lib/model-options"
+import { type ModelIconKind, type ModelOptionsResult, modelTriggerLabel } from "@/lib/model-options"
 import { cn } from "@/lib/utils"
 
 import { ModelOptionIcon } from "./model-option-icon"
@@ -30,6 +30,11 @@ export interface ModelOptionsSelectProps {
   onValueChange: (value: string) => void
   /** 「自动（内置默认）」这类非模型哨兵项；不传表示没有。 */
   auto?: { value: string; label: string } | null
+  /**
+   * 不属于统一候选集、但当前选择仍在使用的行（例如分工记录了一个已从可用模型里移除的模型）。
+   * 放在最后单独分组，既不让它混进供应商分组，也不会因为值不在候选集里而显示空白。
+   */
+  retained?: { label: string; options: readonly { id: string; label: string; icon: ModelIconKind }[] } | null
   /** 一个候选都没有时的占位文案。 */
   emptyLabel?: string
   disabled?: boolean
@@ -44,6 +49,7 @@ export function ModelOptionsSelect({
   value,
   onValueChange,
   auto = null,
+  retained = null,
   emptyLabel = "",
   disabled = false,
   ariaLabel,
@@ -52,7 +58,8 @@ export function ModelOptionsSelect({
 }: ModelOptionsSelectProps): ReactNode {
   const items = [
     ...(auto === null ? [] : [{ label: auto.label, value: auto.value }]),
-    ...result.options.map((option) => ({ label: modelTriggerLabel(option), value: option.id }))
+    ...result.options.map((option) => ({ label: modelTriggerLabel(option), value: option.id })),
+    ...(retained?.options.map((option) => ({ label: option.label, value: option.id })) ?? [])
   ]
   return (
     <Select value={value} items={items} disabled={disabled} onValueChange={(next) => onValueChange(next ?? value)}>
@@ -76,12 +83,23 @@ export function ModelOptionsSelect({
                     过一个全仓没有定义的 `model-option-icon`，span 于是没有任何尺寸约束：智谱是
                     唯一挂远程 favicon 的供应商，那张原图直接按自身尺寸撑成大方块，而其余走
                     lucide 的供应商恰好有 24px 默认尺寸，看上去"正常"。 */}
-                <ModelOptionIcon kind={option.icon} />
+                <ModelOptionIcon kind={option.icon} iconUrl={option.iconUrl} />
                 <span className={cn("truncate", !option.available && "text-muted-foreground")}>{option.label}</span>
               </SelectItem>
             ))}
           </SelectGroup>
         ))}
+        {retained !== null && retained.options.length > 0 && (
+          <SelectGroup>
+            <SelectLabel>{retained.label}</SelectLabel>
+            {retained.options.map((option) => (
+              <SelectItem key={option.id} value={option.id} disabled>
+                <ModelOptionIcon kind={option.icon} />
+                <span className="truncate">{option.label}</span>
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        )}
       </SelectContent>
     </Select>
   )

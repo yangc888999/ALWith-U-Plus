@@ -26,6 +26,8 @@ import { autoNudgeEnabled, subscribeAutoNudge } from "@/lib/auto-nudge"
 import { getQueueSendMode, subscribeChatDisplayPreferences } from "@/lib/chat-display-preferences"
 import { client } from "@/lib/client"
 import { subscribeGroupSpeaker } from "@/lib/group-runtime"
+import { modelDisplayId } from "@/lib/model-identity"
+import { modelShortLabel } from "@/lib/model-options"
 import { displayModelLabel } from "@/lib/providers"
 import { orchestrationFor, subscribeOrchestration } from "@/lib/session-orchestration"
 import { cn } from "@/lib/utils"
@@ -114,7 +116,7 @@ function labelForModelId(session: Session, id: string | null): string | null {
   // The thread catalogue was written when the thread was prepared; a rename in 设置 → 大模型 never
   // reaches it. The saved overrides are the source of truth for the name on every surface.
   const renamed = displayModelLabel(id)
-  if (renamed !== null) return renamed
+  if (renamed !== null) return modelShortLabel(id, renamed) ?? renamed
   const option = session.configOptions.find((entry) => entry.category === "model" && entry.type === "select")
   if (option === undefined || option.type !== "select") return id
   const choices: unknown[] = Array.isArray(option.options) ? option.options : []
@@ -123,10 +125,13 @@ function labelForModelId(session: Session, id: string | null): string | null {
     const list = Array.isArray(nested) ? nested : [entry]
     for (const item of list) {
       const choice = item as { value?: unknown; name?: unknown }
-      if (choice.value === id && typeof choice.name === "string" && choice.name !== "") return choice.name
+      if (choice.value === id && typeof choice.name === "string" && choice.name !== "") {
+        return modelShortLabel(id, choice.name) ?? choice.name
+      }
     }
   }
-  return id
+  const bare = modelDisplayId(id)
+  return modelShortLabel(id, bare) ?? bare
 }
 
 function short(text: string, limit = 60): string {
@@ -560,6 +565,26 @@ export function TurnProgressBar({ session }: { session: Session }): ReactNode {
               {dots}
             </span>
           )}
+          {/* Elapsed time and round count are supporting context for the state, not a second
+              column. They follow the phrase directly so a wide composer does not open a dead gap
+              between "正在思考" and the clock. The round still yields to quiet-state controls and
+              narrow widths via the container rules below. */}
+          <span
+            className="ms-0.5 flex shrink-0 items-center gap-1.5 font-normal text-muted-foreground/70 tabular-nums"
+            title={roundCount > 0 ? t("chat.turnCountTitle", { count: roundCount }) : undefined}
+            data-turn-clock-group=""
+          >
+            <span className="h-2.5 w-px shrink-0 bg-border/75" aria-hidden="true" />
+            <span data-turn-clock="">{clock(now - turn.start)}</span>
+            {roundCount > 0 && (
+              <span className="flex items-center gap-1.5 text-muted-foreground/55" data-turn-round="">
+                <span className="size-[3px] shrink-0 rounded-full bg-current opacity-45" aria-hidden="true" />
+                <span className="whitespace-nowrap text-[11px] font-medium">
+                  {t("chat.turnCountBadge", { count: roundCount })}
+                </span>
+              </span>
+            )}
+          </span>
           {overload === null &&
             (autoNudged > 0 ? (
               <span className="shrink-0 text-muted-foreground" data-turn-auto-nudged="">
@@ -582,23 +607,6 @@ export function TurnProgressBar({ session }: { session: Session }): ReactNode {
             {t("chat.turnProgress.quiet", { duration: t(quietFor.key, quietFor.values) })}
           </span>
         )}
-        {/* Clock + round are one meta cluster. The round yields to the quiet/help/nudge controls
-            when the turn stalls, and the clock's title keeps the count reachable either way. */}
-        <span
-          className="flex shrink-0 items-center gap-1.5 text-muted-foreground/70 tabular-nums"
-          title={roundCount > 0 ? t("chat.turnCountTitle", { count: roundCount }) : undefined}
-          data-turn-clock-group=""
-        >
-          <span data-turn-clock="">{clock(now - turn.start)}</span>
-          {roundCount > 0 && (
-            <span className="flex items-center gap-1.5 text-muted-foreground/55" data-turn-round="">
-              <span className="h-2.5 w-px bg-border" aria-hidden="true" />
-              <span className="whitespace-nowrap text-[11px] font-medium">
-                {t("chat.turnCountBadge", { count: roundCount })}
-              </span>
-            </span>
-          )}
-        </span>
         {quiet && (
           <TooltipProvider delay={0}>
             <Tooltip>

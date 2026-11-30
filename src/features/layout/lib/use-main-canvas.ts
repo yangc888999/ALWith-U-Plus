@@ -27,6 +27,31 @@ import { CANVAS_RAIL_SPACE, type CanvasRegion, resolveMainCanvasGeometry } from 
 const VIEWPORT_MEASURE_SETTLE_MS = 120
 
 /**
+ * Pointer panning is a canvas gesture, not a document gesture. Middle/side-button drags that start
+ * on a conversation or in the composer must stay there: the text is selectable, the composer has
+ * its own drag affordances, and translating the whole track under a reader who is trying to select
+ * a sentence reads as the chat content itself sliding sideways.
+ */
+const PAN_EXCLUSION_SELECTOR = [
+  "[data-no-drag]",
+  "[data-chat-content]",
+  "[data-composer]",
+  "[data-chat-drop-zone]",
+  "[role=separator]",
+  "button",
+  "input",
+  "textarea",
+  "select",
+  "a",
+  "[contenteditable='true']",
+  "[contenteditable='']"
+].join(", ")
+
+export function isCanvasPanExcluded(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(PAN_EXCLUSION_SELECTOR) !== null
+}
+
+/**
  * The main canvas is a single flex track translated by one CSS variable. There is no carousel
  * library and no snap engine: the app's `screen` prop is the one owner of "which screen", and a
  * translate offset is derived from it. Nothing reads the DOM position back into state, so the
@@ -306,11 +331,8 @@ export function useMainCanvas(
     const root = viewport.current
     if (!root) return
     const isPanButton = (button: number): boolean => button === 1 || button === 3 || button === 4
-    const inDragZone = (target: EventTarget | null): boolean =>
-      target instanceof Element &&
-      target.closest("[data-no-drag], [role=separator], button, input, textarea, a") !== null
     const down = (event: PointerEvent): void => {
-      if (!isPanButton(event.button) || inDragZone(event.target)) return
+      if (!isPanButton(event.button) || isCanvasPanExcluded(event.target)) return
       if (!beginPan("mouse", event.clientX, root.clientWidth)) return
       const active = pan.current
       if (active) {

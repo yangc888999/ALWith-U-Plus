@@ -94,6 +94,10 @@ export interface WysiwygLabels {
   deleteImage: string
   editHtml: string
   finishEditHtml: string
+  /** HTML-only: leaving edit mode writes the draft to disk. Markdown keeps its own Save path. */
+  saveHtml?: string
+  /** Trailing ghost action that leaves edit mode without an explicit save. */
+  cancelEdit?: string
   htmlEditBlocked: string
   /** Toast shown after a DOM deletion in the HTML frame (outside the native undo stack). */
   htmlDeleted: string

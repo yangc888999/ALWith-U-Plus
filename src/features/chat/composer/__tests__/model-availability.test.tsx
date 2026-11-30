@@ -93,3 +93,34 @@ test("a renamed gateway model replaces the thread's stale catalogue label everyw
   expect(renamed?.shortLabel).toBe("闪电速答")
   expect(modelTriggerLabel(renamed!)).toBe("闪电速答")
 })
+
+test("a provider's long enterprise name stays complete in the menu but compacts on the trigger", () => {
+  saved.rows = null
+  setProviderSnapshot({
+    revision: 10000,
+    appliedRevision: 10000,
+    status: "applied",
+    error: null,
+    providers: { qwen: { configured: true, disabled: false, region: null, base_url: null } },
+    customProviders: [],
+    builtInModels: {
+      qwen: [{ api_id: "deepseek-v4.1-flash-1017", label: "DeepSeek V4.1 Flash" }]
+    },
+    managedProviders: []
+  } as unknown as ProviderSnapshot)
+
+  const groups = presentModelCatalog([
+    {
+      id: "qwen",
+      name: "Qwen",
+      models: [{
+        api_id: "gateway:qwen:deepseek-v4.1-flash-1017",
+        label: "DeepSeek V4.1 Flash"
+      }]
+    }
+  ])
+  const model = groups.find((group) => group.id === "qwen")?.models[0]
+  expect(model?.label).toBe("DeepSeek V4.1 Flash")
+  expect(model?.shortLabel).toBe("4.1 Flash")
+  expect(modelTriggerLabel(model!)).toBe("4.1 Flash")
+})

@@ -8,7 +8,7 @@
  */
 
 import { Bot } from "lucide-react"
-import type { ReactNode } from "react"
+import { type ReactNode, useState } from "react"
 
 import openaiLogo from "@/components/icons/openai-logo.svg"
 import { ProviderMark } from "@/components/provider-mark"
@@ -19,21 +19,49 @@ import alwithLogo from "../../../src-tauri/icons/32x32.png"
 
 export interface ModelOptionIconProps {
   kind: ModelIconKind
+  iconUrl?: string | null
   /** 仅聊天紧凑菜单使用：在本行图标上方渲染供应商分组标题。 */
   groupTitle?: string | null
   className?: string
 }
 
+function RemoteIcon({ src, fallback }: { src: string; fallback: ReactNode }): ReactNode {
+  const [failed, setFailed] = useState(false)
+  if (failed) return fallback
+  return (
+    <img
+      src={src}
+      alt=""
+      className="size-4 rounded-[3px] object-contain"
+      onError={() => setFailed(true)}
+    />
+  )
+}
+
 /** 统一图标；同一 `ModelIconKind` 在四处必得同一个视觉。 */
 export function ModelOptionIcon({
   kind,
+  iconUrl = null,
   groupTitle = null,
   className = "model-picker-icon"
 }: ModelOptionIconProps): ReactNode {
   const providerId = kind.startsWith("provider:") ? kind.slice("provider:".length) : ""
   const provider = providerId === "" ? undefined : PROVIDERS.find((entry) => entry.id === providerId)
+  const namedIcon =
+    iconUrl !== null && iconUrl !== "" && !/^(?:https?:|data:)/i.test(iconUrl)
+      ? PROVIDERS.find((entry) => entry.id === iconUrl)
+      : undefined
   const glyph =
-    kind === "chatgpt" ? (
+    namedIcon !== undefined ? (
+      <ProviderMark provider={namedIcon} className="size-4" />
+    ) : iconUrl !== null && iconUrl !== "" ? (
+      <RemoteIcon
+        src={iconUrl}
+        fallback={
+          provider !== undefined ? <ProviderMark provider={provider} className="size-4" /> : <Bot className="size-4" />
+        }
+      />
+    ) : kind === "chatgpt" ? (
       <img src={openaiLogo} alt="" className="dark:invert" />
     ) : kind === "enterprise" || kind === "account" ? (
       <img src={alwithLogo} alt="" className="size-4" />

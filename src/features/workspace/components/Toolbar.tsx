@@ -3,6 +3,9 @@ import { Fragment } from "react"
 
 import { ToolbarButton, type ToolbarButtonProps } from "./ToolbarButton"
 
+/** Re-exported so a host can render one action outside the toolbar without changing its styling. */
+export { ToolbarButton }
+
 /**
  * One toolbar entry. The visual is identical for every button (handled by ToolbarButton); the caller
  * computes the business logic (disabled / pressed / onClick) and simply lists the entries. `Toolbar`
@@ -19,10 +22,13 @@ export interface ToolbarItem extends ToolbarButtonProps {
 
 export function Toolbar({
   ariaLabel,
-  items
+  items,
+  editing
 }: {
   ariaLabel: string
   items: ToolbarItem[]
+  /** Drives the preview-only CSS that removes disabled format actions from layout. */
+  editing?: boolean
 }): ReactNode {
   return (
     <div
@@ -30,6 +36,7 @@ export function Toolbar({
       aria-label={ariaLabel}
       aria-orientation="horizontal"
       className="alwith-wysiwyg-toolbar"
+      data-editing={editing === undefined ? undefined : editing ? "true" : "false"}
     >
       {items.map((item) => {
         const { key, separator, ...buttonProps } = item

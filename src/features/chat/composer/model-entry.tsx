@@ -17,7 +17,8 @@ import { useStore } from "zustand"
 
 import { selectedModelId } from "@/agent/native-models"
 import { client } from "@/lib/client"
-import { resolveModelOptions } from "@/lib/model-options"
+import { isGatewayModelIdentity } from "@/lib/model-identity"
+import { compactModelLabel, resolveModelOptions } from "@/lib/model-options"
 import { displayModelLabel, getProviderSnapshot, type ProviderSnapshot } from "@/lib/providers"
 
 import { DraftModelSelect } from "./draft-model-select"
@@ -72,6 +73,32 @@ function selectChoices(option: SelectShape): Array<{ value: string; name: string
   )
 }
 
+function compactModelEntry(entry: unknown): unknown {
+  if (typeof entry !== "object" || entry === null) return entry
+  const record = entry as SelectEntry & Record<string, unknown>
+  if (Array.isArray(record.options)) {
+    return { ...record, options: record.options.map(compactModelEntry) }
+  }
+  if (typeof record.name !== "string") return entry
+  const compact = compactModelLabel(record.name)
+  return compact === null ? entry : { ...record, name: compact }
+}
+
+/**
+ * The package `ModelMenu` falls back to the session option's own `name` when the current model is
+ * absent from the picker catalogue. That fallback bypassed U's compact-name table and left long
+ * provider labels such as `Deepseek v4.1 Flash` on the trigger. Keep the session values intact;
+ * only the fallback display names are compacted. Menu rows still come from the full catalogue.
+ */
+export function compactModelChoiceNames(options: readonly ConfigOption[]): ConfigOption[] {
+  return options.map((option) => {
+    if (option.category !== "model" || option.type !== "select") return option
+    const modelOption = option as ConfigOption & SelectShape
+    if (!Array.isArray(modelOption.options)) return option
+    return { ...modelOption, options: modelOption.options.map(compactModelEntry) } as unknown as ConfigOption
+  })
+}
+
 /** The session's own catalog carries the ladder for every model, including a parked one. */
 function sessionEffortProfile(
   options: readonly ConfigOption[],
@@ -121,7 +148,15 @@ export function pickerOptionsWithPendingEffort(
 
   const withoutFastMode = options.filter((option) => option.configId !== "fast-mode")
   const sessionProfile = sessionEffortProfile(options, pendingModel)
-  const catalogProfile = sessionProfile === null ? resolveModelOptions({ providerSnapshot: getProviderSnapshot() }).byId(pendingModel) : null
+  // A native model the open thread's picker does not list yet cannot borrow a saved ladder: that
+  // ladder may name levels this thread never accepts (`gpt-6.2-sol` kept `xhigh` while the thread
+  // offered low/high/max). Hide effort until the switched catalog lands instead of parking a
+  // value the engine will reject. Gateway models keep their configured ladder, which the router
+  // validates per request rather than through the integrated group.
+  const catalogProfile =
+    sessionProfile === null && isGatewayModelIdentity(pendingModel)
+      ? resolveModelOptions({ providerSnapshot: getProviderSnapshot(), sessionOptions: options }).byId(pendingModel)
+      : null
   const efforts = sessionProfile?.efforts ?? catalogProfile?.efforts ?? []
   if (efforts.length === 0) {
     return withoutFastMode.filter((option) => option !== thought)
@@ -224,10 +259,12 @@ export function ModelEntry(props: DraftModelEntry | SessionModelEntry) {
     sessionId === null ? null : (state.pendingEfforts?.[sessionId] ?? null)
   )
   const options = props.session?.configOptions ?? []
-  const pickerOptions = pickerOptionsWithPendingEffort(options, pending, pendingEffort).map((option) =>
-    pending !== null && option.category === "model" && option.type === "select"
-      ? { ...option, currentValue: pending }
-      : option
+  const pickerOptions = compactModelChoiceNames(
+    pickerOptionsWithPendingEffort(options, pending, pendingEffort).map((option) =>
+      pending !== null && option.category === "model" && option.type === "select"
+        ? { ...option, currentValue: pending }
+        : option
+    )
   )
 
   if (props.surface === "draft") {

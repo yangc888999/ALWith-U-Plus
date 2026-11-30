@@ -19,6 +19,7 @@ import {
   modelGroupLabel,
   modelIconKind,
   type ModelOptionsSource,
+  modelShortLabel,
   modelTriggerLabel,
   resolveModelOptions
 } from "../model-options"
@@ -62,26 +63,35 @@ function sessionOptions(ids: readonly string[]): acp.SessionConfigOption[] {
         {
           groupId: "chatgpt",
           name: "ChatGPT",
-          options: ids.map((id) => ({ value: id, name: id.toUpperCase() }))
+          options: ids.map((id) => ({
+            value: id,
+            name: id.toUpperCase(),
+            _meta: {
+              alwith: {
+                supportedReasoningEfforts: ["low", "medium", "high"],
+                defaultReasoningEffort: "medium"
+              }
+            }
+          }))
         }
       ]
     } as unknown as acp.SessionConfigOption
   ]
 }
 
-/** 设置窗口桥目录（同样是推荐子集，且带自己的 effort 元数据）。 */
+/** 设置窗口桥目录：与当前会话一致的 effort 元数据。 */
 const bridgeCatalog = {
   name: "ChatGPT",
   sourceKind: "session" as const,
   models: [
-    { id: ASTRA, label: "Astra (engine)", efforts: ["minimal", "low"], defaultEffort: "low" },
-    { id: SOL, label: "Sol (engine)", efforts: ["minimal", "low"], defaultEffort: "low" }
+    { id: ASTRA, label: "Astra (engine)", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+    { id: SOL, label: "Sol (engine)", efforts: ["low", "medium", "high"], defaultEffort: "medium" }
   ]
 }
 
 /**
- * 四处选择器各自的数据视角。它们拿到的引擎目录**故意不同**，用来证明统一出口把引擎目录
- * 挡在裁决之外：只要 shortlist 存在，四处必得同一个结果。
+ * 四处选择器各自的数据视角。引擎目录的 effort 档位一致时，四处必得同一个结果；目录缺失的
+ * 窗口继续用 shortlist 自己的能力元数据。
  */
 function fourSources(shortlist: CustomModel[]): ModelOptionsSource[] {
   const common = {
@@ -169,12 +179,13 @@ test("禁用 / 新增一个模型，四处同步变化，且新模型不需要�
     expect(nova?.label).toBe("7 Nova")
     expect(nova?.available).toBe(true)
     expect(nova?.isNative).toBe(true)
-    expect(nova?.shortLabel).toBeNull()
+    // A saved label is explicit; the compact alias table must not replace it.
+    expect(nova?.shortLabel).toBe("7 Nova")
   }
   expect(after[0].signature).not.toBe(before[0].signature)
 })
 
-test("Effort 档位 / defaultEffort / 加速能力四处完全一致，且来自 shortlist", () => {
+test("Effort 档位 / defaultEffort / 加速能力四处完全一致", () => {
   const results = fourSources(FOUR_GPT).map((source) => resolveModelOptions(source))
   for (const result of results) {
     for (const option of result.options) {
@@ -187,9 +198,52 @@ test("Effort 档位 / defaultEffort / 加速能力四处完全一致，且来自
       expect(result.isFastCapable(option.id)).toBe(true)
       expect(result.fastModeFor(option.id)).toBe(false)
     }
-    // 桥目录里那份不同的 effort 元数据绝不能覆盖 shortlist 的口径。
     expect(result.byId(ASTRA)?.efforts).toEqual(["low", "medium", "high"])
   }
+})
+
+test("stale saved effort outside the live ladder is dropped", () => {
+  // 2026-11-29: the shortlist kept `xhigh` for gpt-6.2-sol while the live thread advertised
+  // low/high/max. Offering xhigh parked a write the engine rejected. The live ladder wins.
+  const result = resolveModelOptions({
+    providerSnapshot: null,
+    savedOverrides: [row(ASTRA, "6 Astra", { reasoningLevels: ["low", "xhigh", "max"], defaultReasoningLevel: "xhigh" })],
+    native: {
+      name: "ChatGPT",
+      sourceKind: "session",
+      models: [{ id: ASTRA, label: "Astra", efforts: ["low", "high", "max"], defaultEffort: "high" }]
+    }
+  })
+  expect(result.byId(ASTRA)?.efforts).toEqual(["low", "high", "max"])
+  expect(result.byId(ASTRA)?.defaultEffort).toBe("high")
+})
+
+test("a live session ladder also drops a stale saved effort", () => {
+  const option = {
+    configId: "model",
+    category: "model",
+    name: "Model",
+    type: "select",
+    currentValue: ASTRA,
+    options: [{
+      groupId: "chatgpt",
+      name: "ChatGPT",
+      options: [{
+        value: ASTRA,
+        name: "Astra",
+        _meta: {
+          alwith: { supportedReasoningEfforts: ["low", "high", "max"], defaultReasoningEffort: "high" }
+        }
+      }]
+    }]
+  } as unknown as acp.SessionConfigOption
+  const result = resolveModelOptions({
+    providerSnapshot: null,
+    savedOverrides: [row(ASTRA, "6 Astra", { reasoningLevels: ["low", "xhigh", "max"], defaultReasoningLevel: "xhigh" })],
+    sessionOptions: [option]
+  })
+  expect(result.byId(ASTRA)?.efforts).toEqual(["low", "high", "max"])
+  expect(result.byId(ASTRA)?.defaultEffort).toBe("high")
 })
 
 test("加速开关与 GPT 家族判定按 groupId / id，而非静态 gpt- 白名单", () => {
@@ -251,7 +305,19 @@ test("tombstone 是唯一负证据：只标不可用，不删行、不加任何�
 
 test("模型短名与触发器名由统一出口给出，网关前缀只影响展示", () => {
   const result = fourSources(FOUR_GPT).map((source) => resolveModelOptions(source))[0]
-  expect(modelTriggerLabel(result.byId(SOL)!)).toBe("6.1-Sol")
+  // Saved labels are explicit and win over the compact alias table.
+  expect(modelTriggerLabel(result.byId(SOL)!)).toBe("6.1 Sol")
   expect(modelTriggerLabel({ label: "gateway:deepseek:deepseek-flash", shortLabel: null })).toBe("deepseek-flash")
   expect(modelTriggerLabel({ label: "6.1 Terra * ", shortLabel: null })).toBe("6.1 Terra")
+})
+
+test("企业 Deepseek 长名在触发器上收敛为代数 + 档位", () => {
+  expect(modelShortLabel("gateway:qwen:deepseek-v4.1-flash-1017", "Deepseek v4.1 Flash")).toBe("4.1 Flash")
+  expect(modelShortLabel("gateway:qwen:deepseek-v4.1-flash-1102", "DeepSeek-V4.1-Flash-1102")).toBe("4.1 Flash")
+  expect(modelShortLabel("gateway:qwen:deepseek-v4.1-flash-1017", "4.1 Flash")).toBeNull()
+  expect(modelShortLabel("gpt-6.2-sol", "6.2 Sol")).toBeNull()
+  // Provider rows give us a shortLabel equal to the catalogue label; the trigger still compacts.
+  expect(
+    modelTriggerLabel({ label: "Deepseek v4.1 Flash", shortLabel: "Deepseek v4.1 Flash" })
+  ).toBe("4.1 Flash")
 })

@@ -82,6 +82,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -100,7 +101,13 @@ import { CanvasContext } from "@/features/layout/lib/canvas-context"
 import { isChatOwnDirectory, isTemporaryChatDir } from "@/lib/quick-chat"
 
 import { writeConflictDraft } from "./conflict-draft"
-import { type FilePosition, WorkspaceContext, WorkspaceHeaderContext } from "./context"
+import {
+  type FilePosition,
+  WorkspaceChatTrailingContext,
+  WorkspaceContext,
+  WorkspaceHeaderContext,
+  WorkspacePreviewActionsContext
+} from "./context"
 import { useHostDialog } from "./host-dialog"
 import {
   isMarkdownDocumentPath,
@@ -117,9 +124,15 @@ import {
 } from "./online-bi"
 import { OnlineBiNativeView } from "./online-bi-embed"
 import { usePreviewExtension } from "./preview-extension"
-import { applyStoredCommentsVisibility, commentsHidden, setCommentsHidden } from "./preview-resources"
+import {
+  applyCommentsVisibility,
+  applyStoredCommentsVisibility,
+  commentsHidden,
+  setCommentsHidden
+} from "./preview-resources"
 import { PreviewSurface } from "./preview-surface"
 import { createResilientWriteFileSystem } from "./resilient-write-fs"
+import { WorkspaceButton } from "./workspace-button"
 import { WorkspaceEditor } from "./workspace-editor"
 import { WorkspacePanels } from "./workspace-panels"
 import "./workspace.css"
@@ -509,6 +522,9 @@ export function FileWorkspace({
     []
   )
   const headerTarget = useContext(WorkspaceHeaderContext)
+  // The editor's address row exposes a stable document-actions slot. WYSIWYG controls and the
+  // HTML-only comments button portal there, so file tabs remain dedicated to file navigation.
+  const [previewActionsTarget, setPreviewActionsTarget] = useState<HTMLElement | null>(null)
   // Closed by default for embedding tests; the main window asks for the four-column layout.
   const [visible, setVisible] = useState(defaultOpen),
     [viewMode, setViewMode] = useState(false)
@@ -525,6 +541,8 @@ export function FileWorkspace({
   const [biDraft, setBiDraft] = useState("")
   // 评论栏 is the drive module's own column; this switch hides it for good instead of collapsing it.
   const [commentsOff, setCommentsOff] = useState(() => commentsHidden())
+  const [commentsAvailable, setCommentsAvailable] = useState<boolean | null>(null)
+  const [reportAnnotationCount, setReportAnnotationCount] = useState(0)
   useEffect(() => {
     applyStoredCommentsVisibility()
   }, [])
@@ -544,6 +562,10 @@ export function FileWorkspace({
   // arrived) removed the only buttons that could explain why 文件栏 does nothing. Keep 四方格 and
   // 文件栏 always reachable; only the chat-specific actions are hidden when there is no directory.
   const showMainControls = canvas === null || canvas.selected === 1
+  // The four-column workspace lives on the main screen. When the canvas parks on the leading
+  // workbench (BI, Tasks, Settings) or the trailing board, its native BI child must release the
+  // shared singleton; otherwise the OS-level view can stay above the page the reader just opened.
+  const workspaceScreenActive = canvas === null || canvas.selected === 1 || canvas.selected === 2
   const hasProjectDirectory = cwd !== null && !temporaryChat
   const [emptyReason, setEmptyReason] = useState<WorkspaceEmptyReason | null>(() => emptyReasonFor(reason, cwd))
   const reportEmptyState = useCallback((): void => {
@@ -719,6 +741,15 @@ export function FileWorkspace({
   const activeDocument = editorSnapshot?.documents.find((document) => document.id === tabSnapshot?.activeId)
   const activePath = activeDocument?.path ?? null
   const markdownPreview = /\.(md|markdown|mdown|mdx)(\.yupcloud)?$/i.test(activePath ?? "")
+  // Comment annotations only make sense on an HTML preview. The toggle therefore mounts in the
+  // preview's own top-right chrome and is keyed off the active document, not the window title bar.
+  const htmlPreview = /\.(html?|xhtml)$/i.test(activePath ?? "")
+  // Drive mounts its comment column for every document it hosts. Keep it closed for Markdown and
+  // for HTML that has not exposed any comments, without overwriting the reader's saved switch.
+  const commentsColumnVisible = htmlPreview && !commentsOff && commentsAvailable !== false
+  useLayoutEffect(() => {
+    applyCommentsVisibility(!commentsColumnVisible)
+  }, [commentsColumnVisible])
   // Publish the previewed document so the chat can scope the user's next message to it. Only an
   // actually visible preview counts: a closed pane (or an empty editor) must not carry context.
   useEffect(() => {
@@ -819,6 +850,57 @@ export function FileWorkspace({
   } | null>(null)
   const previewEditorRef = useRef<HTMLDivElement | null>(null)
   const noSelectionRoot = useRef<HTMLDivElement | null>(null)
+  const setFrameAnnotationsVisible = useCallback((visible: boolean, open = false): void => {
+    const editor = previewEditorRef.current
+    if (editor === null) return
+    for (const frame of editor.querySelectorAll("iframe")) {
+      frame.contentWindow?.postMessage(
+        { source: "alwith-preview-host", type: "comments-visibility", visible, open },
+        "*"
+      )
+    }
+  }, [])
+  useEffect(() => {
+    setReportAnnotationCount(0)
+  }, [activePath, visible, previewExtension])
+  // The Drive preview renders its own comment rail/drawer. The host shortcut is only useful when
+  // that rail carries a non-zero count; otherwise it duplicates an empty "comments" entry and
+  // adds another button to the HTML chrome. Observe the amount, not just the rail's presence.
+  useEffect(() => {
+    if (!visible || previewExtension !== null || !htmlPreview) {
+      setCommentsAvailable(false)
+      return
+    }
+    let timer = 0
+    const countIn = (root: ParentNode): number => {
+      const scope =
+        root.querySelector<HTMLElement>('[data-testid="comment-rail"], [data-testid="comment-drawer"]') ??
+        null
+      if (scope === null) return 0
+      for (const span of scope.querySelectorAll("span")) {
+        const text = span.textContent?.trim() ?? ""
+        if (/^\d+$/.test(text)) return Number(text)
+      }
+      return 0
+    }
+    const check = (): void => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        setCommentsAvailable(countIn(previewEditorRef.current ?? document) > 0)
+      }, 120)
+    }
+    const observer = new MutationObserver(check)
+    observer.observe(previewEditorRef.current ?? document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true
+    })
+    check()
+    return () => {
+      window.clearTimeout(timer)
+      observer.disconnect()
+    }
+  }, [visible, previewExtension, htmlPreview, activePath])
   // The composer on screen belongs to the selected conversation; before the first message the
   // draft chat owns it. Both the floating pill and the right-click menu quote into that composer.
   const composerSessionId = sessionId ?? DRAFT_SESSION_ID
@@ -881,10 +963,15 @@ export function FileWorkspace({
         y?: unknown
         rect?: unknown
         canComment?: unknown
+        count?: unknown
         repositionOnly?: unknown
         frameToken?: unknown
       } | null
-      if (!data || data.source !== "alwith-preview" || (data.type !== "selection" && data.type !== "context-menu"))
+      if (
+        !data ||
+        data.source !== "alwith-preview" ||
+        (data.type !== "selection" && data.type !== "context-menu" && data.type !== "annotations" && data.type !== "annotations-hidden")
+      )
         return
       const editor = previewEditorRef.current
       if (!editor || typeof data.frameToken !== "string") return
@@ -894,6 +981,26 @@ export function FileWorkspace({
       // A table-of-contents link changes location.href in the frame, not the iframe's src.
       // Ignore only the fragment; a different capability, file or query still identifies a different preview.
       if (!frame || !frame.src || frame.src.split("#", 1)[0] !== data.frameToken.split("#", 1)[0]) return
+      if (data.type === "annotations") {
+        if (!visible || previewExtension !== null || activePath === null || !/\.(html?|xhtml)$/i.test(activePath))
+          return
+        const count =
+          typeof data.count === "number" && Number.isFinite(data.count) ? Math.max(0, Math.trunc(data.count)) : 0
+        setReportAnnotationCount(count)
+        frame.contentWindow?.postMessage(
+          { source: "alwith-preview-host", type: "comments-visibility", visible: !commentsOff },
+          "*"
+        )
+        return
+      }
+      if (data.type === "annotations-hidden") {
+        if (!visible || previewExtension !== null || activePath === null || !/\.(html?|xhtml)$/i.test(activePath))
+          return
+        setCommentsOff(true)
+        setCommentsHidden(true)
+        setFrameAnnotationsVisible(false)
+        return
+      }
       if (data.type === "selection") {
         const text = typeof data.text === "string" ? data.text.trim() : ""
         if (!visible || previewExtension !== null || activePath === null || !/\.(html?|xhtml)$/i.test(activePath))
@@ -968,7 +1075,7 @@ export function FileWorkspace({
       window.removeEventListener("message", handler)
       setPreviewSelection(null)
     }
-  }, [activePath, visible, previewExtension])
+  }, [activePath, visible, previewExtension, commentsOff, setFrameAnnotationsVisible])
   // Previews rendered in this document (Markdown, PDF, images, spreadsheets, Word) are not frames,
   // so their right-click never reaches the bridge above. Scope the menu to the preview surface
   // by excluding the parts that own functional menus: the editor canvas, the tab strip and text
@@ -1075,6 +1182,9 @@ export function FileWorkspace({
       deleteImage: translateRef.current("workspace.deleteImage"),
       editHtml: translateRef.current("workspace.editHtml"),
       finishEditHtml: translateRef.current("workspace.finishEditHtml"),
+      // HTML writes a draft to disk on exit; Markdown keeps the editor controller's own Save path.
+      saveHtml: translateRef.current("workspace.save"),
+      cancelEdit: translateRef.current("workspace.cancel"),
       htmlEditBlocked: translateRef.current("workspace.htmlEditBlocked"),
       htmlDeleted: translateRef.current("workspace.htmlDeleted"),
       htmlUndoDelete: translateRef.current("workspace.htmlUndoDelete"),
@@ -1910,525 +2020,592 @@ export function FileWorkspace({
         onRetry={retryWorkspace}
       />
     )
+  // The conversation column's right edge carries the workspace toggle — the action that opens or
+  // closes the two right-hand columns. Window chrome no longer mounts a second copy.
+  const chatTrailing: ReactNode = showMainControls && workspaceAllowed ? <WorkspaceButton /> : null
+  // 点评 belongs to the HTML preview itself. Show the host shortcut only when the report already
+  // contains annotations or the Drive surface reports comments; an empty rail is never exposed.
+  const previewComments: ReactNode =
+    visible && previewExtension === null && htmlPreview && (reportAnnotationCount > 0 || commentsAvailable === true) ? (
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="workspace-preview-comments-toggle"
+              data-testid="header-comments-toggle"
+              aria-label={t(commentsOff ? "workspace.showComments" : "workspace.hideComments")}
+              aria-pressed={!commentsOff}
+              onClick={() => {
+                const next = !commentsOff
+                setCommentsOff(next)
+                setCommentsHidden(next)
+                setFrameAnnotationsVisible(!next, !next)
+              }}
+            >
+              <MessageSquare />
+            </Button>
+          }
+        />
+        <TooltipContent side="bottom">
+          {t(commentsOff ? "workspace.showComments" : "workspace.hideComments")}
+        </TooltipContent>
+      </Tooltip>
+    ) : null
   return (
     <WorkspaceContext.Provider value={context}>
-      <ChatContextMenu target={previewMenu} onClose={() => setPreviewMenu(null)} onAddToChat={addSelectionToChat} />
-      {/* HTML frames and in-document previews both quote into the conversation's composer. */}
-      <SelectionMenu
-        containerRef={noSelectionRoot}
-        sessionId={composerSessionId}
-        external={
-          visible && previewExtension === null && previewSelection?.path === activePath ? previewSelection : null
-        }
-        onDismiss={dismissPreviewSelection}
-        scope="preview"
-        portalTarget={previewEditorRef.current}
-      />
-      {showMainControls &&
-        headerTarget !== null &&
-        workspaceAllowed &&
-        createPortal(
-          <div className="file-workspace-toolbar">
-            {/* This host toolbar only contains document actions. Workspace visibility belongs to
-                the chat header, and the file-tree visibility belongs to the preview header. */}
-            {hasProjectDirectory && !(visible && previewExtension === null && markdownPreview) && (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      data-testid="header-comments-toggle"
-                      aria-label={t(commentsOff ? "workspace.showComments" : "workspace.hideComments")}
-                      aria-pressed={!commentsOff}
-                      onClick={() => {
-                        const next = !commentsOff
-                        setCommentsOff(next)
-                        setCommentsHidden(next)
-                      }}
-                    >
-                      <MessageSquare />
-                    </Button>
-                  }
-                />
-                <TooltipContent side="bottom">
-                  {t(commentsOff ? "workspace.showComments" : "workspace.hideComments")}
-                </TooltipContent>
-              </Tooltip>
+      <WorkspaceChatTrailingContext.Provider value={chatTrailing}>
+        <WorkspacePreviewActionsContext.Provider
+          value={{
+            target: previewActionsTarget,
+            setTarget: setPreviewActionsTarget
+          }}
+        >
+          <ChatContextMenu target={previewMenu} onClose={() => setPreviewMenu(null)} onAddToChat={addSelectionToChat} />
+          {previewActionsTarget !== null &&
+            previewComments !== null &&
+            createPortal(previewComments, previewActionsTarget)}
+          {/* HTML frames and in-document previews both quote into the conversation's composer. */}
+          <SelectionMenu
+            containerRef={noSelectionRoot}
+            sessionId={composerSessionId}
+            external={
+              visible && previewExtension === null && previewSelection?.path === activePath ? previewSelection : null
+            }
+            onDismiss={dismissPreviewSelection}
+            scope="preview"
+            portalTarget={previewEditorRef.current}
+          />
+          {showMainControls &&
+            headerTarget !== null &&
+            workspaceAllowed &&
+            createPortal(
+              <div className="file-workspace-toolbar">
+                {/* Window chrome only carries document actions now. The workspace toggle lives on the
+                conversation column's right edge, where the reader looks for it. */}
+                {hasProjectDirectory && (
+                  <ChatCondenseEntry
+                    cwd={cwd}
+                    controller={drive}
+                    controls={driveControls}
+                    locale={i18n.language.startsWith("zh") ? "zh-CN" : "en"}
+                    host={condenseHost}
+                    onBackgroundError={report}
+                    onCondense={(scope, job) => {
+                      setCondenseJob(job)
+                      setCondenseScope(scope)
+                    }}
+                  />
+                )}
+              </div>,
+              headerTarget
             )}
-            {hasProjectDirectory && (
-              <ChatCondenseEntry
-                cwd={cwd}
-                controller={drive}
-                controls={driveControls}
-                locale={i18n.language.startsWith("zh") ? "zh-CN" : "en"}
-                host={condenseHost}
-                onBackgroundError={report}
-                onCondense={(scope, job) => {
-                  setCondenseJob(job)
-                  setCondenseScope(scope)
-                }}
-              />
-            )}
-          </div>,
-          headerTarget
-        )}
-      <WorkspacePanels
-        visible={visible && workspaceAllowed}
-        maximized={visible && workspace !== null && viewMode}
-        onMaximizedChange={setViewMode}
-        onVisibleChange={(next) => {
-          setVisible(next)
-          if (!next) setViewMode(false)
-        }}
-        chat={children}
-        preview={
-          workspace === null ? (
-            emptyStateNode
-          ) : (
-            <PreviewSurface
-              treeVisible={treeVisible}
-              onTreeVisibleChange={setTreeVisible}
-              onShowProjectTree={showProjectTree}
-              editorRef={previewEditorRef}
-              tree={
-                hasWorkspace ? (
-                  <>
-                    <ProjectTreeHeader
-                      controller={workspace.tree}
-                      root={workspace.root}
-                      requestName={(action, current) =>
-                        ask({
-                          title: t(action === "directory" ? "workspace.newFolder" : "workspace.newFile"),
-                          detail: workspace.root,
-                          initial: current,
-                          choices: [{ label: t("workspace.confirm"), value: "confirm" }]
-                        })
-                      }
-                      onError={report}
-                    />
-                    <div className="file-workspace-tree-body">
-                      <FileTree
-                        controller={workspace.tree}
-                        collapsed={!treeVisible}
-                        isDark={resolvedTheme === "dark"}
-                        iconTheme={iconTheme ?? workspace.iconTheme}
-                        activePath={activeDocument ? activeDocument.path : null}
-                        labels={treeLabels}
-                        onError={report}
-                        onOpenFile={(path) => {
-                          closePreviewExtension()
-                          // The tree has no promise slot of its own: report a failed open here instead of
-                          // letting it land in the window's unhandled-rejection handler.
-                          void workspace.treeOpener.open(path).catch(report)
-                        }}
-                        renderActions={(paths) => {
-                          const path = paths[0]
-                          const searchTree = (): void => {
-                            void ask({
-                              title: t("workspace.search"),
-                              detail: t("workspace.filter"),
-                              initial: workspace.tree.getSnapshot().filter,
-                              choices: [{ label: t("workspace.confirm"), value: "confirm" }]
+          <WorkspacePanels
+            visible={visible && workspaceAllowed}
+            maximized={visible && workspace !== null && viewMode}
+            onMaximizedChange={setViewMode}
+            onVisibleChange={(next) => {
+              setVisible(next)
+              if (!next) setViewMode(false)
+            }}
+            chat={children}
+            preview={
+              workspace === null ? (
+                emptyStateNode
+              ) : (
+                <PreviewSurface
+                  treeVisible={treeVisible}
+                  onTreeVisibleChange={setTreeVisible}
+                  onShowProjectTree={showProjectTree}
+                  editorRef={previewEditorRef}
+                  tree={
+                    hasWorkspace ? (
+                      <>
+                        <ProjectTreeHeader
+                          controller={workspace.tree}
+                          root={workspace.root}
+                          requestName={(action, current) =>
+                            ask({
+                              title: t(action === "directory" ? "workspace.newFolder" : "workspace.newFile"),
+                              detail: workspace.root,
+                              initial: current,
+                              choices: [
+                                {
+                                  label: t("workspace.confirm"),
+                                  value: "confirm"
+                                }
+                              ]
                             })
-                              .then((query) => {
-                                if (query !== null) workspace.tree.setFilter(query)
-                              })
-                              .catch(report)
                           }
-                          if (
-                            paths.length > 1 &&
-                            driveState?.running &&
-                            paths.every((path) => {
-                              const hit = resolveDriveRoot(path, driveState.roots)
-                              return hit !== null && hit.root.canWrite && path !== hit.base
-                            })
-                          )
-                            return (
-                              <>
-                                <FileTreeContextActions
-                                  controller={workspace.tree}
-                                  onSearch={searchTree}
-                                  onError={report}
-                                />
-                                <ContextMenuItem onClick={() => setPublishSources({ owner: workspace, paths })}>
-                                  {t("workspace.publishTo")}
-                                </ContextMenuItem>
-                              </>
-                            )
-                          return (
-                            <>
-                              <FileTreeContextActions
-                                controller={workspace.tree}
-                                onSearch={searchTree}
-                                onError={report}
-                              />
-                              {paths.length === 1 &&
-                                path !== undefined &&
-                                driveState?.running &&
-                                driveState.roots.some((root) => containsPath(root.localPath, path)) && (
-                                  <DriveTreeActions
-                                    path={path}
-                                    isDirectory={workspace.tree
-                                      .getSnapshot()
-                                      .rows.some((row) => row.path === path && row.kind === "directory")}
-                                    onSharing={setSharingPath}
-                                    onCondense={(scope) => {
-                                      setCondenseJob(undefined)
-                                      setCondenseScope(scope)
-                                    }}
-                                    onMove={(path, kind) => setMoveTarget({ path, kind })}
-                                    onPublish={(path) =>
-                                      setPublishSources({
-                                        owner: workspace,
-                                        paths: [path]
-                                      })
+                          onError={report}
+                        />
+                        <div className="file-workspace-tree-body">
+                          <FileTree
+                            controller={workspace.tree}
+                            collapsed={!treeVisible}
+                            isDark={resolvedTheme === "dark"}
+                            iconTheme={iconTheme ?? workspace.iconTheme}
+                            activePath={activeDocument ? activeDocument.path : null}
+                            labels={treeLabels}
+                            onError={report}
+                            onOpenFile={(path) => {
+                              closePreviewExtension()
+                              // The tree has no promise slot of its own: report a failed open here instead of
+                              // letting it land in the window's unhandled-rejection handler.
+                              void workspace.treeOpener.open(path).catch(report)
+                            }}
+                            renderActions={(paths) => {
+                              const path = paths[0]
+                              const searchTree = (): void => {
+                                void ask({
+                                  title: t("workspace.search"),
+                                  detail: t("workspace.filter"),
+                                  initial: workspace.tree.getSnapshot().filter,
+                                  choices: [
+                                    {
+                                      label: t("workspace.confirm"),
+                                      value: "confirm"
                                     }
-                                    saveDocument={saveDriveDocument}
+                                  ]
+                                })
+                                  .then((query) => {
+                                    if (query !== null) workspace.tree.setFilter(query)
+                                  })
+                                  .catch(report)
+                              }
+                              if (
+                                paths.length > 1 &&
+                                driveState?.running &&
+                                paths.every((path) => {
+                                  const hit = resolveDriveRoot(path, driveState.roots)
+                                  return hit !== null && hit.root.canWrite && path !== hit.base
+                                })
+                              )
+                                return (
+                                  <>
+                                    <FileTreeContextActions
+                                      controller={workspace.tree}
+                                      onSearch={searchTree}
+                                      onError={report}
+                                    />
+                                    <ContextMenuItem
+                                      onClick={() =>
+                                        setPublishSources({
+                                          owner: workspace,
+                                          paths
+                                        })
+                                      }
+                                    >
+                                      {t("workspace.publishTo")}
+                                    </ContextMenuItem>
+                                  </>
+                                )
+                              return (
+                                <>
+                                  <FileTreeContextActions
+                                    controller={workspace.tree}
+                                    onSearch={searchTree}
+                                    onError={report}
                                   />
-                                )}
-                            </>
-                          )
-                        }}
-                        renderDecoration={(row) => (
-                          <DriveBadge
-                            controller={drive}
-                            path={row.path}
-                            isDirectory={row.kind === "directory"}
-                            locale={i18n.language.startsWith("zh") ? "zh-CN" : "en"}
-                          />
-                        )}
-                        onPinFile={(path) => void workspace.treeOpener.open(path, true).catch(report)}
-                        onOpenExternal={openExternal}
-                        onReveal={(path) => revealItemsInDir(path)}
-                        onCopyPath={writeText}
-                        onMove={(paths) => {
-                          return Promise.try(() => {
-                            setMoveSources({ owner: workspace, paths })
-                          })
-                        }}
-                        onImport={async (destination, directory) => {
-                          const paths = await openDialog({
-                            directory,
-                            multiple: true,
-                            title: t(directory ? "workspace.importFolder" : "workspace.importFiles")
-                          })
-                          if (paths === null) return
-                          await invoke("workspace_import", {
-                            root: workspace.root,
-                            destination,
-                            paths
-                          })
-                          await workspace.tree.refresh()
-                        }}
-                        explorerLabels={{
-                          explorer: t("workspace.explorer"),
-                          search: t("workspace.search"),
-                          collapse: t("workspace.collapse"),
-                          more: t("workspace.more"),
-                          ignored: t("workspace.ignored"),
-                          newMarkdown: t("workspace.newMarkdown"),
-                          copyPath: t("workspace.copyPath"),
-                          copyRelativePath: t("workspace.copyRelativePath"),
-                          moveTo: t("workspace.moveTo"),
-                          reveal: t("workspace.reveal"),
-                          importFiles: t("workspace.importFiles"),
-                          importFolder: t("workspace.importFolder"),
-                          open: t("workspace.open"),
-                          closeSearch: t("workspace.closeSearch"),
-                          previousMatch: t("workspace.previousMatch"),
-                          nextMatch: t("workspace.nextMatch")
-                        }}
-                        requestName={(action, current) =>
-                          ask({
-                            title: t(
-                              action === "rename"
-                                ? "workspace.rename"
-                                : action === "file"
-                                  ? "workspace.newFile"
-                                  : "workspace.newFolder"
-                            ),
-                            detail: workspace.root,
-                            initial: current,
-                            choices: [{ label: t("workspace.confirm"), value: "confirm" }]
-                          })
-                        }
-                        confirmDelete={async (paths) =>
-                          (await ask({
-                            title: t("workspace.remove"),
-                            detail: paths.join("\n"),
-                            choices: [{ label: t("workspace.remove"), value: "delete" }]
-                          })) === "delete"
-                        }
-                      />
-                    </div>
-                  </>
-                ) : (
-                  emptyStateNode
-                )
-              }
-              editor={({ leading, trailing }) => {
-                const onlineBi = previewExtension === ONLINE_BI_VIEW_ID
-                return previewExtension !== null ? (
-                  <div className="flex h-full min-h-0 flex-col">
-                    <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-2">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        {leading}
-                        <ChartColumn className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                        <span className="shrink-0 truncate text-sm font-medium">
-                          {onlineBi ? t("sidebar.onlineBi") : t("sidebar.biMetrics")}
-                        </span>
-                        {onlineBi && (
-                          <input
-                            aria-label={t("settings.onlineBiUrl")}
-                            value={biDraft}
-                            onChange={(event) => setBiDraft(event.currentTarget.value)}
-                            onKeyDown={(event) => {
-                              if (event.key !== "Enter") return
-                              event.preventDefault()
-                              loadBiUrl(biDraft)
+                                  {paths.length === 1 &&
+                                    path !== undefined &&
+                                    driveState?.running &&
+                                    driveState.roots.some((root) => containsPath(root.localPath, path)) && (
+                                      <DriveTreeActions
+                                        path={path}
+                                        isDirectory={workspace.tree
+                                          .getSnapshot()
+                                          .rows.some((row) => row.path === path && row.kind === "directory")}
+                                        onSharing={setSharingPath}
+                                        onCondense={(scope) => {
+                                          setCondenseJob(undefined)
+                                          setCondenseScope(scope)
+                                        }}
+                                        onMove={(path, kind) => setMoveTarget({ path, kind })}
+                                        onPublish={(path) =>
+                                          setPublishSources({
+                                            owner: workspace,
+                                            paths: [path]
+                                          })
+                                        }
+                                        saveDocument={saveDriveDocument}
+                                      />
+                                    )}
+                                </>
+                              )
                             }}
-                            spellCheck={false}
-                            placeholder="https://bi.finture.id/"
-                            className="h-7 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 text-[11px] tabular-nums outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-                          />
-                        )}
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        {onlineBi && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => {
-                              refreshBiSrc()
-                              setBiReload((count) => count + 1)
+                            renderDecoration={(row) => (
+                              <DriveBadge
+                                controller={drive}
+                                path={row.path}
+                                isDirectory={row.kind === "directory"}
+                                locale={i18n.language.startsWith("zh") ? "zh-CN" : "en"}
+                              />
+                            )}
+                            onPinFile={(path) => void workspace.treeOpener.open(path, true).catch(report)}
+                            onOpenExternal={openExternal}
+                            onReveal={(path) => revealItemsInDir(path)}
+                            onCopyPath={writeText}
+                            onMove={(paths) => {
+                              return Promise.try(() => {
+                                setMoveSources({ owner: workspace, paths })
+                              })
                             }}
-                          >
-                            <RefreshCw aria-hidden="true" />
-                            {t("workspace.refresh")}
-                          </Button>
-                        )}
-                        <Button variant="ghost" size="sm" onClick={closePreviewExtension}>
-                          <FolderOpen aria-hidden="true" />
-                          {t("workspace.backToFiles")}
-                        </Button>
-                        {/* `trailing` carries the editor's own 最大化 and close buttons. Neither
+                            onImport={async (destination, directory) => {
+                              const paths = await openDialog({
+                                directory,
+                                multiple: true,
+                                title: t(directory ? "workspace.importFolder" : "workspace.importFiles")
+                              })
+                              if (paths === null) return
+                              await invoke("workspace_import", {
+                                root: workspace.root,
+                                destination,
+                                paths
+                              })
+                              await workspace.tree.refresh()
+                            }}
+                            explorerLabels={{
+                              explorer: t("workspace.explorer"),
+                              search: t("workspace.search"),
+                              collapse: t("workspace.collapse"),
+                              more: t("workspace.more"),
+                              ignored: t("workspace.ignored"),
+                              newMarkdown: t("workspace.newMarkdown"),
+                              copyPath: t("workspace.copyPath"),
+                              copyRelativePath: t("workspace.copyRelativePath"),
+                              moveTo: t("workspace.moveTo"),
+                              reveal: t("workspace.reveal"),
+                              importFiles: t("workspace.importFiles"),
+                              importFolder: t("workspace.importFolder"),
+                              open: t("workspace.open"),
+                              closeSearch: t("workspace.closeSearch"),
+                              previousMatch: t("workspace.previousMatch"),
+                              nextMatch: t("workspace.nextMatch")
+                            }}
+                            requestName={(action, current) =>
+                              ask({
+                                title: t(
+                                  action === "rename"
+                                    ? "workspace.rename"
+                                    : action === "file"
+                                      ? "workspace.newFile"
+                                      : "workspace.newFolder"
+                                ),
+                                detail: workspace.root,
+                                initial: current,
+                                choices: [
+                                  {
+                                    label: t("workspace.confirm"),
+                                    value: "confirm"
+                                  }
+                                ]
+                              })
+                            }
+                            confirmDelete={async (paths) =>
+                              (await ask({
+                                title: t("workspace.remove"),
+                                detail: paths.join("\n"),
+                                choices: [
+                                  {
+                                    label: t("workspace.remove"),
+                                    value: "delete"
+                                  }
+                                ]
+                              })) === "delete"
+                            }
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      emptyStateNode
+                    )
+                  }
+                  editor={({ leading, trailing }) => {
+                    const onlineBi = previewExtension === ONLINE_BI_VIEW_ID
+                    return previewExtension !== null ? (
+                      <div className="flex h-full min-h-0 flex-col">
+                        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            {leading}
+                            <ChartColumn className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                            <span className="shrink-0 truncate text-sm font-medium">
+                              {onlineBi ? t("sidebar.onlineBi") : t("sidebar.biMetrics")}
+                            </span>
+                            {onlineBi && (
+                              <input
+                                aria-label={t("settings.onlineBiUrl")}
+                                value={biDraft}
+                                onChange={(event) => setBiDraft(event.currentTarget.value)}
+                                onKeyDown={(event) => {
+                                  if (event.key !== "Enter") return
+                                  event.preventDefault()
+                                  loadBiUrl(biDraft)
+                                }}
+                                spellCheck={false}
+                                placeholder="https://bi.finture.id/"
+                                className="h-7 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 text-[11px] tabular-nums outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                              />
+                            )}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {onlineBi && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => {
+                                  refreshBiSrc()
+                                  setBiReload((count) => count + 1)
+                                }}
+                              >
+                                <RefreshCw aria-hidden="true" />
+                                {t("workspace.refresh")}
+                              </Button>
+                            )}
+                            <Button variant="ghost" size="sm" onClick={closePreviewExtension}>
+                              <FolderOpen aria-hidden="true" />
+                              {t("workspace.backToFiles")}
+                            </Button>
+                            {/* `trailing` carries the editor's own 最大化 and close buttons. Neither
                             behaved for the BI panel — maximize left the native view mis-sized and
                             close could not dismiss it — and 返回文件 already closes the panel, so
                             they are simply not rendered here (2026-11-08). */}
-                      </div>
-                    </div>
-                    <div className="flex min-h-0 flex-1 flex-col">
-                      {onlineBi ? (
-                        /* Native view, not an iframe: WKWebView withholds cookies from a
+                          </div>
+                        </div>
+                        <div className="flex min-h-0 flex-1 flex-col">
+                          {onlineBi ? (
+                            /* Native view, not an iframe: WKWebView withholds cookies from a
                            cross-site frame, and the dashboard's session is a cookie. */
-                        <OnlineBiNativeView src={biSrc ?? ONLINE_BI_URL} reload={biReload} theme={resolvedTheme} />
-                      ) : (
-                        <ExtensionMount id={previewExtension} />
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <DriveDocumentSurface host={previewHost} path={markdownPreview ? null : activePath}>
-                    <ChatDirectoryContext.Provider value={workspace.root}>
-                      <div className="contents" data-workspace-selection-owner="" onContextMenu={previewContextMenu}>
-                        <WorkspaceEditor
-                          tabs={workspace.tabs}
-                          leading={leading}
-                          trailing={trailing}
-                          iconTheme={iconTheme ?? workspace.iconTheme}
-                          isDark={resolvedTheme === "dark"}
-                          readOnly={driveReadOnly}
-                          sourceReadOnly={sourceReadOnlyForDocument(activeDocument?.path, activeCollaborationOwner)}
-                          controller={workspace.editor}
-                          labels={editorLabels}
-                          compactToolbar
-                          rootPath={navigator.platform.includes("Win") ? normalizePath(workspace.root) : workspace.root}
-                          onRevealPath={(path) => workspace.tree.reveal(path)}
-                          onReveal={(document) => revealItemsInDir(document.path)}
-                          onCopyPath={(document) => writeText(document.path)}
-                          tabLabels={{
-                            closeOthers: t("workspace.closeOthers"),
-                            closeRight: t("workspace.closeRight"),
-                            closeSaved: t("workspace.closeSaved"),
-                            closeAll: t("workspace.closeAll"),
-                            copyPath: t("workspace.copyPath"),
-                            reveal: t("workspace.reveal")
-                          }}
-                          actionsLabel={t("workspace.more")}
-                          onError={report}
-                          onOpenExternal={(document) => openExternal(document.path)}
-                          previews={previews}
-                          requestSaveAs={async (document) =>
-                            ask({
-                              title: t("workspace.saveAs"),
-                              detail: workspace.root,
-                              initial: document.path,
-                              choices: [{ label: t("workspace.save"), value: "save" }]
-                            })
-                          }
-                          renderTextEditor={(props) => (
-                            <Suspense
-                              fallback={
-                                <div className="p-6 text-sm text-muted-foreground">{t("workspace.loading")}</div>
-                              }
-                            >
-                              <CodeEditor
-                                {...props}
-                                controller={workspace.editor}
-                                settings={settings}
-                                onError={report}
-                                position={navigation?.path === props.document.path ? navigation.position : undefined}
-                              />
-                            </Suspense>
+                            <OnlineBiNativeView
+                              src={biSrc ?? ONLINE_BI_URL}
+                              reload={biReload}
+                              active={visible && workspaceAllowed && workspaceScreenActive}
+                              theme={resolvedTheme}
+                            />
+                          ) : (
+                            <ExtensionMount id={previewExtension} />
                           )}
-                        />
+                        </div>
                       </div>
-                    </ChatDirectoryContext.Provider>
-                  </DriveDocumentSurface>
-                )
+                    ) : (
+                      <DriveDocumentSurface host={previewHost} path={markdownPreview ? null : activePath}>
+                        <ChatDirectoryContext.Provider value={workspace.root}>
+                          <div
+                            className="contents"
+                            data-workspace-selection-owner=""
+                            onContextMenu={previewContextMenu}
+                          >
+                            <WorkspaceEditor
+                              tabs={workspace.tabs}
+                              leading={leading}
+                              trailing={trailing}
+                              iconTheme={iconTheme ?? workspace.iconTheme}
+                              isDark={resolvedTheme === "dark"}
+                              readOnly={driveReadOnly}
+                              sourceReadOnly={sourceReadOnlyForDocument(activeDocument?.path, activeCollaborationOwner)}
+                              controller={workspace.editor}
+                              labels={editorLabels}
+                              compactToolbar
+                              rootPath={
+                                navigator.platform.includes("Win") ? normalizePath(workspace.root) : workspace.root
+                              }
+                              onRevealPath={(path) => workspace.tree.reveal(path)}
+                              onReveal={(document) => revealItemsInDir(document.path)}
+                              onCopyPath={(document) => writeText(document.path)}
+                              tabLabels={{
+                                closeOthers: t("workspace.closeOthers"),
+                                closeRight: t("workspace.closeRight"),
+                                closeSaved: t("workspace.closeSaved"),
+                                closeAll: t("workspace.closeAll"),
+                                copyPath: t("workspace.copyPath"),
+                                reveal: t("workspace.reveal")
+                              }}
+                              actionsLabel={t("workspace.more")}
+                              onError={report}
+                              onOpenExternal={(document) => openExternal(document.path)}
+                              previews={previews}
+                              requestSaveAs={async (document) =>
+                                ask({
+                                  title: t("workspace.saveAs"),
+                                  detail: workspace.root,
+                                  initial: document.path,
+                                  choices: [
+                                    {
+                                      label: t("workspace.save"),
+                                      value: "save"
+                                    }
+                                  ]
+                                })
+                              }
+                              renderTextEditor={(props) => (
+                                <Suspense
+                                  fallback={
+                                    <div className="p-6 text-sm text-muted-foreground">{t("workspace.loading")}</div>
+                                  }
+                                >
+                                  <CodeEditor
+                                    {...props}
+                                    controller={workspace.editor}
+                                    settings={settings}
+                                    onError={report}
+                                    position={
+                                      navigation?.path === props.document.path ? navigation.position : undefined
+                                    }
+                                  />
+                                </Suspense>
+                              )}
+                            />
+                          </div>
+                        </ChatDirectoryContext.Provider>
+                      </DriveDocumentSurface>
+                    )
+                  }}
+                />
+              )
+            }
+          />
+          {publishSources && (
+            <MoveToDialog
+              mode="publish"
+              sources={publishSources.paths}
+              rootPath={publishSources.owner.root}
+              fs={publishSources.owner.fs}
+              tree={publishSources.owner.tree}
+              onClose={() => setPublishSources(null)}
+              onMoveTo={() => {
+                return Promise.reject(new Error("Publishing cannot move local files"))
               }}
             />
-          )
-        }
-      />
-      {publishSources && (
-        <MoveToDialog
-          mode="publish"
-          sources={publishSources.paths}
-          rootPath={publishSources.owner.root}
-          fs={publishSources.owner.fs}
-          tree={publishSources.owner.tree}
-          onClose={() => setPublishSources(null)}
-          onMoveTo={() => {
-            return Promise.reject(new Error("Publishing cannot move local files"))
-          }}
-        />
-      )}
-      {moveSources && (
-        <MoveToDialog
-          sources={moveSources.paths}
-          rootPath={moveSources.owner.root}
-          fs={moveSources.owner.fs}
-          tree={moveSources.owner.tree}
-          onClose={() => setMoveSources(null)}
-          onMoveTo={async (paths, directory) =>
-            moveWorkspaceFiles(paths, directory, {
-              owners: [...workspaces.current.values()],
-              invokeMove: async (sources, destination) => {
-                const result = await invoke<WorkspaceMoveOutcome>("workspace_move_to", {
-                  root: moveSources.owner.root,
-                  sources,
-                  destination
+          )}
+          {moveSources && (
+            <MoveToDialog
+              sources={moveSources.paths}
+              rootPath={moveSources.owner.root}
+              fs={moveSources.owner.fs}
+              tree={moveSources.owner.tree}
+              onClose={() => setMoveSources(null)}
+              onMoveTo={async (paths, directory) =>
+                moveWorkspaceFiles(paths, directory, {
+                  owners: [...workspaces.current.values()],
+                  invokeMove: async (sources, destination) => {
+                    const result = await invoke<WorkspaceMoveOutcome>("workspace_move_to", {
+                      root: moveSources.owner.root,
+                      sources,
+                      destination
+                    })
+                    const profile = drive.getSnapshot().snapshot
+                    for (const moved of result.moves)
+                      rebaseDrivePins(`${profile?.baseUrl ?? ""}|${profile?.localRoot ?? ""}`, moved.from, moved.to)
+                    for (const owner of workspaces.current.values()) {
+                      try {
+                        await owner.tree.refresh()
+                      } catch (error) {
+                        report(error)
+                      }
+                    }
+                    return result
+                  },
+                  open: async (path, pinned, active) => {
+                    const match = resolveDriveRoot(path, drive.getSnapshot().snapshot?.roots ?? [])
+                    const target = await ensure(match?.base ?? directory)
+                    const previousActive = target.editor.getSnapshot().activeId
+                    const document = await target.editor.open(path)
+                    if (pinned) target.editor.pin(document.id)
+                    if (active) setWorkspace(target)
+                    else if (previousActive !== null) target.editor.activate(previousActive)
+                  }
                 })
-                const profile = drive.getSnapshot().snapshot
-                for (const moved of result.moves)
-                  rebaseDrivePins(`${profile?.baseUrl ?? ""}|${profile?.localRoot ?? ""}`, moved.from, moved.to)
-                for (const owner of workspaces.current.values()) {
-                  try {
-                    await owner.tree.refresh()
-                  } catch (error) {
-                    report(error)
-                  }
-                }
-                return result
-              },
-              open: async (path, pinned, active) => {
-                const match = resolveDriveRoot(path, drive.getSnapshot().snapshot?.roots ?? [])
-                const target = await ensure(match?.base ?? directory)
-                const previousActive = target.editor.getSnapshot().activeId
-                const document = await target.editor.open(path)
-                if (pinned) target.editor.pin(document.id)
-                if (active) setWorkspace(target)
-                else if (previousActive !== null) target.editor.activate(previousActive)
               }
-            })
-          }
-        />
-      )}
-      <Dialog
-        open={condenseScope !== null}
-        onOpenChange={(open) => {
-          if (!open) setCondenseScope(null)
-        }}
-      >
-        <DialogContent className={driveDialogClassName}>
-          <DialogHeader>
-            <DialogTitle>{i18n.language.startsWith("zh") ? "沉淀为知识" : "Condense into knowledge"}</DialogTitle>
-          </DialogHeader>
-          {condenseScope && (
-            <DriveCondense
-              key={`${condenseScope.projectId}:${condenseJob?.id ?? "manual"}`}
-              initialJob={condenseJob}
-              controller={drive}
-              controls={driveControls}
-              scope={condenseScope}
-              locale={i18n.language.startsWith("zh") ? "zh-CN" : "en"}
-              onClose={() => setCondenseScope(null)}
-              onOpenExternal={openExternal}
-              onOpenFile={async (path) => {
-                await workspace?.treeOpener.open(path)
-              }}
             />
           )}
-        </DialogContent>
-      </Dialog>
-      <Dialog
-        open={moveTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setMoveTarget(null)
-        }}
-      >
-        <DialogContent className={driveDialogClassName}>
-          <DialogHeader>
-            <DialogTitle>{i18n.language.startsWith("zh") ? "移动到其他项目" : "Move to another project"}</DialogTitle>
-          </DialogHeader>
-          {moveTarget && (
-            <DriveMoveDialog
-              {...moveTarget}
-              controller={drive}
-              controls={driveControls}
-              locale={i18n.language.startsWith("zh") ? "zh-CN" : "en"}
-              onClose={() => setMoveTarget(null)}
-              host={{
-                confirm: (message) =>
-                  confirm(message, {
-                    title: i18n.t("drive.confirmTitle"),
-                    kind: "warning"
-                  }),
-                prepareMove: async (path) => {
-                  for (const owner of workspaces.current.values()) {
-                    const ids = owner.editor
-                      .getSnapshot()
-                      .documents.filter((doc) => containsPath(path, doc.path))
-                      .map((doc) => doc.id)
-                    if (!(await owner.editor.requestCloseMany(ids))) return false
-                  }
-                  return true
-                },
-                onMoved: async (source, destination) => {
-                  const profile = drive.getSnapshot().snapshot
-                  rebaseDrivePins(`${profile?.baseUrl ?? ""}|${profile?.localRoot ?? ""}`, source, destination)
-                  for (const owner of workspaces.current.values()) await owner.tree.refresh()
-                }
-              }}
-            />
-          )}
-        </DialogContent>
-      </Dialog>
-      <MarkdownConflictDialog
-        conflict={markdownConflict}
-        busy={markdownConflictBusy}
-        error={markdownConflictError}
-        onUseDisk={() => void loadMarkdownDiskVersion()}
-        onOverwrite={() => void overwriteMarkdownWithDraft()}
-        onKeep={() => {
-          setMarkdownConflict(null)
-          setMarkdownConflictError(null)
-        }}
-      />
-      {dialog}
-      <DriveSharingDialog path={sharingPath} onClose={() => setSharingPath(null)} />
+          <Dialog
+            open={condenseScope !== null}
+            onOpenChange={(open) => {
+              if (!open) setCondenseScope(null)
+            }}
+          >
+            <DialogContent className={driveDialogClassName}>
+              <DialogHeader>
+                <DialogTitle>{i18n.language.startsWith("zh") ? "沉淀为知识" : "Condense into knowledge"}</DialogTitle>
+              </DialogHeader>
+              {condenseScope && (
+                <DriveCondense
+                  key={`${condenseScope.projectId}:${condenseJob?.id ?? "manual"}`}
+                  initialJob={condenseJob}
+                  controller={drive}
+                  controls={driveControls}
+                  scope={condenseScope}
+                  locale={i18n.language.startsWith("zh") ? "zh-CN" : "en"}
+                  onClose={() => setCondenseScope(null)}
+                  onOpenExternal={openExternal}
+                  onOpenFile={async (path) => {
+                    await workspace?.treeOpener.open(path)
+                  }}
+                />
+              )}
+            </DialogContent>
+          </Dialog>
+          <Dialog
+            open={moveTarget !== null}
+            onOpenChange={(open) => {
+              if (!open) setMoveTarget(null)
+            }}
+          >
+            <DialogContent className={driveDialogClassName}>
+              <DialogHeader>
+                <DialogTitle>
+                  {i18n.language.startsWith("zh") ? "移动到其他项目" : "Move to another project"}
+                </DialogTitle>
+              </DialogHeader>
+              {moveTarget && (
+                <DriveMoveDialog
+                  {...moveTarget}
+                  controller={drive}
+                  controls={driveControls}
+                  locale={i18n.language.startsWith("zh") ? "zh-CN" : "en"}
+                  onClose={() => setMoveTarget(null)}
+                  host={{
+                    confirm: (message) =>
+                      confirm(message, {
+                        title: i18n.t("drive.confirmTitle"),
+                        kind: "warning"
+                      }),
+                    prepareMove: async (path) => {
+                      for (const owner of workspaces.current.values()) {
+                        const ids = owner.editor
+                          .getSnapshot()
+                          .documents.filter((doc) => containsPath(path, doc.path))
+                          .map((doc) => doc.id)
+                        if (!(await owner.editor.requestCloseMany(ids))) return false
+                      }
+                      return true
+                    },
+                    onMoved: async (source, destination) => {
+                      const profile = drive.getSnapshot().snapshot
+                      rebaseDrivePins(`${profile?.baseUrl ?? ""}|${profile?.localRoot ?? ""}`, source, destination)
+                      for (const owner of workspaces.current.values()) await owner.tree.refresh()
+                    }
+                  }}
+                />
+              )}
+            </DialogContent>
+          </Dialog>
+          <MarkdownConflictDialog
+            conflict={markdownConflict}
+            busy={markdownConflictBusy}
+            error={markdownConflictError}
+            onUseDisk={() => void loadMarkdownDiskVersion()}
+            onOverwrite={() => void overwriteMarkdownWithDraft()}
+            onKeep={() => {
+              setMarkdownConflict(null)
+              setMarkdownConflictError(null)
+            }}
+          />
+          {dialog}
+          <DriveSharingDialog path={sharingPath} onClose={() => setSharingPath(null)} />
+        </WorkspacePreviewActionsContext.Provider>
+      </WorkspaceChatTrailingContext.Provider>
     </WorkspaceContext.Provider>
   )
 }

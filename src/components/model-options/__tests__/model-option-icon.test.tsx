@@ -64,3 +64,12 @@ test("所有调用点传给图标的类名都在样式表里有定义", () => {
   }
   expect(offenders).toEqual([])
 })
+
+test("ModelOptionIcon 只能以 JSX 渲染，禁止当普通函数直接调用", () => {
+  const offenders = sources(join(process.cwd(), "src")).filter((file) => {
+    const code = readFileSync(file, "utf8")
+    // 组件函数声明形如 `function ModelOptionIcon(`，其余带括号的引用都视为直接调用。
+    return /(?<!function )ModelOptionIcon\(/.test(code)
+  })
+  expect(offenders).toEqual([])
+})

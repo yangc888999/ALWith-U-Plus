@@ -51,6 +51,28 @@ html[data-alwith-bi-theme="dark"] [data-testid="stDataFrame"] {
   background: #242424 !important;
   border-color: #3a3a3a !important;
 }
+/* Streamlit tables paint the table, head and cells separately; theming only the outer test id
+   leaves a white grid inside a dark card. Cover the full table structure. */
+html[data-alwith-bi-theme="dark"] [data-testid="stTable"] :is(table, thead, tbody, tr, th, td),
+html[data-alwith-bi-theme="dark"] [data-testid="stDataFrame"] :is(table, thead, tbody, tr, th, td) {
+  background: #1f1f1f !important;
+  color: #d6d6d6 !important;
+  border-color: #3a3a3a !important;
+}
+html[data-alwith-bi-theme="dark"] [data-testid="stTable"] tr:nth-child(even) td,
+html[data-alwith-bi-theme="dark"] [data-testid="stDataFrame"] tr:nth-child(even) td {
+  background: #242424 !important;
+}
+/* Custom BI report tables are plain HTML rather than Streamlit's test-id table. Darken the
+   structure too, otherwise the card around the table is dark but every cell remains white. */
+html[data-alwith-bi-theme="dark"] .stApp :is(table, thead, tbody, tr, th, td) {
+  background: #1f1f1f !important;
+  color: #d6d6d6 !important;
+  border-color: #3a3a3a !important;
+}
+html[data-alwith-bi-theme="dark"] .stApp tr:nth-child(even) td {
+  background: #242424 !important;
+}
 html[data-alwith-bi-theme="dark"] [data-testid="stTextInput"] input,
 html[data-alwith-bi-theme="dark"] [data-testid="stNumberInput"] input,
 html[data-alwith-bi-theme="dark"] [data-testid="stTextArea"] textarea,
@@ -184,10 +206,91 @@ html[data-alwith-bi-theme="dark"] [data-testid="stCaptionContainer"],
 html[data-alwith-bi-theme="dark"] [data-testid="stCaptionContainer"] p {
   color: #b3b3b3 !important;
 }
-/* Canvas filters are intentionally absent: recolouring a whole ECharts/DataFrame layer on every
-   frame is expensive. The surrounding BI chrome is themed, charts keep their native palette. */
+/* BI report charts are third-party widgets. Plotly exposes SVG layers, while the other chart
+   engines render into a single canvas; both ship a light paper surface even when the host is
+   dark. Theme the chart surfaces explicitly and only filter the canvas, never the whole page. */
 html[data-alwith-bi-theme="dark"] .js-plotly-plot .modebar {
   background: #242424 !important;
+}
+html[data-alwith-bi-theme="dark"] :is(
+    [data-testid="stPlotlyChart"],
+    [data-testid="stVegaLiteChart"],
+    [data-testid="stArrowVegaLiteChart"],
+    [data-testid="stChart"],
+    [data-testid="stEChartsChart"],
+    .js-plotly-plot,
+    .stEChartsChart,
+    [class*="echarts"],
+    [class*="chart-container"]
+  ) {
+  background: #1f1f1f !important;
+  background-image: none !important;
+}
+html[data-alwith-bi-theme="dark"] .js-plotly-plot .main-svg {
+  background: transparent !important;
+}
+html[data-alwith-bi-theme="dark"] .js-plotly-plot .bg,
+html[data-alwith-bi-theme="dark"] .js-plotly-plot .plotbg {
+  fill: #1f1f1f !important;
+}
+html[data-alwith-bi-theme="dark"] .js-plotly-plot .gridlayer path,
+html[data-alwith-bi-theme="dark"] .js-plotly-plot .zerolinelayer path,
+html[data-alwith-bi-theme="dark"] .js-plotly-plot .axislayer-above path {
+  stroke: #3a3a3a !important;
+}
+html[data-alwith-bi-theme="dark"] .js-plotly-plot .axislayer-above .xtick text,
+html[data-alwith-bi-theme="dark"] .js-plotly-plot .axislayer-above .ytick text,
+html[data-alwith-bi-theme="dark"] .js-plotly-plot .gtitle,
+html[data-alwith-bi-theme="dark"] .js-plotly-plot .legendtext,
+html[data-alwith-bi-theme="dark"] .js-plotly-plot .annotation-text {
+  fill: #e6e9ef !important;
+}
+html[data-alwith-bi-theme="dark"] .js-plotly-plot .modebar-btn path {
+  fill: #d6d6d6 !important;
+}
+html[data-alwith-bi-theme="dark"] .js-plotly-plot .modebar-btn:hover path {
+  fill: #ffffff !important;
+}
+html[data-alwith-bi-theme="dark"] :is(
+    [data-testid="stPlotlyChart"],
+    [data-testid="stVegaLiteChart"],
+    [data-testid="stArrowVegaLiteChart"],
+    [data-testid="stChart"],
+    [data-testid="stEChartsChart"],
+    .stEChartsChart,
+    [class*="echarts"],
+    [class*="chart-container"]
+  ) canvas {
+  background: #1f1f1f !important;
+  filter: invert(0.88) hue-rotate(180deg);
+}
+html[data-alwith-bi-theme="dark"] :is(
+    [data-testid="stEChartsChart"],
+    .stEChartsChart,
+    [class*="echarts"]
+  ) svg {
+  filter: invert(0.88) hue-rotate(180deg);
+}
+/* BI's custom chart shells do not always keep Streamlit's test ids. A canvas is a chart/table
+   surface inside the report app; the filter stays scoped to that canvas, not the page. */
+html[data-alwith-bi-theme="dark"] .stApp canvas {
+  filter: invert(0.88) hue-rotate(180deg);
+}
+html[data-alwith-bi-theme="dark"] .stApp :is([class*="toolbar"], [class*="Toolbar"]) {
+  background: #242424 !important;
+  background-image: none !important;
+  color: #d6d6d6 !important;
+  border-color: #3a3a3a !important;
+  box-shadow: none !important;
+}
+html[data-alwith-bi-theme="dark"] .stApp :is([class*="toolbar"], [class*="Toolbar"]) :is(svg, path) {
+  color: #d6d6d6 !important;
+  fill: #d6d6d6 !important;
+  stroke: #d6d6d6 !important;
+}
+html[data-alwith-bi-theme="dark"] [data-testid="stDataFrame"] canvas {
+  background: #1f1f1f !important;
+  filter: invert(0.88) hue-rotate(180deg);
 }
 
 /* BI's custom Streamlit theme sets text colours on many leaf containers, not only Markdown. A
@@ -229,4 +332,162 @@ html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] [data-te
 html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {
   color: #d6d6d6 !important;
   opacity: 1 !important;
+}
+
+/* Streamlit's hover-only element toolbar and toast/popover layers ship a light surface even when
+   the app is dark. They sit above charts, so a white pill covers the card header and several
+   controls become invisible. Theme the whole floating-control family, not just buttons. */
+html[data-alwith-bi-theme="dark"] [data-testid="stElementToolbar"],
+html[data-alwith-bi-theme="dark"] [data-testid="stElementToolbar"] > div,
+html[data-alwith-bi-theme="dark"] [data-testid="stElementToolbarButton"],
+html[data-alwith-bi-theme="dark"] [data-testid="stElementToolbar"] button,
+html[data-alwith-bi-theme="dark"] [data-testid="stToolbar"],
+html[data-alwith-bi-theme="dark"] [data-testid="stToast"],
+html[data-alwith-bi-theme="dark"] [data-testid="stStatusWidget"] {
+  background: #242424 !important;
+  background-image: none !important;
+  color: #d6d6d6 !important;
+  border-color: #3a3a3a !important;
+  box-shadow: none !important;
+}
+html[data-alwith-bi-theme="dark"] [data-testid="stElementToolbar"] svg,
+html[data-alwith-bi-theme="dark"] [data-testid="stElementToolbarButton"] svg,
+html[data-alwith-bi-theme="dark"] [data-testid="stToolbar"] svg {
+  color: #d6d6d6 !important;
+  fill: #d6d6d6 !important;
+}
+html[data-alwith-bi-theme="dark"] [role="tooltip"],
+html[data-alwith-bi-theme="dark"] [data-baseweb="tooltip"],
+html[data-alwith-bi-theme="dark"] [data-baseweb="popover"],
+html[data-alwith-bi-theme="dark"] [data-baseweb="menu"],
+html[data-alwith-bi-theme="dark"] [role="menu"],
+html[data-alwith-bi-theme="dark"] [role="menuitem"] {
+  background: #242424 !important;
+  color: #ffffff !important;
+  border-color: #3a3a3a !important;
+}
+html[data-alwith-bi-theme="dark"] [role="tooltip"] :is(p, span, div, label, li),
+html[data-alwith-bi-theme="dark"] [data-baseweb="tooltip"] :is(p, span, div, label, li),
+html[data-alwith-bi-theme="dark"] [data-baseweb="popover"] :is(p, span, div, label, li),
+html[data-alwith-bi-theme="dark"] [data-baseweb="menu"] :is(p, span, div, label, li) {
+  color: #ffffff !important;
+}
+
+/* The custom BI navigation uses generated `st-key-nav…` buttons. Its active row keeps a white
+   surface from the original theme while our text rule turns the label light, producing white on
+   white. Use the brand green selection treatment used by tabs and segmented controls. */
+html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] [class*="st-key-nav"] button[aria-current="page"],
+html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] [class*="st-key-nav"] button[aria-selected="true"],
+html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] [class*="st-key-nav"] button[data-selected="true"],
+html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] button[aria-current="page"],
+html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] button[aria-selected="true"],
+html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] button[data-selected="true"] {
+  background: rgba(0, 194, 154, 0.16) !important;
+  background-image: none !important;
+  border-color: #009273 !important;
+  box-shadow: none !important;
+}
+html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] button[aria-current="page"] :is(p, span, div, label, small, strong),
+html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] button[aria-selected="true"] :is(p, span, div, label, small, strong),
+html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] button[data-selected="true"] :is(p, span, div, label, small, strong) {
+  color: #00c29a !important;
+}
+/* BI's report-list rows are generated emotion buttons with no state attribute. Strip their white
+   surface at the element level; the JS selected-state pass can still repaint the active row green
+   with an inline rule when it can identify it. */
+html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] button {
+  background-color: #242424 !important;
+  background-image: none !important;
+  border-color: #3a3a3a !important;
+  box-shadow: none !important;
+}
+html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] button:not(:disabled):hover {
+  background-color: #2d2d2d !important;
+}
+/* Report lists are not always <button>; some BI builds render the active row as a div, li or
+   anchor. Match the state attributes on the row itself and cover the other common pressed/active
+   flags, then carry the selected colour into the row's children. */
+html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] :is(button, a, li, div):is(
+    [aria-current="page"],
+    [aria-selected="true"],
+    [aria-pressed="true"],
+    [data-selected="true"],
+    [data-active="true"]
+  ) {
+  background: rgba(0, 194, 154, 0.16) !important;
+  background-image: none !important;
+  border-color: #009273 !important;
+  box-shadow: none !important;
+  color: #00c29a !important;
+}
+html[data-alwith-bi-theme="dark"] body section[data-testid="stSidebar"] :is(button, a, li, div):is(
+    [aria-current="page"],
+    [aria-selected="true"],
+    [aria-pressed="true"],
+    [data-selected="true"],
+    [data-active="true"]
+  ) :is(p, span, div, label, small, strong) {
+  color: #00c29a !important;
+}
+
+/* Waiting placeholders and shimmer blocks default to near-white. Keep them one step above the
+   card surface so they read as loading, not as missing panels. */
+html[data-alwith-bi-theme="dark"] [data-testid="stSkeleton"],
+html[data-alwith-bi-theme="dark"] [data-testid="stLoadingSkeleton"],
+html[data-alwith-bi-theme="dark"] [class*="stSkeleton"] {
+  background-color: #2b2b2b !important;
+  border-color: #3a3a3a !important;
+}
+
+html[data-alwith-bi-theme="dark"] [data-alwith-darkened] {
+  background: #242424 !important;
+  background-image: none !important;
+  color: #d6d6d6 !important;
+  border-color: #3a3a3a !important;
+  box-shadow: none !important;
+}
+html[data-alwith-bi-theme="dark"] [data-alwith-darkened] :is(p, span, div, label, small, strong) {
+  color: #d6d6d6 !important;
+}
+html[data-alwith-bi-theme="dark"] [data-alwith-selected] {
+  background: rgba(0, 194, 154, 0.16) !important;
+  background-image: none !important;
+  color: #00c29a !important;
+  border-color: #009273 !important;
+  box-shadow: none !important;
+}
+html[data-alwith-bi-theme="dark"] [data-alwith-selected] :is(p, span, div, label, small, strong) {
+  color: #00c29a !important;
+}
+/* Generated BI row skins sometimes paint the white state with a pseudo-element. Neutralise that
+   layer after the JS marks the row; the row itself then owns the dark/selected fill. */
+html[data-alwith-bi-theme="dark"] :is([data-alwith-darkened], [data-alwith-selected])::before,
+html[data-alwith-bi-theme="dark"] :is([data-alwith-darkened], [data-alwith-selected])::after {
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+/* Fallback for custom BI shells that paint an active row without putting it inside Streamlit's
+   sidebar test id. The state attributes are enough to identify a selected control. */
+html[data-alwith-bi-theme="dark"] body :is(
+    [aria-current="page"],
+    [aria-selected="true"],
+    [aria-pressed="true"],
+    [data-selected="true"],
+    [data-active="true"]
+  ) {
+  background: rgba(0, 194, 154, 0.16) !important;
+  background-image: none !important;
+  border-color: #009273 !important;
+  box-shadow: none !important;
+  color: #00c29a !important;
+}
+html[data-alwith-bi-theme="dark"] body :is(
+    [aria-current="page"],
+    [aria-selected="true"],
+    [aria-pressed="true"],
+    [data-selected="true"],
+    [data-active="true"]
+  ) :is(p, span, div, label, small, strong) {
+  color: #00c29a !important;
 }

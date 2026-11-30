@@ -243,6 +243,38 @@ test("only an annotatable HTML selection offers comments, never the next Markdow
   expect(screen.queryByRole("menuitem", { name: "Comment" })).toBeNull()
 })
 
+test("the workspace toggle owns the chat header while comments and edit move to the preview chrome", async () => {
+  adapter = createMemoryAdapter({
+    "/a/report.html": "<body>HTML</body>",
+    "/a/notes.md": "# Notes"
+  })
+  render(<Surface cwd="/a" defaultOpen />)
+  const titlebar = screen.getByTestId("window-titlebar")
+  expect(within(titlebar).queryByTestId("header-comments-toggle")).toBeNull()
+  expect(within(titlebar).queryByRole("button", { name: /preview area/ })).toBeNull()
+  const chatHeader = required(document.querySelector<HTMLElement>("[data-main-chat-header]"))
+  expect(within(chatHeader).getByRole("button", { name: /preview area/ })).toBeInTheDocument()
+  fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /report.html/ }))
+  // The host shortcut only appears when the Drive surface reports at least one comment.
+  const previewSurface = required(document.querySelector<HTMLElement>(".file-workspace-editor"))
+  const commentRail = document.createElement("div")
+  commentRail.dataset.testid = "comment-rail"
+  commentRail.innerHTML = "<span>1</span>"
+  previewSurface.appendChild(commentRail)
+  const toggle = await waitFor(() => required(screen.queryByTestId("header-comments-toggle")))
+  expect(toggle.closest(".file-workspace-editor")).not.toBeNull()
+  expect(toggle.closest("[data-main-chat-header]")).toBeNull()
+  expect(toggle.closest(".file-workspace-tree")).toBeNull()
+  expect(toggle).toHaveAttribute("aria-pressed", "true")
+  const edit = screen.getByRole("button", { name: "Edit" })
+  expect(edit.closest(".workspace-preview-actions")).not.toBeNull()
+  fireEvent.click(toggle)
+  expect(toggle).toHaveAttribute("aria-pressed", "false")
+  expect(document.documentElement.dataset.commentsHidden).toBe("true")
+  fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /notes.md/ }))
+  await waitFor(() => expect(screen.queryByTestId("header-comments-toggle")).toBeNull())
+})
+
 test("preview selection stays above the iframe, rejects stale frames and clears on chat focus", async () => {
   adapter = createMemoryAdapter({ "/a/report.html": "<body>HTML</body>" })
   render(<Surface cwd="/a" defaultOpen />)

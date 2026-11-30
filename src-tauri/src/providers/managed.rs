@@ -166,6 +166,8 @@ pub(super) fn parse_catalog(body: &str) -> Result<Option<CustomProvider>, String
         // The server-supplied name is "LiteLLM"; the product brand for the account-managed models
         // is Finture, so present that everywhere instead of the internal gateway label.
         name: "Finture".into(),
+        icon: None,
+        fast_models: Vec::new(),
         base_url: responses_base_url(&provider.base_url)?,
         models,
         api_key: provider.api_key,

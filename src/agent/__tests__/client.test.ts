@@ -2175,6 +2175,50 @@ test("a stale Runtime 'running' entry does not wedge a parked model switch", asy
   expect(switchedTo.filter((entry) => entry.model === "deepseek-flash")).toHaveLength(1)
 })
 
+test("an idle session releases an orphaned prompt heartbeat instead of queueing a model switch", async () => {
+  const models: ReasoningModelFixture[] = [
+    { id: "gpt-6.1-sol", groupId: "chatgpt", efforts: ["low", "medium"], defaultEffort: "medium" },
+    { id: "deepseek-flash", groupId: "deepseek", efforts: ["low", "high"], defaultEffort: "low" }
+  ]
+  const { client } = await make((fake) => configureReasoningModels(fake, models, "gpt-6.1-sol", "medium"))
+  const id = await client.newSession("/tmp/orphaned-prompt")
+  const internals = client as unknown as {
+    promptInFlight: Map<string, number>
+    promptStartedAt: Map<string, number>
+    sessionBusy: (sessionId: string) => boolean
+    unstartedPromptExpired: (sessionId: string) => boolean
+  }
+  // The upstream failed after accepting the request: the chat surface is already idle, but the
+  // Runtime has not yet cleared its short-lived running mirror and the old prompt monitor leaked.
+  client.applyRunStates([
+    {
+      sessionId: id,
+      state: "running",
+      reusableDraft: false,
+      owner: "stdio",
+      cwd: "/tmp/orphaned-prompt",
+      title: "Orphaned prompt",
+      since: Date.now(),
+      lastActivityAt: Date.now(),
+      version: 1,
+      interruption: null,
+      tasks: [],
+      listeningPorts: [],
+      executionId: null,
+      executionRole: null
+    }
+  ])
+  internals.promptInFlight.set(id, 1)
+  internals.promptStartedAt.set(id, Date.now() - 11_000)
+
+  expect(client.session(id).state).toBe("idle")
+  expect(internals.unstartedPromptExpired(id)).toBe(true)
+  expect(internals.sessionBusy(id)).toBe(false)
+  internals.promptInFlight.delete(id)
+  internals.promptStartedAt.delete(id)
+  client.applyRunStates([])
+})
+
 test("a Runtime row that keeps ticking never holds a parked switch past the stale window", async () => {
   const models: ReasoningModelFixture[] = [
     { id: "gpt-6.1-sol", groupId: "chatgpt", efforts: ["low", "medium"], defaultEffort: "medium" },

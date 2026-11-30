@@ -1,8 +1,8 @@
 import { OverflowMarquee } from "@alwith/module-chat/session-list"
-import type { ReactNode } from "react"
+import { type ReactNode, useContext } from "react"
 import { createPortal } from "react-dom"
 
-import { WorkspaceButton } from "@/features/workspace/workspace-button"
+import { WorkspaceChatTrailingContext } from "@/features/workspace/context"
 import { cn } from "@/lib/utils"
 
 /** The floating surface supplies its top bar; the main surface keeps its own header. */
@@ -16,6 +16,10 @@ export function ChatHeader({
   children: ReactNode
 }) {
   const floating = target !== undefined
+  // The workspace's HTML-preview controls belong to the conversation column's right edge, not to
+  // the file column. The provider is only mounted around the main workspace, so floating chats
+  // keep their own compact header.
+  const chatTrailing = useContext(WorkspaceChatTrailingContext)
   const content = (
     <>
       <div className="flex min-w-0 flex-1 items-center gap-1.5" data-tauri-drag-region="deep">
@@ -30,7 +34,7 @@ export function ChatHeader({
         </OverflowMarquee>
       </div>
       {children}
-      {!floating && <WorkspaceButton />}
+      {chatTrailing}
     </>
   )
   if (floating) return target === null ? null : createPortal(content, target)

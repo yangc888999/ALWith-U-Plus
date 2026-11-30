@@ -380,7 +380,7 @@ test("custom model previews reflect edits and keep the JSON draft when reopened"
   await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Edit JSON" }))))
   expect((view.getByLabelText("Models (JSON)") as HTMLTextAreaElement).value).toBe(draft)
   await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Save configuration" }))))
-  expect(save.mock.calls).toEqual([[7, { ...customProvider, models: JSON.parse(draft) as unknown }]])
+  expect(save.mock.calls).toEqual([[7, { ...customProvider, fastModels: [], models: JSON.parse(draft) as unknown }]])
   expect(saved.mock.calls).toEqual([[customProvider.id]])
 })
 

@@ -150,6 +150,12 @@ pub fn run() {
             }
             if window.label() == "main" {
                 match event {
+                    // The BI surface is an OS-level child window. Clicking back into the host can
+                    // leave it ordered behind the main window (the frame looks blank while the
+                    // document is still there), so restore it without taking keyboard focus.
+                    tauri::WindowEvent::Focused(true) => {
+                        online_bi_embed::raise_if_desired(window.app_handle());
+                    }
                     // A drag that lands the window on another display rebuilds its size for that
                     // display (debounced). Same-display moves are a no-op.
                     tauri::WindowEvent::Moved(_) => {
@@ -531,6 +537,7 @@ pub fn bindings() -> tauri3_specta::Bindings {
                 online_bi_embed::online_bi_embed_current_url,
                 online_bi_embed::online_bi_embed_page_state,
                 online_bi_embed::online_bi_embed_set_visible,
+                online_bi_embed::online_bi_embed_repaint,
                 online_bi_embed::online_bi_embed_set_theme,
                 online_bi_embed::online_bi_embed_set_sidebar,
                 online_bi_embed::online_bi_embed_collapse_sidebar,
@@ -554,6 +561,7 @@ pub fn bindings() -> tauri3_specta::Bindings {
                 providers::providers_read,
                 providers::providers_save,
                 providers::providers_save_custom,
+                providers::providers_import_profile,
                 providers::providers_remove_custom,
                 providers::providers_test,
                 providers::providers_test_model,

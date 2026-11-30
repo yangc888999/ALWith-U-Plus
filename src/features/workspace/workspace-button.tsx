@@ -1,4 +1,4 @@
-import { PanelsTopLeft } from "lucide-react"
+import { PanelLeftIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
@@ -34,12 +34,13 @@ export function WorkspaceButton() {
             variant="ghost"
             size="icon-xs"
             className="workspace-sidebar-toggle"
+            data-hover-background="none"
             aria-label={label}
             aria-expanded={expanded}
             aria-controls="file-workspace-panel"
             onClick={onClick}
           >
-            <PanelsTopLeft className="size-4" />
+            <PanelLeftIcon className="size-4" />
           </Button>
         }
       />

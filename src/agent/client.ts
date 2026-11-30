@@ -224,6 +224,13 @@ function stamp(): string {
  */
 const STALE_RUN_STATE_MS = 60_000
 
+/**
+ * A prompt normally enters ACP's running state almost immediately. If it remains idle beyond this
+ * window, the upstream rejected or dropped it before ACP could publish that transition. Keeping
+ * its prompt heartbeat then blocks model changes and queued messages behind a turn that never ran.
+ */
+const UNSTARTED_PROMPT_GRACE_MS = 10_000
+
 /** How often a parked model switch re-checks a settled conversation (see `parkModelSwitch`). */
 const PENDING_MODEL_RETRY_MS = 2_000
 
@@ -1507,19 +1514,33 @@ export class CodexClient extends CodexAcpClient<AppState> {
    * bounded by the 20-minute idle / 60-minute hard watchdog below.
    */
   private readonly promptInFlight = new Map<string, number>()
+  /** Start time for a prompt that has not yet reached a non-idle ACP state. */
+  private readonly promptStartedAt = new Map<string, number>()
   /** The last time a session's Runtime run row actually changed (see `runtimeRunningFresh`). */
   private readonly runChanges = new Map<string, { signature: string; at: number }>()
   /** The last time a session's own `clock` moved (see `sessionClockFresh`). */
   private readonly sessionClockChanges = new Map<string, { clock: number; at: number }>()
 
   private beginPrompt(id: string): void {
-    this.promptInFlight.set(id, (this.promptInFlight.get(id) ?? 0) + 1)
+    const active = this.promptInFlight.get(id) ?? 0
+    if (active === 0) this.promptStartedAt.set(id, Date.now())
+    this.promptInFlight.set(id, active + 1)
   }
 
   private endPrompt(id: string): void {
     const remaining = (this.promptInFlight.get(id) ?? 1) - 1
     if (remaining > 0) this.promptInFlight.set(id, remaining)
-    else this.promptInFlight.delete(id)
+    else {
+      this.promptInFlight.delete(id)
+      this.promptStartedAt.delete(id)
+    }
+  }
+
+  /** A request that never reached `running` is an orphan, not a turn that may hold the queue. */
+  private unstartedPromptExpired(id: string): boolean {
+    if (!this.promptInFlight.has(id) || this.state.sessions[id]?.state !== "idle") return false
+    const started = this.promptStartedAt.get(id)
+    return started !== undefined && Date.now() - started >= UNSTARTED_PROMPT_GRACE_MS
   }
 
   /**
@@ -1543,7 +1564,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
     // say. Without this guard a healthy turn silent for five minutes inside a tool call (or the
     // backend's `retry-after: 300` sleep) reads stalled, and the parked-switch watcher lands a
     // `setConfig` plus `cancel` in the middle of its stream — "stream disconnected".
-    if (this.promptInFlight.has(id)) return true
+    if (this.promptInFlight.has(id)) return !this.unstartedPromptExpired(id)
     const session = this.state.sessions[id]
     // A turn that died with an error often never delivers its final update, leaving `state` at
     // "running" forever. Trusting that flag unconditionally parked every later model pick behind
@@ -2535,8 +2556,8 @@ export class CodexClient extends CodexAcpClient<AppState> {
       // the Runtime does, and sending into that gap is what tore down the opening stream.
       if (
         session.state === "idle" &&
-        !this.runtimeRunningFresh(id) &&
-        !this.promptInFlight.has(id) &&
+        (!this.runtimeRunningFresh(id) || this.unstartedPromptExpired(id)) &&
+        (!this.promptInFlight.has(id) || this.unstartedPromptExpired(id)) &&
         !this.queuedTurns.has(id)
       ) {
         // Keep the row visible until the engine confirms acceptance. Removing it first lost the

@@ -6,6 +6,7 @@ import type { ReactNode } from "react"
 import { useMemo, useState } from "react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
+import { WorkspacePreviewActionsContext } from "../context"
 import { createWysiwygMarkdownIntegration } from "../markdown-wysiwyg"
 import { deleteTableColumnCommand, deleteTableRowCommand } from "../markdown-commands"
 import type { WysiwygLabels } from "../wysiwyg-types"
@@ -55,7 +56,12 @@ function fixture(text: string): PreviewProps {
       status: "loaded",
       loadError: null
     },
-    context: { readOnly: false, onChange: vi.fn(), onSave: vi.fn(), onError: vi.fn() },
+    context: {
+      readOnly: false,
+      onChange: vi.fn(),
+      onSave: vi.fn(),
+      onError: vi.fn()
+    },
     host: {
       pdfWorkerSrc: "worker.js",
       resolveResource: vi.fn(() => Promise.try(() => Promise.reject(new Error("Unexpected resource"))))
@@ -73,7 +79,10 @@ function Workbench({ props }: { props: PreviewProps }): ReactNode {
   return (
     <>
       <header>{actions}</header>
-      {provider.render(props.document, { ...props.context, setToolbarActions: setActions })}
+      {provider.render(props.document, {
+        ...props.context,
+        setToolbarActions: setActions
+      })}
     </>
   )
 }
@@ -136,13 +145,62 @@ afterEach(() => {
 // nodes, which throws. Toolbar commands dispatch scrollIntoView transactions, so stub the two
 // geometry probes with empty rects (the assertions are about document content, not scrolling).
 beforeEach(() => {
-  const empty = (): DOMRect => ({ x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0, toJSON: () => ({}) })
+  const empty = (): DOMRect => ({
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    toJSON: () => ({})
+  })
   const getClientRects = (): DOMRectList => {
-    return Object.assign([empty()], { item: (index: number) => (index === 0 ? empty() : null) }) as unknown as DOMRectList
+    return Object.assign([empty()], {
+      item: (index: number) => (index === 0 ? empty() : null)
+    }) as unknown as DOMRectList
   }
   Element.prototype.getClientRects = getClientRects
   Range.prototype.getClientRects = getClientRects
   Range.prototype.getBoundingClientRect = empty
+})
+
+test("the Markdown mode button portals into the preview's right-hand slot", async () => {
+  const slot = document.createElement("div")
+  slot.className = "workspace-preview-actions alwith-wysiwyg-toolbar"
+  document.body.append(slot)
+  const props = withWysiwyg(fixture("# Title\n"))
+  render(
+    <WorkspacePreviewActionsContext.Provider value={{ target: slot, setTarget: () => {} }}>
+      <Workbench props={props} />
+    </WorkspacePreviewActionsContext.Provider>
+  )
+  const edit = await screen.findByRole("button", { name: "Edit" }, { timeout: 5000 })
+  expect(edit.parentElement).toBe(slot)
+  expect(edit.closest(".alwith-wysiwyg-toolbar")).toBe(slot)
+  expect(screen.queryByRole("button", { name: "Bold" })).not.toBeNull()
+}, 15000)
+
+test("a writable Markdown document keeps 编辑 available while collaboration is establishing", async () => {
+  const props = fixture("# Shared\n")
+  // Drive reports `editable() === false` during its initial write-lease probe. That temporary
+  // state still disables formatting commands, but must not make the document-level Edit action
+  // look unavailable when the preview context is writable.
+  props.host.createMarkdownIntegration = () => ({
+    configure: () => {},
+    ready: () => Promise.resolve(),
+    dispose: () => {},
+    editable: () => false,
+    serialize: (text) => text,
+    applyExternal: () => false,
+    render: () => null
+  })
+  render(<Workbench props={withWysiwyg(props)} />)
+
+  const edit = await screen.findByRole("button", { name: "Edit" }, { timeout: 5000 })
+  expect(edit).toBeEnabled()
+  expect(screen.getByRole("button", { name: "Bold" })).toBeDisabled()
 })
 
 test("toolbar renders through render(), survives the outline revision, and coexists with the outline", async () => {
@@ -359,8 +417,7 @@ test("Drive base integration: all seven hooks forwarded once, render composed, f
     render: vi.fn(() => <aside>Drive surface</aside>)
   }
   const props = fixture("# Drive\n")
-  props.host.createMarkdownIntegration = (_document, context) =>
-    createWysiwygMarkdownIntegration(base, context, labels)
+  props.host.createMarkdownIntegration = (_document, context) => createWysiwygMarkdownIntegration(base, context, labels)
   const view = render(<Workbench props={props} />)
   await waitFor(() => expect(base.ready).toHaveBeenCalledTimes(1))
   expect(base.configure).toHaveBeenCalledTimes(1)

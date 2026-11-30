@@ -41,6 +41,31 @@ const resumeSession = method("  async resumeSession(request, onSubscribed", "  a
   readAdditionalDirectories: (_cwd: string, directories: string[]) => directories,
   hostThreadOptions: () => ({}), readSessionLineage: async () => null
 }).resumeSession
+const threadItemEntryPages = method("  async* threadItemEntryPages(threadId, options = {}) {", "  async* threadReplayTurnPages(", {
+  HISTORY_PAGE_ITEMS: 100,
+  REPLAY_MAX_BYTES: 8 * 1024 * 1024,
+  replayEntrySize: (value: unknown): number =>
+    typeof value === "string"
+      ? value.length
+      : Array.isArray(value)
+        ? value.reduce((total, entry) => total + (typeof entry === "string" ? entry.length : 0), 0)
+        : 0,
+  withHistoryTimeout: (page: Promise<unknown>) => page,
+  historyPages: async function* (
+    _threadId: string,
+    _method: string,
+    requestPage: (cursor: string | null) => Promise<{ data: unknown[]; nextCursor: string | null }>,
+    endsHistory?: (page: unknown[]) => boolean
+  ) {
+    let cursor: string | null = null
+    for (;;) {
+      const page = await requestPage(cursor)
+      yield page.data
+      if (page.nextCursor === null || endsHistory?.(page.data) === true) return
+      cursor = page.nextCursor
+    }
+  }
+}).threadItemEntryPages
 const rebind = method("  async rebindSessionProvider(session, model, force", "  async enqueueProviderUpdate(", {
   ModelId: { fromString: (model: string) => ({ model }) }, RequestError: requestErrors,
   isMissingRolloutError: () => false, isThreadNotMaterializedError: () => false,
@@ -186,6 +211,44 @@ test("legacy exec tool calls are normalized without touching the exec literals t
   }
 })
 
+test("large paginated replays request only a bounded newest history window", () => {
+  expect(source).toContain("var REPLAY_MAX_ITEMS = 1500;")
+  expect(source).toContain("var REPLAY_MAX_BYTES = 8 * 1024 * 1024;")
+  expect(source).toContain("function replayEntrySize(value)")
+  expect(source).toContain("maxItems: REPLAY_MAX_ITEMS")
+  expect(source).toContain("const pageSize = Math.min(HISTORY_PAGE_ITEMS, 25);")
+  expect(source).toContain('sortDirection: "desc"')
+  expect(source).toContain("entry.item.type === \"userMessage\"")
+})
+
+test("bounded replay keeps the oldest item at a complete user-turn boundary", async () => {
+  const pages = [
+    [
+      { item: { type: "agentMessage", id: "latest-answer", text: "answer" } },
+      { item: { type: "userMessage", id: "latest-question", content: [{ text: "question" }] } },
+      { item: { type: "agentMessage", id: "older-answer", text: "answer" } },
+      { item: { type: "userMessage", id: "older-question", content: [{ text: "question" }] } }
+    ]
+  ]
+  let listCall = 0
+  const result: unknown[][] = []
+  for await (const page of threadItemEntryPages.call({
+    threadItemsList: async () => {
+      listCall += 1
+      return listCall === 1 ? { data: [{ item: { id: "latest-answer" } }], nextCursor: null } : { data: pages[0], nextCursor: null }
+    }
+  }, "session", { maxItems: 3 })) {
+    result.push(page)
+  }
+  expect(result).toHaveLength(1)
+  expect((result[0] as Array<{ item: { id: string } }>).map((entry) => entry.item.id)).toEqual([
+    "older-question",
+    "older-answer",
+    "latest-question",
+    "latest-answer"
+  ])
+})
+
 test("streamed Responses frames only rename tool-call items named exec", () => {
   const frame = (item: Record<string, unknown>) => JSON.stringify({ type: "response.output_item.added", item })
   const rename = (item: Record<string, unknown>) => JSON.parse(normalizeResponsesFrame(frame(item)) as string).item.name
@@ -238,6 +301,23 @@ test("a shared-runtime gateway with identical routing changes model in place on 
   expect(fixture.calls.settings).toEqual([{ threadId: "same-thread", model: "same-config-enterprise/DS4.1" }])
 })
 
+test("a shared-runtime gateway changes model in place while the session is busy", async () => {
+  const fixture = rebindFixture()
+  fixture.routing.gateways.set("same-config-enterprise", {
+    ...fixture.routing.gateway("custom-enterprise"), id: "same-config-enterprise", name: "Same config enterprise",
+    bearerToken: "different-token", config: { model_catalog_json: "/tmp/other-catalog.json" }
+  })
+  fixture.agent.isSessionBusy = () => true
+  fixture.agent.activePrompts.set(fixture.session.sessionId, { completion: new Promise(() => {}) })
+
+  await fixture.switch("gateway:same-config-enterprise:DS4.1")
+
+  expect(fixture.calls.settings).toEqual([{ threadId: "same-thread", model: "same-config-enterprise/DS4.1" }])
+  expect(fixture.calls.resumes).toHaveLength(0)
+  expect(fixture.calls.unsubscribes).toHaveLength(0)
+  expect(fixture.calls.reservations).toBe(0)
+})
+
 test("same logical gateway is a no-op unless forced", async () => {
   const fixture = rebindFixture()
   await fixture.switch(fixture.session.currentModelId)
@@ -284,8 +364,8 @@ test("explicit native and qualified picks sharing a slug resolve to distinct rou
   expect(fixture.calls.configs).toEqual([null])
   expect(fixture.calls.resumes[0]).toMatchObject({ threadId: "same-thread", model: "DS4.1", modelProvider: "alwith", config: {} })
   const pinned = rebindFixture(undefined, "custom-enterprise")
-  await expect(pinned.switch("DS4.1")).rejects.toThrow("pinned")
-  expect(pinned.calls.unsubscribes).toHaveLength(0)
+  await pinned.switch("DS4.1")
+  expect(pinned.calls.resumes[0]).toMatchObject({ model: "DS4.1", modelProvider: "openai" })
 })
 
 test("reopening a shared thread restores only its recorded logical route", async () => {
@@ -331,23 +411,22 @@ test("failed rollback closes the session and still releases the reservation", as
   expect(fixture.calls.authReads).toEqual([])
 })
 
-test("busy sessions and active prompts reject cross-gateway switches before resuming", async () => {
+test("busy sessions stage a shared-runtime cross-gateway switch through thread settings", async () => {
   for (const busy of [true, false]) {
     const fixture = rebindFixture()
     fixture.agent.isSessionBusy = () => busy
     if (!busy) fixture.agent.activePrompts.set(fixture.session.sessionId, {})
-    await expect(fixture.switch("gateway:other-enterprise:DS4.1")).rejects.toThrow("Wait for the current turn")
+    await fixture.switch("gateway:other-enterprise:DS4.1")
+    expect(fixture.calls.settings).toEqual([{ threadId: "same-thread", model: "other-enterprise/DS4.1" }])
     expect(fixture.calls.resumes).toHaveLength(0)
     expect(fixture.calls.reservations).toBe(0)
     expect(fixture.calls.restarts).toBe(0)
   }
 })
 
-test("legacy provider pinning still rejects vendor changes unless forced", async () => {
+test("legacy provider metadata no longer blocks an explicit vendor change", async () => {
   const fixture = rebindFixture(undefined, "custom-enterprise")
-  await expect(fixture.switch("gateway:other-enterprise:DS4.1")).rejects.toThrow('pinned to the "custom-enterprise" provider')
-  expect(fixture.calls.resumes).toHaveLength(0)
-  await fixture.switch("gateway:other-enterprise:DS4.1", true)
+  await fixture.switch("gateway:other-enterprise:DS4.1")
   expect(fixture.calls.resumes).toHaveLength(1)
   expect(fixture.session.authProvider).toBe("alwith")
 })
@@ -396,24 +475,31 @@ test("a loaded thread is detached before retrying so the new model can land", as
     }
   }
   await fixture.switch("DS4.1")
-  expect(fixture.calls.resumes.map((params) => params.model)).toEqual([
-    "DS4.1",
-    "DS4.1"
-  ])
-  expect(fixture.calls.unsubscribes).toHaveLength(2)
+  expect(fixture.calls.settings).toEqual([{ threadId: "same-thread", model: "DS4.1" }])
+  expect(fixture.calls.resumes.map((params) => params.model)).toEqual(["DS4.1"])
+  expect(fixture.calls.unsubscribes).toHaveLength(1)
   expect(fixture.calls.authReads).toEqual(["alwith"])
 })
 
-test("a shared runtime acknowledging the old logical model cannot confirm a switch", async () => {
+test("a shared runtime accepts a stale resume echo after thread settings updated the routed model", async () => {
   const fixture = rebindFixture()
   fixture.respond = (params) => ({ thread: { id: params.threadId }, model: "custom-enterprise/DS4.1", modelProvider: "alwith" })
   fixture.agent.activePrompts.set("unrelated-thread", { completion: new Promise(() => {}) })
-  await expect(fixture.switch("gateway:other-enterprise:DS4.1")).rejects.toThrow("did not match")
-  expect(fixture.calls.resumes.map((call) => call.model)).toEqual([
-    ...Array(9).fill("other-enterprise/DS4.1"), "custom-enterprise/DS4.1"
-  ])
-  expect(fixture.calls.authReads).toEqual([])
+  await fixture.switch("gateway:other-enterprise:DS4.1")
+  expect(fixture.calls.settings).toEqual([{ threadId: "same-thread", model: "other-enterprise/DS4.1" }])
+  expect(fixture.calls.resumes.map((call) => call.model)).toEqual(["other-enterprise/DS4.1"])
+  expect(fixture.calls.authReads).toEqual(["alwith"])
   expect(fixture.calls.closed).toBe(0)
+})
+
+test("a stale shared-runtime resume stays rejected when thread settings cannot stage the model", async () => {
+  const fixture = rebindFixture()
+  fixture.client.appServerClient.threadSettingsUpdate = async () => {
+    throw new Error("unsupported")
+  }
+  fixture.respond = (params) => ({ thread: { id: params.threadId }, model: "custom-enterprise/DS4.1", modelProvider: "alwith" })
+  await expect(fixture.switch("gateway:other-enterprise:DS4.1")).rejects.toThrow("did not match")
+  expect(fixture.calls.authReads).toEqual([])
 })
 
 test("an unconfirmed rollback closes the session rather than accepting a prompt on an unknown route", async () => {

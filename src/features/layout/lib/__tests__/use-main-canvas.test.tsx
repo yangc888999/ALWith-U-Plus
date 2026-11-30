@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import type { TrackpadGesture } from "@/bindings"
 import { initI18n } from "@/lib/i18n"
 
-import { useMainCanvas } from "../use-main-canvas"
+import { isCanvasPanExcluded, useMainCanvas } from "../use-main-canvas"
 
 const native = vi.hoisted(() => ({
   enabled: false,
@@ -116,6 +116,21 @@ test("disabling the preference disposes the active listener and reenabling insta
   view.unmount()
   expect(firstStop).toHaveBeenCalledTimes(1)
   expect(secondStop).toHaveBeenCalledTimes(1)
+})
+
+test("chat transcript and composer never start a canvas pan", () => {
+  const host = document.createElement("div")
+  host.innerHTML = `
+    <div data-chat-content><p id="transcript-text">hello</p></div>
+    <div data-composer><div id="composer-blank"></div><textarea id="composer-input"></textarea></div>
+    <div id="canvas-blank"></div>
+    <button id="toolbar-button"></button>
+  `
+  expect(isCanvasPanExcluded(host.querySelector("#transcript-text"))).toBe(true)
+  expect(isCanvasPanExcluded(host.querySelector("#composer-blank"))).toBe(true)
+  expect(isCanvasPanExcluded(host.querySelector("#composer-input"))).toBe(true)
+  expect(isCanvasPanExcluded(host.querySelector("#toolbar-button"))).toBe(true)
+  expect(isCanvasPanExcluded(host.querySelector("#canvas-blank"))).toBe(false)
 })
 
 test("disabling during async setup cleans the late listener without installing another", async () => {

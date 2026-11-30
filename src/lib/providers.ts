@@ -347,8 +347,12 @@ export function resolveSessionModel(
         console.info(`[models] recovered bare model ${identity.modelId} -> ${aliases[0]}`)
         return aliases[0] ?? null
       }
-      if (aliases.length > 1)
+      if (aliases.length > 1) {
         console.warn(`[models] ambiguous bare model ${identity.modelId}: ${aliases.join(", ")}`)
+        // A bare id shared by multiple gateways has no safe route. Let the caller surface the
+        // unresolved selection instead of sending it as a native ChatGPT model by accident.
+        return null
+      }
     }
     return model
   } else if (identity?.kind === "invalid") {
@@ -545,6 +549,16 @@ export function getProviderSnapshot(): ProviderSnapshot | null {
   return cachedSnapshot
 }
 
+/** Read-only store subscription for surfaces that only mirror the already-loaded snapshot. */
+export function subscribeProviderSnapshot(listener: () => void): () => void {
+  snapshotListeners.add(listener)
+  return () => snapshotListeners.delete(listener)
+}
+
+export function providerSnapshotValue(): ProviderSnapshot | null {
+  return cachedSnapshot
+}
+
 /** Changes affecting busy provider sessions remain pending in the adapter. */
 function providerApplicationPending(error: unknown): boolean {
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : String(error)
@@ -573,6 +587,11 @@ export function saveProviderKey(
 }
 export function saveCustomProvider(revision: number, input: CustomProviderInput): Promise<ProviderSnapshot> {
   return refreshProviderSnapshot(commands.providersSaveCustom({ input, expectedRevision: revision }))
+}
+
+/** Merge an agent-written `provider-profiles.json`; false means the file did not change. */
+export function importProviderProfile(): Promise<boolean> {
+  return commands.providersImportProfile()
 }
 export function removeCustomProvider(revision: number, providerId: string): Promise<ProviderSnapshot> {
   return refreshProviderSnapshot(commands.providersRemoveCustom({ providerId, expectedRevision: revision }))

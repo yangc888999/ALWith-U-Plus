@@ -57,6 +57,74 @@ export function patchAdapter(source: string): string {
       }
     }`
   )
+  // A paginated replay used to read every item from the first turn before sending anything to
+  // the UI. A large thread therefore built a second full copy in the adapter and a third copy in
+  // the webview. Read the newest bounded window instead; the Codex thread itself remains intact
+  // and the active session still has its complete remote context.
+  replace(
+    'var HISTORY_PAGE_ITEMS = 100;\nvar HISTORY_PAGE_TIMEOUT_MS = 60000;',
+    `var HISTORY_PAGE_ITEMS = 100;
+var HISTORY_PAGE_TIMEOUT_MS = 60000;
+var REPLAY_MAX_ITEMS = 1500;
+var REPLAY_MAX_BYTES = 8 * 1024 * 1024;
+function replayEntrySize(value) {
+  if (typeof value === "string") return value.length;
+  if (Array.isArray(value)) return value.reduce((total, item) => total + replayEntrySize(item), 0);
+  if (value !== null && typeof value === "object") return Object.values(value).reduce((total, item) => total + replayEntrySize(item), 0);
+  return 0;
+}`
+  )
+  replace(
+    '    const pages = historyPages(threadId, "thread/items/list", (cursor) => this.threadItemsList({\n      threadId,\n      turnId,\n      cursor,\n      limit: HISTORY_PAGE_ITEMS,\n      sortDirection: "asc"\n    }), (page) => page.some((entry) => entry.item.id === lastItemId));',
+    `    const maxItems = options.maxItems;
+    if (typeof maxItems === "number" && maxItems > 0) {
+      let collected = 0;
+      let bytes = 0;
+      const pageSize = Math.min(HISTORY_PAGE_ITEMS, 25);
+      const newestPages = historyPages(threadId, "thread/items/list", (cursor) => this.threadItemsList({
+        threadId,
+        turnId,
+        cursor,
+        limit: pageSize,
+        sortDirection: "desc"
+      }), (page) => {
+        for (const entry of page) {
+          collected += 1;
+          bytes += replayEntrySize(entry);
+          if ((collected >= maxItems || bytes >= REPLAY_MAX_BYTES) && entry.item.type === "userMessage") return true;
+          if (collected >= maxItems * 2 || bytes >= REPLAY_MAX_BYTES * 2) return true;
+        }
+        return false;
+      });
+      const newest = [];
+      for await (const page of newestPages)
+        newest.push(...page);
+      let selectedEnd = Math.min(maxItems, newest.length);
+      let selectedBytes = 0;
+      for (let index = 0; index < newest.length; index++) {
+        selectedBytes += replayEntrySize(newest[index]);
+        if (index > 0 && (index >= maxItems || selectedBytes >= REPLAY_MAX_BYTES) && newest[index].item.type === "userMessage") {
+          selectedEnd = index + 1;
+          break;
+        }
+      }
+      const selected = newest.slice(0, selectedEnd).reverse();
+      if (selected.length > 0)
+        yield selected;
+      return;
+    }
+    const pages = historyPages(threadId, "thread/items/list", (cursor) => this.threadItemsList({
+      threadId,
+      turnId,
+      cursor,
+      limit: HISTORY_PAGE_ITEMS,
+      sortDirection: "asc"
+    }), (page) => page.some((entry) => entry.item.id === lastItemId));`
+  )
+  replace(
+    'history = this.codexClient.threadItemEntryPages(response.thread.id, { lastItemCursor: response.itemsBackwardsCursor });',
+    'history = this.codexClient.threadItemEntryPages(response.thread.id, { lastItemCursor: response.itemsBackwardsCursor, maxItems: REPLAY_MAX_ITEMS });'
+  )
   replace(
     '        sessionState.titleGen.onTurnCompleted(promptText);',
     `        const catalog = promptClient.providerCatalog;
@@ -82,9 +150,14 @@ export function patchAdapter(source: string): string {
         if (!request.sessionId) return { model, gatewayId: null, modelProvider: this.getModelProvider() };
         const { thread } = await this.codexClient.threadRead({ threadId: request.sessionId });
         const provider = thread.modelProvider;
-        if (provider && provider !== "alwith" && provider !== catalog.nativeModelProvider())
-          throw RequestError.invalidRequest(undefined, 'This chat is pinned to the "' + provider + '" provider; start a new chat to switch vendors');
-        return { model, gatewayId: null, modelProvider: provider ?? this.getModelProvider() };
+        return {
+          model,
+          gatewayId: null,
+          modelProvider:
+            provider !== undefined && catalog.hasGateway(provider)
+              ? catalog.nativeModelProvider()
+              : provider ?? this.getModelProvider()
+        };
       }`
   )
   replace(
@@ -175,8 +248,23 @@ export function patchAdapter(source: string): string {
     const currentGateway = gatewayOf(currentModel);
     const nativeRuntime = session.authProvider === "alwith" ? "alwith" : catalog.nativeModelProvider();
     const target = runtimeOf(targetGateway) ?? nativeRuntime;
-    // The recorded provider remains authoritative for legacy vendor-pinned threads.
-    const current = session.authProvider ?? runtimeOf(currentGateway);`
+    // Normalize a recorded gateway id to its shared runtime. Legacy unknown providers stay opaque
+    // and therefore still require the guarded resume path rather than being silently reassigned.
+    const recordedProvider = session.authProvider;
+    const current =
+      recordedProvider !== null && recordedProvider !== undefined && catalog.hasGateway(recordedProvider)
+        ? runtimeOf(recordedProvider)
+        : recordedProvider ?? runtimeOf(currentGateway);`
+  )
+  replace(
+    `    if (!force && current !== null && current !== target && catalog.hasGateway(current)) {
+      throw RequestError.invalidRequest(
+        undefined,
+        \`This chat is pinned to the "\${current}" provider; start a new chat to switch vendors\`
+      );
+    }
+`,
+    ""
   )
   replace(
     `    // \`null\` means "no gateway" (a plain model). Two nulls used to compare equal and skip the
@@ -191,13 +279,21 @@ export function patchAdapter(source: string): string {
       return JSON.stringify({ runtimeId: gateway.runtimeId, baseUrl: gateway.baseUrl });
     };
     const sameGatewayConfig = targetGateway !== null && currentGateway !== null && gatewayRouting(targetGateway) === gatewayRouting(currentGateway);
-    const sameRuntime = target !== null && target === current;`
+    const sameRuntime = target !== null && target === current;
+    const sessionBusy = () => this.isSessionBusy(session.sessionId) || this.activePrompts.has(session.sessionId);`
   )
   replace(
-    '      throw RequestError.invalidRequest(undefined, "Wait for the current turn before changing its provider");\n    }\n    const reservation =',
-    `      throw RequestError.invalidRequest(undefined, "Wait for the current turn before changing its provider");
+    `    if (this.isSessionBusy(session.sessionId) || this.activePrompts.has(session.sessionId)) {
+      throw RequestError.invalidRequest(undefined, "Wait for the current turn before changing its provider");
     }
-    if (!force && sameRuntime && (targetGateway === currentGateway || sameGatewayConfig)) {
+    const reservation =`,
+    `    if (!force && sameRuntime && targetGateway === null && currentGateway === null) {
+      if (sessionBusy()) {
+        throw RequestError.invalidRequest(undefined, "Wait for the current turn before changing its provider");
+      }
+      return;
+    }
+    if (!force && sameRuntime && targetGateway !== null && currentGateway !== null && sameGatewayConfig) {
       if (currentModel !== model && typeof this.codexAcpClient.appServerClient.threadSettingsUpdate === "function") {
         try {
           await this.codexAcpClient.appServerClient.threadSettingsUpdate({
@@ -208,13 +304,42 @@ export function patchAdapter(source: string): string {
       }
       return;
     }
+    if (sessionBusy()) {
+      // Routed providers share the local alwith runtime. Codex accepts a thread settings update
+      // while the current turn is still streaming, so use it to stage the selected route for the
+      // next turn instead of rejecting a perfectly valid cross-vendor pick.
+      if (!force && sameRuntime && currentModel !== model && typeof this.codexAcpClient.appServerClient.threadSettingsUpdate === "function") {
+        await this.codexAcpClient.appServerClient.threadSettingsUpdate({
+          threadId: session.sessionId,
+          model: catalog.upstreamModel(model)
+        });
+        return;
+      }
+      throw RequestError.invalidRequest(undefined, "Wait for the current turn before changing its provider");
+    }
     const reservation =`
   )
   replace(
     `        if (target !== null && metadata.modelProvider !== target) {
           for (let attempt = 0; attempt < 3 && metadata.modelProvider !== target; attempt++) {
             await Promise.allSettled([...this.activePrompts.values()].map((prompt) => (prompt?.completion instanceof Promise ? prompt.completion.catch(() => {}) : Promise.resolve())));`,
-    `        const matchesRoute = (result) => matchesSelection(result, model, target, catalog);
+    `        // A shared runtime can retain its old logical model in resume metadata even after
+        // thread/settings/update accepted the new routed model. The update is the authoritative
+        // in-place switch for that runtime; keep resume for its per-gateway thread config, but do
+        // not turn a stale metadata echo into a false cross-vendor failure.
+        let settingsModelApplied = false;
+        if (sameRuntime && currentModel !== model && typeof client.appServerClient.threadSettingsUpdate === "function") {
+          try {
+            await client.appServerClient.threadSettingsUpdate({
+              threadId: session.sessionId,
+              model: catalog.upstreamModel(model)
+            });
+            settingsModelApplied = true;
+          } catch { /* resume remains the fallback when this rollout lacks the settings update */ }
+        }
+        const matchesRoute = (result) =>
+          matchesSelection(result, model, target, catalog) ||
+          (settingsModelApplied && sameRuntime && result.modelProvider === target);
         if (!matchesRoute(metadata)) {
           for (let attempt = 0; attempt < 8 && !matchesRoute(metadata); attempt++) {`
   )
@@ -309,6 +434,26 @@ class ResponsesProxy {`
   replace(
     "      downstream.send(data, { binary }, (error) => {",
     "      downstream.send(binary ? data : normalizeWsFrame(data), { binary }, (error) => {"
+  )
+  // Custom Responses providers can advertise the upstream priority tier in their profile. The
+  // provider-set metadata is the only path that reaches the session model catalog, so carry the
+  // flag into the model row that `modelSupportsFast` reads.
+  replace(
+    `      models.push({
+        id: entry["id"],
+        name: typeof entry["label"] === "string" && entry["label"].length > 0 ? entry["label"] : entry["id"],
+        description: typeof entry["description"] === "string" ? entry["description"] : null
+      });`,
+    `      models.push({
+        id: entry["id"],
+        name: typeof entry["label"] === "string" && entry["label"].length > 0 ? entry["label"] : entry["id"],
+        description: typeof entry["description"] === "string" ? entry["description"] : null,
+        fastMode: entry["fastMode"] === true
+      });`
+  )
+  replace(
+    "    additionalSpeedTiers: [],",
+    '    additionalSpeedTiers: model.fastMode === true ? ["priority"] : [],'
   )
   return source
 }

@@ -111,11 +111,13 @@ export interface ModelOption {
   defaultEffort: string | null
   /** 是否支持 Effort 选择。 */
   effortSupported: boolean
-  /** GPT 家族才支持加速（上游口径）。 */
+  /** Native GPT or a custom provider that advertises the priority tier. */
   fastCapable: boolean
   fastMode: boolean
   contextWindow: number | null
   icon: ModelIconKind
+  /** Provider icon supplied by a custom profile; overrides the generic provider glyph. */
+  iconUrl?: string | null
   /** 稳定排序序号。 */
   order: number
   selected: boolean
@@ -229,9 +231,26 @@ function pickShortlist(source: ModelOptionsSource): CustomModel[] {
  */
 export function modelShortLabel(id: string, label: string): string | null {
   const preset = presentationTable[id]?.shortLabel
-  if (preset === undefined || preset.trim() === "") return null
-  const cleaned = cleanModelLabel(preset)
-  return cleaned === label ? null : cleaned
+  if (preset !== undefined && preset.trim() !== "") {
+    const cleaned = cleanModelLabel(preset)
+    return cleaned === label ? null : cleaned
+  }
+  return compactModelLabel(label)
+}
+
+/**
+ * 供应商目录里的长名只在触发器上保留「代数 + 档位」。企业网关的模型 id 会随目录更新带日期
+ * 后缀（`deepseek-v4.1-flash-1017` → `...-1102`），所以按名字归一化，而不是逐条维护 id。
+ * 完整名称仍保留在菜单行和悬停标题中；这里只负责 UI 上的紧凑文案。
+ */
+export function compactModelLabel(label: string): string | null {
+  const cleaned = cleanModelLabel(label)
+  const deepseek = /^deepseek[\s._-]*v?\s*(\d+(?:\.\d+)?)\s*[\s._-]*flash(?:\b.*)?$/i.exec(cleaned)
+  if (deepseek !== null) {
+    const compact = `${deepseek[1]} Flash`
+    return compact === cleaned ? null : compact
+  }
+  return null
 }
 
 function toOption(
@@ -249,11 +268,13 @@ function toOption(
   // "Flash"），并不代表用户改过名。旧写法把它当成「显式命名」，于是紧凑短名表永远让位，
   // 触发器上只剩供应商给的裸词。只有和目录 label 不同才算用户命名，短名表才该退出。
   const catalogLabel = cleanModelLabel(displayModelLabel(entry.id, entry.label) ?? entry.label)
-  const explicit = displayModelLabel(entry.id)
-  const renamed = explicit !== null && cleanModelLabel(explicit) !== catalogLabel ? explicit : null
-  const label = cleanModelLabel(renamed ?? catalogLabel)
-  const shortLabel = renamed !== null ? label : modelShortLabel(entry.id, label)
+  // A name the user saved in 可用模型 is explicit, even when the engine catalogue happens to carry
+  // the same string. The compact alias table must yield to it or a rename looks like it never took.
+  const explicit = entry.labelExplicit ? cleanModelLabel(entry.label) : displayModelLabel(entry.id)
+  const label = cleanModelLabel(explicit ?? catalogLabel)
+  const shortLabel = explicit !== null ? label : modelShortLabel(entry.id, label)
   const fastMode = fastModes === null ? modelFastModeFor(entry.id) : fastModes[entry.id] === true
+  const fastCapable = entry.fastCapable ?? isNative
   return {
     id: entry.id,
     label,
@@ -266,10 +287,11 @@ function toOption(
     efforts: entry.efforts,
     defaultEffort: entry.defaultEffort,
     effortSupported: entry.efforts.length > 0,
-    fastCapable: isNative,
-    fastMode: isNative && fastMode,
+    fastCapable,
+    fastMode: fastCapable && fastMode,
     contextWindow: entry.contextWindow,
     icon: modelIconKind(entry.groupId, entry.id),
+    iconUrl: entry.iconUrl ?? null,
     order: index,
     selected: entry.id === selectedId,
     isNative
@@ -343,31 +365,30 @@ function nativeModelCatalogSafe(source: ModelOptionsSource): Array<{ id: string 
  */
 export function resolveModelOptions(source: ModelOptionsSource): ModelOptionsResult {
   const shortlist = pickShortlist(source)
+  // Distinguish "the user maintains a shortlist" from "there is no shortlist yet" before any
+  // engine-id correction. An explicitly disabled list is still configured and must stay empty.
+  const fromSnapshot = source.providerSnapshot === null ? [] : providerBuiltInModels(source.providerSnapshot, "openai")
+  const shortlistConfigured =
+    shortlist.length > 0 ||
+    source.savedOverrides !== undefined ||
+    fromSnapshot.length > 0 ||
+    (nativeModelOverrides()?.length ?? 0) > 0
   // 用引擎目录校正 shortlist：短名单只能填顺序 / 开关 / 别名，不能保留引擎不提供的原生模型。
-  const engineIds = engineNativeIds(source)
+  // A configured shortlist keeps every enabled row regardless of the engine's recommended subset.
+  // The catalog is still passed below for effort metadata; it just does not decide membership.
+  const engineIds = shortlistConfigured ? null : engineNativeIds(source)
   const corrected =
     engineIds === null
       ? shortlist
       : shortlist.filter((model) => isGatewayModelIdentity(model.api_id) || engineIds.has(model.api_id))
-  // 区分「首启，还没有任何可用模型」与「用户明确把模型全关了」：前者才允许引擎目录做初始清单。
-  const fromSnapshot = source.providerSnapshot === null ? [] : providerBuiltInModels(source.providerSnapshot, "openai")
-  const shortlistConfigured =
-    corrected.length > 0 ||
-    source.savedOverrides !== undefined ||
-    fromSnapshot.length > 0 ||
-    (nativeModelOverrides()?.length ?? 0) > 0
-  // 只有「首启、还没维护过可用模型」才允许引擎目录进入裁决。一旦用户维护过 shortlist，
-  // 哪怕把每一行都关掉（没有任何 enabled 行），也必须把引擎目录彻底挡在外面：底层
-  // `resolveModelConfig` 在 saved 为空时会回落到 `catalogRows(catalog)`，把会话推荐子集里的
-  // Astra/Sol 重新放回四个窗口，用户「全部禁用」的设置就形同虚设。QA-B2 正是这个边界。
-  // 引擎目录只影响首启初始清单；非原生网关组由 `presentModelCatalog` 的展示兼容层与
-  // `providerSnapshot` 提供，不依赖这里放行。
-  const useEngineCatalog = !shortlistConfigured
   const config = resolveModelConfig({
     providerSnapshot: source.providerSnapshot,
-    native: useEngineCatalog ? source.native : undefined,
-    sessionOptions: useEngineCatalog ? source.sessionOptions : undefined,
+    // Metadata always flows in. `shortlistConfigured` below stops the catalog from becoming a
+    // fallback candidate list when the user has disabled every row.
+    native: source.native,
+    sessionOptions: source.sessionOptions,
     savedOverrides: corrected,
+    shortlistConfigured,
     tombstones: source.tombstones ?? undefined
   })
 
@@ -411,5 +432,9 @@ export function resolveModelOptions(source: ModelOptionsSource): ModelOptionsRes
 /** 触发器显示名：紧凑名优先，并去掉网关路由前缀（发送仍用完整 id）。 */
 export function modelTriggerLabel(option: Pick<ModelOption, "label" | "shortLabel">): string {
   const raw = cleanModelLabel(option.shortLabel ?? option.label)
-  return modelDisplayId(raw)
+  // `shortLabel` can equal the catalogue label for provider rows (the catalogue owns that row), so
+  // the compact-name pass has to run here too. Menus still render `label`, keeping the full name
+  // available where there is room; only the narrow trigger is shortened.
+  const compact = compactModelLabel(raw) ?? raw
+  return modelDisplayId(compact)
 }

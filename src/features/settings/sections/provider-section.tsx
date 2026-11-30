@@ -637,7 +637,7 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
  * vendor favicon, which 404s for some hosts (e.g. Xiaomi/MiMo). When the favicon fails to load we
  * swap to a drawn mark for known hosts, else the neutral server glyph — never a broken image.
  */
-function CustomProviderIcon({ baseUrl }: { baseUrl: string | null }) {
+function CustomProviderIcon({ baseUrl, iconUrl }: { baseUrl: string | null; iconUrl: string | null }) {
   const [failed, setFailed] = useState(false)
   const drawn = useMemo(() => {
     let host = ""
@@ -649,7 +649,9 @@ function CustomProviderIcon({ baseUrl }: { baseUrl: string | null }) {
     if (/xiaomi|mi\.com|mimo/i.test(host)) return <MimoLogo className="size-5 shrink-0" />
     return <ServerIcon className="size-5 shrink-0" />
   }, [baseUrl])
-  const icon = faviconUrl(baseUrl)
+  const icon = iconUrl !== null && iconUrl.trim() !== "" ? iconUrl : faviconUrl(baseUrl)
+  const named = icon !== null ? PROVIDERS.find((provider) => provider.id === icon) : undefined
+  if (named !== undefined) return <ProviderMark provider={named} className="size-5 shrink-0" />
   if (icon === null || failed) return drawn
   return <img src={icon} alt="" className="size-5 shrink-0 rounded object-contain" onError={() => setFailed(true)} />
 }
@@ -721,7 +723,7 @@ export function ProviderTabs({
             name={provider.name}
             active={activeId === provider.id}
             configured
-            icon={<CustomProviderIcon baseUrl={provider.baseUrl} />}
+            icon={<CustomProviderIcon baseUrl={provider.baseUrl} iconUrl={provider.icon ?? null} />}
             onClick={() => onSelect(provider.id)}
           />
         )
@@ -2530,6 +2532,7 @@ export function CustomProviderEditor({
   const [showKey, setShowKey] = useState(false)
   const [modelsOpen, setModelsOpen] = useState(provider === null)
   const [previewModels, setPreviewModels] = useState(provider?.models ?? [])
+  const [fastModels, setFastModels] = useState<string[]>(provider?.fastModels ?? [])
   const [modelsJson, setModelsJson] = useState(
     provider ? JSON.stringify(provider.models, null, 2) : NEW_PROVIDER_MODELS_JSON
   )
@@ -2549,6 +2552,7 @@ export function CustomProviderEditor({
     name.trim() !== provider?.name ||
     baseUrl.trim() !== provider.baseUrl ||
     apiKey.trim() !== "" ||
+    JSON.stringify([...fastModels].sort()) !== JSON.stringify([...(provider?.fastModels ?? [])].sort()) ||
     modelsJson !== JSON.stringify(provider.models, null, 2)
 
   // Which models the editor's JSON currently lists, so the fetched list can show + or - per model.
@@ -2705,6 +2709,7 @@ export function CustomProviderEditor({
       name: name.trim(),
       baseUrl: baseUrl.trim(),
       models,
+      fastModels,
       ...(apiKey.trim() === "" ? {} : { apiKey: apiKey.trim() })
     })
     if (saved) onSaved(id)
@@ -2713,7 +2718,7 @@ export function CustomProviderEditor({
   return (
     <div className="space-y-5 rounded-xl border p-5">
       <div className="flex items-center gap-3">
-        <ServerIcon className="size-6 shrink-0" />
+        <CustomProviderIcon baseUrl={provider?.baseUrl ?? null} iconUrl={provider?.icon ?? null} />
         <div className="min-w-0 flex-1">
           <h3 className="text-sm font-medium break-words">{provider?.name || t("provider.addCustom")}</h3>
           <div className="mt-0.5 text-xs text-muted-foreground">{t("provider.customDescription")}</div>
@@ -2888,9 +2893,33 @@ export function CustomProviderEditor({
                       ))}
                     </SelectContent>
                   </Select>
-                  {/* Acceleration is a built-in-provider capability; keep the column so both
-                      tables line up, exactly as the built-in table does for gateways. */}
-                  <span className="text-center text-xs text-muted-foreground">-</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className={cn(
+                      "justify-self-center",
+                      fastModels.includes(model.api_id) ? "text-emerald-500" : "text-muted-foreground"
+                    )}
+                    aria-label={t("provider.modelFastMode")}
+                    aria-pressed={fastModels.includes(model.api_id)}
+                    title={t("provider.modelFastModeHint")}
+                    onClick={() =>
+                      setFastModels((current) => {
+                        const next = current.includes(model.api_id)
+                          ? current.filter((item) => item !== model.api_id)
+                          : [...current, model.api_id]
+                        setModelFastMode(gatewayModelId(id, model.api_id), next.includes(model.api_id))
+                        return next
+                      })
+                    }
+                  >
+                    <Zap
+                      className="size-4"
+                      fill={fastModels.includes(model.api_id) ? "currentColor" : "none"}
+                      aria-hidden="true"
+                    />
+                  </Button>
                   <Button
                     variant="ghost"
                     size="icon-sm"

@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use tauri::State;
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -338,12 +339,32 @@ pub fn delete_chat_directory(path: String) -> Result<(), String> {
 
 /// Native folder picker for "new project": the chosen directory becomes a project.
 #[tauri3_specta::command]
-pub fn pick_project_directory() -> Result<Option<String>, String> {
+pub async fn pick_project_directory() -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
     {
         let script = r#"POSIX path of (choose folder with prompt "选择项目目录")"#;
-        let output =
-            std::process::Command::new("osascript").args(["-e", script]).output().map_err(|error| error.to_string())?;
+        let output = tauri::async_runtime::spawn_blocking(move || -> Result<std::process::Output, String> {
+            let mut child = std::process::Command::new("osascript")
+                .args(["-e", script])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .map_err(|error| error.to_string())?;
+            let deadline = Instant::now() + Duration::from_secs(30);
+            loop {
+                if child.try_wait().map_err(|error| error.to_string())?.is_some() {
+                    break Ok(child.wait_with_output().map_err(|error| error.to_string())?);
+                }
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("选择项目目录超时，请重试".to_string());
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        })
+        .await
+        .map_err(|error| format!("项目目录选择任务失败: {error}"))??;
         if !output.status.success() {
             return Ok(None);
         }
