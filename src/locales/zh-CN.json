@@ -856,6 +856,8 @@
     "startSurfaceChat": "聊天",
     "startSurfaceWork": "工作",
     "composerPredictionsDesc": "回复后建议下一条消息，按 Tab 可填入并继续编辑。",
+    "performanceMode": "性能模式",
+    "performanceModeDesc": "降低历史回放和界面刷新频率，适合低端设备；不影响模型执行。",
     "externalEditor": "打开项目用",
     "externalEditorDesc": "聊天项目文件夹「用…打开」时使用的应用。",
     "account": "账户",

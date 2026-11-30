@@ -28,6 +28,7 @@ import { describeError } from "@/lib/error-text"
 import { groupByDirectory } from "@/lib/groups"
 import { snapshotProjectMemory } from "@/lib/project-memory"
 import { isTemporaryChatDir } from "@/lib/quick-chat"
+import { useBooleanSetting } from "@/lib/use-boolean-setting"
 
 import { ChatActionsMenu } from "./chat-actions-menu"
 import { ChatBranchProvider } from "./chat-branches"
@@ -48,6 +49,7 @@ import { ModelEntry } from "./composer/model-entry"
 import { ChatSearch } from "./dialogs/chat-search"
 import { FilePreviewModal } from "./dialogs/file-preview-modal"
 import { ImageLightbox } from "./dialogs/image-lightbox"
+import { deferHistoricalImages } from "./codex/deferred-images"
 import { ChatDirectoryContext, ChatOpenSessionContext } from "./file-actions"
 import { appendQuote, SelectionMenu } from "./selection-menu"
 import { useOrchestrationProviderWarning } from "./use-orchestration-provider-warning"
@@ -77,7 +79,7 @@ const PERF_MIN_ITEMS = 20
 // batch re-paints up to 30 turns ~60 times a second and competes with the ingest itself, which is
 // what makes opening a long history feel stuck. While a replay runs the transcript handed to the
 // conversation is refreshed on this calm cadence instead; the store keeps every item either way.
-const REPLAY_RENDER_INTERVAL_MS = 400
+const REPLAY_RENDER_INTERVAL_MS = 650
 
 /** Walk backwards from the tail instead of indexing the whole transcript: on a 10k-item replay
  *  this touches ~30 turns rather than 10k items on every streamed update. */
@@ -161,6 +163,7 @@ function Conversation({
     () => session.items.reduce((count, item) => (item.kind === "user" ? count + 1 : count), 0),
     [session.items]
   )
+  const [performanceMode] = useBooleanSetting("general.performanceMode", false)
   const [visibleTurns, setVisibleTurns] = useState(INITIAL_TURNS)
   // While a replay runs, hand the conversation a calm-cadence snapshot of the same session instead
   // of the live one: the store still receives every item on time, but 16ms ingest batches no longer
@@ -174,9 +177,15 @@ function Conversation({
     // "restoring" state) and the end (complete transcript, exact tail window).
     setRenderedSession(session)
     if (!session.restoring) return
-    const timer = setInterval(() => setRenderedSession(liveSession.current), REPLAY_RENDER_INTERVAL_MS)
+    const timer = setInterval(
+      () => setRenderedSession(liveSession.current),
+      performanceMode ? 1000 : REPLAY_RENDER_INTERVAL_MS
+    )
     return () => clearInterval(timer)
-  }, [session.restoring, session.id])
+  }, [performanceMode, session.restoring, session.id])
+  useEffect(() => {
+    if (performanceMode) setVisibleTurns((value) => Math.min(value, 15))
+  }, [performanceMode])
   // The very first item paints immediately: a 400ms-wait spinner would read as a stall, and the
   // first page is exactly the moment the user learns the chat is opening.
   const firstItemPainted = useRef(false)
@@ -192,7 +201,11 @@ function Conversation({
   const deferredItems = useDeferredValue(shownSession.items)
   const transcriptItems =
     shownSession.restoring || shownSession.state !== "running" ? shownSession.items : deferredItems
-  const windowedItems = useMemo(() => sliceLastTurns(transcriptItems, visibleTurns), [transcriptItems, visibleTurns])
+  const historyWindow = useMemo(() => sliceLastTurns(transcriptItems, visibleTurns), [transcriptItems, visibleTurns])
+  const windowedItems = useMemo(
+    () => deferHistoricalImages(historyWindow, shownSession.id),
+    [historyWindow, shownSession.id]
+  )
   const windowedSession = useMemo(() => ({ ...shownSession, items: windowedItems }), [shownSession, windowedItems])
   const hasMoreHistory = windowedItems.length < transcriptItems.length
   // Keep the composer on a projection that only changes when its own controls change. Streaming

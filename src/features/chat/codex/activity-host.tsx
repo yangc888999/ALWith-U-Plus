@@ -5,6 +5,7 @@ import { useContext, useMemo } from "react"
 import { useTranslation } from "react-i18next"
 
 import { openImageGallery, openImageLightbox } from "../dialogs/image-lightbox"
+import { resolveDeferredImage } from "./deferred-images"
 import { ChatDirectoryContext, ChatOpenSessionContext, useOpenChatLink } from "../file-actions"
 import { CodexMarkdownRenderer } from "./markdown-renderer"
 import { PatchView } from "./patch-view"
@@ -38,8 +39,9 @@ export function useChatActivityHost(): ActivityHost {
         Markdown: CodexMarkdownRenderer,
         Output: TerminalOutput,
         Patch: PatchView,
-        openImage: openImageLightbox,
-        openImageGallery,
+        openImage: (url) => openImageLightbox(resolveDeferredImage(url)),
+        openImageGallery: (images, index) =>
+          openImageGallery(images.map((image) => ({ ...image, src: resolveDeferredImage(image.src) })), index),
         loadImage: async (path) => {
           const preview = await invoke<
             { kind: "image"; data: string; mimeType: string } | { kind: "text"; text: string } | { kind: "unsupported" }

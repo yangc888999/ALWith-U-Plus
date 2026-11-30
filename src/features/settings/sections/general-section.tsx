@@ -32,6 +32,7 @@ import { requestChatSurface } from "@/lib/chat-window"
 import i18n, { isLanguageCode, LANGUAGES } from "@/lib/i18n"
 import { loadPreferences, savePreference } from "@/lib/preferences"
 import { primeQuickChatRoot } from "@/lib/quick-chat"
+import { useBooleanSetting } from "@/lib/use-boolean-setting"
 
 import { AutostartRow } from "./autostart-row"
 import { useDriveVisible } from "@/features/drive/use-drive-visible"
@@ -117,6 +118,7 @@ export function GeneralSection() {
   const [chatDirectory, setChatDirectory] = useState<string | null>(null)
   const [defaultChatDirectory, setDefaultChatDirectory] = useState("")
   const [savingChatDirectory, setSavingChatDirectory] = useState(false)
+  const [performanceMode, setPerformanceMode] = useBooleanSetting("general.performanceMode", false)
   useEffect(() => {
     void Promise.all([loadPreferences(), commands.quickChatDirectory()])
       .then(([preferences, defaultDirectory]) => {
@@ -199,6 +201,17 @@ export function GeneralSection() {
                 void setPredictionsEnabled(enabled)
                   .catch((error: unknown) => toast.error(String(error)))
                   .finally(() => setSavingPredictions(false))
+              }}
+            />
+          </div>
+        </SettingRow>
+        <SettingRow title={t("settings.performanceMode")} desc={t("settings.performanceModeDesc")}>
+          <div className="flex justify-end">
+            <Switch
+              aria-label={t("settings.performanceMode")}
+              checked={performanceMode}
+              onCheckedChange={(enabled) => {
+                setPerformanceMode(enabled)
               }}
             />
           </div>

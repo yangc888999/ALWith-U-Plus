@@ -59,7 +59,7 @@ test("a replaying chat paints the first page, counts progress, and refreshes on 
     // …while the transcript itself waits for the next pulse instead of re-painting per batch.
     expect(view.queryByText("Later answer")).toBeNull()
     await act(async () => {
-      vi.advanceTimersByTime(400)
+      vi.advanceTimersByTime(650)
     })
     expect(view.getByText("Later answer")).toBeInTheDocument()
 

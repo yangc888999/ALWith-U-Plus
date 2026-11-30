@@ -1,6 +1,5 @@
-import type { Job, RemoteId } from "@alwith/module-drive"
+import type { Job } from "@alwith/module-drive"
 import {
-  ChatCondenseEntry,
   type CondenseScope,
   DriveCondense,
   DriveMoveDialog,
@@ -105,7 +104,6 @@ import {
   type FilePosition,
   WorkspaceChatTrailingContext,
   WorkspaceContext,
-  WorkspaceHeaderContext,
   WorkspacePreviewActionsContext
 } from "./context"
 import { useHostDialog } from "./host-dialog"
@@ -495,33 +493,6 @@ export function FileWorkspace({
       setMarkdownConflictBusy(false)
     }
   }
-  const condenseHost = useMemo(
-    () => ({
-      readSnooze: (id: RemoteId): Promise<number | null> => {
-        return Promise.try(() => {
-          const profile = drive.getSnapshot().snapshot
-          const raw = localStorage.getItem(
-            `alwith:drive:condense-snooze:${profile?.baseUrl}:${profile?.localRoot}:${id}`
-          )
-          if (raw === null) return null
-          const value = Number(raw)
-          if (!Number.isFinite(value)) throw new Error("Invalid Drive suggestion preference")
-          return value
-        })
-      },
-      writeSnooze: (id: RemoteId, until: number): Promise<void> => {
-        return Promise.try(() => {
-          const profile = drive.getSnapshot().snapshot
-          localStorage.setItem(
-            `alwith:drive:condense-snooze:${profile?.baseUrl}:${profile?.localRoot}:${id}`,
-            String(until)
-          )
-        })
-      }
-    }),
-    []
-  )
-  const headerTarget = useContext(WorkspaceHeaderContext)
   // The editor's address row exposes a stable document-actions slot. WYSIWYG controls and the
   // HTML-only comments button portal there, so file tabs remain dedicated to file navigation.
   const [previewActionsTarget, setPreviewActionsTarget] = useState<HTMLElement | null>(null)
@@ -553,7 +524,6 @@ export function FileWorkspace({
   const navigateCanvas = canvas?.navigate
   // A temporary chat has none of these columns, so its window header carries no switches for them.
   // Leaving them visible offered 评论栏 / 文件树 / 工作区 on a surface that has no tree to hide.
-  const temporaryChat = isTemporaryChatDir(cwd) && !isChatOwnDirectory(cwd)
   // A draft without an explicit project has no directory yet, and a temporary chat is not a
   // project: every workspace entry point stays shut for both. A project draft is different — it
   // already owns the folder and must show the tree/preview from the first frame.
@@ -566,7 +536,6 @@ export function FileWorkspace({
   // workbench (BI, Tasks, Settings) or the trailing board, its native BI child must release the
   // shared singleton; otherwise the OS-level view can stay above the page the reader just opened.
   const workspaceScreenActive = canvas === null || canvas.selected === 1 || canvas.selected === 2
-  const hasProjectDirectory = cwd !== null && !temporaryChat
   const [emptyReason, setEmptyReason] = useState<WorkspaceEmptyReason | null>(() => emptyReasonFor(reason, cwd))
   const reportEmptyState = useCallback((): void => {
     setEmptyReason(emptyReasonFor(reason, cwd))
@@ -2077,30 +2046,6 @@ export function FileWorkspace({
             scope="preview"
             portalTarget={previewEditorRef.current}
           />
-          {showMainControls &&
-            headerTarget !== null &&
-            workspaceAllowed &&
-            createPortal(
-              <div className="file-workspace-toolbar">
-                {/* Window chrome only carries document actions now. The workspace toggle lives on the
-                conversation column's right edge, where the reader looks for it. */}
-                {hasProjectDirectory && (
-                  <ChatCondenseEntry
-                    cwd={cwd}
-                    controller={drive}
-                    controls={driveControls}
-                    locale={i18n.language.startsWith("zh") ? "zh-CN" : "en"}
-                    host={condenseHost}
-                    onBackgroundError={report}
-                    onCondense={(scope, job) => {
-                      setCondenseJob(job)
-                      setCondenseScope(scope)
-                    }}
-                  />
-                )}
-              </div>,
-              headerTarget
-            )}
           <WorkspacePanels
             visible={visible && workspaceAllowed}
             maximized={visible && workspace !== null && viewMode}

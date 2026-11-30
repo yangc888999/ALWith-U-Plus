@@ -212,8 +212,8 @@ test("legacy exec tool calls are normalized without touching the exec literals t
 })
 
 test("large paginated replays request only a bounded newest history window", () => {
-  expect(source).toContain("var REPLAY_MAX_ITEMS = 1500;")
-  expect(source).toContain("var REPLAY_MAX_BYTES = 8 * 1024 * 1024;")
+  expect(source).toContain("var REPLAY_MAX_ITEMS = 600;")
+  expect(source).toContain("var REPLAY_MAX_BYTES = 4 * 1024 * 1024;")
   expect(source).toContain("function replayEntrySize(value)")
   expect(source).toContain("maxItems: REPLAY_MAX_ITEMS")
   expect(source).toContain("const pageSize = Math.min(HISTORY_PAGE_ITEMS, 25);")

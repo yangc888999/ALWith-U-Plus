@@ -861,6 +861,8 @@
     "startSurfaceChat": "Chat",
     "startSurfaceWork": "Work",
     "composerPredictionsDesc": "Suggest your next message after a reply. Press Tab to insert it as an editable draft.",
+    "performanceMode": "Performance mode",
+    "performanceModeDesc": "Reduce history replay and UI refresh frequency for lower-end devices. Model execution is unchanged.",
     "externalEditor": "Open projects with",
     "externalEditorDesc": "The app used by \"Open in\" on a chat's project folder.",
     "account": "Account",
