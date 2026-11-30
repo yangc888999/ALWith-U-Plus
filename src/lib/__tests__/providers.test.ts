@@ -150,6 +150,23 @@ test("a historical bare external model is recovered to its provider route", () =
   expect(resolveSessionModel("gpt-6.2-sol", snapshot)).toBe("gpt-6.2-sol")
 })
 
+test("an ambiguous bare model id is not guessed as a native model", () => {
+  const snapshot: ProviderSnapshot = {
+    revision: 1,
+    appliedRevision: 1,
+    status: "applied",
+    error: null,
+    providers: {},
+    customProviders: [
+      { id: "vendor_a", name: "Vendor A", baseUrl: "https://a.example.test/v1", models: [{ api_id: "shared", label: "Shared" }] },
+      { id: "vendor_b", name: "Vendor B", baseUrl: "https://b.example.test/v1", models: [{ api_id: "shared", label: "Shared" }] }
+    ],
+    builtInModels: {},
+    managedProviders: []
+  }
+  expect(resolveSessionModel("shared", snapshot)).toBeNull()
+})
+
 test("a routed gateway model is converted back to the persisted session selection", () => {
   const snapshot: ProviderSnapshot = {
     revision: 1,

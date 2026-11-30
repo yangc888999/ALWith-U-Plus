@@ -150,9 +150,14 @@ function replayEntrySize(value) {
         if (!request.sessionId) return { model, gatewayId: null, modelProvider: this.getModelProvider() };
         const { thread } = await this.codexClient.threadRead({ threadId: request.sessionId });
         const provider = thread.modelProvider;
-        if (provider && provider !== "alwith" && provider !== catalog.nativeModelProvider())
-          throw RequestError.invalidRequest(undefined, 'This chat is pinned to the "' + provider + '" provider; start a new chat to switch vendors');
-        return { model, gatewayId: null, modelProvider: provider ?? this.getModelProvider() };
+        return {
+          model,
+          gatewayId: null,
+          modelProvider:
+            provider !== undefined && catalog.hasGateway(provider)
+              ? catalog.nativeModelProvider()
+              : provider ?? this.getModelProvider()
+        };
       }`
   )
   replace(
@@ -243,8 +248,23 @@ function replayEntrySize(value) {
     const currentGateway = gatewayOf(currentModel);
     const nativeRuntime = session.authProvider === "alwith" ? "alwith" : catalog.nativeModelProvider();
     const target = runtimeOf(targetGateway) ?? nativeRuntime;
-    // The recorded provider remains authoritative for legacy vendor-pinned threads.
-    const current = session.authProvider ?? runtimeOf(currentGateway);`
+    // Normalize a recorded gateway id to its shared runtime. Legacy unknown providers stay opaque
+    // and therefore still require the guarded resume path rather than being silently reassigned.
+    const recordedProvider = session.authProvider;
+    const current =
+      recordedProvider !== null && recordedProvider !== undefined && catalog.hasGateway(recordedProvider)
+        ? runtimeOf(recordedProvider)
+        : recordedProvider ?? runtimeOf(currentGateway);`
+  )
+  replace(
+    `    if (!force && current !== null && current !== target && catalog.hasGateway(current)) {
+      throw RequestError.invalidRequest(
+        undefined,
+        \`This chat is pinned to the "\${current}" provider; start a new chat to switch vendors\`
+      );
+    }
+`,
+    ""
   )
   replace(
     `    // \`null\` means "no gateway" (a plain model). Two nulls used to compare equal and skip the
@@ -285,6 +305,16 @@ function replayEntrySize(value) {
       return;
     }
     if (sessionBusy()) {
+      // Routed providers share the local alwith runtime. Codex accepts a thread settings update
+      // while the current turn is still streaming, so use it to stage the selected route for the
+      // next turn instead of rejecting a perfectly valid cross-vendor pick.
+      if (!force && sameRuntime && currentModel !== model && typeof this.codexAcpClient.appServerClient.threadSettingsUpdate === "function") {
+        await this.codexAcpClient.appServerClient.threadSettingsUpdate({
+          threadId: session.sessionId,
+          model: catalog.upstreamModel(model)
+        });
+        return;
+      }
       throw RequestError.invalidRequest(undefined, "Wait for the current turn before changing its provider");
     }
     const reservation =`
@@ -293,7 +323,23 @@ function replayEntrySize(value) {
     `        if (target !== null && metadata.modelProvider !== target) {
           for (let attempt = 0; attempt < 3 && metadata.modelProvider !== target; attempt++) {
             await Promise.allSettled([...this.activePrompts.values()].map((prompt) => (prompt?.completion instanceof Promise ? prompt.completion.catch(() => {}) : Promise.resolve())));`,
-    `        const matchesRoute = (result) => matchesSelection(result, model, target, catalog);
+    `        // A shared runtime can retain its old logical model in resume metadata even after
+        // thread/settings/update accepted the new routed model. The update is the authoritative
+        // in-place switch for that runtime; keep resume for its per-gateway thread config, but do
+        // not turn a stale metadata echo into a false cross-vendor failure.
+        let settingsModelApplied = false;
+        if (sameRuntime && currentModel !== model && typeof client.appServerClient.threadSettingsUpdate === "function") {
+          try {
+            await client.appServerClient.threadSettingsUpdate({
+              threadId: session.sessionId,
+              model: catalog.upstreamModel(model)
+            });
+            settingsModelApplied = true;
+          } catch { /* resume remains the fallback when this rollout lacks the settings update */ }
+        }
+        const matchesRoute = (result) =>
+          matchesSelection(result, model, target, catalog) ||
+          (settingsModelApplied && sameRuntime && result.modelProvider === target);
         if (!matchesRoute(metadata)) {
           for (let attempt = 0; attempt < 8 && !matchesRoute(metadata); attempt++) {`
   )

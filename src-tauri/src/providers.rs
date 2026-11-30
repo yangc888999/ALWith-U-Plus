@@ -911,14 +911,7 @@ fn import_profile_file(saved: &Saved, path: &Path) -> Result<Option<Saved>, Stri
         if !has_fast_metadata {
             fast_models = previous
                 .as_ref()
-                .map(|provider| {
-                    provider
-                        .fast_models
-                        .iter()
-                        .filter(|id| ids.contains(*id))
-                        .cloned()
-                        .collect()
-                })
+                .map(|provider| provider.fast_models.iter().filter(|id| ids.contains(*id)).cloned().collect())
                 .unwrap_or_default();
         }
         custom_providers.insert(
@@ -1127,9 +1120,7 @@ pub async fn providers_save_custom(
 /// into custom providers; it never changes built-in credentials. Polling by the frontend is cheap:
 /// unchanged mtimes return without touching the provider store.
 #[tauri3_specta::command]
-pub async fn providers_import_profile(
-    app: AppHandle, state: State<'_, Providers>,
-) -> Result<bool, String> {
+pub async fn providers_import_profile(app: AppHandle, state: State<'_, Providers>) -> Result<bool, String> {
     let directory = app.path().app_data_dir().map_err(|error| error.to_string())?;
     let path = directory.join("provider-profiles.json");
     let metadata = match std::fs::metadata(&path) {
@@ -1145,10 +1136,16 @@ pub async fn providers_import_profile(
             return Ok(false);
         }
     }
-    let next = {
-        let inner = state.inner.lock().await;
+    let runtime = app.state::<crate::runtime::RuntimeState>();
+    let admission = try_apply_admission(&runtime.admission);
+    {
+        let mut inner = state.inner.lock().await;
         match import_profile_file(&inner.saved, &path) {
-            Ok(Some(saved)) => saved,
+            Ok(Some(next)) => {
+                persist(&state.path, &next)?;
+                inner.saved = next;
+                inner.error = None;
+            }
             Ok(None) => {
                 *state.profile_mtime.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = modified;
                 return Ok(false);
@@ -1160,14 +1157,6 @@ pub async fn providers_import_profile(
                 return Err(error);
             }
         }
-    };
-    let runtime = app.state::<crate::runtime::RuntimeState>();
-    let admission = try_apply_admission(&runtime.admission);
-    {
-        let mut inner = state.inner.lock().await;
-        persist(&state.path, &next)?;
-        inner.saved = next;
-        inner.error = None;
     }
     if admission.is_ok() {
         if let Ok(client) = runtime.current() {
@@ -1291,15 +1280,17 @@ pub fn schedule_apply(app: &AppHandle) {
         // A stuck session must not wedge the whole provider catalog: keep retrying on a
         // timer until the adapter accepts the change or the attempts run out.
         for _ in 0..20 {
-            let _admission = runtime.admission.lock().await;
-            if let Ok(client) = runtime.current() {
-                let _ = apply_locked(&app, &client).await;
-                {
-                    let state = app.state::<Providers>();
-                    let inner = state.inner.lock().await;
-                    if inner.applied_revision == Some(inner.saved.revision) {
-                        break;
-                    }
+            {
+                let _admission = runtime.admission.lock().await;
+                if let Ok(client) = runtime.current() {
+                    let _ = apply_locked(&app, &client).await;
+                }
+            }
+            {
+                let state = app.state::<Providers>();
+                let inner = state.inner.lock().await;
+                if inner.applied_revision == Some(inner.saved.revision) {
+                    break;
                 }
             }
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;

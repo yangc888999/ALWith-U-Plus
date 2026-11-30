@@ -746,7 +746,6 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
 
   /** 「新建任务」：return to the generic welcome hero. Only the two explicit sidebar entries skip it. */
   const newTask = useCallback(() => {
-    const directory = newChatDirectory(lastDirectory)
     cancel()
     setQuickChatDirectoryPending(false)
     setView("chat")
@@ -759,7 +758,10 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
           setDraftStartSurface(initialPreferences.defaultStartSurface)
           setDraftProjectSession(false)
           setDraftDirectChat(false)
-          chooseDraftFolder(directory)
+          // A generic task must never inherit the conversation's project binding. Otherwise a
+          // click from an active project can reopen the direct project composer instead of the
+          // welcome screen; only Chat + and Project + are allowed to skip that screen.
+          chooseDraftFolder(null)
           importDraft(DRAFT_SESSION_ID, null)
           setSurfaceGeneration((value) => value + 1)
           setChatRevealRequest((value) => value + 1)
@@ -767,7 +769,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
         { handoff: true }
       )
       .catch((error: unknown) => toast.error(describeError(error)))
-  }, [cancel, chooseDraftFolder, initialPreferences.defaultStartSurface, lastDirectory, operation])
+  }, [cancel, chooseDraftFolder, initialPreferences.defaultStartSurface, operation])
 
   /** A recent-project card opens that project's newest conversation, not another blank draft. */
   const openRecentProject = useCallback(

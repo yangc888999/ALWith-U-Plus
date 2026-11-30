@@ -347,8 +347,12 @@ export function resolveSessionModel(
         console.info(`[models] recovered bare model ${identity.modelId} -> ${aliases[0]}`)
         return aliases[0] ?? null
       }
-      if (aliases.length > 1)
+      if (aliases.length > 1) {
         console.warn(`[models] ambiguous bare model ${identity.modelId}: ${aliases.join(", ")}`)
+        // A bare id shared by multiple gateways has no safe route. Let the caller surface the
+        // unresolved selection instead of sending it as a native ChatGPT model by accident.
+        return null
+      }
     }
     return model
   } else if (identity?.kind === "invalid") {

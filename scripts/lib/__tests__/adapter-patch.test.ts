@@ -364,8 +364,8 @@ test("explicit native and qualified picks sharing a slug resolve to distinct rou
   expect(fixture.calls.configs).toEqual([null])
   expect(fixture.calls.resumes[0]).toMatchObject({ threadId: "same-thread", model: "DS4.1", modelProvider: "alwith", config: {} })
   const pinned = rebindFixture(undefined, "custom-enterprise")
-  await expect(pinned.switch("DS4.1")).rejects.toThrow("pinned")
-  expect(pinned.calls.unsubscribes).toHaveLength(0)
+  await pinned.switch("DS4.1")
+  expect(pinned.calls.resumes[0]).toMatchObject({ model: "DS4.1", modelProvider: "openai" })
 })
 
 test("reopening a shared thread restores only its recorded logical route", async () => {
@@ -411,23 +411,22 @@ test("failed rollback closes the session and still releases the reservation", as
   expect(fixture.calls.authReads).toEqual([])
 })
 
-test("busy sessions and active prompts reject cross-gateway switches before resuming", async () => {
+test("busy sessions stage a shared-runtime cross-gateway switch through thread settings", async () => {
   for (const busy of [true, false]) {
     const fixture = rebindFixture()
     fixture.agent.isSessionBusy = () => busy
     if (!busy) fixture.agent.activePrompts.set(fixture.session.sessionId, {})
-    await expect(fixture.switch("gateway:other-enterprise:DS4.1")).rejects.toThrow("Wait for the current turn")
+    await fixture.switch("gateway:other-enterprise:DS4.1")
+    expect(fixture.calls.settings).toEqual([{ threadId: "same-thread", model: "other-enterprise/DS4.1" }])
     expect(fixture.calls.resumes).toHaveLength(0)
     expect(fixture.calls.reservations).toBe(0)
     expect(fixture.calls.restarts).toBe(0)
   }
 })
 
-test("legacy provider pinning still rejects vendor changes unless forced", async () => {
+test("legacy provider metadata no longer blocks an explicit vendor change", async () => {
   const fixture = rebindFixture(undefined, "custom-enterprise")
-  await expect(fixture.switch("gateway:other-enterprise:DS4.1")).rejects.toThrow('pinned to the "custom-enterprise" provider')
-  expect(fixture.calls.resumes).toHaveLength(0)
-  await fixture.switch("gateway:other-enterprise:DS4.1", true)
+  await fixture.switch("gateway:other-enterprise:DS4.1")
   expect(fixture.calls.resumes).toHaveLength(1)
   expect(fixture.session.authProvider).toBe("alwith")
 })
@@ -476,24 +475,31 @@ test("a loaded thread is detached before retrying so the new model can land", as
     }
   }
   await fixture.switch("DS4.1")
-  expect(fixture.calls.resumes.map((params) => params.model)).toEqual([
-    "DS4.1",
-    "DS4.1"
-  ])
-  expect(fixture.calls.unsubscribes).toHaveLength(2)
+  expect(fixture.calls.settings).toEqual([{ threadId: "same-thread", model: "DS4.1" }])
+  expect(fixture.calls.resumes.map((params) => params.model)).toEqual(["DS4.1"])
+  expect(fixture.calls.unsubscribes).toHaveLength(1)
   expect(fixture.calls.authReads).toEqual(["alwith"])
 })
 
-test("a shared runtime acknowledging the old logical model cannot confirm a switch", async () => {
+test("a shared runtime accepts a stale resume echo after thread settings updated the routed model", async () => {
   const fixture = rebindFixture()
   fixture.respond = (params) => ({ thread: { id: params.threadId }, model: "custom-enterprise/DS4.1", modelProvider: "alwith" })
   fixture.agent.activePrompts.set("unrelated-thread", { completion: new Promise(() => {}) })
-  await expect(fixture.switch("gateway:other-enterprise:DS4.1")).rejects.toThrow("did not match")
-  expect(fixture.calls.resumes.map((call) => call.model)).toEqual([
-    ...Array(9).fill("other-enterprise/DS4.1"), "custom-enterprise/DS4.1"
-  ])
-  expect(fixture.calls.authReads).toEqual([])
+  await fixture.switch("gateway:other-enterprise:DS4.1")
+  expect(fixture.calls.settings).toEqual([{ threadId: "same-thread", model: "other-enterprise/DS4.1" }])
+  expect(fixture.calls.resumes.map((call) => call.model)).toEqual(["other-enterprise/DS4.1"])
+  expect(fixture.calls.authReads).toEqual(["alwith"])
   expect(fixture.calls.closed).toBe(0)
+})
+
+test("a stale shared-runtime resume stays rejected when thread settings cannot stage the model", async () => {
+  const fixture = rebindFixture()
+  fixture.client.appServerClient.threadSettingsUpdate = async () => {
+    throw new Error("unsupported")
+  }
+  fixture.respond = (params) => ({ thread: { id: params.threadId }, model: "custom-enterprise/DS4.1", modelProvider: "alwith" })
+  await expect(fixture.switch("gateway:other-enterprise:DS4.1")).rejects.toThrow("did not match")
+  expect(fixture.calls.authReads).toEqual([])
 })
 
 test("an unconfirmed rollback closes the session rather than accepting a prompt on an unknown route", async () => {
