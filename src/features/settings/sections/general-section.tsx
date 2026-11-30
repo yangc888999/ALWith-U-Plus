@@ -32,6 +32,7 @@ import { requestChatSurface } from "@/lib/chat-window"
 import i18n, { isLanguageCode, LANGUAGES } from "@/lib/i18n"
 import { loadPreferences, savePreference } from "@/lib/preferences"
 import { primeQuickChatRoot } from "@/lib/quick-chat"
+import { updateSettings } from "@/lib/settings-store"
 import { useBooleanSetting } from "@/lib/use-boolean-setting"
 
 import { AutostartRow } from "./autostart-row"
@@ -118,7 +119,8 @@ export function GeneralSection() {
   const [chatDirectory, setChatDirectory] = useState<string | null>(null)
   const [defaultChatDirectory, setDefaultChatDirectory] = useState("")
   const [savingChatDirectory, setSavingChatDirectory] = useState(false)
-  const [performanceMode, setPerformanceMode] = useBooleanSetting("general.performanceMode", false)
+  const [performanceMode] = useBooleanSetting("general.performanceMode", false)
+  const [savingPerformanceMode, setSavingPerformanceMode] = useState(false)
   useEffect(() => {
     void Promise.all([loadPreferences(), commands.quickChatDirectory()])
       .then(([preferences, defaultDirectory]) => {
@@ -210,8 +212,12 @@ export function GeneralSection() {
             <Switch
               aria-label={t("settings.performanceMode")}
               checked={performanceMode}
+              disabled={savingPerformanceMode}
               onCheckedChange={(enabled) => {
-                setPerformanceMode(enabled)
+                setSavingPerformanceMode(true)
+                void updateSettings({ "general.performanceMode": enabled })
+                  .catch((error: unknown) => toast.error(String(error)))
+                  .finally(() => setSavingPerformanceMode(false))
               }}
             />
           </div>

@@ -337,7 +337,7 @@ test("picking another model mid-turn stops the stalled model's amber row", async
   }
 })
 
-test("the round badge follows the clock and counts native turns", () => {
+test("the elapsed clock stays in the state row without a conversation round counter", () => {
   const at = Date.now()
   const view = render(
     <TurnProgressBar
@@ -352,19 +352,11 @@ test("the round badge follows the clock and counts native turns", () => {
     />
   )
   const clock = view.container.querySelector("[data-turn-clock]")
-  const round = view.container.querySelector("[data-turn-round]")
-  expect(round).not.toBeNull()
-  expect(round?.previousElementSibling).toBe(clock)
   // The clock belongs to the state sentence, not a separate flex column pinned to the far edge.
   // A wide composer must not open a dead gap between "正在思考" and the elapsed time.
   expect(clock?.closest("[data-turn-state]")).not.toBeNull()
-  expect(round?.textContent).toContain("2")
-  expect(clock?.parentElement?.getAttribute("title")).toBe("共 2 轮对话")
-})
-
-test("the round badge stays out of the row before the first prompt", () => {
-  const view = render(<TurnProgressBar session={session({ id: "turn-rounds-empty" })} />)
   expect(view.container.querySelector("[data-turn-round]")).toBeNull()
+  expect(clock?.parentElement?.getAttribute("title")).toBeNull()
 })
 
 test("a turn ending mid-flight keeps the hook order stable", () => {

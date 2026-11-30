@@ -41,10 +41,10 @@ test.each([
   for (let i = 1; i < values.length; i += 1) {
     for (let c = 0; c < 3; c += 1) {
       const diff = channel(values[i], c) - channel(values[i - 1], c)
-      // Dark is exactly +8 on every channel. The light hexes from the spec are monotonic but their
-      // blue channel only steps 5/4/2, so a strict >=6 assertion cannot hold for both themes.
+      // Keep a real contrast floor on every channel so adjacent panels remain distinguishable on
+      // dim or low-quality displays. Dark uses a deliberately stronger neutral step.
       expect(diff).toBeGreaterThan(0)
-      if (_name === "dark") expect(diff).toBe(8)
+      expect(diff).toBeGreaterThanOrEqual(_name === "dark" ? 14 : 4)
     }
   }
 })

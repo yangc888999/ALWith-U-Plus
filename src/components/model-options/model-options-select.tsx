@@ -40,6 +40,8 @@ export interface ModelOptionsSelectProps {
   disabled?: boolean
   ariaLabel?: string
   triggerClassName?: string
+  /** Used by dense controls such as 分工: the menu may be wider than its compact trigger. */
+  contentClassName?: string
   testId?: string
 }
 
@@ -54,6 +56,7 @@ export function ModelOptionsSelect({
   disabled = false,
   ariaLabel,
   triggerClassName = "w-full",
+  contentClassName,
   testId
 }: ModelOptionsSelectProps): ReactNode {
   const items = [
@@ -66,7 +69,7 @@ export function ModelOptionsSelect({
       <SelectTrigger className={triggerClassName} aria-label={ariaLabel} data-testid={testId}>
         <SelectValue />
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent className={contentClassName}>
         {auto !== null && <SelectItem value={auto.value}>{auto.label}</SelectItem>}
         {result.options.length === 0 && auto === null && emptyLabel !== "" && (
           <div role="presentation" className="px-2 py-1.5 text-xs text-muted-foreground">

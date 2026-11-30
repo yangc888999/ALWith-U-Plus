@@ -39,6 +39,7 @@ import {
   SelectValue
 } from "@/components/alwith-ui/select"
 import { MimoLogo } from "@/components/icons/mimo-logo"
+import { GeminiLogo } from "@/components/icons/gemini-logo"
 import { ProviderMark } from "@/components/provider-mark"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -126,6 +127,7 @@ import { cn } from "@/lib/utils"
 
 import { CodexProviderSection } from "./codex-provider-section"
 import { COMPANY_PROVIDER_TAB, CompanyProviderCard } from "./company-provider-card"
+import { GeminiPlanDemoCard } from "./gemini-plan-demo-card"
 import { ModelSection } from "./model-section"
 import { ProviderReliabilitySettings } from "./provider-reliability"
 import { ProviderUsageBlock } from "./provider-usage"
@@ -498,6 +500,7 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
   return (
     <div className="flex flex-col gap-6">
       <CodexProviderSection />
+      <GeminiPlanDemoCard />
       <ModelSection
         onApplied={(model) => {
           if (model === null) return
@@ -723,7 +726,13 @@ export function ProviderTabs({
             name={provider.name}
             active={activeId === provider.id}
             configured
-            icon={<CustomProviderIcon baseUrl={provider.baseUrl} iconUrl={provider.icon ?? null} />}
+            icon={
+              provider.id === "google-antigravity" ? (
+                <GeminiLogo className="size-5 shrink-0" />
+              ) : (
+                <CustomProviderIcon baseUrl={provider.baseUrl} iconUrl={provider.icon ?? null} />
+              )
+            }
             onClick={() => onSelect(provider.id)}
           />
         )

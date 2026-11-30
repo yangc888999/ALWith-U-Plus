@@ -140,10 +140,11 @@ pre,
   /* 画布圆点在浅色底上必须是深色，深色底上才是白色 —— 反过来写就是「浅色模式下看不见」。 */
   --canvas-page-indicator: oklch(0.25 0 0);
   --background: #ffffff;
-  /* Four-column light ladder: navigation → chat → editor → tree, each step a readable lift. */
-  --chat-surface: #e8ecf3;
-  --workspace-surface: #eef1f7;
-  --tree-surface: #f4f6f9;
+  /* Four-column light ladder: navigation → chat → editor → tree. Keep adjacent surfaces far
+     enough apart for dim or low-contrast displays without bringing back divider lines. */
+  --chat-surface: #e9eef5;
+  --workspace-surface: #f4f7fb;
+  --tree-surface: #ffffff;
   --foreground: #1a1d24;
   --card: #ffffff;
   --card-foreground: #1a1d24;
@@ -171,8 +172,8 @@ pre,
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
   --radius: 0.625rem;
-  --sidebar: #e2e6ee;
-  --main-sidebar-surface: #e2e6ee;
+  --sidebar: #d8dee8;
+  --main-sidebar-surface: #d8dee8;
   --sidebar-foreground: #1f2937;
   --sidebar-primary: #2f6bff;
   --sidebar-primary-foreground: #ffffff;
@@ -199,11 +200,11 @@ pre,
   --canvas-page-indicator: #a0a0a0;
   /* WorkBuddy 深色体系：中性灰，不加蓝相；侧栏用略高一档的灰形成色块，不画分隔线。 */
   --background: #1f1f1f;
-  /* Four-column dark ladder: navigation #171717 → chat #1f1f1f → editor #272727 → tree #2f2f2f.
-     A full +8 per channel separates adjacent blocks without drawing borders or shadows. */
-  --chat-surface: #1f1f1f;
-  --workspace-surface: #272727;
-  --tree-surface: #2f2f2f;
+  /* Four-column dark ladder: navigation → chat → editor → tree. A +14 step remains visible on
+     low-brightness displays while keeping the whole application in a restrained neutral range. */
+  --chat-surface: #242424;
+  --workspace-surface: #323232;
+  --tree-surface: #404040;
   --foreground: #ffffff;
   --card: #343434;
   --card-foreground: #ffffff;
@@ -230,8 +231,8 @@ pre,
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --sidebar: #171717;
-  --main-sidebar-surface: #171717;
+  --sidebar: #161616;
+  --main-sidebar-surface: #161616;
   --sidebar-foreground: #ffffff;
   --sidebar-primary: #00c29a;
   --sidebar-primary-foreground: #061e19;
@@ -1734,11 +1735,11 @@ html[data-appearance="solid"] {
   --background: #fff;
   /* 纯色档只表示「不接受透明度」，不等于深色必须纯黑。深色保留侧栏 / 卡片 / 菜单的轻微
      层次，避免整屏一块死黑把正文衬得刺眼；浅色仍是纯白。四栏色阶与跟随系统档一致。 */
-  --sidebar: #e2e6ee;
-  --main-sidebar-surface: #e2e6ee;
-  --chat-surface: #e8ecf3;
-  --workspace-surface: #eef1f7;
-  --tree-surface: #f4f6f9;
+  --sidebar: #d8dee8;
+  --main-sidebar-surface: #d8dee8;
+  --chat-surface: #e9eef5;
+  --workspace-surface: #f4f7fb;
+  --tree-surface: #ffffff;
   --card: #fff;
   --popover: #fff;
   --muted: #f7f9fc;
@@ -1752,11 +1753,11 @@ html[data-appearance="solid"] {
 }
 html.dark[data-appearance="solid"] {
   --background: #1f1f1f;
-  --sidebar: #171717;
-  --main-sidebar-surface: #171717;
-  --chat-surface: #1f1f1f;
-  --workspace-surface: #272727;
-  --tree-surface: #2f2f2f;
+  --sidebar: #161616;
+  --main-sidebar-surface: #161616;
+  --chat-surface: #242424;
+  --workspace-surface: #323232;
+  --tree-surface: #404040;
   --card: #343434;
   --popover: #3a3a3a;
   --muted: #343434;
@@ -2226,23 +2227,6 @@ html.dark[data-appearance="solid"] #root {
   transition:
     opacity 160ms ease-out,
     transform 160ms ease-out;
-}
-
-/* The round badge is contextual, not a control: when the turn is quiet enough to show help or
-   the nudge action, those controls own the row's right edge. A narrow composer drops the badge
-   as well; the clock's title still names the round. */
-[data-turn-progress] {
-  container-type: inline-size;
-}
-
-[data-turn-progress]:has([data-turn-quiet], [data-turn-help], [data-turn-nudge]) [data-turn-round] {
-  display: none;
-}
-
-@container (max-width: 24rem) {
-  [data-turn-round] {
-    display: none;
-  }
 }
 
 @media (hover: hover) and (pointer: fine) {

@@ -15,7 +15,7 @@ import {
   verticalListSortingStrategy
 } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
-import { GripVerticalIcon, Loader2Icon, PauseIcon, PencilIcon, Trash2Icon, ZapIcon } from "lucide-react"
+import { ArrowUpIcon, GripVerticalIcon, Loader2Icon, PauseIcon, PencilIcon, Trash2Icon } from "lucide-react"
 import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -119,6 +119,10 @@ export function QueuedPromptList({ session, embedded = false }: { session: Sessi
         embedded ? "pb-0.5" : "mx-auto max-w-[var(--chat-column-width)] px-4 pb-1.5"
       )}
     >
+      <div className="flex min-h-5 items-center justify-between gap-2 px-1 text-[11px]">
+        <span className="font-medium text-foreground/80">{t("chat.queueSectionTitle", { count: items.length })}</span>
+        <span className="truncate text-muted-foreground">{t("chat.queueSectionHint")}</span>
+      </div>
       {pausedItem !== undefined && (
         <div
           role="status"
@@ -240,6 +244,13 @@ function SortableQueuedPrompt({
   }
   const label = item.text ?? t("chat.queueAttachmentOnly")
   const editDisabled = editing === "" && item.imageCount === 0
+  const status = item.jumping
+    ? t("chat.queueJumpSubmitting")
+    : item.dispatching
+      ? t("chat.queueDispatching")
+      : item.prioritized
+        ? t("chat.queueJumpWaiting")
+        : t("chat.queueWaiting")
 
   return (
     <div
@@ -250,7 +261,8 @@ function SortableQueuedPrompt({
       data-queued-prompt-editing={editing === null ? undefined : ""}
       title={editing === null ? t("chat.queueRowHint") : undefined}
       className={cn(
-        "group flex min-h-8 items-center gap-0.5 rounded-xl border border-border/60 bg-muted/40 px-1 py-1 shadow-sm backdrop-blur-sm transition-colors hover:bg-muted/55",
+        "group flex min-h-9 items-center gap-1 rounded-xl border border-border/60 bg-muted/40 px-1.5 py-1.5 shadow-sm transition-colors hover:bg-muted/55",
+        (item.jumping || item.prioritized) && "border-primary/30 bg-primary/[0.06]",
         editing !== null && "items-start gap-1 p-1.5",
         isDragging && "z-10 opacity-75 shadow-md"
       )}
@@ -269,22 +281,33 @@ function SortableQueuedPrompt({
             <GripVerticalIcon className="size-3.5" aria-hidden="true" />
           </button>
           <QueuedPromptThumb item={item} />
-          <span className="min-w-0 flex-1 truncate px-0.5 text-xs text-foreground/85">{label}</span>
+          <div className="min-w-0 flex-1 px-0.5">
+            <span className="block truncate text-xs text-foreground/90">{label}</span>
+            {(item.jumping || item.dispatching || item.prioritized) && (
+              <span className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground">
+                {rowBusy && <Loader2Icon className="size-2.5 animate-spin" aria-hidden="true" />}
+                {status}
+              </span>
+            )}
+          </div>
           <div className="flex shrink-0 items-center gap-0.5">
-            <button
-              type="button"
-              aria-label={t("chat.queueJump")}
-              title={item.paused ? t("chat.queuePaused") : t("chat.queueJumpHint")}
-              disabled={rowBusy || item.paused || sessionBusy}
-              className="flex size-6 shrink-0 items-center justify-center rounded-md text-primary/80 hover:bg-primary/10 hover:text-primary disabled:opacity-50"
-              onClick={onJump}
-            >
-              {rowBusy ? (
-                <Loader2Icon className="size-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <ZapIcon className="size-3.5" aria-hidden="true" />
-              )}
-            </button>
+            {!item.prioritized && (
+              <button
+                type="button"
+                aria-label={t("chat.queueJump")}
+                title={item.paused ? t("chat.queuePaused") : t("chat.queueJumpHint")}
+                disabled={rowBusy || item.paused || sessionBusy}
+                className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-[11px] font-medium text-primary/85 hover:bg-primary/10 hover:text-primary disabled:opacity-50"
+                onClick={onJump}
+              >
+                {rowBusy ? (
+                  <Loader2Icon className="size-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <ArrowUpIcon className="size-3.5" aria-hidden="true" />
+                )}
+                {!rowBusy && t("chat.queueJumpShort")}
+              </button>
+            )}
             <button
               type="button"
               aria-label={t("chat.queueEdit")}

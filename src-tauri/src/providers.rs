@@ -417,6 +417,25 @@ impl Providers {
 }
 impl Inner {
     fn snapshot(&self) -> Snapshot {
+        let mut custom_providers: Vec<PublicCustomProvider> = self
+            .saved
+            .custom_providers
+            .values()
+            .map(|provider| PublicCustomProvider {
+                id: provider.id.clone(),
+                name: provider.name.clone(),
+                icon: provider.icon.clone(),
+                fast_models: provider.fast_models.clone(),
+                base_url: provider.base_url.clone(),
+                models: provider.models.clone(),
+            })
+            .collect();
+        // Google OAuth lives in the official ACP runtime's Keychain record. The group is only
+        // published after that record exists, so a model can never be selected before the reader
+        // explicitly connects Google in Settings.
+        if crate::antigravity::signed_in() {
+            custom_providers.push(google_antigravity_provider());
+        }
         Snapshot {
             revision: self.saved.revision,
             applied_revision: self.applied_revision,
@@ -437,19 +456,7 @@ impl Inner {
                     )
                 })
                 .collect(),
-            custom_providers: self
-                .saved
-                .custom_providers
-                .values()
-                .map(|provider| PublicCustomProvider {
-                    id: provider.id.clone(),
-                    name: provider.name.clone(),
-                    icon: provider.icon.clone(),
-                    fast_models: provider.fast_models.clone(),
-                    base_url: provider.base_url.clone(),
-                    models: provider.models.clone(),
-                })
-                .collect(),
+            custom_providers,
             managed_providers: self
                 .saved
                 .managed
@@ -478,6 +485,58 @@ impl Inner {
             error: self.error.clone(),
             managed_error: self.managed_error.clone(),
         }
+    }
+}
+
+fn google_antigravity_provider() -> PublicCustomProvider {
+    let provider = google_antigravity_custom_provider();
+    PublicCustomProvider {
+        id: provider.id,
+        name: provider.name,
+        icon: provider.icon,
+        fast_models: provider.fast_models,
+        base_url: provider.base_url,
+        models: provider.models,
+    }
+}
+
+fn google_antigravity_custom_provider() -> CustomProvider {
+    let catalog: Value = serde_json::from_str(include_str!("../../src/features/antigravity/catalog.json"))
+        .expect("Gemini catalog must be valid JSON");
+    let efforts = catalog["efforts"]
+        .as_array()
+        .expect("Gemini catalog efforts")
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let default_effort = catalog["defaultEffort"].as_str().map(str::to_owned);
+    let context_window = catalog["contextWindow"].as_u64();
+    let models = catalog["models"]
+        .as_array()
+        .expect("Gemini catalog models")
+        .iter()
+        .map(|model| CustomModel {
+            label: model["label"].as_str().expect("Gemini model label").to_owned(),
+            api_id: model["id"].as_str().expect("Gemini model id").to_owned(),
+            context_window,
+            description: Some("Gemini via Google AI Pro membership.".into()),
+            reasoning_levels: Some(efforts.clone()),
+            default_reasoning_level: default_effort.clone(),
+            default_reasoning_level_explicit: false,
+            enabled: Some(true),
+        })
+        .collect();
+    CustomProvider {
+        id: crate::antigravity::gateway_id().to_owned(),
+        name: "Gemini".into(),
+        icon: None,
+        fast_models: Vec::new(),
+        base_url: "local://google-antigravity-acp".into(),
+        models,
+        // The Router replaces this placeholder on every Gemini request. Google OAuth credentials
+        // remain inside the official ACP runtime and are never copied to this provider record.
+        api_key: ROUTER_TOKEN.into(),
     }
 }
 /// Bundled Codex model catalogs of the built-in providers (their `catalog` resource paths). The adapter
@@ -823,13 +882,13 @@ fn import_profile_file(saved: &Saved, path: &Path) -> Result<Option<Saved>, Stri
     }
     let mut custom_providers = saved.custom_providers.clone();
     for profile_provider in profile.providers {
-        if let Some(protocol) = profile_provider.protocol.as_deref() {
-            if protocol != "responses" {
-                return Err(format!(
-                    "Provider \"{}\" uses protocol {protocol}; this build accepts only responses",
-                    profile_provider.name
-                ));
-            }
+        if let Some(protocol) = profile_provider.protocol.as_deref()
+            && protocol != "responses"
+        {
+            return Err(format!(
+                "Provider \"{}\" uses protocol {protocol}; this build accepts only responses",
+                profile_provider.name
+            ));
         }
         let previous = profile_provider
             .id
@@ -1301,7 +1360,7 @@ pub fn schedule_apply(app: &AppHandle) {
 /// credential on disk but is not applied: that is what "关闭不删 KEY" has to mean for the engine,
 /// otherwise the models would stay reachable through a saved key.
 fn desired_providers(saved: &Saved) -> BTreeMap<String, AppliedProvider> {
-    saved
+    let mut desired = saved
         .credentials
         .iter()
         .filter(|(_, key)| !key.disabled)
@@ -1311,7 +1370,14 @@ fn desired_providers(saved: &Saved) -> BTreeMap<String, AppliedProvider> {
         .chain(
             saved.custom_providers.iter().map(|(id, provider)| (id.clone(), AppliedProvider::Custom(provider.clone()))),
         )
-        .collect()
+        .collect::<BTreeMap<_, _>>();
+    if crate::antigravity::signed_in() {
+        desired.insert(
+            crate::antigravity::gateway_id().to_owned(),
+            AppliedProvider::Custom(google_antigravity_custom_provider()),
+        );
+    }
+    desired
 }
 
 pub async fn apply_locked(app: &AppHandle, client: &Arc<RuntimeClient>) -> Result<(), String> {
@@ -1337,14 +1403,14 @@ async fn reconcile(
 async fn reconcile_target(
     inner: &mut Inner, client: &RuntimeClient, resource_dir: &std::path::Path, catalog_dir: &Path, agent_id: &str,
 ) -> Result<(), String> {
-    if inner.applied_revision == Some(inner.saved.revision) {
+    let desired = desired_providers(&inner.saved);
+    if inner.applied_revision == Some(inner.saved.revision) && inner.applied == desired {
         return Ok(());
     }
     // The adapter owns session routing and rejects only changes affecting busy sessions.
     // A global Runtime idle check would also block unrelated provider additions.
     let mut pending = false;
     let mut failures = Vec::new();
-    let desired = desired_providers(&inner.saved);
     // A revision without catalog changes does not need an idle boundary.
     if inner.applied == desired {
         inner.applied_revision = Some(inner.saved.revision);
@@ -1457,6 +1523,9 @@ async fn reconcile_target(
                 _ => Protocol::Responses,
             };
             crate::bridge::register_protocol_route(&runtime_id, &upstream_base, &upstream_token, is_sanitized, protocol);
+            if id == crate::antigravity::gateway_id() {
+                crate::antigravity::register_router_route();
+            }
             // codex resolves a thread's provider from config.toml when resuming, so a runtime
             // registration alone leaves it "not found". Record a managed block as well.
             // codex 0.164 dropped wire_api = "chat"; the config block only exists so
@@ -2580,6 +2649,17 @@ fn merged_catalog(app_data: &std::path::Path) -> Option<Value> {
             entries.push(template);
         }
     }
+    // Gemini is supplied by the local official ACP runtime rather than an API key. Keep its
+    // identity in the engine catalog at boot; the public provider snapshot is still gated on a
+    // confirmed Google sign-in, so this never exposes a selectable model prematurely.
+    if crate::antigravity::signed_in() {
+        for entry in crate::antigravity::catalog_models() {
+            let Some(slug) = entry.get("slug").and_then(Value::as_str) else { continue };
+            if seen.insert(slug.to_owned()) {
+                entries.push(complete_catalog_entry(Some(&entry)));
+            }
+        }
+    }
     // 已存在的同类条目也要补 reasoning：`seen` 去重会让「上游目录里已经有 terra」的情况跳过
     // 上面的注入块，字段就停在模板原样（`default_reasoning_summary` 缺失 → 引擎按禁用发送 →
     // 服务端回 "Reasoning is mandatory"）。这里统一收口，避免依赖条目来自哪一层。
@@ -3005,7 +3085,7 @@ fn test_config(saved: &Saved, id: &str) -> Result<TestConfig, String> {
 ///
 /// The app launches from the Finder and inherits no shell environment, so the speed test
 /// would otherwise bypass the proxy every other tool on this Mac uses.
-fn system_proxy() -> Option<String> {
+pub(crate) fn system_proxy() -> Option<String> {
     let out = std::process::Command::new("/usr/sbin/scutil").arg("--proxy").output().ok()?;
     if !out.status.success() {
         return None;

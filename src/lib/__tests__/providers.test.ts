@@ -156,7 +156,7 @@ test("an ambiguous bare model id is not guessed as a native model", () => {
     appliedRevision: 1,
     status: "applied",
     error: null,
-    providers: {},
+    providers: { qwen: { configured: true, disabled: false, region: null, base_url: null, protocol: "responses" } },
     customProviders: [
       { id: "vendor_a", name: "Vendor A", baseUrl: "https://a.example.test/v1", models: [{ api_id: "shared", label: "Shared" }] },
       { id: "vendor_b", name: "Vendor B", baseUrl: "https://b.example.test/v1", models: [{ api_id: "shared", label: "Shared" }] }
@@ -278,6 +278,23 @@ test("configured custom providers become independent model groups", () => {
       models: [{ id: "model-a", label: "Model A" }]
     }
   ])
+})
+
+test("Gemini is the first gateway group, immediately after ChatGPT in every unified picker", () => {
+  const snapshot: ProviderSnapshot = {
+    revision: 1,
+    appliedRevision: 1,
+    status: "applied",
+    error: null,
+    providers: { qwen: { configured: true, disabled: false, region: null, base_url: null, protocol: "responses" } },
+    builtInModels: {},
+    managedProviders: [],
+    customProviders: [
+      { id: "custom_private", name: "Private gateway", baseUrl: "https://gateway.example.test/v1", models: [{ label: "Model A", api_id: "model-a" }] },
+      { id: "google-antigravity", name: "Gemini", baseUrl: "local://google-antigravity-acp", models: [{ label: "Gemini 4 Argon", api_id: "gemini-4-argon" }] }
+    ]
+  }
+  expect(providerGroups(snapshot).map((group) => group.id)).toEqual(["google-antigravity", "qwen", "custom_private"])
 })
 
 test("a configured built-in surfaces in the model picker", () => {

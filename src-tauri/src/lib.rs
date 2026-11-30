@@ -7,6 +7,7 @@ mod power;
 #[path = "__tests__/dropped_file_url.rs"]
 mod dropped_file_url_tests;
 
+mod antigravity;
 mod auth;
 mod autostart;
 mod bridge;
@@ -194,6 +195,9 @@ pub fn run() {
                 Err(error) => log::warn!("Cannot resolve panic report directory: {error}"),
             }
             app.manage(native::Native::load(app.handle())?);
+            // Gemini is an optional, user-authorized local ACP bridge. It owns no conversation
+            // state and starts only after the reader explicitly installs or connects it.
+            app.manage(antigravity::AntigravityBridge::default());
             mobile::initialize(app.handle())?;
             named_store::init(app.handle())?;
             settings::initialize(app.handle())?;
@@ -221,6 +225,7 @@ pub fn run() {
             if let Err(error) = bridge::start(app.handle().clone()) {
                 log::warn!("Sanitizing bridge unavailable; gateways fall back to direct connections: {error}");
             }
+            antigravity::register_router_route();
             // Before any window can ask the engine to start: a config.toml that names the router
             // without defining it makes Codex exit 1 on launch, and the repair that runs on the
             // first request can never be reached. The port is known now, so write it here.
@@ -404,6 +409,13 @@ pub fn bindings() -> tauri3_specta::Bindings {
                 provider_quota::openrouter_free_usage,
                 bridge::gateway_retry_get,
                 bridge::gateway_retry_set,
+                antigravity::antigravity_status,
+                antigravity::antigravity_start,
+                antigravity::antigravity_send,
+                antigravity::antigravity_agent_turn,
+                antigravity::antigravity_permission_answer,
+                antigravity::antigravity_agent_cancel,
+                antigravity::antigravity_stop,
                 lark_cli::lark_cli_status,
                 lark_cli::lark_cli_targets,
                 lark_cli::lark_cli_send,

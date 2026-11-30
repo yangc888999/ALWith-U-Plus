@@ -30,13 +30,6 @@ test("the floating conversation actions stay out of the reading column", () => {
   )
 })
 
-test("the round badge yields to quiet-state controls and narrow progress rows", () => {
-  expect(styles).toMatch(
-    /\[data-turn-progress\]:has\(\[data-turn-quiet\], \[data-turn-help\], \[data-turn-nudge\]\) \[data-turn-round\]\s*\{\s*display: none;/
-  )
-  expect(styles).toMatch(/@container \(max-width: 24rem\)[\s\S]*?\[data-turn-round\]\s*\{\s*display: none;/)
-})
-
 test("draft and conversation columns use the shared, scalable column width", () => {
   for (const source of [draft, chat]) {
     expect(source).toContain("max-w-[var(--chat-column-width)]")

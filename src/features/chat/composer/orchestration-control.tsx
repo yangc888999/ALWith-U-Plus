@@ -29,7 +29,7 @@ import {
 import { useSessionModelOptions } from "@/lib/use-model-options"
 import { cn } from "@/lib/utils"
 
-const PANEL_WIDTH = 320
+const PANEL_WIDTH = 352
 const AUTO_EFFORT = "__auto__"
 
 // Preferred planner/worker models when 分工 is first enabled. These are only hints — the live
@@ -277,24 +277,24 @@ export function OrchestrationControl({ session }: { session: Session }): ReactNo
   return (
     <>
       {/* A small badge in the composer's top-right corner, like WorkBuddy's model chip: the state
-          is one coloured dot, and the full 规划 → 执行 pair lives in the tooltip and the panel.
-          Keeping it decorative stops a secondary setting from competing with the message box. */}
+          is one coloured dot, and the full 规划 → 执行 pair lives in the panel. */}
       <button
         ref={anchor}
         type="button"
         className={cn(
-          "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[10px] shadow-sm transition-colors",
+          "inline-flex h-6 shrink-0 items-center gap-1 rounded-md border px-2 text-[10px] transition-colors",
           enabled
-            ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+            ? "border-[var(--settings-accent)] bg-[var(--settings-accent)] text-[var(--accent-on)]"
             : "border-border bg-card text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground"
         )}
         aria-expanded={open}
         title={enabled ? summary : currentIsNative ? t("chat.orchestrationHint") : t("chat.orchestrationNativeOnly")}
         onClick={() => {
           const rect = anchor.current?.getBoundingClientRect()
+          const width = Math.min(PANEL_WIDTH, Math.max(280, window.innerWidth - 16))
           if (rect !== undefined)
             setPlacement({
-              left: Math.max(8, Math.min(rect.left, window.innerWidth - PANEL_WIDTH - 8)),
+              left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
               bottom: window.innerHeight - rect.top + 8
             })
           setOpen((value) => !value)
@@ -314,8 +314,8 @@ export function OrchestrationControl({ session }: { session: Session }): ReactNo
             <div className="fixed inset-0 z-40" aria-hidden onClick={() => setOpen(false)} />
             <div
               data-appearance-surface="overlay"
-              className="fixed z-50 rounded-2xl border border-border bg-popover p-4 text-xs text-popover-foreground shadow-xl ring-1 ring-black/[0.03] dark:ring-white/[0.06]"
-              style={{ left: placement.left, bottom: placement.bottom, width: PANEL_WIDTH }}
+          className="fixed z-50 rounded-xl border border-border bg-popover p-4 text-xs text-popover-foreground shadow-xl"
+              style={{ left: placement.left, bottom: placement.bottom, width: `min(${PANEL_WIDTH}px, calc(100vw - 16px))` }}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[13px] font-semibold text-foreground">{t("chat.orchestrationEnable")}</span>
@@ -341,14 +341,14 @@ export function OrchestrationControl({ session }: { session: Session }): ReactNo
               <div
                 className={cn(
                   "mt-3 space-y-2.5 rounded-xl border p-3 transition-colors",
-                  enabled ? "border-amber-500/30 bg-amber-500/[0.06]" : "border-border/70 bg-muted/25"
+                  "border-border bg-card"
                 )}
               >
                 <div className="flex items-center gap-2">
                   <span
                     className={cn(
                       "grid size-6 shrink-0 place-items-center rounded-md",
-                      enabled ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : "bg-muted text-muted-foreground"
+                      enabled ? "bg-[var(--settings-accent)] text-[var(--accent-on)]" : "bg-muted text-muted-foreground"
                     )}
                   >
                     <Lightbulb className="size-3.5" aria-hidden="true" />
@@ -394,6 +394,7 @@ export function OrchestrationControl({ session }: { session: Session }): ReactNo
                     disabled={!enabled}
                     ariaLabel={t("chat.orchestrationPlanner")}
                     triggerClassName="h-8 w-full min-w-0 text-[11.5px]"
+                    contentClassName="w-[22rem] max-w-[calc(100vw-1rem)]"
                     retained={retainedOptions}
                   />
                   {plannerEfforts.length > 0 && (
@@ -437,14 +438,14 @@ export function OrchestrationControl({ session }: { session: Session }): ReactNo
               <div
                 className={cn(
                   "mt-2.5 space-y-2.5 rounded-xl border p-3 transition-colors",
-                  enabled ? "border-sky-500/30 bg-sky-500/[0.06]" : "border-border/70 bg-muted/25"
+                  "border-border bg-card"
                 )}
               >
                 <div className="flex items-center gap-2">
                   <span
                     className={cn(
                       "grid size-6 shrink-0 place-items-center rounded-md",
-                      enabled ? "bg-sky-500/15 text-sky-600 dark:text-sky-400" : "bg-muted text-muted-foreground"
+                      enabled ? "bg-[var(--settings-accent)] text-[var(--accent-on)]" : "bg-muted text-muted-foreground"
                     )}
                   >
                     <Zap className="size-3.5" aria-hidden="true" />
@@ -489,6 +490,7 @@ export function OrchestrationControl({ session }: { session: Session }): ReactNo
                     disabled={!enabled}
                     ariaLabel={t("chat.orchestrationWorker")}
                     triggerClassName="h-8 w-full min-w-0 text-[11.5px]"
+                    contentClassName="w-[22rem] max-w-[calc(100vw-1rem)]"
                     onValueChange={changeWorkerModel}
                     retained={retainedOptions}
                   />

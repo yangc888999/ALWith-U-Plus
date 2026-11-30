@@ -343,6 +343,9 @@ fn setting_validity(key: &str, value: &Value) -> Option<bool> {
         | "workspace.sidebarAutoCollapse"
         | "memory.injectOnNewSession"
         | "chat.composerPredictions"
+        // Lower the history replay/render budget on constrained devices. This is a persisted
+        // UI-only preference; the agent and runtime remain unchanged.
+        | "general.performanceMode"
         // Poll OpenRouter's public model catalog for newly published `:free` models.
         | "providers.freeModelWatch"
         // A short chime when a scheduled automation finishes (off by default).

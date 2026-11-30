@@ -33,6 +33,8 @@ export interface QueuedPrompt {
   /** A deleted row resolves its submit without dispatching; unlike cancel, it is not restored. */
   removed: boolean
   jumping: boolean
+  /** This message could not interrupt the current tool step, so it was promoted to the next turn. */
+  prioritized: boolean
   /** A row currently being accepted by the engine. It stays visible until the receipt lands. */
   dispatching: boolean
   /** Updates the captured prompt before it is dispatched. */
@@ -50,6 +52,7 @@ export interface QueuedPromptItem {
   paused: boolean
   pauseReason: QueuedPromptPauseReason | null
   jumping: boolean
+  prioritized: boolean
   dispatching: boolean
 }
 
@@ -103,6 +106,7 @@ export function beginQueuedPrompt(
     cancelled: false,
     removed: false,
     jumping: false,
+    prioritized: false,
     dispatching: false,
     edit: hooks.edit,
     jump: hooks.jump
@@ -207,6 +211,7 @@ export async function jumpQueuedPrompt(sessionId: string, id: string): Promise<Q
       next.splice(index, 1)
       next.unshift(entry)
       entries.set(sessionId, next)
+      entry.prioritized = true
       touch(sessionId)
     }
     return result
@@ -291,6 +296,7 @@ export function setQueuedPromptDispatching(sessionId: string, id: string, dispat
   const entry = entries.get(sessionId)?.find((item) => item.id === id)
   if (entry === undefined || entry.dispatching === dispatching) return
   entry.dispatching = dispatching
+  if (dispatching) entry.prioritized = false
   touch(sessionId)
 }
 
@@ -300,7 +306,7 @@ export function queuedPromptRevision(sessionId: string): number {
 
 export function queuedPromptItems(sessionId: string): QueuedPromptItem[] {
   return (entries.get(sessionId) ?? []).map(
-    ({ id, text, body, image, imageCount, paused, pauseReason, jumping, dispatching }) => ({
+    ({ id, text, body, image, imageCount, paused, pauseReason, jumping, prioritized, dispatching }) => ({
       id,
       text,
       body,
@@ -309,6 +315,7 @@ export function queuedPromptItems(sessionId: string): QueuedPromptItem[] {
       paused,
       pauseReason,
       jumping,
+      prioritized,
       dispatching
     })
   )

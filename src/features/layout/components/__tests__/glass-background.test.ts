@@ -17,14 +17,14 @@ test("the solid dark theme follows the neutral WorkBuddy gray scale", () => {
   const dark = /\.dark\s*\{([^}]*)\}/.exec(styles)?.[1] ?? ""
   expect(dark).toContain("--foreground: #ffffff")
   expect(dark).toContain("--background: #1f1f1f")
-  expect(dark).toContain("--sidebar: #171717")
+  expect(dark).toContain("--sidebar: #161616")
   expect(dark).toContain("--border: #484848")
   expect(dark).toContain("--composer-surface: #343434")
   expect(dark).not.toContain("--foreground: oklch(0.985")
 
   const solid = /html\.dark\[data-appearance="solid"\]\s*\{([^}]*)\}/.exec(styles)?.[1] ?? ""
   expect(solid).toContain("--background: #1f1f1f")
-  expect(solid).toContain("--sidebar: #171717")
+  expect(solid).toContain("--sidebar: #161616")
   expect(solid).toContain("--border: #484848")
   expect(solid).toContain("--composer-surface: #343434")
   expect(solid).not.toContain("--background: #000")

@@ -532,3 +532,14 @@ fn the_chat_storage_root_is_a_registered_path_setting() {
     assert!(!s.values.contains_key("general.chatDirectory"));
     assert!(s.update(changes(json!({"general.chatDirectory": 42})), None).is_err());
 }
+
+#[test]
+fn the_performance_mode_is_a_registered_boolean_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = SettingsStore::load(dir.path().into()).unwrap();
+    store.update(changes(json!({"general.performanceMode": true})), None).unwrap();
+    assert_eq!(store.values["general.performanceMode"], true);
+    let restarted = SettingsStore::load(dir.path().into()).unwrap();
+    assert_eq!(restarted.values["general.performanceMode"], true);
+    assert!(store.update(changes(json!({"general.performanceMode": "true"})), None).is_err());
+}

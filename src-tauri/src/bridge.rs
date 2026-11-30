@@ -40,7 +40,14 @@ struct RouterRoute {
     bearer_token: String,
     /// Some gateways reject the `reasoning.content` that OpenAI-family rollouts carry.
     sanitize: bool,
-    protocol: crate::providers::Protocol,
+    protocol: RouteProtocol,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RouteProtocol {
+    Responses,
+    ChatCompletions,
+    Antigravity,
 }
 
 fn router_routes() -> &'static RwLock<HashMap<String, RouterRoute>> {
@@ -57,11 +64,33 @@ pub(crate) fn register_router_route(gateway_id: &str, base_url: &str, bearer_tok
 pub(crate) fn register_protocol_route(
     gateway_id: &str, base_url: &str, bearer_token: &str, sanitize: bool, protocol: crate::providers::Protocol,
 ) {
-    let protocol = if gateway_id == "openrouter" { protocol } else { crate::providers::Protocol::Responses };
+    let protocol = if gateway_id == "openrouter" {
+        match protocol {
+            crate::providers::Protocol::ChatCompletions => RouteProtocol::ChatCompletions,
+            crate::providers::Protocol::Responses => RouteProtocol::Responses,
+        }
+    } else {
+        RouteProtocol::Responses
+    };
     if let Ok(mut map) = router_routes().write() {
         map.insert(
             gateway_id.to_string(),
             RouterRoute { base_url: base_url.to_string(), bearer_token: bearer_token.to_string(), sanitize, protocol },
+        );
+    }
+}
+
+/// Registers the local Google ACP bridge without exposing it as a user-editable HTTP protocol.
+pub(crate) fn register_antigravity_route(gateway_id: &str) {
+    if let Ok(mut map) = router_routes().write() {
+        map.insert(
+            gateway_id.to_owned(),
+            RouterRoute {
+                base_url: "local://google-antigravity-acp".into(),
+                bearer_token: String::new(),
+                sanitize: false,
+                protocol: RouteProtocol::Antigravity,
+            },
         );
     }
 }
@@ -777,7 +806,7 @@ fn chat_response_shell(id: &str, status: &str) -> Value {
 /// Converts a complete (non-streaming) Chat Completions answer into the Responses object Codex
 /// consumes. `finish_reason` decides the terminal status so a length-capped turn is not reported
 /// as a completed one.
-fn chat_to_responses(value: &Value) -> Value {
+pub(crate) fn chat_to_responses(value: &Value) -> Value {
     let id = value.get("id").and_then(Value::as_str).unwrap_or("chatcmpl");
     let choice = value
         .get("choices")
@@ -810,7 +839,7 @@ static CHAT_ITEM_SEQ: AtomicU32 = AtomicU32::new(0);
 /// only deltas leaves the engine waiting for items it never sees, so every item is opened and closed
 /// here. Chunk boundaries are arbitrary: a frame split across two reads is buffered until its
 /// terminating blank line arrives.
-struct ChatResponsesStream {
+pub(crate) struct ChatResponsesStream {
     id: String,
     buffer: Vec<u8>,
     sequence: u64,
@@ -826,7 +855,7 @@ struct ChatResponsesStream {
 }
 
 impl ChatResponsesStream {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             id: format!("resp_{}", CHAT_ITEM_SEQ.fetch_add(1, Ordering::Relaxed)),
             buffer: Vec::new(),
@@ -992,7 +1021,7 @@ impl ChatResponsesStream {
     }
 
     /// Feeds raw upstream bytes; returns the Responses SSE bytes ready to write downstream.
-    fn translate(&mut self, bytes: &[u8]) -> Vec<u8> {
+    pub(crate) fn translate(&mut self, bytes: &[u8]) -> Vec<u8> {
         self.buffer.extend_from_slice(bytes);
         let mut out = Vec::new();
         while let Some(end) = sse_frame_length(&self.buffer) {
@@ -1171,6 +1200,10 @@ fn forward_routed(mut request: tiny_http::Request) -> Result<(), String> {
         return respond(request, status, "application/json", body.as_bytes());
     };
     parsed["model"] = Value::String(upstream_model.to_string());
+    if route.protocol == RouteProtocol::Antigravity {
+        log::info!("bridge: routed model={selection} gateway={gateway} upstream=local-google-acp");
+        return crate::antigravity::respond_to_turn(APP_HANDLE.get(), request, upstream_model, &parsed);
+    }
     if parsed.get("tools").is_none()
         && let Some(input) = parsed.get_mut("input").and_then(Value::as_array_mut)
         && input.first().is_some_and(|item| item["type"] == "additional_tools" && item["tools"].is_array())
@@ -1188,7 +1221,7 @@ fn forward_routed(mut request: tiny_http::Request) -> Result<(), String> {
             log::info!("bridge: inlined {expanded} tool schema $ref(s) the qwen endpoint cannot parse");
         }
     }
-    let chat_protocol = route.protocol == crate::providers::Protocol::ChatCompletions;
+    let chat_protocol = route.protocol == RouteProtocol::ChatCompletions;
     let upstream_payload = if chat_protocol { responses_to_chat(&parsed) } else { parsed };
     let Ok(payload) = serde_json::to_vec(&upstream_payload) else {
         return respond(request, 500, "application/json", br#"{"error":{"message":"router: encode failed"}}"#);
@@ -1878,6 +1911,10 @@ const REPLAY_GAP: Duration = Duration::from_millis(200);
 /// so eight attempts span roughly half a minute — enough for a transient burst, short enough that a
 /// genuinely blocked key still surfaces the refusal instead of hanging until the 60-minute cap.
 const MAX_429_REPLAYS: u32 = 8;
+/// A structured native overload is safe to replay only before output begins. Keep recovery finite:
+/// once this budget is spent the engine needs the server's actual refusal instead of another
+/// invisible request occupying a bridge worker.
+const MAX_OVERLOAD_REPLAYS: u32 = 3;
 /// How many silent replays one request may make after a 502/503/504. The company relay answers
 /// 502 "Enterprise gateway request failed" when its own upstream hiccups; the request never left
 /// the building, so re-sending it is safe and usually succeeds on the second try. Two replays
@@ -1931,12 +1968,12 @@ fn route_attempts(gateway: bool, retry_enabled: bool) -> Option<u32> {
 /// Whether one more transport attempt is allowed. `transport_retries` is how many retries this
 /// request already spent on a dead connection, whichever kind it was.
 ///
-/// A counted route allows `total - 1` retries so its `.send()` threads stay bounded. An uncounted
-/// one is bounded by time instead — checked here rather than after the sleep, so the deadline is
-/// never overshot by a whole retry cycle.
+/// A counted route allows `total - 1` retries so its `.send()` threads stay bounded. Every route
+/// also observes the time window, so a future uncounted configuration cannot silently revive an
+/// hour-long retry loop.
 fn may_retry_transport(transport_retries: u32, attempts: Option<u32>, deadline: Instant, now: Instant) -> bool {
     match attempts {
-        Some(total) => transport_retries + 1 < total,
+        Some(total) => transport_retries + 1 < total && now < deadline,
         None => now < deadline,
     }
 }
@@ -2002,6 +2039,11 @@ fn free_quota_refusal(muted: bool, quota_blocked: bool) -> bool {
 /// and cannot succeed, so the refusal has to reach the user instead of looking like a stall.
 fn should_replay_429(muted: bool, replays: u32, quota_blocked: bool) -> bool {
     muted && !quota_blocked && replays < MAX_429_REPLAYS
+}
+
+/// Whether a structured native overload may be hidden and replayed before it reaches the engine.
+fn should_replay_overload(muted: bool, replays: u32) -> bool {
+    muted && replays < MAX_OVERLOAD_REPLAYS
 }
 
 /// Whether a 429 says a **request-count window is spent**, not that a burst is being throttled.
@@ -2139,8 +2181,8 @@ fn replay_upstream(
 
 /// `watch_stall` is true only for `forward_chatgpt`. It gates **both** the structured overload
 /// reader and the no-ack timer; see `stall_observers`. When the user has muted overload notices,
-/// `relay` swallows `server_is_overloaded` and replays the same request without a ceiling — the
-/// 60-minute whole-request timeout is the only backstop.
+/// `relay` may hide a structured `server_is_overloaded` first event and replay a small finite
+/// number of times before returning the server's actual refusal.
 ///
 /// `gateway` marks the shared router's path (`forward_routed`). It enables the wider transport
 /// retry budget, the OpenRouter quota accounting and the gateway idle watchdog; every other caller
@@ -2509,12 +2551,12 @@ fn relay(
         // longer safe — two response streams would be spliced together — so later events pass
         // through untouched.
         //
-        // When a mute switch is on, the matching first event is swallowed and the same request is
-        // re-sent on a fresh connection, with no ceiling: the only backstop is the 60-minute
-        // whole-request timeout. When muted, the event is passed through untouched and the engine
-        // (and the UI) see the refusal exactly as before.
+        // When a mute switch is on, a matching first event can be swallowed and re-sent on a
+        // fresh connection. Every path has a finite counter; after it is spent the original event
+        // reaches the engine and UI instead of holding a worker indefinitely.
         let mut head: Vec<u8> = Vec::new();
         let mut sent_any = false;
+        let mut overload_replays = 0u32;
         // Only the OpenRouter Chat Completions route needs dialect translation; every other route
         // keeps forwarding the upstream bytes untouched.
         let mut translator = if chat_protocol { Some(ChatResponsesStream::new()) } else { None };
@@ -2618,9 +2660,16 @@ fn relay(
                         };
                         // Two markers, two switches. A line that is neither is forwarded as usual.
                         let mut replayed = false;
-                        if replay_mute && overload_error_line(first_event).is_some() {
+                        if replay_mute
+                            && overload_error_line(first_event).is_some()
+                            && should_replay_overload(true, overload_replays)
+                        {
                             replayed = true;
-                            log::warn!("bridge: muted overload, immediate replay");
+                            overload_replays += 1;
+                            note_retry(&mut silent_retries, &mut alerted_retrying, &retry_model, &retry_request_id);
+                            log::warn!(
+                                "bridge: muted overload, silent replay {overload_replays}/{MAX_OVERLOAD_REPLAYS}"
+                            );
                         } else if replay_429 && openrouter_error_line(first_event).is_some() {
                             replayed = true;
                             log::warn!("bridge: muted openrouter error, immediate replay");
@@ -3735,7 +3784,7 @@ data: [DONE]
 
     #[test]
     fn only_an_overload_is_swallowed_by_the_replay_buffer() {
-        use std::io::Write;
+        use std::io::{Read, Write};
         use std::net::{TcpListener, TcpStream};
         use std::sync::atomic::AtomicUsize;
 
@@ -4179,9 +4228,29 @@ data: [DONE]
             const SUCCESS: &str = "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\"}}\n\n";
             for _ in 0..2 {
                 let (mut stream, _) = upstream.accept().unwrap();
+                let mut request = Vec::new();
                 let mut scratch = [0u8; 8192];
-                let count = stream.read(&mut scratch).unwrap_or(0);
-                bodies_in_thread.lock().unwrap().push(String::from_utf8_lossy(&scratch[..count]).to_string());
+                loop {
+                    let count = stream.read(&mut scratch).unwrap_or(0);
+                    if count == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&scratch[..count]);
+                    let Some(header_end) = request.windows(4).position(|window| window == b"\r\n\r\n") else {
+                        continue;
+                    };
+                    let header = String::from_utf8_lossy(&request[..header_end]);
+                    let content_length = header
+                        .lines()
+                        .find_map(|line| {
+                            line.strip_prefix("Content-Length:").and_then(|value| value.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    if request.len() >= header_end + 4 + content_length {
+                        break;
+                    }
+                }
+                bodies_in_thread.lock().unwrap().push(String::from_utf8_lossy(&request).to_string());
                 let hit = hits_in_thread.fetch_add(1, Ordering::Relaxed) + 1;
                 if hit == 1 {
                     let _ = write!(
@@ -4427,11 +4496,10 @@ data: [DONE]
             );
         }
         assert!(!may_retry_transport(5, route_attempts(true, true), open, start));
-        // Counted gateway retries remain available for their configured budget; the independent
-        // retry window is a diagnostic deadline, not a reason to skip the first recovery retry.
-        assert!(may_retry_transport(0, route_attempts(true, true), closed, closed));
-        // Native: the single retry it always had.
-        assert!(may_retry_transport(0, route_attempts(false, true), closed, closed));
+        // The same retry window closes every route, even when its attempt counter has room.
+        assert!(!may_retry_transport(0, route_attempts(true, true), closed, closed));
+        // Native: its one retry is also inside the bounded window.
+        assert!(!may_retry_transport(0, route_attempts(false, true), closed, closed));
         assert!(!may_retry_transport(1, route_attempts(false, true), closed, closed));
         // Switch off, gateway: one attempt, so the predicate in front of the second `.send()` is
         // false — reading the helper, not assuming it: with one attempt budgeted there is no second.
@@ -4485,6 +4553,14 @@ data: [DONE]
         // The replay budget still caps an unmuted-but-unblocked route.
         assert!(!should_replay_429(true, MAX_429_REPLAYS, false));
         assert!(should_replay_429(true, MAX_429_REPLAYS - 1, false));
+    }
+
+    #[test]
+    fn a_muted_native_overload_has_a_finite_silent_replay_budget() {
+        assert!(should_replay_overload(true, 0));
+        assert!(should_replay_overload(true, MAX_OVERLOAD_REPLAYS - 1));
+        assert!(!should_replay_overload(true, MAX_OVERLOAD_REPLAYS));
+        assert!(!should_replay_overload(false, 0));
     }
 
     #[test]

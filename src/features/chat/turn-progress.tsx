@@ -16,7 +16,7 @@
 
 import type { Session } from "@alwith/api"
 import { AlertTriangleIcon, CircleHelpIcon, Loader2Icon } from "lucide-react"
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
 import { useStore } from "zustand"
 
@@ -35,7 +35,6 @@ import { cn } from "@/lib/utils"
 import { dismissOverload, matchesReportedModel, overloadNotice, subscribeOverload } from "./model-overload-alert"
 import { nudgeTurn } from "./nudge-turn"
 import { activeTool, awaitingUser } from "./turn-activity"
-import { countSessionRounds } from "./turn-count"
 
 /** Per-session turn clock. `last` only moves when the store reports new work, so it doubles as
  *  the "how long has it been quiet" anchor. */
@@ -404,9 +403,6 @@ export function TurnProgressBar({ session }: { session: Session }): ReactNode {
   const autoNudgeOn = useSyncExternalStore(subscribeAutoNudge, autoNudgeEnabled, autoNudgeEnabled)
 
   const turn = trackTurn(session)
-  // One round = one native Codex turn. Steering adds user items to the turn already running, so
-  // counting raw prompts here would make the badge disagree with the conversation.
-  const roundCount = useMemo(() => countSessionRounds(session), [session.items])
   // The count is keyed to the turn it belongs to, so a finished turn's "自动催了 1 次" can never
   // show up over the next one: the key mismatch already reads as zero, without a reset effect.
   const [autoNudge, setAutoNudge] = useState<{ turn: number; count: number }>({ turn: 0, count: 0 })
@@ -565,25 +561,14 @@ export function TurnProgressBar({ session }: { session: Session }): ReactNode {
               {dots}
             </span>
           )}
-          {/* Elapsed time and round count are supporting context for the state, not a second
-              column. They follow the phrase directly so a wide composer does not open a dead gap
-              between "正在思考" and the clock. The round still yields to quiet-state controls and
-              narrow widths via the container rules below. */}
+          {/* Elapsed time is supporting context for the state, so it follows the phrase directly
+              instead of becoming a separate flex column at the far edge. */}
           <span
             className="ms-0.5 flex shrink-0 items-center gap-1.5 font-normal text-muted-foreground/70 tabular-nums"
-            title={roundCount > 0 ? t("chat.turnCountTitle", { count: roundCount }) : undefined}
             data-turn-clock-group=""
           >
             <span className="h-2.5 w-px shrink-0 bg-border/75" aria-hidden="true" />
             <span data-turn-clock="">{clock(now - turn.start)}</span>
-            {roundCount > 0 && (
-              <span className="flex items-center gap-1.5 text-muted-foreground/55" data-turn-round="">
-                <span className="size-[3px] shrink-0 rounded-full bg-current opacity-45" aria-hidden="true" />
-                <span className="whitespace-nowrap text-[11px] font-medium">
-                  {t("chat.turnCountBadge", { count: roundCount })}
-                </span>
-              </span>
-            )}
           </span>
           {overload === null &&
             (autoNudged > 0 ? (

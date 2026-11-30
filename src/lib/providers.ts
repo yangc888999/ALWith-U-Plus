@@ -209,7 +209,21 @@ export function parseCustomModels(source: string): CustomModel[] {
 export function providerGroups(
   snapshot: ProviderSnapshot
 ): Array<{ id: string; name: string; models: GatewayModel[] }> {
+  const gatewayGroup = (provider: PublicCustomProvider) => ({
+    id: provider.id,
+    name: provider.name,
+    models: provider.models.filter((model) => model.enabled !== false).map((model) => ({
+      id: model.api_id,
+      label: model.label,
+      ...(model.description == null ? {} : { description: model.description })
+    }))
+  })
+  // Gemini is a first-class local membership route, not a user-created gateway. The unified
+  // model resolver puts ChatGPT first; publishing Gemini next keeps every picker consistent.
+  const gemini = snapshot.customProviders.filter((provider) => provider.id === "google-antigravity")
+  const otherCustomProviders = snapshot.customProviders.filter((provider) => provider.id !== "google-antigravity")
   return [
+    ...gemini.map(gatewayGroup),
     // A closed provider keeps its key and metadata (disabled=true) but must leave every picker and
     // fallback: the engine catalog already drops it, so offering it here only yields rejected picks.
     ...PROVIDERS.filter((provider) => {
@@ -231,15 +245,7 @@ export function providerGroups(
           : provider.models
       }
     }),
-    ...snapshot.customProviders.map((provider) => ({
-      id: provider.id,
-      name: provider.name,
-      models: provider.models.filter((model) => model.enabled !== false).map((model) => ({
-        id: model.api_id,
-        label: model.label,
-        ...(model.description == null ? {} : { description: model.description })
-      }))
-    })),
+    ...otherCustomProviders.map(gatewayGroup),
     // Managed providers are saved through a different path but reach the engine through the
     // same catalog. Leaving them out made a saved managed model invisible to every picker.
     ...(snapshot.managedProviders ?? []).map((provider) => ({
