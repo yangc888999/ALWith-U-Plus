@@ -168,7 +168,26 @@ function replayEntrySize(value) {
     `      const recovered =
         this.providerCatalog.gatewayForModelSlug(thread.model) ??
         this.providerCatalog.gatewayForRoutedSlug(thread.model);`,
-    `      if (thread.modelProvider) return { gatewayId: null, modelProvider: thread.modelProvider };
+    `      if (thread.modelProvider) {
+        // Legacy vendor-pinned threads record the old vendor id (qwen, custom, or an ephemeral
+        // custom-* id). Recover the live gateway from the routed model instead of handing Codex a
+        // provider name that no longer exists. Only these known historical ids may match a bare
+        // model slug; an arbitrary removed provider must never be silently sold as another vendor.
+        // This is the switching-chats internal-error regression (2026-12-01).
+        const legacyProvider = typeof thread.modelProvider === "string" && (thread.modelProvider === "qwen" || thread.modelProvider === "custom" || thread.modelProvider.startsWith("custom-"));
+        const legacyGateway = this.providerCatalog.gatewayForRoutedSlug(thread.model) ?? (legacyProvider ? this.providerCatalog.gatewayForModelSlug(thread.model) : null);
+        if (legacyGateway !== null) {
+          const routedModel = this.providerCatalog.gatewayForRoutedSlug(thread.model) !== null
+            ? thread.model
+            : this.providerCatalog.upstreamModel(this.providerCatalog.selectionId(thread.model, legacyGateway));
+          return {
+            gatewayId: legacyGateway,
+            model: routedModel,
+            modelProvider: this.providerCatalog.runtimeIdForGateway(legacyGateway) ?? legacyGateway
+          };
+        }
+        return { gatewayId: null, modelProvider: thread.modelProvider };
+      }
       const recovered = this.providerCatalog.gatewayForRoutedSlug(thread.model);
       if (recovered === null && this.providerCatalog.gatewayForModelSlug(thread.model) !== null)
         throw RequestError.invalidRequest(undefined, "Cannot determine the original provider for this chat");`
@@ -180,6 +199,10 @@ function replayEntrySize(value) {
   replace(
     '      if (this.providerCatalog.hasGateway(thread.modelProvider)) {\n        return {\n          gatewayId: thread.modelProvider,',
     '      if (this.providerCatalog.hasGateway(thread.modelProvider)) {\n        return {\n          model: this.providerCatalog.upstreamModel(this.providerCatalog.selectionId(thread.model, this.providerCatalog.gatewayForRoutedSlug(thread.model) === thread.modelProvider ? this.providerCatalog.runtimeIdForGateway(thread.modelProvider) : thread.modelProvider)),\n          gatewayId: thread.modelProvider,'
+  )
+  replace(
+    '          gatewayId: thread.modelProvider,\n          modelProvider: thread.modelProvider',
+    '          gatewayId: thread.modelProvider,\n          modelProvider: this.providerCatalog.runtimeIdForGateway(thread.modelProvider) ?? thread.modelProvider'
   )
   replace(
     '      const resume = (selection) => client.resumeSession({',

@@ -592,9 +592,42 @@ test("runtime selection preserves shared alwith and qualifies a legacy logical p
   const sessionRoute = method("  async sessionRoute(request) {", "  getCollaborationMode(", { isRecord3: (v: unknown) => !!v && typeof v === "object", appendFileSync() {} }).sessionRoute
   const routing = catalog()
   const client: any = { providerCatalog: routing, codexClient: { threadRead: async () => ({ thread: { model: "DS4.1", modelProvider: "custom-enterprise" } }) } }
-  expect(await sessionRoute.call(client, { sessionId: "old" })).toEqual({ gatewayId: "custom-enterprise", modelProvider: "custom-enterprise", model: "custom-enterprise/DS4.1" })
+  expect(await sessionRoute.call(client, { sessionId: "old" })).toEqual({ gatewayId: "custom-enterprise", modelProvider: "alwith", model: "custom-enterprise/DS4.1" })
   const selected = await sessionRoute.call(client, { _meta: { alwith: { model: "gateway:custom-enterprise:DS4.1" } } })
   expect(selected).toEqual({ gatewayId: "custom-enterprise", modelProvider: "alwith", model: "custom-enterprise/DS4.1" })
   client.codexClient.threadRead = async () => ({ thread: { model: "custom-enterprise/DS4.1", modelProvider: "custom-enterprise" } })
   expect((await sessionRoute.call(client, { sessionId: "old" })).model).toBe("custom-enterprise/DS4.1")
+})
+
+test("a legacy vendor provider is recovered from its routed model instead of staying unconfigured", async () => {
+  const sessionRoute = method("  async sessionRoute(request) {", "  getCollaborationMode(", { isRecord3: (v: unknown) => !!v && typeof v === "object", appendFileSync() {} }).sessionRoute
+  const routing = catalog()
+  routing.gateways.set("qwen", {
+    ...routing.gateway("custom-enterprise"), id: "qwen", name: "Qwen", runtimeId: "alwith",
+    models: [{ id: "deepseek-v4.1-flash-1017", name: "DeepSeek 4.1 Flash" }]
+  })
+  const client: any = {
+    providerCatalog: routing,
+    codexClient: { threadRead: async () => ({ thread: { model: "qwen/deepseek-v4.1-flash-1017", modelProvider: "qwen" } }) },
+    getResumeModelProvider: async () => "alwith"
+  }
+  expect(await sessionRoute.call(client, { sessionId: "legacy-qwen" })).toEqual({
+    gatewayId: "qwen", model: "qwen/deepseek-v4.1-flash-1017", modelProvider: "alwith"
+  })
+})
+
+test("a legacy custom provider with a bare model is qualified through its live gateway", async () => {
+  const sessionRoute = method("  async sessionRoute(request) {", "  getCollaborationMode(", { isRecord3: (v: unknown) => !!v && typeof v === "object", appendFileSync() {} }).sessionRoute
+  const routing = catalog()
+  routing.gateways.set("qwen", {
+    ...routing.gateway("custom-enterprise"), id: "qwen", name: "Qwen", runtimeId: "alwith",
+    models: [{ id: "qwen3.8-flash", name: "Qwen 3.8 Flash" }]
+  })
+  const client: any = {
+    providerCatalog: routing,
+    codexClient: { threadRead: async () => ({ thread: { model: "qwen3.8-flash", modelProvider: "custom-637573746f6d5f3161393039323735373832653462316461663630326663373538616331666466" } }) }
+  }
+  expect(await sessionRoute.call(client, { sessionId: "legacy-custom" })).toEqual({
+    gatewayId: "qwen", model: "qwen/qwen3.8-flash", modelProvider: "alwith"
+  })
 })
