@@ -24,6 +24,7 @@
     "bindings:check": "bun scripts/bindings.ts --check",
     "check:toolchain": "bun scripts/check-toolchain.ts",
     "test:scripts": "bun test scripts/lib",
+    "audit:sessions": "bun scripts/audit-sessions.ts",
     "test:watch": "vitest"
   },
   "dependencies": {
