@@ -1344,6 +1344,19 @@ fn is_invalid_encrypted_content(body: &str) -> bool {
     body.contains("invalid_encrypted_content") || (body.contains("encrypted content") && body.contains("could not be"))
 }
 
+/// True when the backend could not resolve a historical item id because that item was never
+/// persisted on this route. Switching from a gateway (or a `store=false` native turn) to ChatGPT
+/// can replay an `rs_…` id that the new endpoint cannot look up, which surfaces as:
+/// `Item with id 'rs_…' not found. Items are not persisted when store is set to false.`
+///
+/// The id prefix is correct, so `normalize_item_ids` leaves it alone. The history still needs the
+/// portable replay (no reasoning and no item ids); without this detector the 404 has business text,
+/// so it bypasses the opaque-refusal recovery and every later turn repeats the same failure.
+fn is_unpersisted_item_reference(body: &str) -> bool {
+    body.contains("Items are not persisted when `store` is set to false")
+        || (body.contains("Item with id") && body.contains("not found"))
+}
+
 /// Drops every `reasoning` item from the request `input`.
 ///
 /// Retrying with the reasoning items gone is the documented recovery: the encrypted blob is only
@@ -2349,6 +2362,7 @@ fn relay(
         let refused_by_size = status == 413;
         let opaque = refusal_is_opaque(&text);
         let may_probe = opaque || refused_by_size;
+        let unpersisted_item = is_unpersisted_item_reference(&text);
 
         // One recovery attempt only: if the retry fails for the same reason there is nothing left
         // to strip and the caller must see the real error. The blob is only reusable by the
@@ -2387,7 +2401,7 @@ fn relay(
         if portable_fallback
             && !attempted_portable
             && recovery_steps < RECOVERY_MAX_STEPS
-            && (matches!(status, 400 | 422) || may_probe)
+            && (matches!(status, 400 | 422) || may_probe || unpersisted_item)
             && let Some(stripped) = portable_history(&payload)
         {
             attempted_portable = true;
@@ -3392,6 +3406,14 @@ data: [DONE]
     }
 
     #[test]
+    fn an_unpersisted_history_item_is_recognised() {
+        let rejection = r#"{"error":{"message":"Item with id 'rs_52da9083' not found. Items are not persisted when `store` is set to false. Try again with `store` set to true, or remove this item from your input.","type":"invalid_request_error"}}"#;
+        assert!(is_unpersisted_item_reference(rejection));
+        assert!(!is_unpersisted_item_reference(r#"{"error":{"message":"model not found"}}"#));
+        assert!(!is_unpersisted_item_reference(r#"{"error":{"message":"file not found"}}"#));
+    }
+
+    #[test]
     fn recovery_drops_reasoning_but_keeps_the_conversation() {
         let body = br#"{"model":"m","input":[
             {"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]},
@@ -4209,6 +4231,82 @@ data: [DONE]
         assert!(input[0].get("id").is_none(), "message ids belong to the vendor too");
         assert_eq!(input[1]["call_id"], "c1", "a tool call keeps the id its result references");
         assert!(portable_history(br#"{"model":"m","input":[]}"#).is_none(), "nothing to strip, no retry");
+    }
+
+    #[test]
+    fn a_replayed_unpersisted_reasoning_id_gets_one_portable_replay() {
+        use std::sync::atomic::AtomicUsize;
+
+        let upstream = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let upstream_addr = upstream.server_addr().to_ip().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let second_body = Arc::new(std::sync::Mutex::new(String::new()));
+        let hits_in_thread = Arc::clone(&hits);
+        let body_in_thread = Arc::clone(&second_body);
+        let upstream_thread = std::thread::spawn(move || {
+            const REFUSAL: &str = r#"{"error":{"message":"Item with id 'rs_52da9083' not found. Items are not persisted when `store` is set to false. Try again with `store` set to true, or remove this item from your input.","type":"invalid_request_error"}}"#;
+            const SUCCESS: &str = "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\"}}\n\n";
+            let json = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap();
+            let event = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/event-stream"[..]).unwrap();
+            for hit in 1..=2 {
+                let mut request = upstream.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+                let mut body = String::new();
+                request.as_reader().read_to_string(&mut body).unwrap();
+                hits_in_thread.fetch_add(1, Ordering::Relaxed);
+                if hit == 1 {
+                    request
+                        .respond(
+                            tiny_http::Response::from_string(REFUSAL).with_status_code(404).with_header(json.clone()),
+                        )
+                        .unwrap();
+                } else {
+                    *body_in_thread.lock().unwrap() = body;
+                    request.respond(tiny_http::Response::from_string(SUCCESS).with_header(event.clone())).unwrap();
+                }
+            }
+        });
+
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let bridge_addr = server.server_addr().to_ip().unwrap();
+        let payload = json!({"model":"custom-x/m","input":[
+            {"type":"message","role":"user","id":"msg_1","content":[{"type":"input_text","text":"hi"}]},
+            {"type":"reasoning","id":"rs_52da9083-4919-4673-be45-867e6206898c","summary":[],"encrypted_content":"opaque"}
+        ]});
+        let request_payload = payload.clone();
+        let client_thread = std::thread::spawn(move || {
+            reqwest::blocking::Client::new()
+                .post(format!("http://{bridge_addr}/alwith/responses"))
+                .json(&request_payload)
+                .send()
+                .unwrap()
+                .text()
+                .unwrap()
+        });
+
+        let request = server.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        let result = relay(
+            request,
+            "custom-x/m",
+            &format!("http://{upstream_addr}/responses"),
+            None,
+            &[],
+            serde_json::to_vec(&payload).unwrap(),
+            false,
+            false,
+            false,
+            true,
+            false,
+        );
+        let response = client_thread.join().unwrap();
+        upstream_thread.join().unwrap();
+        let replayed = second_body.lock().unwrap().clone();
+
+        assert!(result.is_ok(), "relay failed: {result:?}");
+        assert_eq!(hits.load(Ordering::Relaxed), 2, "one refusal plus exactly one portable replay");
+        assert!(!replayed.contains("reasoning"), "the replay drops the unpersisted reasoning item: {replayed}");
+        assert!(!replayed.contains("\"id\":\"msg_1\""), "the replay drops vendor-owned ids: {replayed}");
+        assert!(!response.contains("Item with id"), "the refusal must not reach the engine: {response}");
+        assert!(response.contains("response.completed"), "the replay must reach the engine: {response}");
     }
 
     #[test]
