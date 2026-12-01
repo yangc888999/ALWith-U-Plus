@@ -142,6 +142,41 @@ function replayEntrySize(value) {
     'model_providers: { ...existing, [gateway.runtimeId ?? gateway.id]: entry, [gateway.id]: this.routesThroughPeer(gateway) ? { name: gateway.name, base_url: gateway.baseUrl, wire_api: entry.wire_api } : entry }'
   )
   replace(
+    `  gatewayForModelSlug(slug) {
+    if (typeof slug !== "string" || slug.length === 0)
+      return null;
+    for (const gateway of this.gateways.values()) {
+      if (gateway.models.some((model) => model.id === slug))
+        return gateway.id;
+    }
+    return null;
+  }`,
+    `  gatewayForModelSlug(slug) {
+    if (typeof slug !== "string" || slug.length === 0)
+      return null;
+    for (const gateway of this.gateways.values()) {
+      if (gateway.models.some((model) => model.id === slug))
+        return gateway.id;
+    }
+    return null;
+  }
+  // A bare model from a shared-router thread can only be recovered when exactly one configured
+  // gateway owns it. Never let catalog insertion order choose a vendor for an ambiguous slug.
+  gatewayForUnambiguousModelSlug(slug) {
+    if (typeof slug !== "string" || slug.length === 0)
+      return null;
+    let match = null;
+    for (const gateway of this.gateways.values()) {
+      if (!gateway.models.some((model) => model.id === slug))
+        continue;
+      if (match !== null && match !== gateway.id)
+        return null;
+      match = gateway.id;
+    }
+    return match;
+  }`
+  )
+  replace(
     '      const gatewayId = this.providerCatalog.gatewayIdFor(selection) ?? this.providerCatalog.gatewayForModelSlug(model);',
     `      const catalog = this.providerCatalog;
       const gatewayId = catalog.gatewayIdFor(selection) ?? catalog.gatewayForRoutedSlug(model);
@@ -162,7 +197,18 @@ function replayEntrySize(value) {
   )
   replace(
     '      if (this.providerCatalog.hasRuntime(thread.modelProvider)) {\n        return {\n          gatewayId: thread.modelProvider,',
-    '      if (!this.providerCatalog.hasGateway(thread.modelProvider) && (thread.modelProvider === "alwith" || thread.modelProvider === this.providerCatalog.nativeModelProvider() || this.providerCatalog.hasRuntime(thread.modelProvider))) {\n        return {\n          gatewayId: this.providerCatalog.gatewayForRoutedSlug(thread.model),'
+    `      if (!this.providerCatalog.hasGateway(thread.modelProvider) && (thread.modelProvider === "alwith" || thread.modelProvider === this.providerCatalog.nativeModelProvider() || this.providerCatalog.hasRuntime(thread.modelProvider))) {
+        const routedGateway = this.providerCatalog.gatewayForRoutedSlug(thread.model);
+        // Before 1.8.8, some shared-router threads persisted only the bare vendor model id
+        // (for example "deepseek-flash"). Replaying that through ChatGPT makes it look native
+        // and the backend rejects it. Recover only an unambiguous configured gateway; a duplicate
+        // name deliberately remains unresolved rather than silently changing the vendor.
+        const recoveredGateway = routedGateway ?? this.providerCatalog.gatewayForUnambiguousModelSlug(thread.model);
+        return {
+          gatewayId: recoveredGateway,
+          ...(recoveredGateway !== null && routedGateway === null
+            ? { model: this.providerCatalog.upstreamModel(this.providerCatalog.selectionId(thread.model, recoveredGateway)) }
+            : {}),`
   )
   replace(
     `      const recovered =
@@ -503,7 +549,7 @@ class ResponsesProxy {`
         await sessionState.modelUpdate.catch(() => {});
       }
       let modelId = ModelId.fromString(sessionState.currentModelId);
-      const selectedRoute = this.providerCatalog.upstreamModel(modelId.model);
+      const selectedRoute = this.codexAcpClient.providerCatalog.upstreamModel(modelId.model);
       if (sessionState.lastAppliedModel && selectedRoute !== sessionState.lastAppliedModel) {
         logger.log(\`[route-invariant] session=\${sessionState.sessionId} selected=\${selectedRoute} applied=\${sessionState.lastAppliedModel}\`);
         modelId = ModelId.create(sessionState.lastAppliedModel, modelId.effort);
@@ -515,7 +561,7 @@ class ResponsesProxy {`
     sessionState.currentModelId = ModelId.fromComponents(model, effort).toString();`,
     `  applyModelAndEffort(sessionState, model, effort) {
     sessionState.currentModelId = ModelId.fromComponents(model, effort).toString();
-    sessionState.lastAppliedModel = this.providerCatalog.upstreamModel(model.id);`
+    sessionState.lastAppliedModel = this.codexAcpClient.providerCatalog.upstreamModel(model.id);`
   )
   replace(
     `    sessionState.currentModelId = client.createModelId(resumed.models, model, effort).toString();

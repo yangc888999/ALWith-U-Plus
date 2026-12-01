@@ -631,3 +631,54 @@ test("a legacy custom provider with a bare model is qualified through its live g
     gatewayId: "qwen", model: "qwen/qwen3.8-flash", modelProvider: "alwith"
   })
 })
+
+test("a shared-router thread recovers a unique bare gateway model", async () => {
+  const routing = catalog()
+  routing.gateways.set("deepseek", {
+    ...routing.gateway("custom-enterprise"), id: "deepseek", name: "DeepSeek", runtimeId: "alwith",
+    models: [{ id: "deepseek-flash", name: "DeepSeek Flash" }]
+  })
+  const client: any = {
+    providerCatalog: routing,
+    codexClient: { threadRead: async () => ({ thread: { model: "deepseek-flash", modelProvider: "alwith" } }) }
+  }
+  expect(await sessionRoute.call(client, { sessionId: "legacy-deepseek" })).toEqual({
+    gatewayId: "deepseek", model: "deepseek/deepseek-flash", modelProvider: "alwith"
+  })
+})
+
+test("a shared-router thread never guesses between duplicate bare gateway models", async () => {
+  const routing = catalog()
+  for (const id of ["deepseek", "backup-deepseek"]) {
+    routing.gateways.set(id, {
+      ...routing.gateway("custom-enterprise"), id, name: id, runtimeId: "alwith",
+      models: [{ id: "deepseek-flash", name: "DeepSeek Flash" }]
+    })
+  }
+  const client: any = {
+    providerCatalog: routing,
+    codexClient: { threadRead: async () => ({ thread: { model: "deepseek-flash", modelProvider: "alwith" } }) }
+  }
+  expect(await sessionRoute.call(client, { sessionId: "ambiguous-deepseek" })).toEqual({
+    gatewayId: null, modelProvider: "alwith"
+  })
+})
+
+test("the model-route guards read the routing catalog through the ACP client, never a bare field", () => {
+  // `providerCatalog` lives on CodexAcpClient. CodexAcpServer reaches it as
+  // `this.codexAcpClient.providerCatalog`; a bare `this.providerCatalog` there is undefined and
+  // took every model switch and every prompt down with
+  // `undefined is not an object (evaluating 'this.providerCatalog.upstreamModel')`.
+  // Optional chaining is fine — `this.providerCatalog?.hasGateway?.(x)` cannot throw — so the guard
+  // is on member access, not on the field name.
+  const server = declarations("class CodexAcpServer {", "\nclass ")
+  expect(server).not.toContain("this.providerCatalog.")
+  expect(server).toContain("this.codexAcpClient.providerCatalog")
+  // The two call sites the route invariant depends on.
+  expect(server).toContain("this.codexAcpClient.providerCatalog.upstreamModel(model.id)")
+  expect(server).toContain("this.codexAcpClient.providerCatalog.upstreamModel(modelId.model)")
+  // The unpatched bundle must satisfy the same shape, so the guard cannot be satisfied by the
+  // patch alone: it has to hold for what the patch is applied to.
+  const originalServer = original.slice(original.indexOf("class CodexAcpServer {"), original.indexOf("\nclass ", original.indexOf("class CodexAcpServer {") + 10))
+  expect(originalServer).not.toContain("this.providerCatalog.")
+})
