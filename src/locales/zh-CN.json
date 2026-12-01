@@ -2138,6 +2138,8 @@
     "empty": "没有文件",
     "loading": "加载中…",
     "refresh": "刷新",
+    "refreshing": "刷新中…",
+    "refreshed": "文件列表已刷新",
     "newFile": "新建文件",
     "newFolder": "新建文件夹",
     "rename": "重命名",

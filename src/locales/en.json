@@ -2138,6 +2138,8 @@
     "empty": "No files",
     "loading": "Loading…",
     "refresh": "Refresh",
+    "refreshing": "Refreshing…",
+    "refreshed": "File list refreshed",
     "newFile": "New file",
     "newFolder": "New folder",
     "rename": "Rename",

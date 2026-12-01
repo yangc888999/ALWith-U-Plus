@@ -204,6 +204,23 @@
   align-items: center;
   gap: 1px;
 }
+.file-workspace-tree-refreshing {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.file-workspace-tree-refreshing svg {
+  width: 12px;
+  height: 12px;
+  animation: file-workspace-tree-spin 0.9s linear infinite;
+}
+@keyframes file-workspace-tree-spin {
+  to { transform: rotate(360deg); }
+}
 .file-workspace-tree-body {
   min-height: 0;
   flex: 1;
