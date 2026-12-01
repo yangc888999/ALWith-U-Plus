@@ -177,6 +177,44 @@ interface Workspace {
   persistState: () => void
 }
 
+function TreeRefreshMenuItem({
+  controller,
+  onError
+}: {
+  controller: FileTreeController
+  onError: (error: unknown) => void
+}): ReactNode {
+  const { t } = useTranslation()
+  const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot)
+  const [refreshed, setRefreshed] = useState(false)
+  useEffect(() => {
+    if (!refreshed) return
+    const timer = window.setTimeout(() => setRefreshed(false), 1500)
+    return () => window.clearTimeout(timer)
+  }, [refreshed])
+  const refresh = (): void => {
+    if (snapshot.loading) return
+    setRefreshed(false)
+    void controller.refresh()
+      .then(() => setRefreshed(true))
+      .catch(onError)
+  }
+  return (
+    <ContextMenuItem closeOnClick={false} disabled={snapshot.loading} onClick={refresh}>
+      {snapshot.loading ? (
+        <>
+          <RefreshCw className="file-workspace-tree-menu-spin" aria-hidden="true" />
+          {t("workspace.refreshing")}
+        </>
+      ) : refreshed ? (
+        t("workspace.refreshed")
+      ) : (
+        t("workspace.refresh")
+      )}
+    </ContextMenuItem>
+  )
+}
+
 function FileTreeContextActions({
   controller,
   onSearch,
@@ -191,15 +229,10 @@ function FileTreeContextActions({
   const run = (action: () => Promise<void>): void => {
     void action().catch(onError)
   }
-  const refresh = (): void => {
-    void controller.refresh()
-      .then(() => toast.success(t("workspace.refreshed"), { duration: 1200 }))
-      .catch(onError)
-  }
   return (
     <>
       <ContextMenuSeparator />
-      <ContextMenuItem onClick={refresh}>{t("workspace.refresh")}</ContextMenuItem>
+      <TreeRefreshMenuItem controller={controller} onError={onError} />
       <ContextMenuItem onClick={() => controller.collapseAll()}>{t("workspace.collapse")}</ContextMenuItem>
       <ContextMenuItem onClick={onSearch}>{t("workspace.search")}</ContextMenuItem>
       {snapshot.filter !== "" && (
@@ -248,11 +281,6 @@ function ProjectTreeHeader({
   const run = (action: () => Promise<void>): void => {
     void action().catch(onError)
   }
-  const refresh = (): void => {
-    void controller.refresh()
-      .then(() => toast.success(t("workspace.refreshed"), { duration: 1200 }))
-      .catch(onError)
-  }
   const create = (kind: "file" | "directory", initial: string): void => {
     void requestName(kind, initial)
       .then((name) => {
@@ -274,19 +302,13 @@ function ProjectTreeHeader({
         {rootRow?.expanded === false ? <FolderClosed /> : <FolderOpen />}
         <span>{rootRow?.name ?? projectRootName(root)}</span>
       </button>
-      {snapshot.loading && (
-        <span className="file-workspace-tree-refreshing" role="status" aria-live="polite">
-          <RefreshCw aria-hidden="true" />
-          <span>{t("workspace.refreshing")}</span>
-        </span>
-      )}
     </div>
   )
   return (
     <ContextMenu>
       <ContextMenuTrigger render={header} />
       <ContextMenuContent>
-        <ContextMenuItem onClick={refresh}>{t("workspace.refresh")}</ContextMenuItem>
+        <TreeRefreshMenuItem controller={controller} onError={onError} />
         <ContextMenuItem onClick={() => controller.collapseAll()}>{t("workspace.collapse")}</ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem onClick={() => create("directory", "")}>{t("workspace.newFolder")}</ContextMenuItem>
