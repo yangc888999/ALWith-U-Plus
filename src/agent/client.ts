@@ -1479,6 +1479,8 @@ export class CodexClient extends CodexAcpClient<AppState> {
   /** The confirmed model at the moment a switch was parked, used to cancel a change of mind. */
   private readonly pendingModelPrevious = new Map<string, string | null>()
   private readonly modelWrites = new Map<string, Promise<void>>()
+  /** Dedupe retries that are waiting for a model write, so double-clicking Retry sends one turn. */
+  private readonly retryWaits = new Map<string, Promise<void>>()
   private readonly pendingModelWatchers = new Map<string, () => void>()
   /** In-flight applications of a parked switch, so the next prompt can await them. */
   private readonly pendingModelApplies = new Map<string, Promise<boolean>>()
@@ -2613,6 +2615,23 @@ export class CodexClient extends CodexAcpClient<AppState> {
    * the preview's project so a prompt aimed at another project is never polluted, and skipped for
    * non-text prompts so file/voice-only sends are untouched.
    */
+  override retrySession(id: string, turnId: string, trigger: "manual" | "automatic"): Promise<void> {
+    // Regression guard (2026-12-01): the error card's Retry can be pressed immediately after the
+    // picker changed. Land the model write first, or the retried turn starts on the model that
+    // just hit 429. Do not remove this wait.
+    const write = this.modelWrites.get(id)
+    if (write === undefined) return super.retrySession(id, turnId, trigger)
+    const key = `${id}:${turnId}`
+    const existing = this.retryWaits.get(key)
+    if (existing !== undefined) return existing
+    const pending = write.then(() => super.retrySession(id, turnId, trigger))
+    this.retryWaits.set(key, pending)
+    const clear = () => {
+      if (this.retryWaits.get(key) === pending) this.retryWaits.delete(key)
+    }
+    pending.then(clear, clear)
+    return pending
+  }
   override prompt(id: string, prompt: acp.ContentBlock[], options?: PromptOptions): Promise<string> {
     // A paused queue owns every subsequent message until an explicit resume, including in
     // immediate mode. Sending past it would silently reorder the reader's own queue.

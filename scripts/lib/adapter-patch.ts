@@ -455,5 +455,51 @@ class ResponsesProxy {`
     "    additionalSpeedTiers: [],",
     '    additionalSpeedTiers: model.fastMode === true ? ["priority"] : [],'
   )
+  // Regression guard (2026-12-01, session 01a2093b): a prompt queued while a model switch was
+  // still applying could read the previous session model a few milliseconds before
+  // `thread/settings/update` landed. The next turn then still hit the old vendor (Opus 429 after
+  // the picker already showed Qwen). Do not remove this barrier or move it after `modelId` capture.
+  replace(
+    '  async applyModelChange(sessionState, value) {',
+    `  async applyModelChange(sessionState, value) {
+    const pending = this.applyModelChangeInPlace(sessionState, value);
+    sessionState.modelUpdate = pending;
+    try {
+      await pending;
+    } finally {
+      if (sessionState.modelUpdate === pending)
+        sessionState.modelUpdate = null;
+    }
+  }
+  async applyModelChangeInPlace(sessionState, value) {`
+  )
+  replace(
+    `      const modelId = ModelId.fromString(sessionState.currentModelId);
+      const modelLacksReasoning =`,
+    `      if (sessionState.modelUpdate) {
+        await sessionState.modelUpdate.catch(() => {});
+      }
+      let modelId = ModelId.fromString(sessionState.currentModelId);
+      const selectedRoute = this.providerCatalog.upstreamModel(modelId.model);
+      if (sessionState.lastAppliedModel && selectedRoute !== sessionState.lastAppliedModel) {
+        logger.log(\`[route-invariant] session=\${sessionState.sessionId} selected=\${selectedRoute} applied=\${sessionState.lastAppliedModel}\`);
+        modelId = ModelId.create(sessionState.lastAppliedModel, modelId.effort);
+      }
+      const modelLacksReasoning =`
+  )
+  replace(
+    `  applyModelAndEffort(sessionState, model, effort) {
+    sessionState.currentModelId = ModelId.fromComponents(model, effort).toString();`,
+    `  applyModelAndEffort(sessionState, model, effort) {
+    sessionState.currentModelId = ModelId.fromComponents(model, effort).toString();
+    sessionState.lastAppliedModel = this.providerCatalog.upstreamModel(model.id);`
+  )
+  replace(
+    `    sessionState.currentModelId = client.createModelId(resumed.models, model, effort).toString();
+    const currentModel = this.findCurrentModel(resumed.models, sessionState.currentModelId);`,
+    `    sessionState.currentModelId = client.createModelId(resumed.models, model, effort).toString();
+    sessionState.lastAppliedModel = client.providerCatalog.upstreamModel(model);
+    const currentModel = this.findCurrentModel(resumed.models, sessionState.currentModelId);`
+  )
   return source
 }

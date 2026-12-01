@@ -655,6 +655,33 @@ test("retry is routed by session and failed turn, deduplicated, and never insert
   expect(received).toHaveLength(1)
 })
 
+test("retry waits for an in-flight model write", async () => {
+  const received: unknown[] = []
+  const { client } = await make((fake) => {
+    fake.app.onRequest(
+      "_codex/session_retry",
+      (value) => value as { sessionId: string; turnId: string; trigger: string },
+      async ({ params }) => {
+        received.push(params)
+        return {}
+      }
+    )
+  })
+  const id = await client.newSession("/tmp/retry-model-write")
+  let release = () => {}
+  const write = new Promise<void>((resolve) => { release = resolve })
+  ;(client as unknown as { modelWrites: Map<string, Promise<void>> }).modelWrites.set(id, write)
+  const retry = client.retrySession(id, "failed-native", "manual")
+  const duplicate = client.retrySession(id, "failed-native", "automatic")
+  expect(duplicate).toBe(retry)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(received).toHaveLength(0)
+  release()
+  await retry
+  expect(received).toHaveLength(1)
+  await client.close(id)
+})
+
 test("history enumeration and export leave sidebar, selection and attachments untouched", async () => {
   const { client, fake, port } = await make((fake) =>
     fake.app.onRequest(

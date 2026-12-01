@@ -170,6 +170,26 @@ test("staging applies all pinned fixes and refuses mismatched adapter sources", 
   expect(() => patchAdapter(`${original}\n${original}`)).toThrow("anchor")
 })
 
+test("a queued prompt waits for an in-flight model change", () => {
+  expect(source).toContain("sessionState.modelUpdate = pending")
+  expect(source).toContain("await sessionState.modelUpdate.catch(() => {});")
+  expect(source).toContain("async applyModelChangeInPlace(sessionState, value) {")
+  expect(source).toContain("[route-invariant]")
+  expect(source).toContain("sessionState.lastAppliedModel")
+})
+
+test("the model-change wrapper publishes and clears its in-flight barrier", async () => {
+  const { applyModelChange } = method("  async applyModelChange(sessionState, value) {", "  async applyModelChangeInPlace(")
+  const sessionState: any = {}
+  let release = () => {}
+  const agent = { applyModelChangeInPlace: () => new Promise<void>((resolve) => { release = resolve }) }
+  const applying = applyModelChange.call(agent, sessionState, "gateway:qwen:deepseek-v4.1-flash-1017")
+  expect(sessionState.modelUpdate).toBeInstanceOf(Promise)
+  release()
+  await applying
+  expect(sessionState.modelUpdate).toBeNull()
+})
+
 /** Extracts top-level declarations from the patched bundle so they can be executed for real. */
 function declarations(start: string, end: string): string {
   const from = source.indexOf(start)
