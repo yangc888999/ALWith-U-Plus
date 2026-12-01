@@ -309,6 +309,9 @@ async function selectOption(
 
 async function runTurn(message: Extract<Message, { type: "turn" }>): Promise<void> {
   const { requestId, model, effort, prompt, cwd, sessionKey } = message
+  // Unification guard (2026-12-01): only the shared `alwith` Router may send the text-only `turn`
+  // (no cwd/sessionKey). The cwd/sessionKey branch is legacy host plumbing for the removed native
+  // Agent command; do not expose it as a second model-call entry.
   const isAgent = typeof cwd === "string" && cwd.trim() !== ""
   const turn: Turn = { requestId, abort: new AbortController(), hasText: false, openingText: "" }
   turns.set(requestId, turn)

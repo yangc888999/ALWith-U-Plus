@@ -156,7 +156,9 @@ test("an ambiguous bare model id is not guessed as a native model", () => {
     appliedRevision: 1,
     status: "applied",
     error: null,
-    providers: { qwen: { configured: true, disabled: false, region: null, base_url: null, protocol: "responses" } },
+    providers: {
+      qwen: { configured: true, disabled: false, region: null, base_url: null, protocol: "responses" }
+    },
     customProviders: [
       { id: "vendor_a", name: "Vendor A", baseUrl: "https://a.example.test/v1", models: [{ api_id: "shared", label: "Shared" }] },
       { id: "vendor_b", name: "Vendor B", baseUrl: "https://b.example.test/v1", models: [{ api_id: "shared", label: "Shared" }] }
@@ -286,7 +288,10 @@ test("Gemini is the first gateway group, immediately after ChatGPT in every unif
     appliedRevision: 1,
     status: "applied",
     error: null,
-    providers: { qwen: { configured: true, disabled: false, region: null, base_url: null, protocol: "responses" } },
+    providers: {
+      openai: { configured: true, disabled: false, region: null, base_url: null, protocol: "responses" },
+      qwen: { configured: true, disabled: false, region: null, base_url: null, protocol: "responses" }
+    },
     builtInModels: {},
     managedProviders: [],
     customProviders: [
@@ -294,7 +299,24 @@ test("Gemini is the first gateway group, immediately after ChatGPT in every unif
       { id: "google-antigravity", name: "Gemini", baseUrl: "local://google-antigravity-acp", models: [{ label: "Gemini 4 Argon", api_id: "gemini-4-argon" }] }
     ]
   }
-  expect(providerGroups(snapshot).map((group) => group.id)).toEqual(["google-antigravity", "qwen", "custom_private"])
+  expect(providerGroups(snapshot).map((group) => group.id)).toEqual(["openai", "google-antigravity", "qwen", "custom_private"])
+})
+
+test("a removed gateway never falls back to local Gemini", () => {
+  const snapshot: ProviderSnapshot = {
+    revision: 1,
+    appliedRevision: 1,
+    status: "applied",
+    error: null,
+    providers: { qwen: { configured: true, disabled: false, region: null, base_url: null, protocol: "responses" } },
+    builtInModels: {},
+    managedProviders: [],
+    customProviders: [
+      { id: "google-antigravity", name: "Gemini", baseUrl: "local://google-antigravity-acp", models: [{ label: "Gemini 4 Argon", api_id: "gemini-4-argon" }] }
+    ]
+  }
+  expect(resolveSessionModel("gateway:removed:model", snapshot)).toBe(gatewayModelId("qwen", "qwen4-max-preview"))
+  expect(resolveSessionModel("gateway:litellm:removed", snapshot)).toBe(gatewayModelId("qwen", "qwen4-max-preview"))
 })
 
 test("a configured built-in surfaces in the model picker", () => {

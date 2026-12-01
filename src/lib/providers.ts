@@ -220,31 +220,38 @@ export function providerGroups(
   })
   // Gemini is a first-class local membership route, not a user-created gateway. The unified
   // model resolver puts ChatGPT first; publishing Gemini next keeps every picker consistent.
+  // Unification guard (2026-12-01): keep Gemini on this shared snapshot; do not add a second
+  // settings/default-model/分工 picker or a direct API path for it.
   const gemini = snapshot.customProviders.filter((provider) => provider.id === "google-antigravity")
   const otherCustomProviders = snapshot.customProviders.filter((provider) => provider.id !== "google-antigravity")
+  const builtIn = PROVIDERS.filter((provider) => {
+    const meta = snapshot.providers[provider.id]
+    return meta !== undefined && meta.disabled !== true
+  })
+  const builtInGroup = (provider: (typeof PROVIDERS)[number]) => {
+    const overridden = snapshot.builtInModels?.[provider.id]
+    return {
+      id: provider.id,
+      name: provider.name,
+      models: overridden
+        ? overridden
+            .filter((model) => model.enabled !== false)
+            .map((model) => ({
+              id: model.api_id,
+              label: model.label,
+              ...(model.description == null ? {} : { description: model.description })
+            }))
+        : provider.models
+    }
+  }
   return [
+    // ChatGPT is the built-in first group. Gemini is a local-only membership route and must come
+    // after it, never before every built-in gateway: model fallback uses groups[0] / models[0].
+    ...builtIn.filter((provider) => provider.native).map(builtInGroup),
     ...gemini.map(gatewayGroup),
     // A closed provider keeps its key and metadata (disabled=true) but must leave every picker and
     // fallback: the engine catalog already drops it, so offering it here only yields rejected picks.
-    ...PROVIDERS.filter((provider) => {
-      const meta = snapshot.providers[provider.id]
-      return meta !== undefined && meta.disabled !== true
-    }).map((provider) => {
-      const overridden = snapshot.builtInModels?.[provider.id]
-      return {
-        id: provider.id,
-        name: provider.name,
-        models: overridden
-          ? overridden
-              .filter((model) => model.enabled !== false)
-              .map((model) => ({
-                id: model.api_id,
-                label: model.label,
-                ...(model.description == null ? {} : { description: model.description })
-              }))
-          : provider.models
-      }
-    }),
+    ...builtIn.filter((provider) => !provider.native).map(builtInGroup),
     ...otherCustomProviders.map(gatewayGroup),
     // Managed providers are saved through a different path but reach the engine through the
     // same catalog. Leaving them out made a saved managed model invisible to every picker.
@@ -379,9 +386,16 @@ export function resolveSessionModel(
   // 目录里的第一个；并把替换记进日志，便于排查「会话记 A、实际跑 B」。
   // 之所以不改成「保留记录 + 亮恢复卡」：企业模型失效往往伴随登录态变化，用户此刻只想继续
   // 干活；恢复卡会在下一次真正被引擎拒绝时由 `accountModelRecovery` 亮起，两条路并不冲突。
-  const builtInFallback = models.find((entry) => entry === gatewayModelId(DEFAULT_PROVIDER_ID, DEFAULT_MODEL_ID)) ?? models[0] ?? null
+  // Never fall back to a local-only membership route. Gemini is served by the desktop ACP
+  // process (`local://google-antigravity-acp`), so remote/mobile/automation callers cannot use it;
+  // silently substituting it for a removed gateway is a P0 remote-automation failure.
+  const fallbackModels = models.filter((entry) => !entry.startsWith("gateway:google-antigravity:"))
+  const firstRemoteSafe = fallbackModels[0] ?? models[0] ?? null
+  const builtInFallback =
+    fallbackModels.find((entry) => entry === gatewayModelId(DEFAULT_PROVIDER_ID, DEFAULT_MODEL_ID)) ??
+    firstRemoteSafe
   if (identity?.kind === "gateway" && purpose === "session") {
-    const replacement = defaultModelFallback(snapshot) ?? (isAccountModel(model) ? models[0] ?? null : builtInFallback)
+    const replacement = defaultModelFallback(snapshot) ?? (isAccountModel(model) ? firstRemoteSafe : builtInFallback)
     if (replacement !== null && replacement !== identity?.selectionId) {
       console.info(`[models] gateway model unavailable, substituted ${model} -> ${replacement}`)
     }

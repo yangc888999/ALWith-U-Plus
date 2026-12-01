@@ -107,35 +107,6 @@ export const commands = {
     __t3Invoke<AntigravityStatus_Serialize>("antigravity_status"),
   antigravityStart: (): Promise<null> => __t3Invoke<null>("antigravity_start"),
   antigravitySend: (args: { message: string }): Promise<null> => __t3Invoke<null>("antigravity_send", args),
-  /**
-   *  Start a native Agent turn whose text, tool and permission events stream on `antigravity:event`
-   *  tagged with `turnKey`. Only Gemini sessions call this; the Responses gateway path is untouched.
-   */
-  antigravityAgentTurn: (args: {
-    turnKey: string
-    model: string
-    effort: string | null
-    prompt: Value[]
-    cwd: string
-    sessionKey: string
-  }): Promise<string> => __t3Invoke<string>("antigravity_agent_turn", args),
-  /**
-   *  Answer one permission request raised by a running Agent turn.
-   *
-   *  `request_id` is the turn (used to prove the turn is still alive); `permission_id` identifies the
-   *  individual request, because a single turn asks once per tool call and answering one must not
-   *  resolve the others.
-   */
-  antigravityPermissionAnswer: (args: {
-    requestId: string
-    permissionId: string
-    optionId: string | null
-  }): Promise<null> => __t3Invoke<null>("antigravity_permission_answer", args),
-  /**
-   *  Cancel a native Agent turn.
-   */
-  antigravityAgentCancel: (args: { requestId: string }): Promise<null> =>
-    __t3Invoke<null>("antigravity_agent_cancel", args),
   antigravityStop: (): Promise<null> => __t3Invoke<null>("antigravity_stop"),
   larkCliStatus: (): Promise<LarkCliStatus_Serialize> => __t3Invoke<LarkCliStatus_Serialize>("lark_cli_status"),
   larkCliTargets: (args: { kind: string; query: string }): Promise<LarkTarget[]> =>
@@ -915,9 +886,6 @@ export type CommandErrors = {
   antigravityStatus: never
   antigravityStart: string
   antigravitySend: string
-  antigravityAgentTurn: string
-  antigravityPermissionAnswer: string
-  antigravityAgentCancel: string
   antigravityStop: string
   larkCliStatus: string
   larkCliTargets: string

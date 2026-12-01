@@ -501,6 +501,9 @@ fn google_antigravity_provider() -> PublicCustomProvider {
 }
 
 fn google_antigravity_custom_provider() -> CustomProvider {
+    // Unification guard (2026-12-01): Gemini must be a normal provider in the shared router.
+    // Never give it a vendor API base URL, a separate model picker, or a direct model-call path;
+    // the Router replaces `local://google-antigravity-acp` with its own egress and Bearer token.
     let catalog: Value = serde_json::from_str(include_str!("../../src/features/antigravity/catalog.json"))
         .expect("Gemini catalog must be valid JSON");
     let efforts = catalog["efforts"]

@@ -3,6 +3,11 @@
 //! The official Antigravity ACP runtime is carried inside the app bundle for this local build and
 //! released to Application Support on first use. The Bun bridge owns the official binary's native
 //! OAuth flow; events are forwarded as NDJSON strings on `antigravity:event`.
+//!
+//! Unification guard (2026-12-01): model inference for Gemini must enter through the shared
+//! `alwith` Router (`RouteProtocol::Antigravity` -> `respond_to_turn` -> `start_turn`). Do not
+//! expose a native Agent turn command or a second direct ACP entry from the frontend; account,
+//! login and usage commands are the only non-router bridge users.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -140,10 +145,6 @@ struct BridgeProcess {
 
 type Pending = Arc<Mutex<HashMap<String, mpsc::Sender<TurnEvent>>>>;
 
-/// requestId -> caller-supplied key for native Agent turns whose events stream to the frontend
-/// instead of being consumed by the Responses bridge.
-type AgentTurns = Arc<Mutex<HashMap<String, String>>>;
-
 #[derive(Debug, serde::Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum TurnEvent {
@@ -185,8 +186,6 @@ impl BridgeProcess {
 #[derive(Default)]
 pub struct AntigravityBridge {
     process: Mutex<Option<BridgeProcess>>,
-    /// requestId -> turn key for frontend-streamed Agent turns.
-    agent_turns: AgentTurns,
 }
 
 impl Drop for AntigravityBridge {
@@ -269,26 +268,6 @@ fn dispatch_event(pending: &Pending, value: Value) {
     if let Some(sender) = sender {
         let _ = sender.send(event);
     }
-}
-
-fn send_turn(
-    app: &AppHandle, request_id: Option<&str>, model: &str, effort: Option<&str>, prompt: Vec<Value>,
-    cwd: Option<&str>, session_key: Option<&str>,
-) -> Result<String, String> {
-    let state = app.state::<AntigravityBridge>();
-    let mut guard = state.process.lock().map_err(|error| error.to_string())?;
-    start_bridge(app, &mut guard)?;
-    let process = guard.as_mut().expect("Antigravity bridge started");
-    let id = request_id.map(str::to_owned).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let mut message = json!({"type":"turn", "requestId":id, "model":model, "effort":effort, "prompt":prompt});
-    if let Some(cwd) = cwd {
-        message["cwd"] = Value::String(cwd.to_string());
-    }
-    if let Some(session_key) = session_key {
-        message["sessionKey"] = Value::String(session_key.to_string());
-    }
-    process.send(&message).map_err(|error| error.to_string())?;
-    Ok(id)
 }
 
 fn start_turn(app: &AppHandle, model: &str, effort: Option<&str>, prompt: Vec<Value>) -> Result<Turn, String> {
@@ -454,28 +433,13 @@ fn start_bridge(app: &AppHandle, guard: &mut Option<BridgeProcess>) -> Result<()
     let event_app = app.clone();
     let pending = Pending::default();
     let event_pending = pending.clone();
-    let event_agents = app.state::<AntigravityBridge>().agent_turns.clone();
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines() {
             match line {
                 Ok(line) => {
                     if let Ok(value) = serde_json::from_str::<Value>(&line) {
                         observe_account_event(&event_app, &value);
-                        let request_id = value.get("requestId").and_then(Value::as_str).map(str::to_owned);
-                        let turn_key =
-                            request_id.as_deref().and_then(|id| event_agents.lock().unwrap().get(id).cloned());
-                        if let Some(turn_key) = turn_key {
-                            // Native Agent turn: stream every event to the frontend, tagged with
-                            // the caller's key. Completion removes the registration.
-                            let mut event = value.clone();
-                            event["turnKey"] = Value::String(turn_key.clone());
-                            if matches!(event["type"].as_str(), Some("done" | "error"))
-                                && let Some(id) = request_id.as_deref()
-                            {
-                                event_agents.lock().unwrap().remove(id);
-                            }
-                            let _ = event_app.emit(EVENT, event.to_string());
-                        } else if request_id.is_some() {
+                        if value.get("requestId").and_then(Value::as_str).is_some() {
                             dispatch_event(&event_pending, value);
                         } else {
                             let _ = event_app.emit(EVENT, line);
@@ -489,7 +453,6 @@ fn start_bridge(app: &AppHandle, guard: &mut Option<BridgeProcess>) -> Result<()
             }
         }
         event_pending.lock().unwrap().clear();
-        event_agents.lock().unwrap().clear();
         let _ = event_app.emit(EVENT, r#"{"type":"exit"}"#);
     });
     std::thread::spawn(move || {
@@ -513,60 +476,6 @@ pub fn antigravity_send(message: String, state: State<'_, AntigravityBridge>) ->
     let mut guard = state.process.lock().map_err(|error| error.to_string())?;
     let process = guard.as_mut().ok_or("Antigravity bridge is not running")?;
     process.send(&message)
-}
-
-/// Start a native Agent turn whose text, tool and permission events stream on `antigravity:event`
-/// tagged with `turnKey`. Only Gemini sessions call this; the Responses gateway path is untouched.
-#[tauri3_specta::command]
-#[allow(clippy::too_many_arguments)]
-pub fn antigravity_agent_turn(
-    app: AppHandle, state: State<'_, AntigravityBridge>, turn_key: String, model: String, effort: Option<String>,
-    prompt: Vec<Value>, cwd: String, session_key: String,
-) -> Result<String, String> {
-    if cwd.trim().is_empty() {
-        return Err("Agent turn requires a project directory".into());
-    }
-    // The turn must be registered BEFORE the bridge is told to start: the reader thread drops any
-    // event whose requestId has no registered turn key, and a fast bridge could answer in between.
-    let id = uuid::Uuid::new_v4().to_string();
-    state.agent_turns.lock().unwrap().insert(id.clone(), turn_key);
-    let sent = send_turn(&app, Some(&id), &model, effort.as_deref(), prompt, Some(&cwd), Some(&session_key));
-    if sent.is_err() {
-        state.agent_turns.lock().unwrap().remove(&id);
-    }
-    sent?;
-    Ok(id)
-}
-
-/// Answer one permission request raised by a running Agent turn.
-///
-/// `request_id` is the turn (used to prove the turn is still alive); `permission_id` identifies the
-/// individual request, because a single turn asks once per tool call and answering one must not
-/// resolve the others.
-#[tauri3_specta::command]
-pub fn antigravity_permission_answer(
-    state: State<'_, AntigravityBridge>, request_id: String, permission_id: String, option_id: Option<String>,
-) -> Result<(), String> {
-    let known = state.agent_turns.lock().unwrap().contains_key(&request_id);
-    if !known {
-        return Err("Unknown or finished Antigravity permission request".into());
-    }
-    let mut guard = state.process.lock().map_err(|error| error.to_string())?;
-    let process = guard.as_mut().ok_or("Antigravity bridge is not running")?;
-    process.send(&json!({
-        "type": "permission_answer",
-        "requestId": request_id,
-        "permissionId": permission_id,
-        "optionId": option_id
-    }))
-}
-
-/// Cancel a native Agent turn.
-#[tauri3_specta::command]
-pub fn antigravity_agent_cancel(state: State<'_, AntigravityBridge>, request_id: String) -> Result<(), String> {
-    let mut guard = state.process.lock().map_err(|error| error.to_string())?;
-    let process = guard.as_mut().ok_or("Antigravity bridge is not running")?;
-    process.send(&json!({"type": "cancel", "requestId": request_id}))
 }
 
 #[tauri3_specta::command]
