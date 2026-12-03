@@ -81,9 +81,17 @@ export function SettingsNote({ children }: { children: ReactNode }) {
 }
 
 /** Collapsible secondary detail (diagnostics, advanced options). */
-export function SettingsDetails({ summary, children }: { summary: string; children: ReactNode }) {
+export function SettingsDetails({
+  summary,
+  children,
+  open = false
+}: {
+  summary: string
+  children: ReactNode
+  open?: boolean
+}) {
   return (
-    <details className="settings-details">
+    <details className="settings-details" open={open}>
       <summary>
         <ChevronDownIcon className="size-3.5" aria-hidden="true" />
         {summary}

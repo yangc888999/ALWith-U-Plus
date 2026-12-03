@@ -646,7 +646,7 @@ async function readUsage(readId: string): Promise<void> {
           ),
         close: (sessionId) => closeSession(agent, sessionId)
       },
-      AbortSignal.timeout(15_000)
+      AbortSignal.timeout(60_000)
     )
     send({ type: "usage", readId, ...result })
   } catch {

@@ -514,7 +514,7 @@ fn google_antigravity_custom_provider() -> CustomProvider {
         .map(str::to_owned)
         .collect::<Vec<_>>();
     let default_effort = catalog["defaultEffort"].as_str().map(str::to_owned);
-    let context_window = catalog["contextWindow"].as_u64();
+    let default_context_window = catalog["contextWindow"].as_u64();
     let models = catalog["models"]
         .as_array()
         .expect("Gemini catalog models")
@@ -522,8 +522,8 @@ fn google_antigravity_custom_provider() -> CustomProvider {
         .map(|model| CustomModel {
             label: model["label"].as_str().expect("Gemini model label").to_owned(),
             api_id: model["id"].as_str().expect("Gemini model id").to_owned(),
-            context_window,
-            description: Some("Gemini via Google AI Pro membership.".into()),
+            context_window: model["contextWindow"].as_u64().or(default_context_window),
+            description: Some("Available through Google Antigravity.".into()),
             reasoning_levels: Some(efforts.clone()),
             default_reasoning_level: default_effort.clone(),
             default_reasoning_level_explicit: false,
@@ -532,12 +532,12 @@ fn google_antigravity_custom_provider() -> CustomProvider {
         .collect();
     CustomProvider {
         id: crate::antigravity::gateway_id().to_owned(),
-        name: "Gemini".into(),
+        name: "Antigravity".into(),
         icon: None,
         fast_models: Vec::new(),
         base_url: "local://google-antigravity-acp".into(),
         models,
-        // The Router replaces this placeholder on every Gemini request. Google OAuth credentials
+        // The Router replaces this placeholder on every Antigravity request. Google OAuth credentials
         // remain inside the official ACP runtime and are never copied to this provider record.
         api_key: ROUTER_TOKEN.into(),
     }
@@ -5586,5 +5586,18 @@ mod merged_catalog_tests {
         let merged: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         let sol = merged["models"].as_array().unwrap().iter().find(|model| model["slug"] == "gpt-6.2-sol").unwrap();
         assert_eq!(sol["default_reasoning_level"], "low", "an unmarked seed follows the engine");
+    }
+
+    #[test]
+    fn antigravity_catalog_carries_claude_and_per_model_context_windows() {
+        let provider = google_antigravity_custom_provider();
+        let ids: Vec<&str> = provider.models.iter().map(|model| model.api_id.as_str()).collect();
+        assert!(ids.contains(&"claude-opus-5-5"));
+        assert!(ids.contains(&"claude-sonnet-5-5"));
+        assert!(!ids.contains(&"gemini-3.8-flash"), "the retired 3.8 Flash is no longer offered");
+        let opus = provider.models.iter().find(|model| model.api_id == "claude-opus-5-5").unwrap();
+        assert_eq!(opus.context_window, Some(1_000_000));
+        let neon = provider.models.iter().find(|model| model.api_id == "gemini-4-neon").unwrap();
+        assert_eq!(neon.context_window, Some(128_000));
     }
 }

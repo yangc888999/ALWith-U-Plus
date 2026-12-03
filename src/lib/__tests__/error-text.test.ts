@@ -560,12 +560,12 @@ test("the company gateway's 502 body reads as a gateway outage, not a loopback U
   expect(describeError(new Error("unexpected status 503 Service Unavailable"))).toContain("模型网关")
 })
 
-test("Gemini bridge error codes are localized with the actionable setting entry", async () => {
+test("Antigravity bridge error codes are localized with the actionable setting entry", async () => {
   await chinese()
 
-  expect(describeError(new Error("antigravity_busy"))).toBe("Gemini 同时只能运行 2 轮，请等一轮结束后重试。")
+  expect(describeError(new Error("antigravity_busy"))).toBe("Antigravity 同时只能运行 2 轮，请等一轮结束后重试。")
   const signIn = describeError(new Error("antigravity_sign_in_required"))
-  expect(signIn).toContain("设置 → 大模型 → Gemini")
+  expect(signIn).toContain("设置 → 大模型 → Antigravity")
   expect(signIn).not.toContain("Google Antigravity")
   expect(describeError(new Error("antigravity_tool_protocol"))).not.toContain("antigravity_tool_protocol")
 })

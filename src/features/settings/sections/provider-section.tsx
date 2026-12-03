@@ -38,7 +38,6 @@ import {
   SelectTrigger,
   SelectValue
 } from "@/components/alwith-ui/select"
-import { GeminiLogo } from "@/components/icons/gemini-logo"
 import { MimoLogo } from "@/components/icons/mimo-logo"
 import { ProviderMark } from "@/components/provider-mark"
 import { Button } from "@/components/ui/button"
@@ -127,7 +126,7 @@ import { cn } from "@/lib/utils"
 
 import { CodexProviderSection } from "./codex-provider-section"
 import { COMPANY_PROVIDER_TAB, CompanyProviderCard } from "./company-provider-card"
-import { GeminiPlanDemoCard } from "./gemini-plan-demo-card"
+import { AntigravityPlanCard } from "./antigravity-plan-card"
 import { ModelSection } from "./model-section"
 import { ProviderReliabilitySettings } from "./provider-reliability"
 import { ProviderUsageBlock } from "./provider-usage"
@@ -465,7 +464,7 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
   }
 
   const activeBuiltIn = PROVIDERS.find((provider) => provider.id === activeId) ?? null
-  // Gemini is an app-managed local route. It is displayed by GeminiPlanDemoCard above and must
+  // Antigravity is an app-managed local route. It is displayed by AntigravityPlanCard above and must
   // never fall through to the editable custom-provider form: that form writes a config the local
   // ACP bridge does not read, which used to produce a misleading "saved" toast.
   const editableCustomProviders = useMemo(
@@ -516,7 +515,7 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
   return (
     <div className="flex flex-col gap-6">
       <CodexProviderSection />
-      <GeminiPlanDemoCard />
+      <AntigravityPlanCard />
       <ModelSection
         onApplied={(model) => {
           if (model === null) return
@@ -744,13 +743,7 @@ export function ProviderTabs({
               name={provider.name}
               active={activeId === provider.id}
               configured
-              icon={
-                provider.id === "google-antigravity" ? (
-                  <GeminiLogo className="size-5 shrink-0" />
-                ) : (
-                  <CustomProviderIcon baseUrl={provider.baseUrl} iconUrl={provider.icon ?? null} />
-                )
-              }
+              icon={<CustomProviderIcon baseUrl={provider.baseUrl} iconUrl={provider.icon ?? null} />}
               onClick={() => onSelect(provider.id)}
             />
           )

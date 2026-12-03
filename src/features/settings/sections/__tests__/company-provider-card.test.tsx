@@ -10,6 +10,10 @@ const host = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }))
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock("@/bindings", () => ({ commands: { enterpriseStatus: host.status, setCompanyModelReasoning: vi.fn() } }))
+vi.mock("@/lib/providers", () => ({
+  applyProvidersWhenIdle: vi.fn(async () => ({ status: "applied" })),
+  loadProviders: vi.fn(async () => null)
+}))
 vi.mock("@/features/auth/store", () => ({
   usePlatformAuth: Object.assign(
     (select: (state: { user: typeof host.user }) => unknown) => select({ user: host.user }),
@@ -62,7 +66,7 @@ test("the company card asks for a sign-in instead of for a URL and a key", async
 test("a signed-in company account lists the models it issued and keeps effort editable", async () => {
   const view = render(<CompanyProviderCard provider={provider} />)
   await waitFor(() => expect(view.getByTestId("company-provider-state").textContent).toBe("provider.companySignedInAs"))
-  expect(view.getByTestId("company-provider-card")).toHaveAttribute("data-surface", "inline")
+  expect(view.getByTestId("company-provider-card")).toHaveAttribute("data-surface", "card")
   expect(view.getByTestId("company-provider-card").className).not.toContain("border")
   expect(view.getByText("DeepSeek V4.1 Flash")).toBeTruthy()
   expect(view.getByText("deepseek-V4.1-flash")).toBeTruthy()

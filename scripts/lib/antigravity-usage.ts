@@ -82,7 +82,7 @@ export class AntigravityUsageReader {
 
   private async waitForCommands(sessionId: string, signal: AbortSignal): Promise<boolean> {
     const { promise, resolve, reject } = Promise.withResolvers<boolean>()
-    const timer = setTimeout(() => reject(new Error("Antigravity did not publish session commands")), 2_000)
+    const timer = setTimeout(() => reject(new Error("Antigravity did not publish session commands")), 5_000)
     const abort = () => reject(signal.reason)
     this.onCommands = (id, supported) => {
       if (id === sessionId) resolve(supported)

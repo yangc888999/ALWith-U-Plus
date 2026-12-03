@@ -282,7 +282,7 @@ test("configured custom providers become independent model groups", () => {
   ])
 })
 
-test("Gemini is the first gateway group, immediately after ChatGPT in every unified picker", () => {
+test("Antigravity is the first gateway group, immediately after ChatGPT in every unified picker", () => {
   const snapshot: ProviderSnapshot = {
     revision: 1,
     appliedRevision: 1,
@@ -296,13 +296,13 @@ test("Gemini is the first gateway group, immediately after ChatGPT in every unif
     managedProviders: [],
     customProviders: [
       { id: "custom_private", name: "Private gateway", baseUrl: "https://gateway.example.test/v1", models: [{ label: "Model A", api_id: "model-a" }] },
-      { id: "google-antigravity", name: "Gemini", baseUrl: "local://google-antigravity-acp", models: [{ label: "Gemini 4 Argon", api_id: "gemini-4-argon" }] }
+      { id: "google-antigravity", name: "Antigravity", baseUrl: "local://google-antigravity-acp", models: [{ label: "Gemini 4 Argon", api_id: "gemini-4-argon" }] }
     ]
   }
   expect(providerGroups(snapshot).map((group) => group.id)).toEqual(["openai", "google-antigravity", "qwen", "custom_private"])
 })
 
-test("a removed gateway never falls back to local Gemini", () => {
+test("a removed gateway never falls back to local Antigravity", () => {
   const snapshot: ProviderSnapshot = {
     revision: 1,
     appliedRevision: 1,
@@ -312,7 +312,7 @@ test("a removed gateway never falls back to local Gemini", () => {
     builtInModels: {},
     managedProviders: [],
     customProviders: [
-      { id: "google-antigravity", name: "Gemini", baseUrl: "local://google-antigravity-acp", models: [{ label: "Gemini 4 Argon", api_id: "gemini-4-argon" }] }
+      { id: "google-antigravity", name: "Antigravity", baseUrl: "local://google-antigravity-acp", models: [{ label: "Gemini 4 Argon", api_id: "gemini-4-argon" }] }
     ]
   }
   expect(resolveSessionModel("gateway:removed:model", snapshot)).toBe(gatewayModelId("qwen", "qwen4-max-preview"))

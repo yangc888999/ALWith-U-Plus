@@ -218,11 +218,11 @@ export function providerGroups(
       ...(model.description == null ? {} : { description: model.description })
     }))
   })
-  // Gemini is a first-class local membership route, not a user-created gateway. The unified
-  // model resolver puts ChatGPT first; publishing Gemini next keeps every picker consistent.
-  // Unification guard (2026-12-01): keep Gemini on this shared snapshot; do not add a second
+  // Antigravity is a first-class local membership route, not a user-created gateway. The unified
+  // model resolver puts ChatGPT first; publishing Antigravity next keeps every picker consistent.
+  // Unification guard (2026-12-01): keep Antigravity on this shared snapshot; do not add a second
   // settings/default-model/分工 picker or a direct API path for it.
-  const gemini = snapshot.customProviders.filter((provider) => provider.id === "google-antigravity")
+  const antigravity = snapshot.customProviders.filter((provider) => provider.id === "google-antigravity")
   const otherCustomProviders = snapshot.customProviders.filter((provider) => provider.id !== "google-antigravity")
   const builtIn = PROVIDERS.filter((provider) => {
     const meta = snapshot.providers[provider.id]
@@ -245,10 +245,10 @@ export function providerGroups(
     }
   }
   return [
-    // ChatGPT is the built-in first group. Gemini is a local-only membership route and must come
+    // ChatGPT is the built-in first group. Antigravity is a local-only membership route and must come
     // after it, never before every built-in gateway: model fallback uses groups[0] / models[0].
     ...builtIn.filter((provider) => provider.native).map(builtInGroup),
-    ...gemini.map(gatewayGroup),
+    ...antigravity.map(gatewayGroup),
     // A closed provider keeps its key and metadata (disabled=true) but must leave every picker and
     // fallback: the engine catalog already drops it, so offering it here only yields rejected picks.
     ...builtIn.filter((provider) => !provider.native).map(builtInGroup),
@@ -386,7 +386,7 @@ export function resolveSessionModel(
   // 目录里的第一个；并把替换记进日志，便于排查「会话记 A、实际跑 B」。
   // 之所以不改成「保留记录 + 亮恢复卡」：企业模型失效往往伴随登录态变化，用户此刻只想继续
   // 干活；恢复卡会在下一次真正被引擎拒绝时由 `accountModelRecovery` 亮起，两条路并不冲突。
-  // Never fall back to a local-only membership route. Gemini is served by the desktop ACP
+  // Never fall back to a local-only membership route. Antigravity is served by the desktop ACP
   // process (`local://google-antigravity-acp`), so remote/mobile/automation callers cannot use it;
   // silently substituting it for a removed gateway is a P0 remote-automation failure.
   const fallbackModels = models.filter((entry) => !entry.startsWith("gateway:google-antigravity:"))

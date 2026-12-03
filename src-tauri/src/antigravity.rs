@@ -230,6 +230,7 @@ pub(crate) fn gateway_id() -> &'static str {
 
 pub(crate) fn catalog_models() -> Vec<Value> {
     let catalog = catalog();
+    let default_context_window = catalog["contextWindow"].clone();
     let levels = catalog["efforts"]
         .as_array()
         .expect("Antigravity effort list")
@@ -239,14 +240,16 @@ pub(crate) fn catalog_models() -> Vec<Value> {
     catalog["models"].as_array().expect("Antigravity model list").iter().map(|model| {
         json!({
             "slug": format!("{}/{}", gateway_id(), model["id"].as_str().expect("Antigravity model id")),
-            "display_name": model["label"], "description": "Gemini via Google Antigravity.",
-            "visibility": "hide", "context_window": catalog["contextWindow"], "max_context_window": catalog["contextWindow"],
+            "display_name": model["label"], "description": "Available through Google Antigravity.",
+            "visibility": "hide",
+            "context_window": model.get("contextWindow").cloned().unwrap_or_else(|| default_context_window.clone()),
+            "max_context_window": model.get("contextWindow").cloned().unwrap_or_else(|| default_context_window.clone()),
             "supported_reasoning_levels": levels, "default_reasoning_level": catalog["defaultEffort"]
         })
     }).collect()
 }
 
-/// The shared router carries Gemini traffic under the same provider identity used by every other
+/// The shared router carries Antigravity traffic under the same provider identity used by every other
 /// gateway. It intentionally has no upstream URL or bearer token: the official local ACP runtime
 /// owns Google OAuth and is the only process that ever reads its refresh credential.
 pub(crate) fn register_router_route() {
@@ -568,5 +571,16 @@ mod tests {
         let mut released = String::new();
         std::fs::File::open(&target).unwrap().read_to_string(&mut released).unwrap();
         assert_eq!(released, "old runtime");
+    }
+
+    #[test]
+    fn catalog_models_exposes_claude_and_per_model_context_windows() {
+        let models = catalog_models();
+        let opus = models.iter().find(|model| model["slug"] == "google-antigravity/claude-opus-5-5").unwrap();
+        assert_eq!(opus["context_window"], 1_000_000);
+        assert!(models.iter().any(|model| model["slug"] == "google-antigravity/claude-sonnet-5-5"));
+        assert!(!models.iter().any(|model| model["slug"] == "google-antigravity/gemini-3.8-flash"));
+        let neon = models.iter().find(|model| model["slug"] == "google-antigravity/gemini-4-neon").unwrap();
+        assert_eq!(neon["context_window"], 128_000);
     }
 }

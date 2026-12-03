@@ -10,7 +10,7 @@
 import { Bot } from "lucide-react"
 import { type ReactNode, useState } from "react"
 
-import { GeminiLogo } from "@/components/icons/gemini-logo"
+import { AntigravityLogo } from "@/components/icons/antigravity-logo"
 import openaiLogo from "@/components/icons/openai-logo.svg"
 import { ProviderMark } from "@/components/provider-mark"
 import type { ModelIconKind } from "@/lib/model-options"
@@ -65,7 +65,7 @@ export function ModelOptionIcon({
     ) : kind === "chatgpt" ? (
       <img src={openaiLogo} alt="" className="dark:invert" />
     ) : providerId === "google-antigravity" ? (
-      <GeminiLogo className="size-4 text-foreground" />
+      <AntigravityLogo className="size-4 text-foreground" />
     ) : kind === "enterprise" || kind === "account" ? (
       <img src={alwithLogo} alt="" className="size-4" />
     ) : provider !== undefined ? (

@@ -139,18 +139,18 @@ test("native and gateway catalog groups expose equal icon shells and heading mar
   )
 })
 
-test("Gemini rows in the chat model list use the shared Gemini icon and group heading", () => {
-  const [gemini] = presentModelCatalog([
+test("Antigravity rows in the chat model list use the shared Antigravity icon and group heading", () => {
+  const [antigravity] = presentModelCatalog([
     {
       id: "google-antigravity",
-      name: "Gemini",
+      name: "Antigravity",
       models: [{ api_id: "gateway:google-antigravity:gemini-4-argon", label: "Gemini 4 Argon" }]
     }
   ])
-  expect(gemini).toMatchObject({ id: "google-antigravity", name: "Gemini" })
-  expect(gemini?.models[0]?.icon).toEqual(
+  expect(antigravity).toMatchObject({ id: "google-antigravity", name: "Antigravity" })
+  expect(antigravity?.models[0]?.icon).toEqual(
     expect.objectContaining({
-      props: expect.objectContaining({ className: "model-picker-icon", groupTitle: "Gemini" })
+      props: expect.objectContaining({ className: "model-picker-icon", groupTitle: "Antigravity" })
     })
   )
 })

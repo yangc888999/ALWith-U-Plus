@@ -1078,7 +1078,7 @@ test("choosing Chat Completions marks the row dirty and submits the protocol on 
   expect(view.getByLabelText("Upstream protocol")).toHaveTextContent("Chat Completions")
 })
 
-test("Gemini's local bridge never renders as an editable custom provider tab", () => {
+test("Antigravity's local bridge never renders as an editable custom provider tab", () => {
   const view = render(
     <ProviderTabs
       activeId="hakimi"
@@ -1086,7 +1086,7 @@ test("Gemini's local bridge never renders as an editable custom provider tab", (
       customProviders={[
         {
           id: "google-antigravity",
-          name: "Gemini",
+          name: "Antigravity",
           baseUrl: "local://google-antigravity-acp",
           models: [{ label: "Gemini 3 Pro", api_id: "gemini-3-pro" }]
         },
@@ -1098,6 +1098,6 @@ test("Gemini's local bridge never renders as an editable custom provider tab", (
     />
   )
 
-  expect(view.queryByRole("button", { name: "Gemini" })).toBeNull()
+  expect(view.queryByRole("button", { name: "Antigravity" })).toBeNull()
   expect(view.getByRole("button", { name: "Private gateway" })).toBeVisible()
 })

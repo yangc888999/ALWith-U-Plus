@@ -9878,7 +9878,7 @@ class AntigravityUsageReader {
   }
   async waitForCommands(sessionId, signal) {
     const { promise, resolve, reject } = Promise.withResolvers();
-    const timer = setTimeout(() => reject(new Error("Antigravity did not publish session commands")), 2000);
+    const timer = setTimeout(() => reject(new Error("Antigravity did not publish session commands")), 5000);
     const abort = () => reject(signal.reason);
     this.onCommands = (id, supported) => {
       if (id === sessionId)
@@ -10470,7 +10470,7 @@ async function readUsage(readId) {
         prompt: [{ type: "text", text }]
       }, { cancellationSignal: signal }),
       close: (sessionId) => closeSession(agent, sessionId)
-    }, AbortSignal.timeout(15000));
+    }, AbortSignal.timeout(60000));
     send({ type: "usage", readId, ...result });
   } catch {
     send({ type: "usage", readId, usage: { status: "error" } });

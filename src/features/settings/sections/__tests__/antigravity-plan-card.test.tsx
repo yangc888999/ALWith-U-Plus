@@ -26,7 +26,7 @@ vi.mock("@/bindings", () => ({
 vi.mock("@/lib/providers", () => ({ applyProvidersWhenIdle: host.apply, loadProviders: host.load }))
 vi.mock("@/lib/open", () => ({ openExternal: host.open }))
 
-import { GeminiPlanDemoCard } from "../gemini-plan-demo-card"
+import { AntigravityPlanCard } from "../antigravity-plan-card"
 
 beforeAll(() => initI18n("en"))
 
@@ -41,36 +41,70 @@ beforeEach(() => {
   host.open.mockResolvedValue(null)
 })
 
-test("Gemini card reads status on first open without applying provider changes", async () => {
-  render(<GeminiPlanDemoCard />)
-  expect(await screen.findByText("Gemini")).toBeVisible()
+test("Antigravity card reads status on first open without applying provider changes", async () => {
+  render(<AntigravityPlanCard />)
+  expect(await screen.findByText("Antigravity")).toBeVisible()
   await waitFor(() => expect(host.status).toHaveBeenCalled())
   expect(host.apply).not.toHaveBeenCalled()
   expect(host.load).toHaveBeenCalled()
 })
 
-test("an uninstalled Gemini component starts installation without opening Google OAuth", async () => {
-  render(<GeminiPlanDemoCard />)
+test("an uninstalled Antigravity component starts installation without opening Google OAuth", async () => {
+  render(<AntigravityPlanCard />)
   fireEvent.click(await screen.findByRole("button", { name: "Install component" }))
   await waitFor(() => expect(host.start).toHaveBeenCalledOnce())
   expect(host.send).toHaveBeenCalledWith({ message: JSON.stringify({ type: "initialize" }) })
   expect(host.send.mock.calls.map(([value]) => JSON.parse(value.message).type)).not.toContain("login")
 })
 
-test("an installed but signed-out Gemini component offers Google login only", async () => {
+test("an installed but signed-out Antigravity component offers Google login only", async () => {
   host.status.mockResolvedValue({ installed: true, signedIn: false, authType: "oauth-personal" })
-  render(<GeminiPlanDemoCard />)
+  render(<AntigravityPlanCard />)
   expect(await screen.findByRole("button", { name: "Sign in with Google" })).toBeVisible()
   expect(screen.queryByRole("button", { name: "View official usage" })).not.toBeInTheDocument()
   expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument()
 })
 
-test("a signed-in Gemini account has an official usage link and no stale technical blocks", async () => {
+test("a signed-in Antigravity account has an official usage link and no stale technical blocks", async () => {
   host.status.mockResolvedValue({ installed: true, signedIn: true, authType: "oauth-personal" })
-  render(<GeminiPlanDemoCard />)
+  render(<AntigravityPlanCard />)
   expect(await screen.findByText("Google account", { selector: "p.text-sm" })).toBeVisible()
   fireEvent.click(screen.getByRole("button", { name: "View official usage" }))
-  await waitFor(() => expect(host.open).toHaveBeenCalledWith("https://gemini.google.com/usage"))
+  await waitFor(() =>
+    expect(host.open).toHaveBeenCalledWith(
+      "https://antigravity.google.com/remote?project=outside-of-project&settingsOpen=true&settingsScreen=General"
+    )
+  )
   expect(screen.queryByText("Available models")).not.toBeInTheDocument()
   expect(screen.queryByText("Experimental and account boundary")).not.toBeInTheDocument()
+})
+
+test("a signed-in Antigravity account renders the live quota window", async () => {
+  host.status.mockResolvedValue({ installed: true, signedIn: true, authType: "oauth-personal" })
+  render(<AntigravityPlanCard />)
+  await waitFor(() => expect(host.send).toHaveBeenCalled())
+  const usageCall = host.send.mock.calls
+    .map(([value]) => JSON.parse(value.message) as { type: string; readId?: string })
+    .find((message) => message.type === "usage")
+  expect(usageCall?.readId).toBeTruthy()
+  host.listener?.({
+    payload: JSON.stringify({
+      type: "usage",
+      readId: usageCall?.readId,
+      usage: {
+        status: "ready",
+        limits: [
+          {
+            group: "Gemini Models",
+            label: "7 days",
+            resetsAt: Date.UTC(2026, 11, 10, 15, 38),
+            remainingPercent: 90
+          }
+        ]
+      }
+    })
+  })
+  expect(await screen.findByText("7 days")).toBeVisible()
+  expect(screen.getByText("90% remaining")).toBeVisible()
+  expect(screen.getByText(/Resets/)).toBeVisible()
 })
