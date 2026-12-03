@@ -25,7 +25,6 @@ import {
   useSettingsAgent
 } from "@/lib/settings-bridge"
 
-import { SettingGroup, SettingLabel } from "./shared"
 import { UsageResetBlock } from "./usage-reset-card"
 
 /** Desktop's `UsageLimitRow`: label, a long bar, "n% remaining", then the reset time under it. */
@@ -193,7 +192,8 @@ export function CodexAccountSummary({
   )
 }
 
-export function CodexProviderSection() {
+/** ChatGPT account and plan panel; also embedded in the membership tabs. */
+export function CodexAccountPanel() {
   const { t } = useTranslation()
   const agent = useSettingsAgent()
   const account = useSettingsAccount()
@@ -211,27 +211,25 @@ export function CodexProviderSection() {
     setRefreshing(false)
   }, [account])
   return (
-    <SettingGroup>
-      <SettingLabel>ChatGPT</SettingLabel>
-      <div className="rounded-xl border p-4">
-        <CodexAccountSummary
-          account={account}
-          disabled={agent == null || signingOut}
-          refreshing={refreshing}
-          onRefresh={() => {
-            setRefreshing(true)
-            void requestAccountRefresh().catch(() => undefined)
-          }}
-          onSignOut={() => {
-            setSigningOut(true)
-            void requestSignOut()
-              .catch((error: unknown) => {
-                toast.error(error instanceof Error ? error.message : String(error))
-              })
-              .finally(() => setSigningOut(false))
-          }}
-        />
-{account != null && !account.account.account && agent && (
+    <div className="space-y-4 rounded-xl border border-border/70 p-4">
+      <CodexAccountSummary
+        account={account}
+        disabled={agent == null || signingOut}
+        refreshing={refreshing}
+        onRefresh={() => {
+          setRefreshing(true)
+          void requestAccountRefresh().catch(() => undefined)
+        }}
+        onSignOut={() => {
+          setSigningOut(true)
+          void requestSignOut()
+            .catch((error: unknown) => {
+              toast.error(error instanceof Error ? error.message : String(error))
+            })
+            .finally(() => setSigningOut(false))
+        }}
+      />
+      {account != null && !account.account.account && agent && (
         <LoginCard methods={agent.authMethods} signIn={requestSignIn} />
       )}
       <div className="flex justify-end">
@@ -251,17 +249,16 @@ export function CodexProviderSection() {
         </Button>
       </div>
       {agent?.actions.map((action) => (
-          <ActionCard
-            key={action.id}
-            action={action}
-            onRespond={(id, answer) => {
-              void requestActionResponse(id, answer).catch((error: unknown) =>
-                toast.error(error instanceof Error ? error.message : String(error))
-              )
-            }}
-          />
-        ))}
-      </div>
-    </SettingGroup>
+        <ActionCard
+          key={action.id}
+          action={action}
+          onRespond={(id, answer) => {
+            void requestActionResponse(id, answer).catch((error: unknown) =>
+              toast.error(error instanceof Error ? error.message : String(error))
+            )
+          }}
+        />
+      ))}
+    </div>
   )
 }

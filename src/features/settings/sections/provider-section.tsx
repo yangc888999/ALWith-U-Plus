@@ -124,13 +124,12 @@ import { useBooleanSetting } from "@/lib/use-boolean-setting"
 import { useProviders } from "@/lib/use-providers"
 import { cn } from "@/lib/utils"
 
-import { CodexProviderSection } from "./codex-provider-section"
 import { COMPANY_PROVIDER_TAB, CompanyProviderCard } from "./company-provider-card"
-import { AntigravityPlanCard } from "./antigravity-plan-card"
+import { MembershipSection } from "./membership-section"
 import { ModelSection } from "./model-section"
 import { ProviderReliabilitySettings } from "./provider-reliability"
 import { ProviderUsageBlock } from "./provider-usage"
-import { SettingsCard } from "./shared"
+import { SettingLabel, SettingsCard } from "./shared"
 
 /**
  * Whether a provider's card carries a 额度 block.
@@ -464,7 +463,7 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
   }
 
   const activeBuiltIn = PROVIDERS.find((provider) => provider.id === activeId) ?? null
-  // Antigravity is an app-managed local route. It is displayed by AntigravityPlanCard above and must
+  // Antigravity is an app-managed local route. It is displayed by MembershipSection above and must
   // never fall through to the editable custom-provider form: that form writes a config the local
   // ACP bridge does not read, which used to produce a misleading "saved" toast.
   const editableCustomProviders = useMemo(
@@ -514,19 +513,21 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
 
   return (
     <div className="flex flex-col gap-6">
-      <CodexProviderSection />
-      <AntigravityPlanCard />
-      <ModelSection
-        onApplied={(model) => {
-          if (model === null) return
-          const identity = parseModelIdentity(model)
-          const providerId =
-            identity.kind === "gateway"
-              ? identity.gatewayId
-              : PROVIDERS.find((provider) => provider.native === true)?.id
-          if (providerId != null && providerId !== "") setActiveId(providerId)
-        }}
-      />
+      <MembershipSection />
+      <section className="space-y-3">
+        <SettingLabel>{t("provider.defaultsTitle")}</SettingLabel>
+        <ModelSection
+          onApplied={(model) => {
+            if (model === null) return
+            const identity = parseModelIdentity(model)
+            const providerId =
+              identity.kind === "gateway"
+                ? identity.gatewayId
+                : PROVIDERS.find((provider) => provider.native === true)?.id
+            if (providerId != null && providerId !== "") setActiveId(providerId)
+          }}
+        />
+      </section>
       <div id="provider-config">
         <SettingsCard
           title={t("provider.sourceTitle")}

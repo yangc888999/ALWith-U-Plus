@@ -54,7 +54,7 @@ function formatDateTime(at: number, includeSeconds = false): string {
 }
 
 /** Antigravity keeps the same provider and picker lifecycle as every other chat model. */
-export function AntigravityPlanCard(): ReactNode {
+export function AntigravityPlanCard({ embedded = false }: { embedded?: boolean } = {}): ReactNode {
   const { t } = useTranslation()
   const [status, setStatus] = useState<Status | null>(null)
   const [busy, setBusy] = useState(false)
@@ -259,12 +259,7 @@ export function AntigravityPlanCard(): ReactNode {
         ? t("provider.geminiDemo.statusSignedOut")
         : t("provider.geminiDemo.statusNotInstalled")
 
-  return (
-    <SettingsCard
-      title={t("provider.geminiDemo.title")}
-      icon={<AntigravityLogo className="size-4 text-foreground" />}
-      action={<ComponentStatusPill ok={signedIn} busy={busy || status === null} label={label} />}
-    >
+  const panel = (
       <div className="overflow-hidden rounded-xl border border-border/70">
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
           <div className="flex min-w-0 items-center gap-3">
@@ -402,6 +397,17 @@ export function AntigravityPlanCard(): ReactNode {
           </div>
         )}
       </div>
+  )
+
+  if (embedded) return panel
+
+  return (
+    <SettingsCard
+      title={t("provider.geminiDemo.title")}
+      icon={<AntigravityLogo className="size-4 text-foreground" />}
+      action={<ComponentStatusPill ok={signedIn} busy={busy || status === null} label={label} />}
+    >
+      {panel}
     </SettingsCard>
   )
 }
