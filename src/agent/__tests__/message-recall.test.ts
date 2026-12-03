@@ -45,6 +45,30 @@ test("a model-switch notice does not count as the model replying", () => {
   expect(messageRecallStatus(session).kind).toBe("ready")
 })
 
+test("an empty thinking placeholder does not count as the model replying", () => {
+  const session = applyUpdate(user(), {
+    sessionUpdate: "agent_thought",
+    messageId: "thinking",
+    content: []
+  })
+  expect(messageRecallStatus({ ...session, state: "running" }).kind).toBe("ready")
+  const withEmptyText = applyUpdate(user(), {
+    sessionUpdate: "agent_thought_chunk",
+    messageId: "thinking-text",
+    content: { type: "text", text: "   " }
+  })
+  expect(messageRecallStatus(withEmptyText).kind).toBe("ready")
+})
+
+test("visible thought content blocks recall", () => {
+  const session = applyUpdate(user(), {
+    sessionUpdate: "agent_thought_chunk",
+    messageId: "thinking-text",
+    content: { type: "text", text: "先读取项目结构。" }
+  })
+  expect(messageRecallStatus(session).kind).toBe("responded")
+})
+
 test("targets the selected user message when it has no model response", () => {
   const session = user(user(undefined, "old", "old-turn"), "selected", "selected-turn")
   expect(messageRecallStatus(session, "selected").kind).toBe("ready")
