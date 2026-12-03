@@ -12,6 +12,7 @@ import { toast } from "sonner"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/alwith-ui/select"
 import { ModelOptionsSelect } from "@/components/model-options/model-options-select"
 import { Button } from "@/components/ui/button"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { defaultModelSnapshot, setDefaultModelChoice, subscribeDefaultModel } from "@/lib/default-model"
 import { modelFastModeSnapshot, setModelFastMode, subscribeModelFastMode } from "@/lib/model-fast-mode"
 import type { ModelOption, ModelOptionsResult } from "@/lib/model-options"
@@ -23,7 +24,7 @@ import {
 import { useModelOptions } from "@/lib/use-model-options"
 import { cn } from "@/lib/utils"
 
-import { SettingsCard, SettingsNote } from "./shared"
+import { SettingsNote } from "./shared"
 
 /** "Follow the built-in default", sentinel for an unset choice. */
 const AUTO = "auto"
@@ -176,19 +177,19 @@ export function ModelSection({ onApplied }: { onApplied?: (model: string | null)
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      {/* The router card lived here. It is injected into every engine this app spawns
-          (`-c model_providers.alwith.*`), owns no models, cannot be selected, and its only content
-          was a note that it exists — nothing the reader could act on, so it is not shown
-          (2026-11-09). The injection itself is unchanged. */}
-      <SettingsCard
-        title={t("defaultModel.title")}
-        desc={t("defaultModel.description")}
-        action={<ScopeTag>{t("defaultModel.scopeNewChat")}</ScopeTag>}
-      >
-        {/* Same four columns as 分工默认模型: 角色 | 默认模型 | 默认 Effort | 加速. The top inset comes
-          from the card body rule, so it matches every other card. */}
-        <div className="space-y-2 pb-3">
+    <Tabs defaultValue="new" className="gap-4">
+      <TabsList className="w-full @min-[28rem]/settings-card:w-fit">
+        <TabsTrigger value="new">{t("defaultModel.newChatTab")}</TabsTrigger>
+        <TabsTrigger value="division">{t("defaultModel.divisionTab")}</TabsTrigger>
+      </TabsList>
+      <TabsContent value="new">
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <p className="text-xs leading-5 text-muted-foreground">{t("defaultModel.description")}</p>
+            <ScopeTag>{t("defaultModel.scopeNewChat")}</ScopeTag>
+          </div>
+          {/* Same four columns as 分工默认模型: 角色 | 默认模型 | 默认 Effort | 加速. */}
+          <div className="space-y-2 pb-3">
           <div className="hidden gap-2 px-1 text-xs font-medium text-muted-foreground sm:grid sm:grid-cols-[6.5rem_minmax(0,19rem)_9.25rem_2.5rem]">
             <span>{t("defaultModel.divisionRole")}</span>
             <span>{t("defaultModel.divisionModel")}</span>
@@ -268,15 +269,17 @@ export function ModelSection({ onApplied }: { onApplied?: (model: string | null)
           >
             {t("defaultModel.manageProviders")}
           </button>
-        </SettingsNote>
-      </SettingsCard>
-      <SettingsCard
-        title={t("defaultModel.divisionTitle")}
-        desc={t("defaultModel.divisionDescription")}
-        action={<ScopeTag>{t("defaultModel.scopeDivision")}</ScopeTag>}
-      >
-        {/* Cap the table so a model select does not stretch across the whole settings page. */}
-        <div className="space-y-3 sm:max-w-2xl">
+          </SettingsNote>
+        </div>
+      </TabsContent>
+      <TabsContent value="division">
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <p className="text-xs leading-5 text-muted-foreground">{t("defaultModel.divisionDescription")}</p>
+            <ScopeTag>{t("defaultModel.scopeDivision")}</ScopeTag>
+          </div>
+          {/* Cap the table so a model select does not stretch across the whole settings page. */}
+          <div className="space-y-3 sm:max-w-2xl">
           <div className="hidden gap-2 px-1 text-xs font-medium text-muted-foreground sm:grid sm:grid-cols-[6.5rem_minmax(0,19rem)_9.25rem_2.5rem]">
             <span>{t("defaultModel.divisionRole")}</span>
             <span>{t("defaultModel.divisionModel")}</span>
@@ -314,11 +317,10 @@ export function ModelSection({ onApplied }: { onApplied?: (model: string | null)
         )}
         {/* A split that is already running keeps its own pair: changing this card must never
             rewrite the models of a live division behind the user's back. */}
-        <SettingsNote>{t("defaultModel.divisionScopeNote")}</SettingsNote>
-      </SettingsCard>
-      {/* 公司模型默认思考级别已并入「供应商与可用模型」卡片（company-reasoning-row.tsx），
-          不再单独占一张卡片。 */}
-    </div>
+          <SettingsNote>{t("defaultModel.divisionScopeNote")}</SettingsNote>
+        </div>
+      </TabsContent>
+    </Tabs>
   )
 }
 

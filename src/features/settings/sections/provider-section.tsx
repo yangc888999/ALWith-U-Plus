@@ -129,7 +129,7 @@ import { MembershipSection } from "./membership-section"
 import { ModelSection } from "./model-section"
 import { ProviderReliabilitySettings } from "./provider-reliability"
 import { ProviderUsageBlock } from "./provider-usage"
-import { SettingLabel, SettingsCard } from "./shared"
+import { SettingsCard } from "./shared"
 
 /**
  * Whether a provider's card carries a 额度 block.
@@ -514,8 +514,7 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
   return (
     <div className="flex flex-col gap-6">
       <MembershipSection />
-      <section className="space-y-3">
-        <SettingLabel>{t("provider.defaultsTitle")}</SettingLabel>
+      <SettingsCard title={t("provider.defaultsTitle")} desc={t("provider.defaultsDesc")}>
         <ModelSection
           onApplied={(model) => {
             if (model === null) return
@@ -527,7 +526,7 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
             if (providerId != null && providerId !== "") setActiveId(providerId)
           }}
         />
-      </section>
+      </SettingsCard>
       <div id="provider-config">
         <SettingsCard
           title={t("provider.sourceTitle")}
@@ -550,9 +549,6 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
               {t("provider.applyNow")}
             </Button>
           )}
-          {/* Above the provider tabs: these two switches apply to every provider, so a row inside
-              one vendor's card would read as that vendor's setting. */}
-          <ProviderReliabilitySettings />
           {snapshot && (
             <>
               <ProviderTabs
@@ -647,6 +643,9 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
           )}
         </SettingsCard>
       </div>
+      <SettingsCard title={t("provider.customTitle")} desc={t("provider.customDesc")}>
+        <ProviderReliabilitySettings />
+      </SettingsCard>
     </div>
   )
 }

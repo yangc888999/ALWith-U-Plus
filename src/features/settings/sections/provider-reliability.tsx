@@ -51,11 +51,7 @@ export function ProviderReliabilitySettings() {
   const nudge = useSyncExternalStore(subscribeAutoNudge, autoNudgeEnabled, autoNudgeEnabled)
 
   return (
-    <div
-      className="mb-3 flex flex-col gap-2 rounded-lg border border-border/50 bg-muted/20 px-3 py-2.5"
-      data-provider-reliability=""
-    >
-      <p className="text-xs font-medium text-muted-foreground">{t("settings.providerReliability")}</p>
+    <div className="space-y-4" data-provider-reliability="">
       <ReliabilityRow
         title={t("settings.autoRetry")}
         desc={t("settings.autoRetryDesc")}
