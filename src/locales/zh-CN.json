@@ -2948,6 +2948,7 @@
     "promptFileLegacyHint": "这是旧版内联提示词；建议选择 MD 文档，之后修改文件即可更新任务。",
     "promptFileOutsideWorkspace": "提示词文件必须在所选项目文件夹内。",
     "promptFileEmpty": "提示词文档为空或无法读取。",
+    "artifactReadFailed": "读取飞书成果清单失败：清单缺失、格式不正确或不在本轮目录内。本次未推送任何群消息。",
     "promptFileRequiredTitle": "请选择提示词 Markdown 文档",
     "promptFileRequiredDesc": "定时任务的提示词必须来自项目文件夹里的 .md 文件。",
     "promptFileUnreadableTitle": "无法读取提示词文档",

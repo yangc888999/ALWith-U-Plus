@@ -396,6 +396,7 @@ pub fn bindings() -> tauri3_specta::Bindings {
                 named_store::store_clear,
                 named_store::store_reload,
                 automation_prompt::automation_prompt_write,
+                automation_prompt::read_automation_manifest,
                 project_memory::project_memory_ensure,
                 project_memory::project_memory_append,
                 project_memory::project_memory_snapshot,

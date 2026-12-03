@@ -2948,6 +2948,7 @@
     "promptFileLegacyHint": "This is a legacy inline prompt; choose an MD file to make future edits file-based.",
     "promptFileOutsideWorkspace": "The prompt file must be inside the selected project folder.",
     "promptFileEmpty": "The prompt file is empty or cannot be read.",
+    "artifactReadFailed": "Could not read the Lark result manifest: it is missing, invalid, or outside this run's directory. Nothing was sent to any group.",
     "promptFileRequiredTitle": "Choose a prompt Markdown file",
     "promptFileRequiredDesc": "The task prompt must come from a .md file inside the project folder.",
     "promptFileUnreadableTitle": "Cannot read the prompt file",

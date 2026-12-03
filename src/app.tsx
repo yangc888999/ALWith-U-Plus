@@ -18,11 +18,7 @@ import { commands, events } from "@/bindings"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { SidebarInset } from "@/components/ui/sidebar"
-import {
-  artifactManifestPath,
-  buildAutomationPrompt,
-  parseAutomationArtifact
-} from "@/features/automation/automation-artifact"
+import { buildAutomationPrompt, parseAutomationArtifact } from "@/features/automation/automation-artifact"
 import { serveAutomationBridge } from "@/features/automation/automation-bridge"
 import {
   executeAutomationRun,
@@ -33,7 +29,7 @@ import {
 import { deliverAutomationResult, sendAutomationAlert } from "@/features/automation/lark-delivery"
 import { completedRun, failedRun } from "@/features/automation/run-outcome"
 import { getTask, patchRunRecord, setTaskMonitorSession } from "@/features/automation/task-store"
-import type { OnRunTask } from "@/features/automation/types"
+import type { AutomationRunResult, OnRunTask } from "@/features/automation/types"
 import { ActionCard, ElicitationFormDialog } from "@/features/chat/action-card"
 import { ChatView } from "@/features/chat/chat-view"
 import { DRAFT_SESSION_ID, DraftChat } from "@/features/chat/draft-chat"
@@ -1341,10 +1337,19 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
             model
           )
           const outcome = completedRun(client.state.sessions[sessionId], receipt)
-          const artifact =
-            outcome.status === "success" && request.larkNotify
-              ? parseAutomationArtifact(await commands.readTextFile({ path: artifactManifestPath(request) }), request)
-              : {}
+          let artifact: Pick<AutomationRunResult, "summary" | "imagePaths"> | Record<string, never> = {}
+          if (outcome.status === "success" && request.larkNotify) {
+            let raw: string
+            try {
+              raw = await commands.readAutomationManifest({ cwd: request.cwd, runId: request.runId })
+            } catch (error) {
+              // The raw Rust error is for diagnostics only. The alert must name the delivery step
+              // instead of claiming the prompt template itself was unreadable.
+              console.error("[automation] result manifest read failed", error)
+              throw new Error(t("automation.artifactReadFailed"))
+            }
+            artifact = parseAutomationArtifact(raw, request)
+          }
           return {
             runId: request.runId,
             taskId: request.taskId,

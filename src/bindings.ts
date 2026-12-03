@@ -27,6 +27,14 @@ export const commands = {
    */
   automationPromptWrite: (args: { cwd: string; path: string; content: string }): Promise<null> =>
     __t3Invoke<null>("automation_prompt_write", args),
+  /**
+   *  Reads this run's Lark result manifest without widening `read_text_file`'s role/document allowlist.
+   *
+   *  The path is built here from the workspace and the validated run id, so the renderer cannot ask
+   *  for an arbitrary JSON file and a copied task keeps using the target machine's workspace.
+   */
+  readAutomationManifest: (args: { cwd: string; runId: string }): Promise<string> =>
+    __t3Invoke<string>("read_automation_manifest", args),
   projectMemoryEnsure: (args: { root: string }): Promise<boolean> => __t3Invoke<boolean>("project_memory_ensure", args),
   projectMemoryAppend: (args: { root: string; block: string }): Promise<null> =>
     __t3Invoke<null>("project_memory_append", args),
@@ -866,6 +874,7 @@ export type CommandErrors = {
   storeClear: string
   storeReload: string
   automationPromptWrite: string
+  readAutomationManifest: string
   projectMemoryEnsure: string
   projectMemoryAppend: string
   projectMemorySnapshot: string
