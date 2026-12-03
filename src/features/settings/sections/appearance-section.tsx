@@ -96,7 +96,7 @@ function LayoutShareRow({
         step={1}
         onValueChange={(next) => setDraft(Math.round(read(next)))}
         onValueCommitted={(next) => onCommit(Math.min(100, Math.max(0, Math.round(read(next)))))}
-        className="flex-1"
+        className="min-w-0 flex-1"
       >
         <Slider.Control className="relative flex h-5 w-full items-center">
           <Slider.Track
@@ -230,7 +230,7 @@ export function AppearancePresetPicker({
   return (
     <div role="group" aria-label={t("settings.allThemes")}>
       <p className="mb-2 text-xs font-medium text-foreground">{t("settings.allThemes")}</p>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 @min-[32rem]/settings-card:grid-cols-5">
         {presets.map((preset) => (
           <button
             key={preset.id}
@@ -626,8 +626,8 @@ export function AppearanceSection() {
           </Select>
         </SettingRow>
         <SettingRow compact title={t("settings.navigationInstrument")} desc={t("settings.instrumentDesc")}>
-          <div className="flex items-end gap-2">
-            <label className="flex flex-col gap-1">
+          <div className="flex min-w-0 flex-wrap items-end gap-2">
+            <label className="flex min-w-0 max-w-full flex-col gap-1">
               <span className="text-[11px] leading-4 text-muted-foreground">{t("settings.instrumentGroup")}</span>
               <Select
                 value={navigationInstrumentGroup.id}
@@ -640,7 +640,7 @@ export function AppearanceSection() {
                 }}
               >
                 <SelectTrigger
-                  className="w-[168px]"
+                  className="w-[168px] max-w-full"
                   aria-label={t(`settings.navigationInstrumentGroups.${navigationInstrumentGroup.id}`)}
                 >
                   <SelectValue>{t(`settings.navigationInstrumentGroups.${navigationInstrumentGroup.id}`)}</SelectValue>
@@ -656,7 +656,7 @@ export function AppearanceSection() {
                 </SelectContent>
               </Select>
             </label>
-            <label className="flex flex-col gap-1">
+            <label className="flex min-w-0 max-w-full flex-col gap-1">
               <span className="text-[11px] leading-4 text-muted-foreground">{t("settings.instrumentVoice")}</span>
               <Select
                 value={navigationInstrument}
@@ -665,7 +665,7 @@ export function AppearanceSection() {
                   void setNavigationInstrument(value)
                 }}
               >
-                <SelectTrigger className="w-[168px]" aria-label={t("settings.navigationInstrument")}>
+                <SelectTrigger className="w-[168px] max-w-full" aria-label={t("settings.navigationInstrument")}>
                   <SelectValue>{navigationInstrumentLabel(navigationInstrument)}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>

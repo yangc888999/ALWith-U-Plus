@@ -9,7 +9,7 @@ const reportRunningAppsError = (error: unknown): void => {
   console.error("[running-apps]", error)
 }
 
-export function useRunningApps(active: boolean): AppInfo[] {
+export function useRunningApps(active: boolean, highPerformance = false): AppInfo[] {
   const [apps, setApps] = useState<AppInfo[]>([])
   const installed = useRef<Promise<AppInfo[]> | undefined>(undefined)
   useEffect(() => {
@@ -44,13 +44,13 @@ export function useRunningApps(active: boolean): AppInfo[] {
     void check()
     const timer = setInterval(() => {
       if (active) void check()
-    }, 4000)
+    }, highPerformance ? 15_000 : 4000)
     const unlisten = getCurrentWebviewWindow().onFocusChanged(() => void check())
     return () => {
       disposed = true
       clearInterval(timer)
       void unlisten.then((stop) => stop()).catch(reportRunningAppsError)
     }
-  }, [active])
+  }, [active, highPerformance])
   return apps
 }

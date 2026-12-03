@@ -4,6 +4,6 @@
     "types": ["vite/client", "bun"],
     "tsBuildInfoFile": "../node_modules/.tmp/tsconfig.storybook.tsbuildinfo"
   },
-  "include": ["./**/*.ts", "./**/*.tsx"],
+  "include": ["./**/*.ts", "./**/*.tsx", "../src/build-env.d.ts"],
   "exclude": []
 }

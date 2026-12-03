@@ -4,6 +4,51 @@ export function patchAdapter(source: string): string {
     if (source.split(before).length !== 2) throw new Error("Adapter patch anchor changed or duplicated")
     source = source.replace(before, after)
   }
+  replace('  "_codex/session_retry",', '  "_codex/session_retry",\n  "_codex/session_retract",')
+  replace(
+    '          for (const block of request.prompt) {\n            await session.update(createUserMessageChunk(block, messageId));\n          }',
+    '          for (const block of request.prompt) {\n            await session.update(createUserMessageChunk(block, messageId, startedTurn ? { codex: { turnId: startedTurn.turnId } } : undefined));\n          }'
+  )
+  replace(
+    '  async alwithRequest(method, params, signal) {',
+    `  async retractSession(params) {
+    const id = params.sessionId;
+    const turnId = params.turnId;
+    if (typeof id !== "string" || !id || typeof turnId !== "string" || !turnId)
+      throw RequestError.invalidParams(undefined, "Expected sessionId and turnId");
+    this.assertSessionWritable(id);
+    const session = this.getSessionState(id);
+    const ready = () => this.sessions.get(id) === session && !this.sessionIsClosing(id) && !this.activePrompts.has(id) && !this.isSessionBusy(id) && !session.modelUpdate;
+    if (!ready()) throw RequestError.invalidRequest(undefined, "Session is busy");
+    const server = this.codexAcpClient.appServerClient;
+    const turns = await server.threadTurnsList({ threadId: id, limit: 200, sortDirection: "desc", itemsView: "summary" });
+    if (!ready() || !turns.data.some((turn) => turn.id === turnId))
+      throw RequestError.invalidRequest(undefined, "The selected turn is no longer available");
+    let cursor = null;
+    let users = 0;
+    const seen = new Set();
+    do {
+      const page = await server.threadItemsList({ threadId: id, turnId, cursor, limit: 100, sortDirection: "asc" });
+      users += page.data.filter((entry) => entry.item.type === "userMessage").length;
+      if (!ready()) throw RequestError.invalidRequest(undefined, "Session is busy");
+      cursor = page.nextCursor;
+      if (cursor !== null && seen.has(cursor)) throw RequestError.invalidRequest(undefined, "History cursor repeated");
+      seen.add(cursor);
+    } while (cursor !== null);
+    if (users < 1 || !ready()) throw RequestError.invalidRequest(undefined, "The message is no longer retractable");
+    const current = await server.threadTurnsList({ threadId: id, limit: 200, sortDirection: "desc", itemsView: "summary" });
+    if (!ready() || !current.data.some((turn) => turn.id === turnId))
+      throw RequestError.invalidRequest(undefined, "The selected turn changed");
+    this.alwith.predictions.cancel(id);
+    await server.sendRequest({ method: "thread/revert", params: { threadId: id, beforeTurnId: turnId } });
+    return { retracted: true, turnId };
+  }
+  async alwithRequest(method, params, signal) {`
+  )
+  replace(
+    '    if (method === "_codex/session_retry") {',
+    '    if (method === "_codex/session_retract") return this.runWithProcessCheck(() => this.retractSession(params));\n    if (method === "_codex/session_retry") {'
+  )
   // A remote marketplace catalog (openai-curated-remote) is ~13.7k plugins and ~37 MB of JSON in a
   // single ACP frame. That frame cannot cross codex → adapter → Runtime → IPC without stalling or
   // dropping the connection, which surfaced as "the engine exits as soon as the OpenAI marketplace
@@ -139,7 +184,15 @@ function replayEntrySize(value) {
   )
   replace(
     'model_providers: { ...existing, [gateway.runtimeId ?? gateway.id]: entry }',
-    'model_providers: { ...existing, [gateway.runtimeId ?? gateway.id]: entry, [gateway.id]: this.routesThroughPeer(gateway) ? { name: gateway.name, base_url: gateway.baseUrl, wire_api: entry.wire_api } : entry }'
+    `model_providers: { ...existing, [gateway.runtimeId ?? gateway.id]: entry, [gateway.id]: this.routesThroughPeer(gateway) ? { name: gateway.name, base_url: gateway.baseUrl, wire_api: entry.wire_api, ...(entry.experimental_bearer_token === undefined ? {} : { experimental_bearer_token: entry.experimental_bearer_token }) } : entry }`
+  )
+  replace(
+    '    if (gateway.bearerToken !== null)\n      entry["experimental_bearer_token"] = gateway.bearerToken;',
+    `    const routerToken = gateway.runtimeId === "alwith" ? process.env.ALWITH_U_ROUTER_TOKEN : undefined;
+    if (gateway.bearerToken !== null)
+      entry["experimental_bearer_token"] = gateway.bearerToken;
+    else if (routerToken)
+      entry["experimental_bearer_token"] = routerToken;`
   )
   replace(
     `  gatewayForModelSlug(slug) {
@@ -203,12 +256,22 @@ function replayEntrySize(value) {
         // (for example "deepseek-flash"). Replaying that through ChatGPT makes it look native
         // and the backend rejects it. Recover only an unambiguous configured gateway; a duplicate
         // name deliberately remains unresolved rather than silently changing the vendor.
-        const recoveredGateway = routedGateway ?? this.providerCatalog.gatewayForUnambiguousModelSlug(thread.model);
+        // Bare-name recovery belongs to the shared router. A native thread can legitimately have
+        // the same slug configured in a third-party gateway; moving it there would replay native
+        // history through the wrong vendor.
+        const sharedRouterThread = thread.modelProvider === "alwith" || this.providerCatalog.hasRuntime(thread.modelProvider);
+        const recoveredGateway = routedGateway ?? (sharedRouterThread ? this.providerCatalog.gatewayForUnambiguousModelSlug(thread.model) : null);
+        // thread/model/read stores shared-router selections as gateway/model. Keep that
+        // routed name on resume; returning only the runtime (alwith) makes Codex choose its
+        // default model and was why Gemini worked only after creating a fresh chat.
+        const recoveredModel = recoveredGateway === null
+          ? null
+          : routedGateway !== null
+            ? thread.model
+            : this.providerCatalog.upstreamModel(this.providerCatalog.selectionId(thread.model, recoveredGateway));
         return {
           gatewayId: recoveredGateway,
-          ...(recoveredGateway !== null && routedGateway === null
-            ? { model: this.providerCatalog.upstreamModel(this.providerCatalog.selectionId(thread.model, recoveredGateway)) }
-            : {}),`
+          ...(recoveredModel !== null ? { model: recoveredModel } : {}),`
   )
   replace(
     `      const recovered =
@@ -531,7 +594,10 @@ class ResponsesProxy {`
   replace(
     '  async applyModelChange(sessionState, value) {',
     `  async applyModelChange(sessionState, value) {
-    const pending = this.applyModelChangeInPlace(sessionState, value);
+    // Model picker events can arrive back-to-back. Serialize rebinding per session so a slower
+    // first selection cannot finish after a newer one and leave the picker and route diverged.
+    const previous = sessionState.modelUpdate?.catch(() => {}) ?? Promise.resolve();
+    const pending = previous.then(() => this.applyModelChangeInPlace(sessionState, value));
     sessionState.modelUpdate = pending;
     try {
       await pending;
@@ -546,13 +612,15 @@ class ResponsesProxy {`
     `      const modelId = ModelId.fromString(sessionState.currentModelId);
       const modelLacksReasoning =`,
     `      if (sessionState.modelUpdate) {
-        await sessionState.modelUpdate.catch(() => {});
+        // A rejected picker change must reject this prompt too. Swallowing that failure left the
+        // UI on the requested model while the turn silently ran on the previous provider.
+        await sessionState.modelUpdate;
       }
       let modelId = ModelId.fromString(sessionState.currentModelId);
       const selectedRoute = this.codexAcpClient.providerCatalog.upstreamModel(modelId.model);
       if (sessionState.lastAppliedModel && selectedRoute !== sessionState.lastAppliedModel) {
         logger.log(\`[route-invariant] session=\${sessionState.sessionId} selected=\${selectedRoute} applied=\${sessionState.lastAppliedModel}\`);
-        modelId = ModelId.create(sessionState.lastAppliedModel, modelId.effort);
+        throw RequestError.invalidRequest(undefined, "Model selection has not completed; retry after it is applied");
       }
       const modelLacksReasoning =`
   )

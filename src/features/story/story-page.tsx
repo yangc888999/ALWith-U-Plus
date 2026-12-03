@@ -178,11 +178,11 @@ export function StoryPage() {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 p-4">
-      <div className="flex items-center gap-2">
+    <div className="@container/story flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-y-auto p-4">
+      <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-base font-semibold">{t("story.title")}</h1>
         <Input
-          className="max-w-xl font-mono text-xs"
+          className="min-w-0 max-w-xl flex-1 basis-56 font-mono text-xs"
           value={root}
           onChange={(event) => setRoot(event.target.value)}
           placeholder={t("story.root")}
@@ -198,8 +198,8 @@ export function StoryPage() {
       </div>
       {error !== null && <div className="font-mono text-xs text-destructive">{error}</div>}
       {snapshot !== null && (
-        <div className="grid min-h-0 flex-1 grid-cols-3 gap-3">
-          <section className="flex min-h-0 flex-col gap-2">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 @min-[60rem]/story:grid-cols-3">
+          <section className="flex min-h-72 min-w-0 flex-col gap-2 @min-[60rem]/story:min-h-0">
             <header className="flex items-center justify-between">
               <span className="text-sm font-medium">{t("story.frame")}</span>
               <Button size="sm" variant="outline" onClick={() => void saveFrame()}>
@@ -213,7 +213,7 @@ export function StoryPage() {
               onChange={(event) => setFrameText(event.target.value)}
             />
           </section>
-          <section className="flex min-h-0 flex-col gap-2">
+          <section className="flex min-h-72 min-w-0 flex-col gap-2 @min-[60rem]/story:min-h-0">
             <header className="flex items-center justify-between">
               <span className="text-sm font-medium">{t("story.transcript")}</span>
               {running ? (
@@ -258,7 +258,7 @@ export function StoryPage() {
               }}
             />
           </section>
-          <section className="flex min-h-0 flex-col gap-2">
+          <section className="flex min-h-72 min-w-0 flex-col gap-2 @min-[60rem]/story:min-h-0">
             <span className="text-sm font-medium">{t("story.notes")}</span>
             <Pane className="max-h-[40%] min-h-24 rounded-md border">
               <div className="flex flex-col gap-2 p-3 text-xs">

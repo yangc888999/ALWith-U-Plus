@@ -16,7 +16,7 @@ import {
   type CompanyReasoningLevel
 } from "@/lib/company-model-config"
 
-import { SettingsNote } from "./shared"
+import { SettingRow } from "./shared"
 
 /**
  * The company model's default reasoning level, kept as one row inside 「供应商与可用模型」.
@@ -40,9 +40,8 @@ export function CompanyReasoningRow() {
       .catch((failure: unknown) => console.error("[company-model] push failed", failure))
   }
   return (
-    <div className="border-t border-border/60 pt-3">
-      <div className="grid items-center gap-2 sm:grid-cols-[minmax(0,16rem)_12rem]">
-        <span className="text-sm">{t("companyModel.reasoningLabel")}</span>
+    <SettingRow title={t("companyModel.reasoningLabel")} desc={t("companyModel.note")} aligned>
+      <div className="w-full max-w-48">
         <Select
           value={config.reasoningLevel}
           items={[
@@ -62,7 +61,6 @@ export function CompanyReasoningRow() {
           </SelectContent>
         </Select>
       </div>
-      <SettingsNote>{t("companyModel.note")}</SettingsNote>
-    </div>
+    </SettingRow>
   )
 }

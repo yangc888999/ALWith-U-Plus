@@ -559,7 +559,7 @@ export function PluginsPage({ cwd, active }: { cwd: string | null; active: boole
         />
       )}
       <div className={selected ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
-        <div className="w-full min-w-0 shrink-0 px-8 pt-8">
+        <div className="w-full min-w-0 shrink-0 px-4 pt-8 @min-[40rem]:px-6 @min-[64rem]:px-8">
           <h1 className="text-2xl font-semibold">{t("plugins.catalog.title")}</h1>
           <p className="mt-2 text-sm text-muted-foreground">{t("plugins.catalog.description")}</p>
         </div>

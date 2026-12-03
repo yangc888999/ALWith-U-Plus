@@ -57,3 +57,35 @@ test("does not alter the Codex-owned session items", () => {
   if (current === undefined || current.kind !== "user") throw new Error("user image is missing")
   expect(current.content[1]).toMatchObject({ type: "image", data: "image-1" })
 })
+
+test("switching sessions does not make an older deferred image resolve to the placeholder", () => {
+  const first = sessionWithImages()
+  const firstDisplay = deferHistoricalImages(first.items, first.id)
+  const firstUser = firstDisplay.find((item) => item.kind === "user")
+  if (firstUser === undefined || firstUser.kind !== "user") throw new Error("user image is missing")
+  const firstImage = firstUser.content[1]
+  if (firstImage === undefined || !isImage(firstImage)) throw new Error("deferred image is missing")
+
+  const second = sessionWithImages()
+  deferHistoricalImages(second.items, second.id)
+  expect(resolveDeferredImage(firstImage.data)).toBe("data:image/png;base64,image-1")
+})
+
+test("keeps the deferred lightbox cache bounded instead of retaining every image", () => {
+  const session = createSession("large-image-history", "/tmp/large-image-history")
+  const image = "x".repeat(2 * 1024 * 1024)
+  let next = session
+  for (let turn = 1; turn <= 40; turn += 1) {
+    next = applyUpdate(next, {
+      sessionUpdate: "user_message",
+      messageId: `large-user-${turn}`,
+      content: [{ type: "image", mimeType: "image/png", data: image }]
+    })
+  }
+  const display = deferHistoricalImages(next.items, next.id)
+  const first = display.find((item) => item.kind === "user")
+  if (first === undefined || first.kind !== "user") throw new Error("first image is missing")
+  const firstImage = first.content[0]
+  if (firstImage === undefined || !isImage(firstImage)) throw new Error("first image is missing")
+  expect(resolveDeferredImage(firstImage.data)).toContain("alwith-deferred-image")
+})

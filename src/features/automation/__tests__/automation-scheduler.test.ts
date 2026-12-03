@@ -99,7 +99,7 @@ test("an overdue task fires on the startup tick without the settings window", as
     larkNotify: false,
     larkTargets: [],
     larkMessageFormat: "markdown",
-    larkIdentity: "bot",
+    larkIdentity: "bot"
   })
   expect(store.listRuns()).toHaveLength(1)
   expect(store.listRuns()[0]).toMatchObject({ status: "success", summary: "end_turn", sessionId: "session-1" })
@@ -162,7 +162,7 @@ test("a thrown execution still finalizes its record as failed", async () => {
     fastMode: false,
     larkNotify: false,
     larkTargets: [],
-    larkIdentity: "bot",
+    larkIdentity: "bot"
   }
   const run = vi.fn(async () => {
     throw new Error("engine gone")
@@ -188,7 +188,27 @@ const request = (taskId: string): AutomationRunRequest => ({
   fastMode: false,
   larkNotify: false,
   larkTargets: [],
-  larkIdentity: "bot",
+  larkIdentity: "bot"
+})
+
+test("a once-only task remains runnable after the scheduler consumes its schedule", async () => {
+  const { scheduler, store } = await fresh()
+  const task = store.createTask({ ...dailyDraft, repeat: "once" })
+  const firedAt = Date.now()
+  store.markTaskFired(task.id, firedAt)
+  expect(store.getTask(task.id)?.enabled).toBe(false)
+  expect(scheduler.queuedTaskStillRunnable({ taskFiredAt: firedAt }, store.getTask(task.id))).toBe(true)
+  await vi.advanceTimersByTimeAsync(1)
+  store.setTaskEnabled(task.id, false)
+  expect(scheduler.queuedTaskStillRunnable({ taskFiredAt: firedAt }, store.getTask(task.id))).toBe(false)
+  expect(scheduler.queuedTaskStillRunnable({ taskFiredAt: firedAt }, undefined)).toBe(false)
+  expect(scheduler.queuedTaskStillRunnable({}, store.getTask(task.id))).toBe(true)
+})
+
+test("an intentionally paused recurring task cannot be mistaken for a consumed one-shot", async () => {
+  const { scheduler, store } = await fresh()
+  const task = store.createTask({ ...dailyDraft, enabled: false })
+  expect(scheduler.queuedTaskStillRunnable({ taskFiredAt: task.updatedAt }, task)).toBe(false)
 })
 
 test("two runs share one queue instead of starting together on the single agent", async () => {
@@ -217,6 +237,37 @@ test("two runs share one queue instead of starting together on the single agent"
   await first
   expect(await second).toMatchObject({ status: "success", taskId: "b" })
   expect(started).toEqual(["a", "b"])
+})
+
+test("timeout notifies the owner before releasing the queue and a late completion cannot erase that gate", async () => {
+  const { scheduler } = await fresh()
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const expired = new Set<string>()
+  const sent: string[] = []
+  const onTimeout = vi.fn((result: AutomationRunResult) => {
+    expired.add(result.runId)
+  })
+  const execute = scheduler.serialAutomationExecutor(
+    async (task) => {
+      if (task.taskId === "a") await gate
+      if (!expired.has(task.runId)) sent.push(task.runId)
+      return success(task)
+    },
+    () => true,
+    onTimeout
+  )
+  const first = execute(request("a"))
+  const second = execute(request("b"))
+  await vi.advanceTimersByTimeAsync(15 * 60 * 1000)
+  expect(await first).toMatchObject({ status: "failed" })
+  expect(onTimeout).toHaveBeenCalledOnce()
+  expect(await second).toMatchObject({ status: "success" })
+  release()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(sent).toEqual(["run-b"])
 })
 
 test("a failed run does not block the tasks behind it", async () => {

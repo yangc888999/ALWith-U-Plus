@@ -145,7 +145,12 @@ pub fn repair_session_rollout(session_id: String) -> Result<u64, String> {
     }
     let mut out = kept.join("\n");
     out.push('\n');
-    std::fs::write(&path, out).map_err(|error| error.to_string())?;
+    // Never truncate a rollout in place. A process crash between truncate and write would make
+    // the entire conversation unreadable; staging beside the target keeps the old file intact
+    // until the replacement is complete.
+    let staging = path.with_extension("jsonl.repair-tmp");
+    std::fs::write(&staging, out).map_err(|error| error.to_string())?;
+    std::fs::rename(&staging, &path).map_err(|error| error.to_string())?;
     Ok(removed)
 }
 

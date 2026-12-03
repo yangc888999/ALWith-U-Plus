@@ -1,10 +1,11 @@
 import { writeText } from "@tauri-apps/plugin-clipboard-manager"
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import { openExternal } from "@/lib/open"
+import { cn } from "@/lib/utils"
 
 /**
  * Chinese replacement for the native WebKit context menu.
@@ -21,6 +22,8 @@ export interface ContextMenuTarget {
   /** The on-screen box of the selection the menu acts on, when one exists. The menu then sits
    *  beside the word like the native menu, instead of hanging off the pointer. */
   selectionRect?: { left: number; top: number; right: number; bottom: number } | null
+  /** The transcript user message the pointer was over, when one exists. */
+  messageId?: string | null
 }
 
 const WIDTH = 148
@@ -31,6 +34,11 @@ export function contextMenuText(node: EventTarget | null): string {
   if (selection !== "") return selection
   if (!(node instanceof HTMLElement)) return ""
   return (node.textContent ?? "").trim()
+}
+
+export function contextMenuMessageId(node: EventTarget | null): string | null {
+  if (!(node instanceof Element)) return null
+  return node.closest<HTMLElement>("[data-message-id]")?.dataset.messageId ?? null
 }
 
 /** The on-screen box of the current selection, when the menu text came from one. */
@@ -96,12 +104,15 @@ function selectAllText(): void {
 export function ChatContextMenu({
   target,
   onClose,
-  onAddToChat
+  onAddToChat,
+  onRecallMessage
 }: {
   target: ContextMenuTarget | null
   onClose: () => void
   /** When set, a non-empty selection also offers "添加到对话" (quote into the composer). */
   onAddToChat?: (text: string) => void
+  /** Recall the selected user message; the surface checks whether the model has answered. */
+  onRecallMessage?: (messageId: string) => void
 }): ReactNode {
   const { t } = useTranslation()
   const root = useRef<HTMLDivElement | null>(null)
@@ -193,8 +204,18 @@ export function ChatContextMenu({
     onAddToChat?.(text)
     onClose()
   }
+  const recall = (): void => {
+    if (target.messageId !== undefined && target.messageId !== null) onRecallMessage?.(target.messageId)
+    onClose()
+  }
 
-  const items = [
+  const items: Array<{
+    label: string
+    run: () => void
+    disabled: boolean
+    danger?: boolean
+    separatorBefore?: boolean
+  }> = [
     { label: t("chat.contextCopy"), run: copy, disabled: text === "" },
     ...(onAddToChat !== undefined && text !== ""
       ? [{ label: t("chat.selectionAdd"), run: addToChat, disabled: false }]
@@ -203,7 +224,10 @@ export function ChatContextMenu({
     { label: t("chat.contextSelectAll"), run: selectAll, disabled: false },
     { label: t("chat.contextTranslate"), run: translate, disabled: text === "" },
     { label: t("chat.contextShare"), run: share, disabled: text === "" },
-    { label: t("chat.contextFind"), run: find, disabled: text === "" }
+    { label: t("chat.contextFind"), run: find, disabled: text === "" },
+    ...(onRecallMessage !== undefined && target.messageId !== undefined && target.messageId !== null
+      ? [{ label: t("chat.recall"), run: recall, disabled: false, danger: true, separatorBefore: true }]
+      : [])
   ]
 
   return createPortal(
@@ -221,16 +245,21 @@ export function ChatContextMenu({
       }}
     >
       {items.map((item) => (
-        <button
-          key={item.label}
-          type="button"
-          role="menuitem"
-          disabled={item.disabled}
-          className="block w-full px-3 py-1.5 text-left hover:bg-muted disabled:opacity-50"
-          onClick={item.run}
-        >
-          {item.label}
-        </button>
+        <Fragment key={item.label}>
+          {item.separatorBefore === true && <div role="separator" className="my-1 h-px bg-border" />}
+          <button
+            type="button"
+            role="menuitem"
+            disabled={item.disabled}
+            className={cn(
+              "block w-full px-3 py-1.5 text-left hover:bg-muted disabled:opacity-50",
+              item.danger === true && "text-destructive hover:bg-destructive/10"
+            )}
+            onClick={item.run}
+          >
+            {item.label}
+          </button>
+        </Fragment>
       ))}
     </div>,
     document.body

@@ -1,5 +1,5 @@
 import { isFormElicitation } from "@alwith/api"
-import { exportDraft, type FormAction, importDraft, setComposerDraft } from "@alwith/module-chat/conversation"
+import { drafts, exportDraft, type FormAction, importDraft, setComposerDraft } from "@alwith/module-chat/conversation"
 import { isQuickChatDirectory } from "@alwith/module-chat/session-list"
 import { hasAccount, type RateLimitSnapshot } from "@nyssance/codex-acp-v2/client"
 import { invoke, isTauri } from "@tauri-apps/api/core"
@@ -18,16 +18,22 @@ import { commands, events } from "@/bindings"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { SidebarInset } from "@/components/ui/sidebar"
+import {
+  artifactManifestPath,
+  buildAutomationPrompt,
+  parseAutomationArtifact
+} from "@/features/automation/automation-artifact"
 import { serveAutomationBridge } from "@/features/automation/automation-bridge"
 import {
   executeAutomationRun,
+  queuedTaskStillRunnable,
   serialAutomationExecutor,
   startAutomationScheduler
 } from "@/features/automation/automation-scheduler"
-import { deliverLarkResult } from "@/features/automation/lark-delivery"
+import { deliverAutomationResult, sendAutomationAlert } from "@/features/automation/lark-delivery"
 import { completedRun, failedRun } from "@/features/automation/run-outcome"
 import { getTask, patchRunRecord, setTaskMonitorSession } from "@/features/automation/task-store"
-import type { DeliveryReceipt, OnRunTask } from "@/features/automation/types"
+import type { OnRunTask } from "@/features/automation/types"
 import { ActionCard, ElicitationFormDialog } from "@/features/chat/action-card"
 import { ChatView } from "@/features/chat/chat-view"
 import { DRAFT_SESSION_ID, DraftChat } from "@/features/chat/draft-chat"
@@ -69,6 +75,7 @@ import { usePreviewExtension } from "@/features/workspace/preview-extension"
 import { usePreviewVisiblePreference } from "@/features/workspace/preview-visible-preference"
 import {
   bindProjectDirectory,
+  clearProjectDirectory,
   DRAFT_DIRECTORY_KEY,
   isGroupsRoot,
   resolveProjectDirectory,
@@ -87,7 +94,7 @@ import {
   syncChatWindowSurface
 } from "@/lib/chat-window"
 import { serveChatClient } from "@/lib/chat-window-client"
-import { useMainWindowSurface } from "@/lib/chat-window-state"
+import { useChatWindowSurface, useMainWindowSurface } from "@/lib/chat-window-state"
 import { client, markRead, useApp, useSession, watchRunStates } from "@/lib/client"
 import { playCompletionSound, soundForRunState } from "@/lib/completion-sound"
 import { defaultModelChoice } from "@/lib/default-model"
@@ -109,6 +116,7 @@ import {
   writeCachedRateLimits
 } from "@/lib/rate-limit-cache"
 import { onHubExit } from "@/lib/runtime"
+import { startSessionCacheSweep } from "@/lib/session-cache-sweep"
 import { serveSettingsBridge, type SettingsNativeModels } from "@/lib/settings-bridge"
 import { settingsStore } from "@/lib/settings-store"
 import { markStartupReady, startupSilent } from "@/lib/startup-window"
@@ -218,11 +226,33 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
   // effort ladder could disagree with the open chat.
   const selectedIdRef = useRef(selectedId)
   selectedIdRef.current = selectedId
+  useEffect(
+    () =>
+      startSessionCacheSweep(
+        client,
+        {
+          protectedIds: () => {
+            const ids = new Set<string>()
+            for (const [id, draft] of drafts) {
+              if (draft.text.trim() || draft.attachments.length || draft.mentions.length) ids.add(id)
+            }
+            if (selectedIdRef.current !== null) ids.add(selectedIdRef.current)
+            const floating = useChatWindowSurface.getState().sessionId
+            if (floating !== null) ids.add(floating)
+            return ids
+          },
+          performanceMode: () => settingsStore.get<boolean>("general.performanceMode") === true
+        },
+        (error) => console.warn("[memory] cache cleanup failed", error)
+      ),
+    []
+  )
   const republishSettingsBridge = useRef<(() => void) | null>(null)
   // While a picked conversation is being prepared, show an explicit "opening" surface instead of
   // the draft composer. A stalled cloud/engine call must neither look like a dead click nor invite
   // typing into a draft that is about to be replaced.
   const [openingSessionId, setOpeningSessionId] = useState<string | null>(null)
+  const [openFailure, setOpenFailure] = useState<{ row: SessionSummary; error: unknown } | null>(null)
   // Monotonic token: only the last click is allowed to finish its preparation chain.
   const selectionRef = useRef(0)
   const pendingSessionTitle = useRef<string | null>(null)
@@ -238,9 +268,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
   const [surfaceGeneration, setSurfaceGeneration] = useState(0)
   const voiceHandoff = useVoiceHandoff(selectedId, surfaceGeneration)
   const [chatRevealRequest, setChatRevealRequest] = useState(0)
-  const [lastDirectory, setLastDirectory] = useState<string | null>(() =>
-    initialPreferences.defaultStartSurface === "chat" ? null : initialPreferences.lastProjectDirectory
-  )
+  const [lastDirectory, setLastDirectory] = useState<string | null>(null)
   const [draftStartSurface, setDraftStartSurface] = useState<"chat" | "work">(initialPreferences.defaultStartSurface)
   // A conversation started from a project folder is a project conversation from the first frame:
   // it opens the four-column workspace and skips the generic "new task" hero. This is explicit
@@ -416,8 +444,21 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
 
   const { pendingChat, setPendingChat, begin, cancel, requestedKey, onListed } = usePendingChat(selectedId)
   const [quickChatDirectoryPending, setQuickChatDirectoryPending] = useState(false)
+  const [draftRetryRequest, setDraftRetryRequest] = useState(0)
   const select = useCallback(
     (sessionRow: SessionSummary) => {
+      const target = client.state.sessions[sessionRow.sessionId]
+      if (
+        sessionRow.sessionId === selectedIdRef.current &&
+        openFailure?.row.sessionId !== sessionRow.sessionId &&
+        client.state.draftSessions[sessionRow.sessionId] === "main" &&
+        target?.attached &&
+        !target.readOnly
+      ) {
+        setView("chat")
+        setChatRevealRequest((value) => value + 1)
+        return
+      }
       cancel()
       // A failed model choice leaves a transient error toast keyed to that conversation. Opening
       // the conversation is an explicit reset of that surface; keeping the old failure on screen
@@ -457,11 +498,14 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
               : undefined
             const outgoingDraft =
               outgoingDraftId === undefined ? null : await exportDraft(outgoingDraftId).catch(() => null)
+            if (!isCurrent()) return null
             const transfer = await releaseChatWindow(id)
+            if (!isCurrent()) return null
             try {
               await client.transferDraft(id, "main")
             } finally {
               if (
+                isCurrent() &&
                 outgoingDraft !== null &&
                 outgoingDraftId !== undefined &&
                 client.state.draftSessions[outgoingDraftId] === undefined
@@ -479,12 +523,21 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
             return client.open(id, cwd)
           },
           show: (id) => {
+            setOpenFailure(null)
             setOpeningSessionId(id)
+            if (client.state.draftSessions[id] !== undefined) {
+              setLastDirectory(sessionRow.cwd)
+              setDraftProjectSession(!isTemporaryChatDir(sessionRow.cwd) && !isGroupDirectory(sessionRow.cwd))
+              setDraftDirectChat(isTemporaryChatDir(sessionRow.cwd))
+            }
             setSurfaceGeneration((value) => value + 1)
             setView("chat")
             setSelectedId(id)
           },
-          onOpenError: (error: unknown) => toast.error(describeError(error)),
+          onOpenError: (error: unknown) => {
+            setOpenFailure({ row: sessionRow, error })
+            if (client.state.sessions[sessionRow.sessionId]) toast.error(describeError(error))
+          },
           onSettled: () => {
             if (isCurrent()) setOpeningSessionId(null)
           }
@@ -492,11 +545,11 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
         isCurrent
       )
     },
-    [cancel]
+    [cancel, openFailure]
   )
 
   // Expose this `select` to the rest of the app as the one entrance for opening a conversation
-  // (toasts, command palette, deep links). It is stable (`[]` deps), so registering on mount is enough.
+  // (toasts, command palette, deep links).
   useEffect(() => {
     registerSessionJump(select)
   }, [select])
@@ -505,11 +558,16 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
   // once per project per run, so without this signal a project already visited would stay in two
   // columns after an explicit "create a chat here".
   const [columnsRequest, setColumnsRequest] = useState(0)
+  const [freshWorkspaceRequest, setFreshWorkspaceRequest] = useState<{
+    directory: string
+    generation: number
+  } | null>(null)
   const chooseDraftFolder = useCallback((directory: string | null, groupId: string | null = null) => {
     setLastDirectory(directory)
     // The draft surface has no session id, so the meeting's folder is bound under the shared draft
     // key. Without it a "新开一场" looked like a chat with no directory and opened only two columns.
     if (directory !== null) bindProjectDirectory(DRAFT_DIRECTORY_KEY, directory, groupId)
+    else clearProjectDirectory(DRAFT_DIRECTORY_KEY)
     if (directory !== null && !isQuickChatDirectory(directory)) setColumnsRequest((value) => value + 1)
     // Every project a chat is opened in gets a memory.md, including composer folder picks.
     // Temporary chats (quick-chat directory) are not projects and must not create one.
@@ -680,13 +738,19 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
   }
   const newChatInDirectory = useCallback(
     (cwd?: string | null, collectionId?: string, groupId: string | null = null, existingKey?: string) => {
+      selectionRef.current++
+      setOpeningSessionId(null)
       const directory = newChatDirectory(cwd === undefined ? (extensionSession.current?.cwd ?? lastDirectory) : cwd)
+      if (directory !== null && !isTemporaryChatDir(directory))
+        setFreshWorkspaceRequest((current) => ({ directory, generation: (current?.generation ?? 0) + 1 }))
       const pendingKey = groupId === null && !isGroupDirectory(directory) ? (existingKey ?? begin(directory)) : null
       if (pendingKey === null) cancel()
-      setQuickChatDirectoryPending(false)
       void operation
         .run(
           async () => {
+            if (pendingKey !== null && existingKey !== undefined)
+              setPendingChat((current) => current?.key === existingKey ? { ...current, directory } : current)
+            setQuickChatDirectoryPending(false)
             client.releaseDraftSlot("main")
             setDraftCollection(
               collectionId === undefined ? null : { id: collectionId, generation: surfaceGeneration + 1 }
@@ -706,6 +770,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
           { handoff: true }
         )
         .catch((error: unknown) => {
+          setQuickChatDirectoryPending(false)
           setPendingChat((current) =>
             current !== null && current.key === pendingKey ? { ...current, status: "retryable" } : current
           )
@@ -746,29 +811,24 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
 
   /** 「新建任务」：return to the generic welcome hero. Only the two explicit sidebar entries skip it. */
   const newTask = useCallback(() => {
+    selectionRef.current++
+    operation.abandon()
     cancel()
+    pendingSessionTitle.current = null
+    setOpeningSessionId(null)
+    setSubmittingDraftId(null)
     setQuickChatDirectoryPending(false)
+    client.releaseDraftSlot("main")
+    setDraftCollection(null)
+    setDraftStartSurface(initialPreferences.defaultStartSurface)
+    setDraftProjectSession(false)
+    setDraftDirectChat(false)
+    chooseDraftFolder(null)
+    importDraft(DRAFT_SESSION_ID, null)
+    setSurfaceGeneration((value) => value + 1)
+    setChatRevealRequest((value) => value + 1)
     setView("chat")
     setSelectedId(null)
-    void operation
-      .run(
-        async () => {
-          client.releaseDraftSlot("main")
-          setDraftCollection(null)
-          setDraftStartSurface(initialPreferences.defaultStartSurface)
-          setDraftProjectSession(false)
-          setDraftDirectChat(false)
-          // A generic task must never inherit the conversation's project binding. Otherwise a
-          // click from an active project can reopen the direct project composer instead of the
-          // welcome screen; only Chat + and Project + are allowed to skip that screen.
-          chooseDraftFolder(null)
-          importDraft(DRAFT_SESSION_ID, null)
-          setSurfaceGeneration((value) => value + 1)
-          setChatRevealRequest((value) => value + 1)
-        },
-        { handoff: true }
-      )
-      .catch((error: unknown) => toast.error(describeError(error)))
   }, [cancel, chooseDraftFolder, initialPreferences.defaultStartSurface, operation])
 
   /** A recent-project card opens that project's newest conversation, not another blank draft. */
@@ -817,12 +877,14 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
     (sessionId: string, cwd: string) => {
       void operation
         .run(
-          async () => {
+          async (signal) => {
             // Park the model and effort before the thread goes away; the first turn of the
             // replacement re-applies them.
             client.rememberCurrentForNextChat(sessionId)
             await client.discardDraft("main")
+            if (signal.abandoned) return
             await client.archive(sessionId)
+            if (signal.abandoned) return
             // Clearing the context means the next visit starts on a fresh draft in the same project,
             // not on the chat that was just archived. The project itself is remembered separately.
             chooseDraftFolder(cwd)
@@ -857,11 +919,13 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
         newChat()
         return
       }
+      client.retryReplay("main")
+      setDraftRetryRequest((value) => value + 1)
+      setPendingChat((current) => current?.key === pendingChat.key ? { ...current, status: "connecting" } : current)
     }
     setView("chat")
-    setSelectedId(pendingChat.sessionId ?? null)
     setChatRevealRequest((value) => value + 1)
-  }, [newChat, pendingChat])
+  }, [newChat, pendingChat, setPendingChat])
 
   useEffect(() => {
     let disposed = false
@@ -1184,6 +1248,8 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
   // 运行记录也由主窗口写进共享 KV，设置窗口通过 store-changed 自动刷新。
   // 用 newSession 的对象形式（而非默认 draft slot）是为了不抢占当前打开的对话。
   useEffect(() => {
+    const timedOutRuns = new Set<string>()
+    const activeRunSessions = new Map<string, string>()
     const run: OnRunTask = async (request) => {
       let sessionId = request.monitorSessionId ?? ""
       try {
@@ -1191,11 +1257,12 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
         if (cwd === "") throw new Error(t("automation.workspaceRequiredShort"))
         // A task's prompt is a Markdown file inside its project folder. Read it at execution time,
         // not when the task was saved, so editing the file is enough to change the next run.
-        const prompt =
+        const template =
           request.promptFile !== undefined && request.promptFile.trim() !== ""
             ? (await commands.readTextFile({ path: request.promptFile.trim() })).trim()
             : request.prompt.trim()
-        if (prompt === "") throw new Error(t("automation.promptFileEmpty"))
+        if (template === "") throw new Error(t("automation.promptFileEmpty"))
+        const prompt = buildAutomationPrompt(request, template)
         // One task = one monitor conversation, named after the task. Every run appends to that
         // same thread, so the sidebar keeps a single 「监控」row instead of growing a chat a day.
         // After an app restart the thread is no longer attached: re-open it with the options form
@@ -1233,6 +1300,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
           setTaskMonitorSession(request.taskId, sessionId)
         }
         rememberAutomationSessionId(sessionId)
+        activeRunSessions.set(request.runId, sessionId)
         // A task without full access can hit a permission prompt the engine parks in
         // `requires_action`. Nobody is at the keyboard to approve it, so it would otherwise
         // sit in "运行中" forever. Poll the session state while the turn runs; the moment it
@@ -1246,6 +1314,9 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
             needsAuthSeen = true
             patchRunRecord(request.runId, { needsAuth: true })
             void notify(t("automation.runNeedsAuthTitle"), t("automation.runNeedsAuth", { name: request.taskName }))
+            void sendAutomationAlert(request, t("automation.runNeedsAuth", { name: request.taskName }), (text) =>
+              commands.larkCliAlertSelf({ text, runId: `${request.runId}_auth` })
+            ).then((alertDelivery) => patchRunRecord(request.runId, { alertDelivery }))
           }
         }, 2000)
         try {
@@ -1269,10 +1340,16 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
             },
             model
           )
+          const outcome = completedRun(client.state.sessions[sessionId], receipt)
+          const artifact =
+            outcome.status === "success" && request.larkNotify
+              ? parseAutomationArtifact(await commands.readTextFile({ path: artifactManifestPath(request) }), request)
+              : {}
           return {
             runId: request.runId,
             taskId: request.taskId,
-            ...completedRun(client.state.sessions[sessionId], receipt),
+            ...outcome,
+            ...artifact,
             sessionId,
             finishedAt: Date.now()
           }
@@ -1287,6 +1364,8 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
           sessionId: sessionId || null,
           finishedAt: Date.now()
         }
+      } finally {
+        activeRunSessions.delete(request.runId)
       }
     }
     // 定时器和「立即运行」共用一条队列：引擎是单进程，并行发起只会让两个任务互相等。
@@ -1296,65 +1375,67 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
     // time so deleting, disabling or editing it while queued cancels that run. Requests without
     // taskFiredAt come from the user's "run now" button and are exempt.
     const taskStillRunnable = (request: { taskId: string; taskFiredAt?: number }): boolean => {
-      if (request.taskFiredAt === undefined) return true
-      const task = getTask(request.taskId)
-      return task !== undefined && task.enabled && task.updatedAt <= request.taskFiredAt
+      return queuedTaskStillRunnable(request, getTask(request.taskId))
     }
-    const execute = serialAutomationExecutor(async (request) => {
-      const result = await executeAutomationRun(run, request)
-      // Delivery is a separate phase from execution: the local run record is already final. A
-      // no-body turn never sends the "empty result" placeholder to a group.
-      if (request.larkNotify) {
-        const send = async (targets: typeof request.larkTargets, text: string): Promise<DeliveryReceipt[]> => {
-          const receipts: DeliveryReceipt[] = targets.map((target) => ({
-            targetId: target.id,
-            targetName: target.name,
-            kind: target.kind,
-            status: "skipped",
-            error: null
-          }))
-          try {
-            const failures = await commands.larkCliSend({
-              targets,
-              text,
-              identity: request.larkIdentity,
-              format: request.larkMessageFormat ?? "markdown"
-            })
-            for (const receipt of receipts) {
-              const failure = failures.find(
-                (entry) => entry.startsWith(`${receipt.targetName}：`) || entry.startsWith(`${receipt.targetName}:`)
-              )
-              if (failure !== undefined) {
-                receipt.status = "failed"
-                receipt.error = failure
-              } else {
-                receipt.status = "sent"
-              }
-            }
-            if (failures.length > 0) toast.error(`飞书推送部分失败：${failures.join("；")}`)
-          } catch (cause: unknown) {
-            const message = describeError(cause)
-            for (const receipt of receipts) {
-              receipt.status = "failed"
-              receipt.error = message
-            }
-            toast.error(message)
-          }
-          return receipts
+    const execute = serialAutomationExecutor(
+      async (request) => {
+        const result = await executeAutomationRun(run, request)
+        if (timedOutRuns.delete(request.runId)) {
+          result.status = "failed"
+          result.error = "本轮曾超时，迟到结果仅保留本地，未推送到成果群"
+          patchRunRecord(result.runId, { status: result.status, error: result.error })
+          return result
         }
-
-        const receipts = await deliverLarkResult(
+        // The serial timeout can fire while the agent is handing a completed artifact to the
+        // native Lark CLI. Never start that delivery after the timeout's owner-only alert has
+        // already been sent; a late result must remain local and must not reach a group.
+        if (timedOutRuns.has(request.runId)) {
+          result.status = "failed"
+          result.error = "本轮曾超时，迟到结果仅保留本地，未推送到成果群"
+          patchRunRecord(result.runId, { status: result.status, error: result.error })
+          return result
+        }
+        const delivery = await deliverAutomationResult(
           request,
           result,
-          t("automation.runStatusFailed"),
-          t("automation.toastRunFailed"),
-          send
+          (targets, text, images) =>
+            commands.larkCliSendArtifact({
+              targets,
+              text,
+              images,
+              cwd: request.cwd,
+              runId: request.runId,
+              deadlineAt: request.deliveryDeadlineAt ?? null,
+              identity: request.larkIdentity,
+              format: request.larkMessageFormat ?? "markdown"
+            }),
+          (text) => commands.larkCliAlertSelf({ text, runId: `${request.runId}_result` })
         )
-        result.deliveries = receipts
-        patchRunRecord(result.runId, { deliveries: receipts })
+        if (timedOutRuns.delete(request.runId)) {
+          result.status = "failed"
+          result.error = "本轮曾超时，迟到结果仅保留本地，未推送到成果群"
+          patchRunRecord(result.runId, { status: result.status, error: result.error })
+          return result
+        }
+        Object.assign(result, delivery)
+        patchRunRecord(result.runId, { ...delivery, status: result.status, error: result.error })
+        return result
+      },
+      taskStillRunnable,
+      async (result, request) => {
+        timedOutRuns.add(request.runId)
+        patchRunRecord(result.runId, { status: "failed", error: result.error, finishedAt: result.finishedAt })
+        const sessionId = activeRunSessions.get(request.runId)
+        if (sessionId !== undefined)
+          await Promise.race([
+            client.cancel(sessionId).catch(() => undefined),
+            new Promise<void>((resolve) => window.setTimeout(resolve, 10_000))
+          ])
+        void sendAutomationAlert(request, result.error ?? "任务超时", (text) =>
+          commands.larkCliAlertSelf({ text, runId: `${request.runId}_timeout` })
+        ).then((alertDelivery) => patchRunRecord(request.runId, { alertDelivery }))
       }
-      return result
-    }, taskStillRunnable)
+    )
     const bridge = serveAutomationBridge(execute)
     // 引擎未就绪时跳过这一轮，不消耗排期、不写失败记录；连上后下一轮自然会跑。
     const stopScheduler = startAutomationScheduler(execute, () => client.state.connection === "ready")
@@ -1528,12 +1609,15 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
     const moveToWindow = (): void => {
       void operation
         .run(
-          async () => {
+          async (signal) => {
+            const draft = await exportDraft(selectedId ?? DRAFT_SESSION_ID)
+            if (signal.abandoned) return
             await openChatWindow({
               sessionId: selectedId,
               cwd: session?.cwd ?? lastDirectory,
-              draft: await exportDraft(selectedId ?? DRAFT_SESSION_ID)
+              draft
             })
+            if (signal.abandoned) return
             const replacement = recentMainActivity(client.state, selectedId)
             setSelectedId(replacement?.sessionId ?? null)
             importDraft(DRAFT_SESSION_ID, null)
@@ -1561,11 +1645,25 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
     // is about to replace, and a slow resume would look like the click never landed. Matching the
     // id also clears this state for every other path that changes the selection (new chat, clear
     // context, a handoff back from the chat window).
-    if (openingSessionId !== null && openingSessionId === selectedId && session === null)
+    if (openingSessionId !== null && openingSessionId === selectedId && (session === null || draftSessions[selectedId]))
       return (
         <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
           <span className="size-5 animate-spin rounded-full border-2 border-muted-foreground/25 border-t-muted-foreground" />
           <span>{t("chat.openingSession")}</span>
+        </div>
+      )
+    if (openFailure !== null && openFailure.row.sessionId === selectedId && (session === null || draftSessions[selectedId]))
+      return (
+        <div className="mx-auto w-full max-w-3xl px-6 pt-12">
+          <Alert variant="destructive">
+            <AlertTitle>{t("chat.openSessionFailed")}</AlertTitle>
+            <AlertDescription className="flex flex-wrap items-center gap-2">
+              <span className="min-w-0 wrap-anywhere">{describeError(openFailure.error)}</span>
+              <Button size="sm" variant="outline" onClick={() => select(openFailure.row)}>
+                {t("actions.retry")}
+              </Button>
+            </AlertDescription>
+          </Alert>
         </div>
       )
     if (quickChatDirectoryPending && selectedId === null)
@@ -1602,6 +1700,8 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
           onCwdChange={pickDraftFolder}
           onCwdResolved={chooseDraftFolder}
           onListed={onListed}
+          publishDraft={pendingChat !== null || draftProjectSession || draftDirectChat || isGroupDirectory(lastDirectory)}
+          retryRequest={draftRetryRequest}
           onOpenProject={openRecentProject}
           onCreated={draftCreated}
           onPrepareFailed={() =>
@@ -1641,6 +1741,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
     // and every retry whenever a window request wedged; overlapping requests are already rejected by
     // the surface-operation lock itself, and a stalled one now releases that lock on a watchdog.
     <div className="h-full" aria-busy={busy}>
+      <DriveDeleteConfirmation />
       <MainSidebarLayout
         chatMode={isTemporaryChat}
         sidebarHidden={leading}
@@ -1802,6 +1903,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
                 sessionId={session?.id ?? null}
                 chatRevealRequest={chatRevealRequest}
                 columnsRequest={columnsRequest}
+                freshRequest={freshWorkspaceRequest}
                 busy={session != null && session.state !== "idle"}
                 reason={directoryReason}
                 guidance={directoryGuidance}
@@ -1814,7 +1916,6 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
                 draft={selectedId === null || draftSessions[selectedId] !== undefined}
                 chat={isTemporaryChat}
               >
-                <DriveDeleteConfirmation />
                 <div className="flex min-h-0 flex-1 flex-col">{main}</div>
                 {driveSidebar &&
                   createPortal(
@@ -1824,8 +1925,9 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
                       currentProject={directory}
                       onOpenProject={(root) =>
                         operation.run(
-                          async () => {
+                          async (signal) => {
                             await client.discardDraft("main")
+                            if (signal.abandoned) return
                             flushSync(() => {
                               chooseDraftFolder(root.localPath)
                               setDraftProjectSession(true)

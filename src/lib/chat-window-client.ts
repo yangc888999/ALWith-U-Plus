@@ -39,6 +39,7 @@ const METHODS = [
   "prompt",
   "retrySession",
   "cancel",
+  "retractMessage",
   "close",
   "stopSession",
   "stopSessionAndReopen",
@@ -62,6 +63,27 @@ type Projection = {
   removedSessions: string[]
 }
 
+const EMPTY_ITEMS: Session["items"] = []
+const EMPTY_TERMINALS: Session["terminals"] = {}
+const EMPTY_TURN_USAGE: Session["turnUsage"] = {}
+const EMPTY_TURN_ENDS: Session["turnEndedAt"] = {}
+
+function sessionMetadata(session: Session, previous: Session | undefined): Session {
+  const metadata: Session = {
+    ...session,
+    items: EMPTY_ITEMS,
+    terminals: EMPTY_TERMINALS,
+    turnUsage: EMPTY_TURN_USAGE,
+    turnEndedAt: EMPTY_TURN_ENDS,
+    clock: 0,
+    appliedThrough: 0
+  }
+  return previous !== undefined &&
+    (Object.keys(metadata) as (keyof Session)[]).every((key) => metadata[key] === previous[key])
+    ? previous
+    : metadata
+}
+
 /** Installed once by the authenticated main App. Listener readiness precedes opening a window. */
 export async function serveChatClient(
   owner: CodexClient,
@@ -73,6 +95,7 @@ export async function serveChatClient(
   let disposed = false
   let revision = 0
   let previous: AppState | null = null
+  const requestedSessions = new Set<string>()
   let publishing: Promise<void> | null = null
   let dirty = false
   const publish = (): Promise<void> => {
@@ -90,14 +113,27 @@ export async function serveChatClient(
           if (key !== "sessions" && (previous === null ? true : state[key] !== previous[key]))
             Object.assign(patch, { [key]: state[key] })
         }
+        const visibleSessions = Object.fromEntries(
+          Object.entries(state.sessions).map(([id, session]) => {
+            const full =
+              state.activeChatSession === id ||
+              state.draftSessions[id] === "chat" ||
+              (state.activeChatSession === null && requestedSessions.has(id))
+            return [id, full ? session : sessionMetadata(session, previous?.sessions[id])]
+          })
+        )
         const sessions = Object.fromEntries(
-          Object.entries(state.sessions).filter(([id, session]) =>
+          Object.entries(visibleSessions).filter(([id, session]) =>
             previous === null ? true : previous.sessions[id] !== session
           )
         )
         if (Object.keys(sessions).length > 0) patch.sessions = sessions
         const removedSessions =
-          previous === null ? [] : Object.keys(previous.sessions).filter((id) => !(id in state.sessions))
+          previous === null ? [] : Object.keys(previous.sessions).filter((id) => !(id in visibleSessions))
+        if (previous !== null && Object.keys(patch).length === 0 && removedSessions.length === 0) {
+          previous = { ...state, sessions: visibleSessions }
+          continue
+        }
         const payload: Projection = {
           connectionId: identity,
           revision: ++revision,
@@ -106,7 +142,7 @@ export async function serveChatClient(
           removedSessions
         }
         await transport.emitTo("chat", STATE, payload)
-        if (identity === connectionId) previous = state
+        if (identity === connectionId) previous = { ...state, sessions: visibleSessions }
       }
     })
     // A failed delivery must not poison future updates. The next update sends a full snapshot.
@@ -162,6 +198,15 @@ export async function serveChatClient(
           const action = Reflect.get(owner, request.method) as (...args: unknown[]) => unknown
           const result = await action.apply(owner, request.args)
           if (disposed || connectionId !== request.connectionId) return
+          if (
+            (request.method === "fork" || request.method === "newSession" || request.method === "prepareDraft") &&
+            typeof result === "string"
+          )
+            requestedSessions.add(result)
+          for (const id of requestedSessions) {
+            if (owner.state.sessions[id] === undefined || owner.state.sessionWindows[id] === "main")
+              requestedSessions.delete(id)
+          }
           await publish()
           await transport.emitTo("chat", RESPONSE, { connectionId, id: request.id, result } satisfies Response)
         } catch (error) {
@@ -287,10 +332,20 @@ export class RemoteChatClient extends CodexClient {
     const id = crypto.randomUUID()
     return new Promise((resolve, reject) => {
       // This is a failure deadline, never a delay used to guess readiness. Do not retry writes.
+      // A queued prompt or a two-minute replay is a legitimate long operation; the old uniform
+      // 120s deadline reported the main window as dead while its write was still in flight.
+      const deadline =
+        method === "prompt"
+          ? 30 * 60_000
+          : method === "open"
+            ? 3 * 60_000
+            : method === "retractMessage"
+              ? 10 * 60_000
+              : 2 * 60_000
       const timer = setTimeout(() => {
         this.pending.delete(id)
         reject(new Error("Main window did not answer the chat request"))
-      }, 120_000)
+      }, deadline)
       this.pending.set(id, { resolve: (value) => resolve(value as Awaited<ReturnType<CodexClient[M]>>), reject, timer })
       void this.transport
         .emitTo("main", REQUEST, { connectionId: this.connectionId, id, method, args } satisfies Request)
@@ -370,10 +425,10 @@ export class RemoteChatClient extends CodexClient {
     return this.request("listSessions", args)
   }
   override async prepareDraft(
-    ...[owner, cwd, model, nativeDefault, onListed]: Parameters<CodexClient["prepareDraft"]>
+    ...[owner, cwd, model, nativeDefault, options]: Parameters<CodexClient["prepareDraft"]>
   ): Promise<string> {
-    const id = await this.request("prepareDraft", [owner, cwd, model ?? null, nativeDefault ?? false])
-    onListed?.(id)
+    const id = await this.request("prepareDraft", [owner, cwd, model ?? null, nativeDefault ?? false, { list: options?.list }])
+    if (options?.list !== false) options?.onListed?.(id)
     return id
   }
   override resumeAccountModel(...args: Parameters<CodexClient["resumeAccountModel"]>): Promise<void> {
@@ -429,6 +484,9 @@ export class RemoteChatClient extends CodexClient {
   }
   override cancel(...args: Parameters<CodexClient["cancel"]>): Promise<void> {
     return this.request("cancel", args)
+  }
+  override retractMessage(...args: Parameters<CodexClient["retractMessage"]>): ReturnType<CodexClient["retractMessage"]> {
+    return this.request("retractMessage", args)
   }
   override close(...args: Parameters<CodexClient["close"]>): Promise<void> {
     return this.request("close", args)

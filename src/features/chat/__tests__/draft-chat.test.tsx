@@ -43,7 +43,8 @@ const providers: ProviderSnapshot = {
   appliedRevision: 1,
   providers: {},
   customProviders: [],
-  builtInModels: {}, managedProviders: [],
+  builtInModels: {},
+  managedProviders: [],
   status: "applied",
   error: null
 }
@@ -285,7 +286,9 @@ test("the new-task tabs keep Chat to one composer and open the newest recent con
     expect(heroCore?.contains(recent)).toBe(true)
     expect(recent.className).toContain("welcome-hero-recent")
     expect(recent.className).toContain("top-[calc(100%+1.5rem)]")
-    const beta = within(recent).getAllByRole("button").find((button) => button.title === "/work/beta")
+    const beta = within(recent)
+      .getAllByRole("button")
+      .find((button) => button.title === "/work/beta")
     expect(beta).toBeDefined()
     fireEvent.click(beta!)
     expect(onOpenProject).toHaveBeenCalledExactlyOnceWith("/work/beta", "b2")
@@ -322,7 +325,9 @@ test("a draft keeps the project-memory action reachable", async () => {
     await waitFor(() => expect(prompt).toHaveBeenCalledTimes(1))
     const blocks = must(prompt.mock.calls[0], "memory prompt")[1]
     expect(
-      blocks.some((block) => block.type === "text" && typeof block.text === "string" && block.text.includes("memory.md"))
+      blocks.some(
+        (block) => block.type === "text" && typeof block.text === "string" && block.text.includes("memory.md")
+      )
     ).toBe(true)
   } finally {
     await act(() => Promise.try(() => view.unmount()))
@@ -621,30 +626,37 @@ test("the composer stays visible while initial providers and the native draft ar
   }
 })
 
-test("initial preparation failure keeps the composer visible and retry preserves its draft", async () => {
+test.each(["composer", "sidebar"] as const)("initial preparation failure preserves its draft on %s retry", async (source) => {
   const { restore } = await environment()
   importDraft(DRAFT_SESSION_ID, { text: "retry input", mentions: [], attachments: [], modelId: null })
   const failure = vi.spyOn(client, "prepareDraft").mockRejectedValueOnce(new Error("Preparation failed"))
-  const view = render(
-    <DraftChat
-      owner="main"
-      cwd="/tmp/retry"
-      onCwdChange={() => {}}
-      onCreated={() => {}}
-      onSendingChange={() => {}}
-      onAuthRequired={() => {}}
-      onNewChat={() => {}}
-      providerSnapshot={providers}
-    />
-  )
+  function Surface({ retryRequest }: { retryRequest: number }) {
+    return (
+      <DraftChat
+        owner="main"
+        cwd="/tmp/retry"
+        retryRequest={retryRequest}
+        onCwdChange={() => {}}
+        onCreated={() => {}}
+        onSendingChange={() => {}}
+        onAuthRequired={() => {}}
+        onNewChat={() => {}}
+        providerSnapshot={providers}
+      />
+    )
+  }
+  const view = render(<Surface retryRequest={0} />)
   try {
     await waitFor(() => expect(view.getByText(/Preparation failed/)).toBeTruthy())
     expect((view.getByRole("textbox") as HTMLTextAreaElement).value).toBe("retry input")
     expect((view.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(false)
     expect(view.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(true)
     expect(view.getByRole("button", { name: "Send" }).getAttribute("aria-busy")).toBe("false")
-    await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Retry" }))))
-    await waitFor(() => expect(view.getByTestId("model-trigger")).toBeTruthy())
+    await act(() => Promise.try(() => {
+      if (source === "sidebar") view.rerender(<Surface retryRequest={1} />)
+      else fireEvent.click(view.getByRole("button", { name: "Retry" }))
+    }))
+    await waitFor(() => expect(view.getByRole("button", { name: "Send" })).toBeEnabled())
     expect((view.getByRole("textbox") as HTMLTextAreaElement).value).toBe("retry input")
     expect(view.queryByText("Preparation failed")).toBeNull()
   } finally {
@@ -736,6 +748,72 @@ test("new chat prepares once under StrictMode and exposes the real model before 
   } finally {
     await act(() => Promise.try(() => view.unmount()))
     restore()
+  }
+})
+
+test("a welcome composer sends on its private draft without adding a chat before the first send", async () => {
+  const env = await environment()
+  const onCreated = vi.fn<(id: string) => void>()
+  const view = render(
+    <DraftChat
+      owner="main"
+      cwd="/tmp/private-welcome"
+      publishDraft={false}
+      onCwdChange={() => {}}
+      onCreated={onCreated}
+      onSendingChange={() => {}}
+      onAuthRequired={() => {}}
+      onNewChat={() => {}}
+      providerSnapshot={providers}
+    />
+  )
+  try {
+    await waitFor(() => expect(onCreated).toHaveBeenCalledOnce())
+    const id = must(onCreated.mock.calls[0]?.[0], "private draft")
+    await act(() => env.real.listSessions({ reset: true }))
+    expect(env.real.state.sessionList.some((row) => row.sessionId === id)).toBe(false)
+    fireEvent.input(view.getByRole("textbox"), { target: { value: "first message" } })
+    const send = view.getByRole("button", { name: "Send" })
+    await waitFor(() => expect(send).toBeEnabled())
+    fireEvent.click(send)
+    await waitFor(() => expect(env.real.state.draftSessions[id]).toBeUndefined())
+    expect(env.real.state.sessionList.some((row) => row.sessionId === id)).toBe(true)
+    expect(env.real.session(id).items).toContainEqual(expect.objectContaining({ kind: "user" }))
+  } finally {
+    view.unmount()
+    env.restore()
+  }
+})
+
+test("returning from a project to a fresh task restores the welcome hero and both start tabs", async () => {
+  const env = await environment()
+  const props = {
+    owner: "main" as const,
+    onCwdChange: () => {},
+    onCreated: () => {},
+    onSendingChange: () => {},
+    onAuthRequired: () => {},
+    providerSnapshot: providers,
+    onNewChat: () => {}
+  }
+  const view = render(<DraftChat key="project" {...props} cwd="/tmp/old-project" projectSession />)
+  try {
+    await waitFor(() => expect(view.getByRole("textbox").hasAttribute("disabled")).toBe(false))
+    expect(view.queryByRole("tablist", { name: "Start mode" })).toBeNull()
+    act(() => {
+      env.real.releaseDraftSlot("main")
+    })
+    view.rerender(
+      <DraftChat key="welcome" {...props} cwd={null} startSurface="work" projectSession={false} directChat={false} />
+    )
+    expect(view.getByRole("tablist", { name: "New task mode" })).toBeVisible()
+    expect(view.container.querySelector("[data-welcome-greeting]")).not.toBeNull()
+    expect(view.container.querySelector("[data-minimal-identity]")).toBeNull()
+    await waitFor(() => expect(view.getByRole("textbox").hasAttribute("disabled")).toBe(false))
+    expect(view.getByRole("tablist", { name: "New task mode" })).toBeVisible()
+  } finally {
+    await act(() => Promise.try(() => view.unmount()))
+    env.restore()
   }
 })
 
@@ -892,17 +970,39 @@ test("picking another project lists the new draft before session/new, even when 
   const history = Promise.withResolvers<void>()
   const list = vi.spyOn(client, "listSessions").mockReturnValue(history.promise)
   const gates = new Map<string, () => void>()
-  env.fake.newSessionDelay.current = (cwd) => paths.includes(cwd)
-    ? new Promise((resolve) => gates.set(cwd, resolve)) : Promise.resolve()
+  env.fake.newSessionDelay.current = (cwd) =>
+    paths.includes(cwd) ? new Promise((resolve) => gates.set(cwd, resolve)) : Promise.resolve()
   function Surface() {
     const [cwd, setCwd] = useState<string | null>("/work/start")
     const [selectedId, setSelectedId] = useState<string | null>(null)
     const { pendingChat, begin, onListed } = usePendingChat(selectedId)
-    return <>
-      <DraftChat cwd={cwd} owner="main" onCwdChange={(path) => { begin(path); setCwd(path) }} onCwdResolved={setCwd}
-        onCreated={setSelectedId} onListed={onListed} onNewChat={() => {}} onSendingChange={() => {}} onAuthRequired={() => {}} providerSnapshot={providers} />
-      <ChatProjectMenu cwd={cwd} pendingChat={pendingChat} currentSessionId={selectedId} actionLabel="Project list" onNewChat={() => {}} onSelect={() => {}} />
-    </>
+    return (
+      <>
+        <DraftChat
+          cwd={cwd}
+          owner="main"
+          onCwdChange={(path) => {
+            begin(path)
+            setCwd(path)
+          }}
+          onCwdResolved={setCwd}
+          onCreated={setSelectedId}
+          onListed={onListed}
+          onNewChat={() => {}}
+          onSendingChange={() => {}}
+          onAuthRequired={() => {}}
+          providerSnapshot={providers}
+        />
+        <ChatProjectMenu
+          cwd={cwd}
+          pendingChat={pendingChat}
+          currentSessionId={selectedId}
+          actionLabel="Project list"
+          onNewChat={() => {}}
+          onSelect={() => {}}
+        />
+      </>
+    )
   }
   const view = render(<Surface />)
   const choose = async (label: string) => {
@@ -925,7 +1025,10 @@ test("picking another project lists the new draft before session/new, even when 
     await waitFor(() => expect(view.queryByText("Creating the conversation")).toBeNull())
     expect(env.real.state.sessionList.filter((row) => row.cwd === paths[1])).toHaveLength(1)
     expect(view.getByRole("dialog", { name: "second" }).querySelector("[data-pending-chat]")).not.toBeNull()
-    await act(async () => { await env.real.listSessions(); history.resolve() })
+    await act(async () => {
+      await env.real.listSessions()
+      history.resolve()
+    })
     expect(within(view.getByRole("dialog", { name: "second" })).queryByText("1 chat")).toBeNull()
     expect(view.getByRole("dialog", { name: "second" }).querySelector("[data-pending-chat]")).toBeNull()
   } finally {
@@ -1642,7 +1745,12 @@ test.each(["gateway", "native"] as const)(
         onSendingChange={() => {}}
         onAuthRequired={configure}
         onNewChat={() => {}}
-        providerSnapshot={{ ...providers, providers: { deepseek: { configured: true, region: null, base_url: null, disabled: false, protocol: "responses" } } }}
+        providerSnapshot={{
+          ...providers,
+          providers: {
+            deepseek: { configured: true, region: null, base_url: null, disabled: false, protocol: "responses" }
+          }
+        }}
       />
     )
     try {

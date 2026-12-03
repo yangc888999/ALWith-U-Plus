@@ -1077,3 +1077,27 @@ test("choosing Chat Completions marks the row dirty and submits the protocol on 
   // The accepted value comes back from the snapshot; the row is clean again.
   expect(view.getByLabelText("Upstream protocol")).toHaveTextContent("Chat Completions")
 })
+
+test("Gemini's local bridge never renders as an editable custom provider tab", () => {
+  const view = render(
+    <ProviderTabs
+      activeId="hakimi"
+      keys={{}}
+      customProviders={[
+        {
+          id: "google-antigravity",
+          name: "Gemini",
+          baseUrl: "local://google-antigravity-acp",
+          models: [{ label: "Gemini 3 Pro", api_id: "gemini-3-pro" }]
+        },
+        customProvider
+      ]}
+      managedProviders={[]}
+      onSelect={() => {}}
+      onAdd={() => {}}
+    />
+  )
+
+  expect(view.queryByRole("button", { name: "Gemini" })).toBeNull()
+  expect(view.getByRole("button", { name: "Private gateway" })).toBeVisible()
+})

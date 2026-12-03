@@ -57,7 +57,7 @@ export function SettingsCard({
   children: ReactNode
 }) {
   return (
-    <section className="settings-card">
+    <section className="settings-card @container/settings-card">
       {title !== undefined && (
         <div className="settings-card-head">
           <div className="flex min-w-0 items-center gap-2">
@@ -67,7 +67,7 @@ export function SettingsCard({
               {desc !== undefined && <p className="settings-card-desc">{desc}</p>}
             </div>
           </div>
-          {action !== undefined && <div className="shrink-0">{action}</div>}
+          {action !== undefined && <div className="min-w-0 max-w-full">{action}</div>}
         </div>
       )}
       <div className="settings-card-body">{children}</div>

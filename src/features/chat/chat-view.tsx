@@ -18,6 +18,7 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import type { SessionSummary } from "@/agent/client"
+import { messageRecallStatus } from "@/agent/message-recall"
 import { SessionPreview } from "@/features/computer/session-preview"
 import { GroupDiscussionBar } from "@/features/groups/group-bar"
 import { useGroupDiscussion } from "@/features/groups/use-group-discussion"
@@ -26,7 +27,7 @@ import { getConversationDetail, subscribeChatDisplayPreferences } from "@/lib/ch
 import { client } from "@/lib/client"
 import { describeError } from "@/lib/error-text"
 import { groupByDirectory } from "@/lib/groups"
-import { snapshotProjectMemory } from "@/lib/project-memory"
+import { beginProjectMemoryCompression, snapshotProjectMemory } from "@/lib/project-memory"
 import { isTemporaryChatDir } from "@/lib/quick-chat"
 import { useBooleanSetting } from "@/lib/use-boolean-setting"
 
@@ -35,6 +36,7 @@ import { ChatBranchProvider } from "./chat-branches"
 import {
   ChatContextMenu,
   type ContextMenuTarget,
+  contextMenuMessageId,
   contextMenuText,
   isEditableTarget,
   selectionRectOf
@@ -51,6 +53,8 @@ import { FilePreviewModal } from "./dialogs/file-preview-modal"
 import { ImageLightbox } from "./dialogs/image-lightbox"
 import { deferHistoricalImages } from "./codex/deferred-images"
 import { ChatDirectoryContext, ChatOpenSessionContext } from "./file-actions"
+import { MessageRecall } from "./message-recall"
+import { hasRecallDraft } from "./message-recall-draft"
 import { appendQuote, SelectionMenu } from "./selection-menu"
 import { useOrchestrationProviderWarning } from "./use-orchestration-provider-warning"
 
@@ -73,6 +77,7 @@ type ChatViewProps = {
 // user message is never split from its following assistant reply.
 const INITIAL_TURNS = 30
 const TURN_STEP = 30
+const HIGH_PERFORMANCE_INITIAL_TURNS = 10
 // Only emit perf diagnostics for conversations big enough that the bottleneck is real.
 const PERF_MIN_ITEMS = 20
 // A replay lands in the store as 16ms batches while `restoring`. Re-rendering the window on every
@@ -134,8 +139,9 @@ function Conversation({
   onNewChat,
   onNewProject,
   onDeleted,
-  rootRef
-}: ChatViewProps & { rootRef: RefObject<HTMLDivElement | null> }) {
+  rootRef,
+  recallBusy
+}: ChatViewProps & { rootRef: RefObject<HTMLDivElement | null>; recallBusy: boolean }) {
   const { t } = useTranslation()
   const host = useChatHost()
   const timeline = useTimelineSlots()
@@ -179,12 +185,12 @@ function Conversation({
     if (!session.restoring) return
     const timer = setInterval(
       () => setRenderedSession(liveSession.current),
-      performanceMode ? 1000 : REPLAY_RENDER_INTERVAL_MS
+      performanceMode ? 1200 : REPLAY_RENDER_INTERVAL_MS
     )
     return () => clearInterval(timer)
   }, [performanceMode, session.restoring, session.id])
   useEffect(() => {
-    if (performanceMode) setVisibleTurns((value) => Math.min(value, 15))
+    if (performanceMode) setVisibleTurns((value) => Math.min(value, HIGH_PERFORMANCE_INITIAL_TURNS))
   }, [performanceMode])
   // The very first item paints immediately: a 400ms-wait spinner would read as a stall, and the
   // first page is exactly the moment the user learns the chat is opening.
@@ -366,7 +372,12 @@ function Conversation({
       composer={
         <div className="flex flex-col" data-chat-drop-zone>
           <GroupDiscussionBar session={session} />
-          <ChatComposer session={composerSession} voiceResume={voiceResume} modelSelector={composerModelSelector} />
+          <ChatComposer
+            session={composerSession}
+            voiceResume={voiceResume}
+            modelSelector={composerModelSelector}
+            recallBusy={recallBusy}
+          />
         </div>
       }
     >
@@ -381,11 +392,17 @@ export function ChatView(props: ChatViewProps) {
   const { session, onSelectSession, onClearContext } = props
   const rootRef = useRef<HTMLDivElement>(null)
   const [menu, setMenu] = useState<ContextMenuTarget | null>(null)
+  const [recallMessageId, setRecallMessageId] = useState<string | null>(null)
+  const [recallBusy, setRecallBusy] = useState(false)
   // 简洁/详细：compact keeps finished tool groups collapsed, full spreads them open (CSS).
   const detail = useSyncExternalStore(subscribeChatDisplayPreferences, getConversationDetail, getConversationDetail)
   // A group discussion reads as a plain chat in the same surface; this flag lets the chat styles
   // strip the AI "thinking" blocks and bias bubbles WeChat-style for meeting transcripts only.
   const isGroupDiscussion = groupByDirectory(session.cwd) !== null
+  useEffect(() => {
+    setRecallMessageId(null)
+    setRecallBusy(false)
+  }, [session.id])
   // The floating header is a portal outside the conversation root: its right-click must open
   // the same menu, so the containment check admits the portal target as well.
   const headerRef = useRef<HTMLElement | null | undefined>(props.headerTarget)
@@ -430,7 +447,8 @@ export function ChatView(props: ChatViewProps) {
           y: event.clientY,
           text: contextMenuText(target),
           editable: isEditableTarget(target),
-          selectionRect: selectionRectOf()
+          selectionRect: selectionRectOf(),
+          messageId: contextMenuMessageId(target)
         })
       } catch {
         // A measurement edge case must never cost the menu.
@@ -472,7 +490,8 @@ export function ChatView(props: ChatViewProps) {
       y: event.clientY,
       text: contextMenuText(target),
       editable: isEditableTarget(target),
-      selectionRect: selectionRectOf()
+      selectionRect: selectionRectOf(),
+      messageId: contextMenuMessageId(target)
     })
   }
   return (
@@ -492,7 +511,7 @@ export function ChatView(props: ChatViewProps) {
             data-group-discussion={isGroupDiscussion ? "" : undefined}
             onContextMenu={openContextMenu}
           >
-            <Conversation {...props} rootRef={rootRef} />
+            <Conversation {...props} rootRef={rootRef} recallBusy={recallBusy} />
             <ChatEdgeActions
               sessionId={session.id}
               projectMemory={!isTemporaryChatDir(session.cwd)}
@@ -523,8 +542,19 @@ export function ChatView(props: ChatViewProps) {
               onCompressMemory={
                 session.state === "idle"
                   ? () => {
-                      void snapshotProjectMemory(session.cwd)
-                        .then(() => client.prompt(session.id, [{ type: "text", text: t("chat.compressMemoryPrompt") }]))
+                      void (async () => {
+                        const release = await beginProjectMemoryCompression(session.cwd)
+                        try {
+                          await snapshotProjectMemory(session.cwd)
+                          await client.promptUntilSettled(
+                            session.id,
+                            [{ type: "text", text: t("chat.compressMemoryPrompt") }],
+                            {}
+                          )
+                        } finally {
+                          release()
+                        }
+                      })()
                         .catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)))
                     }
                   : undefined
@@ -538,6 +568,22 @@ export function ChatView(props: ChatViewProps) {
             <ChatContextMenu
               target={menu}
               onClose={() => setMenu(null)}
+              onRecallMessage={(messageId) => {
+                const status = messageRecallStatus(session, messageId)
+                if (status.kind === "responded") {
+                  toast.error(t("chat.recallModelBusy"))
+                  return
+                }
+                if (status.kind === "unavailable") {
+                  toast.error(t("chat.recallUnavailable"))
+                  return
+                }
+                if (hasRecallDraft(session.id)) {
+                  toast.error(t("chat.recallDraftExists"))
+                  return
+                }
+                setRecallMessageId(messageId)
+              }}
               onAddToChat={(text) => {
                 if (!appendQuote(session.id, text)) toast.error(t("chat.selectionAddFailed"))
                 // Focus the composer so typing continues where the quote landed.
@@ -547,6 +593,15 @@ export function ChatView(props: ChatViewProps) {
                   )
                   ?.focus()
               }}
+            />
+            <MessageRecall
+              sessionId={session.id}
+              messageId={recallMessageId}
+              open={recallMessageId !== null}
+              onOpenChange={(open) => {
+                if (!open) setRecallMessageId(null)
+              }}
+              onBusyChange={setRecallBusy}
             />
             {/* Select-text floating actions: copy, or quote the passage into the composer. */}
             <SelectionMenu containerRef={rootRef} sessionId={session.id} scope="transcript" />

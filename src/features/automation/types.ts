@@ -1,9 +1,4 @@
 // 自动任务 / 定时任务：纯数据类型与事件协议。
-//
-// 第一版的执行模型（重要）：定时任务「到点」时并不是在设置窗口里跑脚本，而是
-// 让主窗口用现有的 ACP client 新建一个会话、把提示词发进去；跑脚本、飞书 CLI
-// 读群、发消息都由 agent 在那个会话里按提示词自行完成。本文件只描述数据，不
-// 依赖任何窗口或框架。
 
 /** 重复规则。顺序即「重复」下拉里的顺序。 */
 export const REPEAT_RULES = ["interval", "once", "daily", "weekly", "biweekly", "monthly", "yearly"] as const
@@ -34,7 +29,7 @@ export interface LarkTarget {
   kind: string
 }
 
-/** `--markdown` renders rich text (`msg_type: post`); `--text` keeps Markdown literal. */
+/** Markdown uses native Feishu post/md; plain text preserves literal characters. */
 export type LarkMessageFormat = "markdown" | "text"
 
 export function isLarkMessageFormat(value: unknown): value is LarkMessageFormat {
@@ -48,6 +43,11 @@ export interface TaskDraft {
   prompt: string
   /** Markdown prompt file selected inside `cwd`; empty only for legacy inline tasks. */
   promptFile: string
+  instruction?: string
+  larkDeliveryMode?: "summary" | "artifact"
+  larkRequireImages?: boolean
+  larkRequiredSections?: string
+  larkAlertOnFailure?: boolean
   /** Required project folder. After the first run this value is immutable. */
   cwd: string
   /** 允许完全访问：映射为会话的 codex sandbox mode。 */
@@ -113,6 +113,8 @@ export interface RunRecord {
   sessionId: string | null
   error: string | null
   deliveries?: DeliveryReceipt[]
+  alertDelivery?: DeliveryReceipt
+  imagePaths?: string[]
   /** 运行中但会话已停在 requires_action：定时任务无人交互，需要用户去主窗口处理。 */
   needsAuth?: boolean
 }
@@ -136,6 +138,11 @@ export interface AutomationRunRequest {
   prompt: string
   /** Markdown file read at execution time. Empty falls back to `prompt` for legacy tasks. */
   promptFile?: string
+  instruction?: string
+  larkDeliveryMode?: "summary" | "artifact"
+  larkRequireImages?: boolean
+  larkRequiredSections?: string
+  larkAlertOnFailure?: boolean
   cwd: string
   fullAccess: boolean
   /** Empty selects the current default at the start of every run. */
@@ -152,6 +159,8 @@ export interface AutomationRunRequest {
   /** The scheduler tick that queued this run. Only scheduled requests carry it; the dequeue
    * check uses it to tell a stale queued request from a user-triggered "run now". */
   taskFiredAt?: number
+  /** Internal delivery cutoff. It is injected by the serial scheduler and never persisted. */
+  deliveryDeadlineAt?: number
 }
 
 /** 主窗口 → 设置窗口：一次执行的结果。 */
@@ -164,6 +173,8 @@ export interface AutomationRunResult {
   sessionId: string | null
   error: string | null
   deliveries?: DeliveryReceipt[]
+  alertDelivery?: DeliveryReceipt
+  imagePaths?: string[]
   finishedAt: number
 }
 

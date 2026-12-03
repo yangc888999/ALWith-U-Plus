@@ -388,6 +388,16 @@ test("a message that is already localized is not formatted a second time", async
   expect(describeError(new Error(led))).toBe(led)
 })
 
+test("a Gemini region refusal names the region limit instead of a stream retry", async () => {
+  await chinese()
+  const message = describeError(
+    new Error("antigravity_region_unsupported: User location is not supported for the API use.")
+  )
+  expect(message).toContain("当前地区不支持")
+  expect(message).toContain("Antigravity")
+  expect(message).not.toContain("连接中断")
+})
+
 test("a localized message with interpolation is not formatted a second time", async () => {
   await chinese()
 
@@ -548,4 +558,14 @@ test("the company gateway's 502 body reads as a gateway outage, not a loopback U
   expect(message).not.toContain("127.0.0.1")
   // A bare 502/503/504 from another relay gets the generic gateway wording.
   expect(describeError(new Error("unexpected status 503 Service Unavailable"))).toContain("模型网关")
+})
+
+test("Gemini bridge error codes are localized with the actionable setting entry", async () => {
+  await chinese()
+
+  expect(describeError(new Error("antigravity_busy"))).toBe("Gemini 同时只能运行 2 轮，请等一轮结束后重试。")
+  const signIn = describeError(new Error("antigravity_sign_in_required"))
+  expect(signIn).toContain("设置 → 大模型 → Gemini")
+  expect(signIn).not.toContain("Google Antigravity")
+  expect(describeError(new Error("antigravity_tool_protocol"))).not.toContain("antigravity_tool_protocol")
 })

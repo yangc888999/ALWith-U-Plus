@@ -1,8 +1,8 @@
 //! Scheduled-task notifications and the user-facing Lark CLI component.
 //!
 //! The CLI owns the OAuth tokens and the API calls; this module only enumerates recipients,
-//! sends one short Markdown message per target, and — for Settings' "组件 → 飞书 CLI" card — exposes
-//! install / update / auth operations.
+//! delivers validated text-and-image artifacts, sends failure alerts only to the signed-in user,
+//! and exposes install / update / auth operations for the Lark CLI component.
 //!
 //! Install / update deliberately do NOT use `npm install -g`: macOS writes global packages into
 //! the root-owned /usr/local, and the npm package's postinstall downloads the real binary from
@@ -15,11 +15,13 @@
 //! blocking pool so a slow network request cannot freeze the settings webview. Nothing here
 //! logs or persists message contents.
 
-use std::path::{Path, PathBuf};
+use std::io::{Cursor, Read, Write};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +31,24 @@ pub struct LarkTarget {
     pub name: String,
     /// `chat` | `user`
     pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LarkDeliveryReceipt {
+    pub target_id: String,
+    pub target_name: String,
+    pub kind: String,
+    pub status: LarkDeliveryStatus,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum LarkDeliveryStatus {
+    Sent,
+    Failed,
+    Skipped,
 }
 
 #[derive(Debug, Clone, Serialize, specta::Type)]
@@ -161,10 +181,17 @@ fn lark_command(args: Vec<String>) -> Command {
 }
 
 fn run_cli(args: &[String]) -> Result<Value, String> {
+    run_cli_in_directory(args, None)
+}
+
+fn run_cli_in_directory(args: &[String], directory: Option<&Path>) -> Result<Value, String> {
     let path = cli_path();
-    let output = Command::new(&path)
-        .args(args)
-        .env("PATH", crate::support_components::enriched_path())
+    let mut command = Command::new(&path);
+    command.args(args).env("PATH", crate::support_components::enriched_path());
+    if let Some(directory) = directory {
+        command.current_dir(directory);
+    }
+    let output = command
         .output()
         .map_err(|error| format!("无法启动飞书 CLI（{}）：{}", path.display(), describe_spawn(&error)))?;
     if !output.status.success() {
@@ -334,6 +361,290 @@ pub async fn lark_cli_send(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+const MAX_ARTIFACT_IMAGES: usize = 8;
+const MAX_ARTIFACT_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_ARTIFACT_TOTAL_BYTES: u64 = 16 * 1024 * 1024;
+
+#[derive(Debug)]
+struct ArtifactImage {
+    bytes: Vec<u8>,
+    extension: &'static str,
+}
+
+struct ArtifactFiles<'a> {
+    cwd: &'a str,
+    run_id: &'a str,
+    images: &'a [String],
+}
+
+fn valid_run_id(run_id: &str) -> bool {
+    !run_id.is_empty()
+        && run_id.len() <= 128
+        && run_id.bytes().all(|value| value.is_ascii_alphanumeric() || matches!(value, b'_' | b'-'))
+}
+
+fn valid_target(target: &LarkTarget) -> bool {
+    let prefix = match target.kind.as_str() {
+        "chat" => "oc_",
+        "user" => "ou_",
+        _ => return false,
+    };
+    target.id.strip_prefix(prefix).is_some_and(|suffix| {
+        !suffix.is_empty() && suffix.bytes().all(|value| value.is_ascii_alphanumeric() || matches!(value, b'_' | b'-'))
+    })
+}
+
+fn artifact_images(cwd: &str, run_id: &str, images: &[String]) -> Result<Vec<ArtifactImage>, String> {
+    if !valid_run_id(run_id) {
+        return Err("定时任务运行标识无效".into());
+    }
+    if images.len() > MAX_ARTIFACT_IMAGES {
+        return Err("每次推送最多支持 8 张图片".into());
+    }
+    if images.is_empty() {
+        return Ok(Vec::new());
+    }
+    let project = Path::new(cwd).canonicalize().map_err(|error| format!("无法读取任务项目目录：{error}"))?;
+    let relative_root = PathBuf::from(".alwith").join("automation").join(run_id);
+    let expected_root = project.join(&relative_root);
+    let root = expected_root.canonicalize().map_err(|error| format!("无法读取本轮成果目录：{error}"))?;
+    if root != expected_root || !root.is_dir() {
+        return Err("本轮成果目录不能通过软链接指向其他目录".into());
+    }
+    let mut total = 0;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut validated = Vec::with_capacity(images.len());
+    for image_path in images {
+        let relative = Path::new(image_path);
+        if relative.is_absolute()
+            || !relative.components().all(|component| matches!(component, Component::Normal(_)))
+            || !relative.starts_with(&relative_root)
+        {
+            return Err("图片必须位于本轮成果目录内，并使用相对于项目的路径".into());
+        }
+        let resolved = project.join(relative).canonicalize().map_err(|error| format!("无法读取成果图片：{error}"))?;
+        if !resolved.starts_with(&root) || !seen.insert(resolved.clone()) {
+            return Err("成果图片越出本轮目录或重复引用".into());
+        }
+        let file = std::fs::File::open(&resolved).map_err(|error| format!("无法读取成果图片：{error}"))?;
+        let metadata = file.metadata().map_err(|error| format!("无法读取图片信息：{error}"))?;
+        if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_ARTIFACT_IMAGE_BYTES {
+            return Err("成果图片必须为非空文件，且单张不超过 10 MiB".into());
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_ARTIFACT_IMAGE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("无法读取成果图片：{error}"))?;
+        total += bytes.len() as u64;
+        if bytes.is_empty() || bytes.len() as u64 > MAX_ARTIFACT_IMAGE_BYTES || total > MAX_ARTIFACT_TOTAL_BYTES {
+            return Err("图片单张不能超过 10 MiB，合计不能超过 16 MiB".into());
+        }
+        let format = image::guess_format(&bytes).map_err(|_| "成果文件不是真实图片".to_string())?;
+        let extension = match format {
+            image::ImageFormat::Png => ".png",
+            image::ImageFormat::Jpeg => ".jpg",
+            image::ImageFormat::WebP => ".webp",
+            _ => return Err("成果图片仅支持 PNG、JPEG 和 WebP".into()),
+        };
+        let mut reader = image::ImageReader::with_format(Cursor::new(&bytes), format);
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(12000);
+        limits.max_image_height = Some(12000);
+        limits.max_alloc = Some(128 * 1024 * 1024);
+        reader.limits(limits);
+        reader.decode().map_err(|_| "成果图片损坏或分辨率超出限制".to_string())?;
+        validated.push(ArtifactImage { bytes, extension });
+    }
+    Ok(validated)
+}
+
+fn delivery_key(run_id: &str, target_id: &str, purpose: &str) -> String {
+    let digest = Sha256::digest(format!("{purpose}\0{run_id}\0{target_id}").as_bytes());
+    format!("alwith-{}", digest.iter().take(20).map(|byte| format!("{byte:02x}")).collect::<String>())
+}
+
+fn artifact_send_args(
+    target: &LarkTarget, text: &str, identity: &str, format: &str, run_id: &str, image_keys: &[String],
+) -> Vec<String> {
+    let mut args = if image_keys.is_empty() && format == "text" {
+        send_args(target, text, identity, format)
+    } else {
+        let mut content = vec![vec![serde_json::json!({
+            "tag": if format == "text" { "text" } else { "md" },
+            "text": text
+        })]];
+        content.extend(image_keys.iter().map(|key| vec![serde_json::json!({ "tag": "img", "image_key": key })]));
+        let body = serde_json::json!({ "zh_cn": { "content": content } }).to_string();
+        [
+            "im",
+            "+messages-send",
+            if target.kind == "user" { "--user-id" } else { "--chat-id" },
+            &target.id,
+            "--msg-type",
+            "post",
+            "--content",
+            &body,
+            "--as",
+            identity,
+            "--format",
+            "json",
+        ]
+        .iter()
+        .map(|value| (*value).to_string())
+        .collect()
+    };
+    args.extend(["--idempotency-key".to_string(), delivery_key(run_id, &target.id, "artifact")]);
+    args
+}
+
+fn delivery_receipt(target: &LarkTarget, result: Result<Value, String>) -> LarkDeliveryReceipt {
+    LarkDeliveryReceipt {
+        target_id: target.id.clone(),
+        target_name: target.name.clone(),
+        kind: target.kind.clone(),
+        status: if result.is_ok() { LarkDeliveryStatus::Sent } else { LarkDeliveryStatus::Failed },
+        error: result.err(),
+    }
+}
+
+fn send_artifact(
+    targets: &[LarkTarget], text: &str, identity: &str, format: &str, files: ArtifactFiles<'_>,
+    mut cli: impl FnMut(&[String], Option<&Path>) -> Result<Value, String>,
+) -> Result<Vec<LarkDeliveryReceipt>, String> {
+    if text.trim().is_empty() {
+        return Err("推送内容为空".into());
+    }
+    if !matches!(identity, "bot" | "user") || !matches!(format, "markdown" | "text") {
+        return Err("飞书发送身份或消息格式无效".into());
+    }
+    if targets.is_empty() || targets.iter().any(|target| !valid_target(target)) {
+        return Err("飞书推送目标无效，群必须使用 oc_ 标识，私聊必须使用 ou_ 标识".into());
+    }
+    let validated = artifact_images(files.cwd, files.run_id, files.images)?;
+    let mut keys = Vec::with_capacity(validated.len());
+    for image in validated {
+        let mut snapshot = tempfile::Builder::new()
+            .prefix("alwith-artifact-")
+            .suffix(image.extension)
+            .tempfile()
+            .map_err(|error| format!("无法准备图片上传：{error}"))?;
+        snapshot.write_all(&image.bytes).map_err(|error| format!("无法准备图片上传：{error}"))?;
+        snapshot.flush().map_err(|error| format!("无法准备图片上传：{error}"))?;
+        let path = snapshot.path().canonicalize().map_err(|error| format!("无法确认图片上传快照：{error}"))?;
+        let directory = path.parent().ok_or_else(|| "图片上传快照缺少目录".to_string())?;
+        let filename = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| "图片上传文件名不是有效 UTF-8".to_string())?;
+        let args: Vec<String> = [
+            "im",
+            "images",
+            "create",
+            "--data",
+            r#"{"image_type":"message"}"#,
+            "--file",
+            filename,
+            "--as",
+            identity,
+            "--format",
+            "json",
+        ]
+        .iter()
+        .map(|value| (*value).to_string())
+        .collect();
+        let value = cli(&args, Some(directory))?;
+        let key = value
+            .pointer("/data/image_key")
+            .or_else(|| value.get("image_key"))
+            .and_then(Value::as_str)
+            .filter(|key| key.starts_with("img_") && key.len() > 4)
+            .ok_or_else(|| "图片上传没有返回有效 image_key，已停止群推送".to_string())?;
+        keys.push(key.to_string());
+    }
+    let mut addressed = std::collections::BTreeSet::new();
+    Ok(targets
+        .iter()
+        .map(|target| {
+            if !addressed.insert(&target.id) {
+                return LarkDeliveryReceipt {
+                    target_id: target.id.clone(),
+                    target_name: target.name.clone(),
+                    kind: target.kind.clone(),
+                    status: LarkDeliveryStatus::Skipped,
+                    error: Some("duplicate_target".into()),
+                };
+            }
+            delivery_receipt(
+                target,
+                cli(&artifact_send_args(target, text, identity, format, files.run_id, &keys), None),
+            )
+        })
+        .collect())
+}
+
+#[tauri3_specta::command]
+pub async fn lark_cli_send_artifact(
+    targets: Vec<LarkTarget>, text: String, identity: String, format: String, cwd: String, run_id: String,
+    images: Vec<String>, deadline_at: Option<u64>,
+) -> Result<Vec<LarkDeliveryReceipt>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let before_deadline = |args: &[String], directory: Option<&Path>| -> Result<Value, String> {
+            if delivery_deadline_expired(deadline_at) {
+                return Err("定时任务已超时，已停止向成果群推送".into());
+            }
+            run_cli_in_directory(args, directory)
+        };
+        send_artifact(
+            &targets,
+            &text,
+            &identity,
+            &format,
+            ArtifactFiles { cwd: &cwd, run_id: &run_id, images: &images },
+            before_deadline,
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn epoch_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .try_into()
+        .unwrap_or(u64::MAX)
+}
+
+fn delivery_deadline_expired(deadline_at: Option<u64>) -> bool {
+    deadline_at.is_some_and(|deadline| epoch_millis() >= deadline)
+}
+
+fn alert_self(
+    text: &str, run_id: &str, mut cli: impl FnMut(&[String]) -> Result<Value, String>,
+) -> Result<LarkDeliveryReceipt, String> {
+    if text.trim().is_empty() || !valid_run_id(run_id) {
+        return Err("异常通知内容或运行标识无效".into());
+    }
+    let profile_args: Vec<String> =
+        ["contact", "+get-user", "--as", "user", "--format", "json"].iter().map(|value| (*value).to_string()).collect();
+    let profile = parse_user_profile(&cli(&profile_args)?)?;
+    let target = LarkTarget { id: profile.open_id, name: profile.name, kind: "user".into() };
+    if !valid_target(&target) {
+        return Err("无法确认当前登录用户的私聊标识，未向任何群发送异常".into());
+    }
+    let mut args = send_args(&target, text, "bot", "text");
+    args.extend(["--idempotency-key".to_string(), delivery_key(run_id, &target.id, "alert")]);
+    Ok(delivery_receipt(&target, cli(&args)))
+}
+
+#[tauri3_specta::command]
+pub async fn lark_cli_alert_self(text: String, run_id: String) -> Result<LarkDeliveryReceipt, String> {
+    tauri::async_runtime::spawn_blocking(move || alert_self(&text, &run_id, run_cli))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 /// Platform archive name and its URL on the npm binary mirror. This is exactly the layout the
@@ -723,6 +1034,493 @@ pub async fn lark_cli_auth_logout() -> Result<InstallResult, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn artifact_fixture() -> (tempfile::TempDir, String, Vec<String>) {
+        let project = tempfile::tempdir().unwrap();
+        let cwd = project.path().to_str().unwrap().to_string();
+        let root = project.path().join(".alwith/automation/run_1");
+        std::fs::create_dir_all(&root).unwrap();
+        image::RgbImage::new(2, 2).save(root.join("report.png")).unwrap();
+        (project, cwd, vec![".alwith/automation/run_1/report.png".into()])
+    }
+
+    fn group_target() -> LarkTarget {
+        LarkTarget { id: "oc_group".into(), name: "Report group".into(), kind: "chat".into() }
+    }
+
+    #[test]
+    fn delivery_deadline_blocks_late_group_delivery_before_the_cli_runs() {
+        assert!(!delivery_deadline_expired(None));
+        assert!(delivery_deadline_expired(Some(0)));
+        assert!(!delivery_deadline_expired(Some(epoch_millis() + 60_000)));
+    }
+
+    fn allowed_live_targets(state: &Value, targets: &[LarkTarget]) -> bool {
+        let Some(tasks) = state.pointer("/state/tasks").and_then(Value::as_array) else { return false };
+        if tasks.len() != 3 || targets.len() != 1 {
+            return false;
+        }
+        let target = &targets[0];
+        valid_target(target)
+            && target.kind == "chat"
+            && target.name == "机器人测试"
+            && tasks.iter().all(|task| {
+                task.get("larkTargets").and_then(Value::as_array).is_some_and(|entries| {
+                    entries.iter().any(|entry| {
+                        entry.get("id").and_then(Value::as_str) == Some(target.id.as_str())
+                            && entry.get("name").and_then(Value::as_str) == Some("机器人测试")
+                            && entry.get("kind").and_then(Value::as_str) == Some("chat")
+                    })
+                })
+            })
+    }
+
+    #[test]
+    fn live_delivery_requires_one_named_group_shared_by_all_three_current_tasks() {
+        let target = LarkTarget { id: "oc_test".into(), name: "机器人测试".into(), kind: "chat".into() };
+        let task = json!({ "larkTargets": [{ "id": "oc_test", "name": "机器人测试", "kind": "chat" }] });
+        let state = json!({ "state": { "tasks": [task.clone(), task.clone(), task.clone()] } });
+        assert!(allowed_live_targets(&state, std::slice::from_ref(&target)));
+        assert!(!allowed_live_targets(&state, &[target.clone(), target.clone()]));
+        assert!(!allowed_live_targets(
+            &json!({ "state": { "tasks": [task.clone(), task.clone()] } }),
+            std::slice::from_ref(&target)
+        ));
+        let mut changed = state.clone();
+        changed["state"]["tasks"][1]["larkTargets"][0]["id"] = json!("oc_other");
+        assert!(!allowed_live_targets(&changed, std::slice::from_ref(&target)));
+        let mut changed = state;
+        changed["state"]["tasks"][0]["larkTargets"][0]["name"] = json!("Other group");
+        assert!(!allowed_live_targets(&changed, std::slice::from_ref(&target)));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "Explicit image-resource upload only; requires ALWITH_AUTOMATION_LIVE_FIXTURE"]
+    fn live_validated_snapshot_upload_without_sending_any_message() {
+        let fixture_path =
+            std::env::var("ALWITH_AUTOMATION_LIVE_FIXTURE").expect("An explicit upload fixture is required");
+        let fixture: Value = serde_json::from_slice(&std::fs::read(fixture_path).expect("Read the upload fixture"))
+            .expect("The upload fixture must be valid JSON");
+        let cwd = fixture.get("cwd").and_then(Value::as_str).expect("A project directory is required");
+        let run_id = fixture.get("runId").and_then(Value::as_str).expect("A run ID is required");
+        let image = fixture
+            .get("images")
+            .and_then(Value::as_array)
+            .and_then(|images| images.first())
+            .and_then(Value::as_str)
+            .expect("A real image is required");
+        let images = vec![image.to_string()];
+        let mut uploaded = 0;
+        let receipts = send_artifact(
+            &[group_target()],
+            "Upload-only validation",
+            "bot",
+            "markdown",
+            ArtifactFiles { cwd, run_id, images: &images },
+            |args, directory| {
+                if args.first().map(String::as_str) == Some("im")
+                    && args.get(1).map(String::as_str) == Some("images")
+                    && args.get(2).map(String::as_str) == Some("create")
+                {
+                    assert_eq!(uploaded, 0, "Only one resource upload is approved");
+                    assert!(directory.is_some());
+                    let result = run_cli_in_directory(args, directory)?;
+                    uploaded += 1;
+                    Ok(result)
+                } else {
+                    assert_eq!(args.get(1).map(String::as_str), Some("+messages-send"));
+                    Err("upload_only_no_message_sent".into())
+                }
+            },
+        )
+        .expect("The validated snapshot must upload through the actual native CLI pipeline");
+        assert_eq!(uploaded, 1);
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].status, LarkDeliveryStatus::Failed);
+        assert_eq!(receipts[0].error.as_deref(), Some("upload_only_no_message_sent"));
+        println!("One validated snapshot uploaded; all group and private message commands were intercepted.");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "Explicitly approved live Lark smoke; requires ALWITH_AUTOMATION_LIVE_FIXTURE"]
+    fn live_artifact_delivery_to_current_robot_test_group() {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct LiveFixture {
+            targets: Vec<LarkTarget>,
+            text: String,
+            identity: String,
+            format: String,
+            cwd: String,
+            run_id: String,
+            images: Vec<String>,
+            private_alert_text: Option<String>,
+        }
+
+        let fixture_path =
+            std::env::var("ALWITH_AUTOMATION_LIVE_FIXTURE").expect("An explicit live fixture is required");
+        let fixture: LiveFixture =
+            serde_json::from_slice(&std::fs::read(fixture_path).expect("Read the approved live fixture"))
+                .expect("The live fixture must match the exact schema");
+        let home = std::env::var("HOME").expect("HOME is required for the production task configuration");
+        let configuration = Path::new(&home).join("Library/Application Support/ai.alwith.u/automation.json");
+        let current: Value =
+            serde_json::from_slice(&std::fs::read(configuration).expect("Read the current production tasks"))
+                .expect("The current task configuration must be valid JSON");
+        assert!(
+            allowed_live_targets(&current, &fixture.targets),
+            "Only the robot test group shared by all three current tasks is approved"
+        );
+        assert_eq!(fixture.identity, "bot", "Live smoke must use the CLI bot");
+        assert!(!fixture.images.is_empty(), "Live smoke must include a real screenshot");
+        let receipts = send_artifact(
+            &fixture.targets,
+            &fixture.text,
+            &fixture.identity,
+            &fixture.format,
+            ArtifactFiles { cwd: &fixture.cwd, run_id: &fixture.run_id, images: &fixture.images },
+            run_cli_in_directory,
+        )
+        .expect("Publish the approved final content and screenshot through the real artifact pipeline");
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].status, LarkDeliveryStatus::Sent, "Live artifact delivery failed: {:?}", receipts[0]);
+        if let Some(text) = fixture.private_alert_text {
+            assert!(!text.trim().is_empty(), "The simulated alert must not be empty");
+            let rejected = send_artifact(
+                &fixture.targets,
+                "",
+                "bot",
+                &fixture.format,
+                ArtifactFiles { cwd: &fixture.cwd, run_id: &fixture.run_id, images: &fixture.images },
+                |_, _| panic!("Rejected content must never invoke the CLI or post to a group"),
+            );
+            assert!(rejected.is_err());
+            let receipt = alert_self(&text, &fixture.run_id, run_cli).expect("Alert only the signed-in user");
+            assert_eq!(receipt.kind, "user");
+            assert_eq!(receipt.status, LarkDeliveryStatus::Sent, "Live private alert failed: {receipt:?}");
+        }
+    }
+
+    #[test]
+    fn artifact_keys_are_stable_short_and_separate_from_alerts() {
+        let key = delivery_key("run_1", "ou_self", "artifact");
+        assert_eq!(key, delivery_key("run_1", "ou_self", "artifact"));
+        assert!(key.len() <= 50);
+        assert_ne!(key, delivery_key("run_1", "ou_self", "alert"));
+        assert_ne!(key, delivery_key("run_1", "ou_other", "artifact"));
+        assert_ne!(key, delivery_key("run_2", "ou_self", "artifact"));
+        for invalid in ["", "../run", "run/a", "run\n", "运行"] {
+            assert!(!valid_run_id(invalid));
+        }
+        assert!(!valid_run_id(&"a".repeat(129)));
+        assert!(valid_run_id("run_1-20261202"));
+    }
+
+    #[test]
+    fn artifact_target_ids_must_match_their_explicit_kind() {
+        assert!(valid_target(&group_target()));
+        assert!(valid_target(&LarkTarget { id: "ou_self".into(), name: "Me".into(), kind: "user".into() }));
+        for (kind, id) in [("chat", "ou_self"), ("user", "oc_group"), ("other", "oc_group"), ("chat", "oc_")] {
+            assert!(!valid_target(&LarkTarget { id: id.into(), name: "Target".into(), kind: kind.into() }));
+        }
+    }
+
+    #[test]
+    fn artifact_duplicate_targets_are_skipped_without_repeating_the_send() {
+        let mut calls = 0;
+        let receipts = send_artifact(
+            &[group_target(), group_target()],
+            "Report",
+            "bot",
+            "markdown",
+            ArtifactFiles { cwd: "", run_id: "run_1", images: &[] },
+            |_, _| {
+                calls += 1;
+                Ok(json!({ "ok": true }))
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(receipts[0].status, LarkDeliveryStatus::Sent);
+        assert_eq!(receipts[1].status, LarkDeliveryStatus::Skipped);
+        assert_eq!(receipts[1].error.as_deref(), Some("duplicate_target"));
+    }
+
+    #[test]
+    fn artifact_post_contains_the_text_and_all_uploaded_images_in_one_message() {
+        let text = "## Conclusion\n\nRevenue improved.";
+        let args = artifact_send_args(
+            &group_target(),
+            text,
+            "bot",
+            "markdown",
+            "run_1",
+            &["img_one".into(), "img_two".into()],
+        );
+        assert!(!args.contains(&"--markdown".to_string()));
+        assert!(!args.contains(&"--image".to_string()));
+        let position = args.iter().position(|arg| arg == "--content").unwrap();
+        let body: Value = serde_json::from_str(&args[position + 1]).unwrap();
+        assert_eq!(body["zh_cn"]["content"][0][0], json!({ "tag": "md", "text": text }));
+        assert_eq!(body["zh_cn"]["content"][1][0], json!({ "tag": "img", "image_key": "img_one" }));
+        assert_eq!(body["zh_cn"]["content"][2][0], json!({ "tag": "img", "image_key": "img_two" }));
+        let plain = artifact_send_args(&group_target(), text, "user", "text", "run_1", &["img_one".into()]);
+        let position = plain.iter().position(|arg| arg == "--content").unwrap();
+        let body: Value = serde_json::from_str(&plain[position + 1]).unwrap();
+        assert_eq!(body["zh_cn"]["content"][0][0]["tag"], "text");
+        let plain = artifact_send_args(&group_target(), text, "bot", "text", "run_1", &[]);
+        assert!(plain.contains(&"--text".to_string()));
+        assert!(plain.contains(&"--idempotency-key".to_string()));
+    }
+
+    #[test]
+    fn rich_text_uses_native_post_markdown_with_or_without_images() {
+        let text = "# Report\n\n**Bold** *Italic* <u>Underline</u> ~~Removed~~ `code`\n\n> Quote\n\n1. First\n2. Second\n\n- [x] Done\n\n| Item | Result |\n| --- | --- |\n| Delivery | Ready |\n\n```json\n{\"status\":\"ready\"}\n```\n\n[Documentation](https://open.feishu.cn)";
+        for keys in [vec![], vec!["img_verified".to_string()]] {
+            let args = artifact_send_args(&group_target(), text, "bot", "markdown", "run_rich", &keys);
+            assert!(!args.contains(&"--markdown".to_string()));
+            assert!(!args.contains(&"--text".to_string()));
+            let message_type = args.iter().position(|arg| arg == "--msg-type").unwrap();
+            assert_eq!(args[message_type + 1], "post");
+            let position = args.iter().position(|arg| arg == "--content").unwrap();
+            let body: Value = serde_json::from_str(&args[position + 1]).unwrap();
+            assert_eq!(body["zh_cn"]["content"][0][0], json!({ "tag": "md", "text": text }));
+            assert_eq!(body["zh_cn"]["content"].as_array().unwrap().len(), 1 + keys.len());
+            if !keys.is_empty() {
+                assert_eq!(body["zh_cn"]["content"][1], json!([{ "tag": "img", "image_key": "img_verified" }]));
+            }
+            assert!(args.contains(&"--idempotency-key".to_string()));
+        }
+    }
+
+    #[test]
+    fn artifact_validation_rejects_other_runs_traversal_absolute_paths_and_fake_images() {
+        let (project, cwd, images) = artifact_fixture();
+        let validated = artifact_images(&cwd, "run_1", &images).unwrap();
+        assert_eq!(validated.len(), 1);
+        assert_eq!(validated[0].extension, ".png");
+        for invalid in [
+            ".alwith/automation/other/report.png".to_string(),
+            ".alwith/automation/run_1/../run_1/report.png".to_string(),
+            project.path().join(&images[0]).to_str().unwrap().to_string(),
+        ] {
+            assert!(artifact_images(&cwd, "run_1", &[invalid]).is_err());
+        }
+        assert!(artifact_images(&cwd, "run_1", &[images[0].clone(), images[0].clone()]).is_err());
+        assert!(artifact_images(&cwd, "run_1", &vec![images[0].clone(); 9]).is_err());
+        std::fs::write(project.path().join(&images[0]), b"\x89PNG\r\n\x1a\nnot a valid PNG").unwrap();
+        assert!(artifact_images(&cwd, "run_1", &images).unwrap_err().contains("损坏"));
+    }
+
+    #[test]
+    fn artifact_image_byte_limits_are_enforced_before_upload() {
+        let (project, cwd, images) = artifact_fixture();
+        let path = project.path().join(&images[0]);
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(MAX_ARTIFACT_IMAGE_BYTES + 1).unwrap();
+        assert!(artifact_images(&cwd, "run_1", &images).is_err());
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(9 * 1024 * 1024).unwrap();
+        let second = ".alwith/automation/run_1/second.png".to_string();
+        std::fs::copy(&path, project.path().join(&second)).unwrap();
+        assert!(artifact_images(&cwd, "run_1", &[images[0].clone(), second]).unwrap_err().contains("16 MiB"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn artifact_symlinks_cannot_escape_the_run_or_relocate_its_root() {
+        let (project, cwd, _) = artifact_fixture();
+        let outside = tempfile::tempdir().unwrap();
+        image::RgbImage::new(2, 2).save(outside.path().join("secret.png")).unwrap();
+        let relative = ".alwith/automation/run_1/linked.png".to_string();
+        std::os::unix::fs::symlink(outside.path().join("secret.png"), project.path().join(&relative)).unwrap();
+        assert!(artifact_images(&cwd, "run_1", &[relative]).is_err());
+        std::os::unix::fs::symlink(outside.path(), project.path().join(".alwith/automation/run_2")).unwrap();
+        assert!(artifact_images(&cwd, "run_2", &[".alwith/automation/run_2/secret.png".into()]).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn artifact_parent_directory_symlinks_cannot_relocate_the_run_outside_the_project() {
+        let project = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let cwd = project.path().to_str().unwrap();
+        let root = outside.path().join("automation/run_1");
+        std::fs::create_dir_all(&root).unwrap();
+        image::RgbImage::new(2, 2).save(root.join("report.png")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), project.path().join(".alwith")).unwrap();
+        assert!(artifact_images(cwd, "run_1", &[".alwith/automation/run_1/report.png".into()]).is_err());
+    }
+
+    #[test]
+    fn artifact_missing_upload_key_prevents_the_group_message() {
+        let (_project, cwd, images) = artifact_fixture();
+        let mut calls = 0;
+        let result = send_artifact(
+            &[group_target()],
+            "Report",
+            "bot",
+            "markdown",
+            ArtifactFiles { cwd: &cwd, run_id: "run_1", images: &images },
+            |args, _| {
+                calls += 1;
+                assert_eq!(args[1], "images");
+                Ok(json!({ "ok": true, "data": {} }))
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn artifact_upload_failure_cannot_send_a_partial_report_to_any_target() {
+        let (project, cwd, mut images) = artifact_fixture();
+        let second = ".alwith/automation/run_1/second.png".to_string();
+        std::fs::copy(project.path().join(&images[0]), project.path().join(&second)).unwrap();
+        images.push(second);
+        let mut calls = Vec::new();
+        let result = send_artifact(
+            &[group_target()],
+            "Report",
+            "bot",
+            "markdown",
+            ArtifactFiles { cwd: &cwd, run_id: "run_1", images: &images },
+            |args, _| {
+                calls.push(args.to_vec());
+                if calls.len() == 1 {
+                    Ok(json!({ "data": { "image_key": "img_first" } }))
+                } else {
+                    Err("Upload failed".into())
+                }
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(calls.len(), 2);
+        assert!(calls.iter().all(|args| args[1] == "images"));
+    }
+
+    #[test]
+    fn artifact_validates_every_image_before_making_any_cli_call() {
+        let (_project, cwd, mut images) = artifact_fixture();
+        images.push(".alwith/automation/run_1/missing.png".into());
+        let result = send_artifact(
+            &[group_target()],
+            "Report",
+            "bot",
+            "markdown",
+            ArtifactFiles { cwd: &cwd, run_id: "run_1", images: &images },
+            |_, _| panic!("Invalid artifacts must not invoke the CLI"),
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn artifact_uploads_the_validated_snapshot_then_returns_target_specific_receipts() {
+        let (project, cwd, images) = artifact_fixture();
+        let original = std::fs::read(project.path().join(&images[0])).unwrap();
+        let user = LarkTarget { id: "ou_self".into(), name: "Report group".into(), kind: "user".into() };
+        let mut calls = 0;
+        let receipts = send_artifact(
+            &[group_target(), user],
+            "Report",
+            "bot",
+            "markdown",
+            ArtifactFiles { cwd: &cwd, run_id: "run_1", images: &images },
+            |args, directory| {
+                calls += 1;
+                if calls == 1 {
+                    std::fs::write(project.path().join(&images[0]), b"changed after validation").unwrap();
+                    let position = args.iter().position(|arg| arg == "--file").unwrap();
+                    let filename = Path::new(&args[position + 1]);
+                    assert!(!filename.is_absolute());
+                    assert_eq!(filename.components().count(), 1);
+                    let directory = directory.expect("Image uploads must run inside the snapshot directory");
+                    assert_eq!(directory.canonicalize().unwrap(), directory);
+                    assert_eq!(std::fs::read(directory.join(filename)).unwrap(), original);
+                    Ok(json!({ "data": { "image_key": "img_uploaded" } }))
+                } else if calls == 2 {
+                    Ok(json!({ "data": { "message_id": "om_1" } }))
+                } else {
+                    Err("Private delivery failed".into())
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(calls, 3);
+        assert_eq!(receipts[0].target_id, "oc_group");
+        assert_eq!(receipts[0].status, LarkDeliveryStatus::Sent);
+        assert_eq!(receipts[1].target_id, "ou_self");
+        assert_eq!(receipts[1].status, LarkDeliveryStatus::Failed);
+        let value = serde_json::to_value(&receipts[0]).unwrap();
+        assert_eq!(value["targetId"], "oc_group");
+        assert_eq!(value["targetName"], "Report group");
+        assert!(value["error"].is_null());
+    }
+
+    #[test]
+    fn artifact_rejects_unrecognized_identity_format_and_missing_run_id_before_the_cli() {
+        for (identity, format, run_id) in [("auto", "markdown", "run_1"), ("bot", "html", "run_1"), ("bot", "text", "")]
+        {
+            assert!(
+                send_artifact(
+                    &[group_target()],
+                    "Report",
+                    identity,
+                    format,
+                    ArtifactFiles { cwd: "", run_id, images: &[] },
+                    |_, _| { panic!("Invalid requests must not invoke the CLI") }
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn private_alert_resolves_only_the_signed_in_user_and_always_sends_as_bot() {
+        let mut calls = Vec::new();
+        let receipt = alert_self("Upload failed", "run_1", |args| {
+            calls.push(args.to_vec());
+            if calls.len() == 1 {
+                Ok(json!({ "data": { "user": { "name": "Me", "open_id": "ou_self" } } }))
+            } else {
+                Ok(json!({ "data": { "message_id": "om_alert" } }))
+            }
+        })
+        .unwrap();
+        assert_eq!(receipt.target_id, "ou_self");
+        assert_eq!(receipt.status, LarkDeliveryStatus::Sent);
+        assert_eq!(calls[0], ["contact", "+get-user", "--as", "user", "--format", "json"]);
+        let args = &calls[1];
+        assert!(args.contains(&"--user-id".to_string()));
+        assert!(!args.contains(&"--chat-id".to_string()));
+        let position = args.iter().position(|arg| arg == "--as").unwrap();
+        assert_eq!(args[position + 1], "bot");
+        assert!(args.contains(&delivery_key("run_1", "ou_self", "alert")));
+    }
+
+    #[test]
+    fn private_alert_never_falls_back_to_a_group_when_the_profile_is_invalid() {
+        for open_id in ["", "oc_group", "bad_id"] {
+            let mut calls = 0;
+            assert!(
+                alert_self("Upload failed", "run_1", |_| {
+                    calls += 1;
+                    Ok(json!({ "data": { "user": { "name": "Me", "open_id": open_id } } }))
+                })
+                .is_err()
+            );
+            assert_eq!(calls, 1);
+        }
+        let mut calls = 0;
+        assert!(
+            alert_self("Upload failed", "run_1", |_| {
+                calls += 1;
+                Err("User login required".into())
+            })
+            .is_err()
+        );
+        assert_eq!(calls, 1);
+    }
 
     #[test]
     fn chat_list_is_mapped_to_group_targets() {

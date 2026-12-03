@@ -568,7 +568,7 @@
   }
   .settings-window .settings-content {
     --settings-control-width: 100%;
-    padding-inline: 1rem;
+    padding-inline: 0;
   }
   .settings-window .settings-row-aligned,
   .settings-window .settings-row {
@@ -581,6 +581,34 @@
   }
   .settings-window .settings-row-control > * {
     max-width: 100%;
+  }
+}
+
+@container settings-card (max-width: 26rem) {
+  .settings-card .settings-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.625rem;
+  }
+  .settings-card .settings-row > :first-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .settings-card .settings-row-control {
+    width: 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .settings-card .settings-row-control > * {
+    max-width: 100%;
+  }
+  .settings-card .settings-row:has(> .settings-row-control [data-slot="switch"]) {
+    display: flex;
+  }
+  .settings-card .settings-row-control:has([data-slot="switch"]) {
+    width: auto;
+    flex-shrink: 0;
   }
 }
 

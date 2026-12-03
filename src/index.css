@@ -2532,6 +2532,33 @@ html.dark[data-appearance="solid"] #root {
 .alwith-model-pill > span:not(.model-picker-icon) > span:nth-child(2) {
   flex: none;
 }
+.alwith-model-pill > span > span[aria-hidden="true"][title] {
+  inline-size: auto;
+  min-inline-size: 0;
+  align-items: center;
+  gap: 3px;
+}
+/* Keep the compact round dots from the shared picker. Reasoning strength is cumulative: the
+   selected dot and every dot before it are white; only the levels above it stay muted. */
+.alwith-model-pill > span > span[aria-hidden="true"][title] > span {
+  flex: none;
+  min-inline-size: 0;
+  inline-size: 4px;
+  block-size: 4px;
+  border-radius: 9999px;
+  /* currentColor follows the trigger's foreground: dark in the light theme, white in dark mode. */
+  background-color: currentColor;
+  opacity: 0.25;
+  transition-property: opacity, inline-size, block-size;
+}
+.alwith-model-pill > span > span[aria-hidden="true"][title] > span:is(.bg-foreground, :has(~ .bg-foreground)) {
+  background-color: currentColor;
+  opacity: 1;
+}
+.alwith-model-pill > span > span[aria-hidden="true"][title] > span.bg-foreground {
+  inline-size: 6px;
+  block-size: 6px;
+}
 /* The icon box sits first in the trigger's flex row and must align with the label's centre. */
 .alwith-model-pill > .model-picker-icon {
   align-self: center;

@@ -1,40 +1,2291 @@
 // @bun
-import{spawn as hh}from"child_process";import{mkdtemp as ol,rm as sl}from"fs/promises";import{homedir as zh,tmpdir as il}from"os";import{join as cl}from"path";import{createInterface as gh}from"readline";import{Readable as _h,Writable as bh}from"stream";var I={initialize:"initialize",authenticate:"authenticate",providers_list:"providers/list",providers_set:"providers/set",providers_disable:"providers/disable",session_new:"session/new",session_load:"session/load",session_set_mode:"session/set_mode",session_set_config_option:"session/set_config_option",session_prompt:"session/prompt",session_cancel:"session/cancel",mcp_message:"mcp/message",session_list:"session/list",session_delete:"session/delete",session_fork:"session/fork",session_resume:"session/resume",session_close:"session/close",logout:"logout"},R={session_request_permission:"session/request_permission",session_update:"session/update",fs_write_text_file:"fs/write_text_file",fs_read_text_file:"fs/read_text_file",terminal_create:"terminal/create",terminal_output:"terminal/output",terminal_release:"terminal/release",terminal_wait_for_exit:"terminal/wait_for_exit",terminal_kill:"terminal/kill",mcp_message:"mcp/message",elicitation_create:"elicitation/create",elicitation_complete:"elicitation/complete"},fn={cancel_request:"$/cancel_request"},mn=1;function Je(e){let t=Object.values(e).filter((r)=>typeof r==="number");return Object.entries(e).filter(([r,o])=>t.indexOf(+r)===-1).map(([r,o])=>o)}function zn(e,t="|"){return e.map((n)=>bn(n)).join(t)}function Ge(e,t){if(typeof t==="bigint")return t.toString();return t}class Ro{constructor(e){this._getter=e,this._value=void 0}get value(){let e=this._getter;if(e!==void 0)this._value=e(),this._getter=void 0;return this._value}}function ft(e){return new Ro(e)}function To(e){return e===null||e===void 0}function mt(e){let t=e.startsWith("^")?1:0,n=e.endsWith("$")?e.length-1:e.length;return e.slice(t,n)}function Oo(e,t){let n=e/t,r=Math.round(n),o=4*Number.EPSILON*Math.max(Math.abs(n),1);if(Math.abs(n-r)<o)return 0;return n-r}function ie(e,t,n){Object.defineProperty(e,t,{value:n,writable:!0,enumerable:!0,configurable:!0})}function ht(e){let t=Object.getOwnPropertyDescriptor(e,"shape");return t?.get?t.get.raw:t?.value}function me(e){return ht(e._zod.def)??e._zod.def.shape}function Zo(e,t,n){Object.defineProperty(e,t,{get(){let r=n();return ie(this,t,r),r},enumerable:!0,configurable:!0})}function Ao(e,t,n){if(t in e)ie(e,t,n);else e[t]=n}function $e(e,t,n,r){let o=me(t);for(let s of n){let i=Object.getOwnPropertyDescriptor(o,s);if(!i.enumerable)continue;if(i.get)Zo(e,s,()=>{let a=t._zod.def.shape[s];return r?r(a,s):a});else Ao(e,s,r?r(i.value,s):i.value)}}function zl(e,t){for(let n of Reflect.ownKeys(t)){let r=Object.getOwnPropertyDescriptor(t,n);if(!r.enumerable)continue;if(r.get)Zo(e,n,()=>t[n]);else Ao(e,n,r.value)}}function ee(...e){let t={};for(let n of e){let r=Object.getOwnPropertyDescriptors(n);Object.assign(t,r)}return Object.defineProperties({},t)}function jo(e){return JSON.stringify(e)}function No(e){return e.toLowerCase().trim().replace(/[^\w\s-]/g,"").replace(/[\s_-]+/g,"-").replace(/^-+|-+$/g,"")}var gn="captureStackTrace"in Error?Error.captureStackTrace:(...e)=>{};function He(e){return typeof e==="object"&&e!==null&&!Array.isArray(e)}var Mo=ft(()=>{if(V.jitless)return!1;if(typeof navigator<"u"&&navigator?.userAgent?.includes("Cloudflare"))return!1;try{return new Function(""),!0}catch(e){return!1}});function Pe(e){if(He(e)===!1)return!1;let t=e.constructor;if(t===void 0)return!0;if(typeof t!=="function")return!0;let n=t.prototype;if(He(n)===!1)return!1;if(Object.prototype.hasOwnProperty.call(n,"isPrototypeOf")===!1)return!1;return!0}function _n(e){if(Pe(e))return{...e};if(Array.isArray(e))return[...e];if(e instanceof Map)return new Map(e);if(e instanceof Set)return new Set(e);return e}var Do=new Set(["string","number","symbol"]);function _e(e){return e.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")}function ce(e,t,n){let r=new e._zod.constr(t??e._zod.def);if(!t||n?.parent)r._zod.parent=e;return r}function v(e){let t=e;if(!t)return{};if(typeof t==="string")return{error:()=>t};if(t?.message!==void 0){if(t?.error!==void 0)throw Error("Cannot specify both `message` and `error` params");t.error=t.message}if(delete t.message,typeof t.error==="string")return{...t,error:()=>t.error};return t}function bn(e){if(typeof e==="bigint")return e.toString()+"n";if(typeof e==="string")return`"${e}"`;return`${e}`}function Lo(e){return Object.keys(e).filter((t)=>e[t]._zod.optin!==void 0&&e[t]._zod.optout==="optional")}var zt=(()=>({safeint:[Number.MIN_SAFE_INTEGER,Number.MAX_SAFE_INTEGER],int32:[-2147483648,2147483647],uint32:[0,4294967295],float32:[-340282346638528860000000000000000000000,340282346638528860000000000000000000000],float64:[-Number.MAX_VALUE,Number.MAX_VALUE]}))(),xn={int64:[BigInt("-9223372036854775808"),BigInt("9223372036854775807")],uint64:[BigInt(0),BigInt("18446744073709551615")]};function gl(e,t){let n=e._zod.def,r=n.checks;if(r&&r.length>0)throw Error(".pick() cannot be used on object schemas containing refinements");let s={};return $e(s,e,gt(e,t)),ce(e,ee(n,{shape:s,checks:[]}))}function gt(e,t){let n=me(e),r=[];for(let o of Reflect.ownKeys(t)){if(!Object.getOwnPropertyDescriptor(n,o)?.enumerable)throw Error(`Unrecognized key: "${String(o)}"`);if(t[o])r.push(o)}return r}function _l(e,t){let n=e._zod.def,r=n.checks;if(r&&r.length>0)throw Error(".omit() cannot be used on object schemas containing refinements");let s=new Set(gt(e,t)),i={};return $e(i,e,Reflect.ownKeys(me(e)).filter((a)=>!s.has(a))),ce(e,ee(n,{shape:i,checks:[]}))}function bl(e,t){if(!Pe(t))throw Error("Invalid input to extend: expected a plain object");let n=e._zod.def.checks;if(n&&n.length>0){let o=me(e);for(let s of Reflect.ownKeys(t))if(Object.getOwnPropertyDescriptor(o,s)!==void 0)throw Error("Cannot overwrite keys on object schemas containing refinements. Use `.safeExtend()` instead.")}return ce(e,ee(e._zod.def,{shape:Uo(e,t)}))}function Uo(e,t){let n={};return $e(n,e,Reflect.ownKeys(me(e))),zl(n,t),n}function xl(e,t){if(!Pe(t))throw Error("Invalid input to safeExtend: expected a plain object");return ce(e,ee(e._zod.def,{shape:Uo(e,t)}))}function yl(e,t){if(!t?._zod?.def)throw Error("Invalid input to merge: expected an object schema. To merge a plain shape, use `.extend()`.");if(e._zod.def.checks?.length)throw Error(".merge() cannot be used on object schemas containing refinements. Use .safeExtend() instead.");let n={};$e(n,e,Reflect.ownKeys(me(e))),$e(n,t,Reflect.ownKeys(me(t)));let r=ee(e._zod.def,{shape:n,get catchall(){return t._zod.def.catchall},checks:t._zod.def.checks??[]});return ce(e,r)}function qo(e,t,n,r="partial"){let s=t._zod.def.checks;if(s&&s.length>0)throw Error(`.${r}() cannot be used on object schemas containing refinements`);let a=n?new Set(gt(t,n)):void 0,p={};return $e(p,t,Reflect.ownKeys(me(t)),e&&((d,f)=>a&&!a.has(f)?d:new e({type:"optional",innerType:d}))),ce(t,ee(t._zod.def,{shape:p,checks:[]}))}function wl(e,t,n){let r=n?new Set(gt(t,n)):void 0,o={};return $e(o,t,Reflect.ownKeys(me(t)),(s,i)=>r&&!r.has(i)?s:new e({type:"nonoptional",innerType:s})),ce(t,ee(t._zod.def,{shape:o}))}function ue(e,t=0){if(e.aborted===!0)return!0;for(let n=t;n<e.issues.length;n++)if(e.issues[n]?.continue!==!0)return!0;return!1}function Fo(e,t=0){if(e.aborted===!0)return!0;for(let n=t;n<e.issues.length;n++)if(e.issues[n]?.continue===!1)return!0;return!1}function be(e,t){return t.map((n)=>{var r;return(r=n).path??(r.path=[]),n.path.unshift(e),n})}function Be(e){return typeof e==="string"?e:e?.message}function yn(e){let t=[];for(let n of e??[]){let r=n._zod.def;if(!/_(length|size)$|_equals$/.test(r.check))break;let o=r.maximum??r.length??r.size;if(o>=0)t.push([o,n])}return t}function _t(e,t,n){var r;for(let o=t;o<e.length;o++)(r=e[o]).schema??(r.schema=n)}function le(e,t,n){var r;let o=e.inst?._zod?.traits;if(o?.has("$ZodType"))if(o.has("$ZodCheck"))(r=e).schema??(r.schema=e.inst);else e.schema=e.inst;let s=e.schema!==e.inst?e.schema?._zod.def?.error:void 0,i=e.message?e.message:Be(e.inst?._zod.def?.error?.(e))??Be(s?.(e))??Be(t?.error?.(e))??Be(n.customError?.(e))??Be(n.localeError?.(e))??"Invalid input",a={};for(let p of Object.keys(e)){if(p==="inst"||p==="schema"||p==="continue"||p==="input"||p==="__proto__")continue;a[p]=e[p]}if(a.path??(a.path=[]),a.message=i,t?.reportInput)a.input=e.input;return a}var vl=/[\uD800-\uDBFF]/;function bt(e){let t=e.length;if(!vl.test(e))return t;let n=t;for(let r=0;r<t-1;r++)if((e.charCodeAt(r)&64512)===55296&&(e.charCodeAt(r+1)&64512)===56320)n--,r++;return n}function xt(e){if(Array.isArray(e))return"array";if(typeof e==="string")return"string";return"unknown"}function Bo(e){let t=typeof e;switch(t){case"number":return Number.isNaN(e)?"nan":"number";case"object":{if(e===null)return"null";if(Array.isArray(e))return"array";let n=e;if(n&&Object.getPrototypeOf(n)!==Object.prototype&&"constructor"in n&&n.constructor)return n.constructor.name}}return t}function Ie(...e){let[t,n,r]=e;if(typeof t==="string")return{message:t,code:"custom",input:n,inst:r};return{...t}}function Ho(e,t){for(let n in t){let r=Object.getOwnPropertyDescriptor(t,n);if(r.get)Object.defineProperty(e,n,{...r,enumerable:!1});else kl(e,n,r.value)}}function he(e,t,n,r=!0){return Object.defineProperty(e,t,{configurable:!0,writable:!0,enumerable:r,value:n}),n}function yt(e,t,n){return he(e,t,n,!1)}function Jo(e,t){for(let n in e){let r=e[n];Object.defineProperty(t,n,{configurable:!0,enumerable:!0,get(){return he(this,n,r(this))},set(o){he(this,n,o)}})}return t}function kl(e,t,n){Object.defineProperty(e,t,{configurable:!0,get(){return this==null?n:he(this,t,n.bind(this))},set(r){he(this,t,r)}})}function Sl(e,t){let n=Object.getPrototypeOf(e);return t in n?void 0:n}var hn,ge=!1,$l={configurable:!0,get(){ge=!0;return}};function E(e,t,n){let r=Object.getPrototypeOf(e._zod);if(t in r&&hn!==e._zod){hn=void 0;return}hn=e._zod,Object.defineProperty(r,t,{configurable:!0,get(){Object.defineProperty(this,t,$l);let o=ge;ge=!1;try{let s=n(this);if(ge)delete this[t];else Object.defineProperty(this,t,{configurable:!0,writable:!0,value:s});return ge=ge||o,s}catch(s){throw delete this[t],ge=ge||o,s}},set(o){Object.defineProperty(this,t,{configurable:!0,writable:!0,value:o})}})}function Pl(e,t,n,r){let o=Sl(e,t);if(!o)return;Object.defineProperty(o,t,{configurable:!0,get(){let s={configurable:!0,writable:!0,enumerable:r,value:void 0};return Object.defineProperty(this,t,s),s.value=n(this),Object.defineProperty(this,t,s),s.value},set(s){Object.defineProperty(this,t,{configurable:!0,writable:!0,enumerable:r,value:s})}})}var Il="~constantCatch";function Go(e){let t=()=>e;return t[Il]=!0,t}var Ko,wt=Object.freeze({status:"aborted"}),wn={value:void 0,enumerable:!1},Wo="captureStackTrace"in Error?Error:null;function El(e){let t=Wo;if(t){let n=t.stackTraceLimit;if(typeof n==="number"){try{t.stackTraceLimit=0}catch{return Wo=null,new e}try{return new e}finally{t.stackTraceLimit=n}}}return new e}function _(e,t,n,r){let o={};function s(b){this.def=b,this.constr=g,this.traits=new Set}s.prototype=o;let i=n,a=i&&new WeakSet;function p(b,x){if(!b._zod){wn.value=new s(x);try{Object.defineProperty(b,"_zod",wn)}finally{wn.value=void 0}}else if(b._zod.traits.has(e))return;if(b._zod.traits.add(e),t(b,x),a){let w=Object.getPrototypeOf(b),k=b._zod.constr.prototype,P=w;while(P&&P!==k)P=Object.getPrototypeOf(P);let U=P??w;if(!a.has(U))a.add(U),Ho(U,i)}let y=g.prototype;for(let w in y){if(!Object.prototype.hasOwnProperty.call(y,w))continue;if(!(w in b))b[w]=y[w].bind(b)}}let d=r?.Parent??Object;class f extends d{}Object.defineProperty(f,"name",{value:e});function g(b){let x=r?.Parent?El(f):this;p(x,b);let y=x._zod.deferred;if(y){for(let k of y)k();x._zod.deferred=void 0}let w=globalThis.__zod_globalConfig?.postProcessor;if(w)w(x);return x}return Object.defineProperty(g,"init",{value:p}),Object.defineProperty(g,Symbol.hasInstance,{value:(b)=>{if(r?.Parent&&b instanceof r.Parent)return!0;return b?._zod?.traits?.has(e)}}),Object.defineProperty(g,"name",{value:e}),g}class de extends Error{constructor(){super("Encountered Promise during synchronous parse. Use .parseAsync() instead.")}}class Ke extends Error{constructor(e){super(`Encountered unidirectional transform during encode: ${e}`);this.name="ZodEncodeError"}}(Ko=globalThis).__zod_globalConfig??(Ko.__zod_globalConfig={});var V=globalThis.__zod_globalConfig;function X(e){if(e)Object.assign(V,e);return V}function Cl(){let e=this._zod;return e.message??(e.message=JSON.stringify(e.def,Ge,2)),e.message}function Rl(e){this._zod.message=e}var Tl={get:Cl,set:Rl,enumerable:!0,configurable:!0},kn={value:void 0,enumerable:!1},Vo=new WeakSet([Object.prototype,Error.prototype]),Xo=(e,t)=>{e.name="$ZodError",kn.value=t,Object.defineProperty(e,"issues",kn),kn.value=void 0,Object.defineProperty(e,"message",Tl);let n=Object.getPrototypeOf(e);if(!Vo.has(n))Vo.add(n),Object.defineProperty(n,"toString",{configurable:!0,enumerable:!1,get(){let r=()=>this.message;return Object.defineProperty(this,"toString",{value:r,configurable:!0,writable:!0}),r},set(r){Object.defineProperty(this,"toString",{value:r,configurable:!0,writable:!0})}})},Yo=_("$ZodError",Xo),Eh=_("$ZodError",Xo,void 0,{Parent:Error});function Ol(e,t,n){if(!Object.prototype.hasOwnProperty.call(e,t))if(t==="__proto__")Object.defineProperty(e,t,{value:n(),writable:!0,enumerable:!0,configurable:!0});else e[t]=n();return e[t]}function Sn(e,t=(n)=>n.message){let n={},r=[];for(let o of e.issues)if(o.path.length>0)Ol(n,o.path[0],()=>[]).push(t(o));else r.push(t(o));return{formErrors:r,fieldErrors:n}}function $n(e,t=(n)=>n.message){let n={_errors:[]},r=(o,s=[])=>{for(let i of o.issues)if(i.code==="invalid_union"&&i.errors.length)i.errors.map((a)=>r({issues:a},[...s,...i.path]));else if(i.code==="invalid_key")r({issues:i.issues},[...s,...i.path]);else if(i.code==="invalid_element")r({issues:i.issues},[...s,...i.path]);else{let a=[...s,...i.path];if(a.length===0)n._errors.push(t(i));else{let p=n,d=0;while(d<a.length){let f=a[d],g=d===a.length-1;if(f==="_errors"){if(g)p._errors.push(t(i));d++;continue}if(!Object.prototype.hasOwnProperty.call(p,f))Object.defineProperty(p,f,{value:{_errors:[]},enumerable:!0,writable:!0,configurable:!0});let b=p[f];if(g)b._errors.push(t(i));p=b,d++}}}};return r(e),n}function vt(e,t){return{callee:t?.callee??e,Err:t?.Err}}var kt=(e)=>{let t=(n,r,o,s)=>{let i=o?{...o,async:!1}:{async:!1},a=n._zod.run({value:r,issues:[]},i);if(a instanceof Promise)throw new de;if(a.issues.length){let p=new(s?.Err??e)(a.issues.map((d)=>le(d,i,X())));throw gn(p,s?.callee??t),p}return a.value};return t};var St=(e)=>{let t=async(n,r,o,s)=>{let i=o?{...o,async:!0}:{async:!0},a=n._zod.run({value:r,issues:[]},i);if(a instanceof Promise)a=await a;if(a.issues.length){let p=new(s?.Err??e)(a.issues.map((d)=>le(d,i,X())));throw gn(p,s?.callee??t),p}return a.value};return t};var $t=(e)=>(t,n,r)=>{let o=r?{...r,async:!1}:{async:!1},s=t._zod.run({value:n,issues:[]},o);if(s instanceof Promise)throw new de;return s.issues.length?Qo(e,s.issues,o):{success:!0,data:s.value}};function Qo(e,t,n){let r;return{success:!1,get error(){if(!r)r=new e(t.map((o)=>le(o,n,X()))),t=void 0,n=void 0;return r},set error(o){r=o,t=void 0,n=void 0}}}var Pt=(e)=>async(t,n,r)=>{let o=r?{...r,async:!0}:{async:!0},s=t._zod.run({value:n,issues:[]},o);if(s instanceof Promise)s=await s;return s.issues.length?Qo(e,s.issues,o):{success:!0,data:s.value}};var Zl=Symbol.for("zod.compile.invalid"),Al=Symbol.for("zod.compile.fallback"),Pn=(e,t,n)=>{let r=e._zod.bag.validator;if(r!==void 0){if(r(t)!==Zl)return!0;if(r.definite===!0&&n===void 0)return!1}return jl(e,t,n)};function jl(e,t,n){let r=n?{...n,async:!1,abortEarly:!0}:{async:!1,abortEarly:!0},o=e._zod.bag.fallbackRun,s;if(o)r[Al]=!0,s=o({value:t,issues:[]},r);else s=e._zod.run({value:t,issues:[]},r);if(s instanceof Promise)throw new de;return s.issues.length===0}var In=async(e,t,n)=>{let r=n?{...n,async:!0,abortEarly:!0}:{async:!0,abortEarly:!0},o=e._zod.run({value:t,issues:[]},r);if(o instanceof Promise)o=await o;return o.issues.length===0},es=(e)=>{let t=kt(e),n=(r,o,s,i)=>{let a=s?{...s,direction:"backward"}:{direction:"backward"};return t(r,o,a,vt(n,i))};return n};var ts=(e)=>{let t=kt(e),n=(r,o,s,i)=>t(r,o,s,vt(n,i));return n};var ns=(e)=>{let t=St(e),n=async(r,o,s,i)=>{let a=s?{...s,direction:"backward"}:{direction:"backward"};return await t(r,o,a,vt(n,i))};return n};var rs=(e)=>{let t=St(e),n=async(r,o,s,i)=>await t(r,o,s,vt(n,i));return n};var os=(e)=>(t,n,r)=>{let o=r?{...r,direction:"backward"}:{direction:"backward"};return $t(e)(t,n,o)};var ss=(e)=>(t,n,r)=>$t(e)(t,n,r);var is=(e)=>async(t,n,r)=>{let o=r?{...r,direction:"backward"}:{direction:"backward"};return Pt(e)(t,n,o)};var cs=(e)=>async(t,n,r)=>Pt(e)(t,n,r);var as=/^[cC][0-9a-z]{6,}$/,us=/^[0-9a-z]+$/,ls=/^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$/,ds=/^[0-9a-vA-V]{20}$/,ps=/^[A-Za-z0-9]{27}$/,fs=/^[a-zA-Z0-9_-]{21}$/;function ms(e){return new RegExp(`^[a-zA-Z0-9_-]{${e}}$`)}var hs=/^P(?:(\d+W)|(?!.*W)(?=\d|T\d)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+([.,]\d+)?S)?)?)$/;var zs=/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/,Cn=(e)=>{if(!e)return/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/;return new RegExp(`^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-${e}[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$`)};var gs=/^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/;var Nl="^(?=[\\s\\S]*[\\p{Extended_Pictographic}\\p{Regional_Indicator}\\u20E3])[\\p{Extended_Pictographic}\\p{Emoji_Component}]+$";function _s(){return new RegExp(Nl,"u")}var bs=/^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/,xs=/^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$/;var ys=/^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/([0-9]|[1-2][0-9]|3[0-2])$/,ws=/^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))\/(12[0-8]|1[01][0-9]|[1-9]?[0-9])$/,vs=/^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$/,ks=/^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{2,3})?$/;var Ss=/^https?$/,$s=/^\+[1-9]\d{6,14}$/;var Ps="(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))";function Ml(e){return new RegExp(`^${e}$`)}var Is=Ml(Ps);function En(e){return typeof e.precision==="number"?e.precision===-1?"(?:[01]\\d|2[0-3]):[0-5]\\d":e.precision===0?"(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d":`(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d\\.\\d{${e.precision}}`:e.seconds?"(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?":"(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?"}function Es(e){return new RegExp(`^${En(e)}$`)}function Cs(e){let t=["Z"];if(e.offset)t.push("([+-](?:[01]\\d|2[0-3]):[0-5]\\d)");let n=`${En({precision:e.precision,seconds:!0})}(?:${t.join("|")})`,r=e.local?`${n}|${En({precision:e.precision})}`:n;return new RegExp(`^${Ps}T(?:${r})$`)}var Rs=/^[\s\S]{0,}$/;var Rn=/^-?\d+$/,We=/^-?\d+(?:\.\d+)?$/,Ts=/^(?:true|false)$/i,Os=/^null$/i;var Zs=/^[^A-Z]*$/,As=/^[^a-z]*$/;var J=_("$ZodCheck",(e,t)=>{var n;e._zod??(e._zod={}),e._zod.def=t,(n=e._zod).onattach??(n.onattach=[])});var Tn=(e)=>{let t=e.value;return!To(t)&&t.length!==void 0},It={number:"number",bigint:"bigint",object:"date"},On=_("$ZodCheckLessThan",(e,t)=>{J.init(e,t);let n=It[typeof t.value];e._zod.check=(r)=>{if(t.inclusive?r.value<=t.value:r.value<t.value)return;r.issues.push({origin:It[typeof r.value]??n,code:"too_big",maximum:typeof t.value==="object"?t.value.getTime():t.value,input:r.value,inclusive:t.inclusive,inst:e,continue:!t.abort})}}),Zn=_("$ZodCheckGreaterThan",(e,t)=>{J.init(e,t);let n=It[typeof t.value];e._zod.check=(r)=>{if(t.inclusive?r.value>=t.value:r.value>t.value)return;r.issues.push({origin:It[typeof r.value]??n,code:"too_small",minimum:typeof t.value==="object"?t.value.getTime():t.value,input:r.value,inclusive:t.inclusive,inst:e,continue:!t.abort})}}),js=_("$ZodCheckMultipleOf",(e,t)=>{J.init(e,t),e._zod.check=(n)=>{if(typeof n.value!==typeof t.value)throw Error("Cannot mix number and bigint in multiple_of check.");if(typeof n.value==="bigint"?t.value!==BigInt(0)&&n.value%t.value===BigInt(0):Oo(n.value,t.value)===0)return;n.issues.push({origin:typeof n.value,code:"not_multiple_of",divisor:t.value,input:n.value,inst:e,continue:!t.abort})}}),Ns=_("$ZodCheckNumberFormat",(e,t)=>{J.init(e,t),t.format=t.format||"float64";let n=t.format?.includes("int"),r=n?"int":"number",[o,s]=zt[t.format];e._zod.check=(i)=>{let a=i.value;if(n){if(!Number.isInteger(a)){i.issues.push({expected:r,format:t.format,code:"invalid_type",continue:!1,input:a,inst:e});return}if(!Number.isSafeInteger(a)){if(a>0)i.issues.push({input:a,code:"too_big",maximum:Number.MAX_SAFE_INTEGER,note:"Integers must be within the safe integer range.",inst:e,origin:r,inclusive:!0,continue:!t.abort});else i.issues.push({input:a,code:"too_small",minimum:Number.MIN_SAFE_INTEGER,note:"Integers must be within the safe integer range.",inst:e,origin:r,inclusive:!0,continue:!t.abort});return}}if(a<o)i.issues.push({origin:"number",input:a,code:"too_small",minimum:o,inclusive:!0,inst:e,continue:!t.abort});if(a>s)i.issues.push({origin:"number",input:a,code:"too_big",maximum:s,inclusive:!0,inst:e,continue:!t.abort})}});var Ms=_("$ZodCheckMaxLength",(e,t)=>{var n;J.init(e,t),(n=e._zod.def).when??(n.when=Tn),e._zod.check=(r)=>{let o=r.value,s=o.length;if((typeof o==="string"&&s>t.maximum?bt(o):s)<=t.maximum)return;let a=xt(o);r.issues.push({origin:a,code:"too_big",maximum:t.maximum,inclusive:!0,input:o,inst:e,continue:!t.abort})}}),Ds=_("$ZodCheckMinLength",(e,t)=>{var n;J.init(e,t),(n=e._zod.def).when??(n.when=Tn),e._zod.check=(r)=>{let o=r.value,s=o.length;if((typeof o==="string"&&s>=t.minimum&&s<t.minimum*2?bt(o):s)>=t.minimum)return;let a=xt(o);r.issues.push({origin:a,code:"too_small",minimum:t.minimum,inclusive:!0,input:o,inst:e,continue:!t.abort})}}),Ls=_("$ZodCheckLengthEquals",(e,t)=>{var n;J.init(e,t),(n=e._zod.def).when??(n.when=Tn),e._zod.check=(r)=>{let o=r.value,s=o.length,i=typeof o==="string"&&s>=t.length&&s<=t.length*2?bt(o):s;if(i===t.length)return;let a=xt(o),p=i>t.length;r.issues.push({origin:a,...p?{code:"too_big",maximum:t.length}:{code:"too_small",minimum:t.length},inclusive:!0,exact:!0,input:r.value,inst:e,continue:!t.abort})}}),Ve=_("$ZodCheckStringFormat",(e,t)=>{var n,r;if(J.init(e,t),t.pattern)(n=e._zod).check??(n.check=(o)=>{if(t.pattern.lastIndex=0,t.pattern.test(o.value))return;o.issues.push({origin:"string",code:"invalid_format",format:t.format,input:o.value,...t.pattern?{pattern:t.pattern.toString()}:{},inst:e,continue:!t.abort})});else(r=e._zod).check??(r.check=()=>{})}),Us=_("$ZodCheckRegex",(e,t)=>{Ve.init(e,t),e._zod.check=(n)=>{if(t.pattern.lastIndex=0,t.pattern.test(n.value))return;n.issues.push({origin:"string",code:"invalid_format",format:"regex",input:n.value,pattern:t.pattern.toString(),inst:e,continue:!t.abort})}}),qs=_("$ZodCheckLowerCase",(e,t)=>{t.pattern??(t.pattern=Zs),Ve.init(e,t)}),Fs=_("$ZodCheckUpperCase",(e,t)=>{t.pattern??(t.pattern=As),Ve.init(e,t)}),Bs=_("$ZodCheckIncludes",(e,t)=>{J.init(e,t);let n=_e(t.includes),r=new RegExp(typeof t.position==="number"?`^.{${t.position},}${n}`:n);t.pattern=r,e._zod.check=(o)=>{if(o.value.includes(t.includes,t.position))return;o.issues.push({origin:"string",code:"invalid_format",format:"includes",includes:t.includes,input:o.value,inst:e,continue:!t.abort})}}),Hs=_("$ZodCheckStartsWith",(e,t)=>{J.init(e,t);let n=new RegExp(`^${_e(t.prefix)}.*`);t.pattern??(t.pattern=n),e._zod.check=(r)=>{if(r.value.startsWith(t.prefix))return;r.issues.push({origin:"string",code:"invalid_format",format:"starts_with",prefix:t.prefix,input:r.value,inst:e,continue:!t.abort})}}),Js=_("$ZodCheckEndsWith",(e,t)=>{J.init(e,t);let n=new RegExp(`.*${_e(t.suffix)}$`);t.pattern??(t.pattern=n),e._zod.check=(r)=>{if(r.value.endsWith(t.suffix))return;r.issues.push({origin:"string",code:"invalid_format",format:"ends_with",suffix:t.suffix,input:r.value,inst:e,continue:!t.abort})}});var Gs=_("$ZodCheckOverwrite",(e,t)=>{J.init(e,t),e._zod.check=(n)=>{n.value=t.tx(n.value)}});class An{constructor(e=[],t={}){this.content=[],this.indent=0,this.args=e,this.closed=t}indented(e){this.indent+=1;try{e(this)}finally{this.indent-=1}}write(e){if(typeof e==="function"){e(this,{execution:"sync"}),e(this,{execution:"async"});return}let n=e.split(`
-`).filter((s)=>s),r=Math.min(...n.map((s)=>s.length-s.trimStart().length)),o=n.map((s)=>s.slice(r)).map((s)=>" ".repeat(this.indent*2)+s);for(let s of o)this.content.push(s)}compile(){let e=Function,t=this?.content??[""];return new e(...Object.keys(this.closed),`return function (${this.args.join(", ")}) {
-${t.join(`
-`)}
-};`)(...Object.values(this.closed))}}var Ws={major:4,minor:6,patch:7};var A=_("$ZodType",(e,t)=>{var n;e??(e={}),e._zod.def=t,e._zod.bag=e._zod.bag||{},e._zod.version=Ws;let r=e._zod.def.checks,o=e._zod.traits.has("$ZodCheck")?[e,...r??[]]:r?.length?[...r]:[];for(let s of o)for(let i of s._zod.onattach)i(e);if(o.length===0)(n=e._zod).deferred??(n.deferred=[]),e._zod.deferred?.push(()=>{e._zod.run=e._zod.parse});else{let s=(a,p,d)=>{if(a.memo)return a;let f=ue(a),g;for(let b of p){if(b._zod.def.when){if(Fo(a))continue;if(!b._zod.def.when(a))continue}else if(f)continue;let x=a.issues.length,y=b._zod.check(a);if(y instanceof Promise&&d?.async===!1)throw new de;if(g||y instanceof Promise)g=(g??Promise.resolve()).then(async()=>{if(await y,a.issues.length===x)return;if(_t(a.issues,x,e),!f)f=ue(a,x)});else{if(a.issues.length===x)continue;if(_t(a.issues,x,e),!f)f=ue(a,x)}}if(g)return g.then(()=>a);return a},i=(a,p,d)=>{if(ue(a))return a.aborted=!0,a;let f=s(p,o,d);if(f instanceof Promise){if(d.async===!1)throw new de;return f.then((g)=>e._zod.parse(g,d))}return e._zod.parse(f,d)};e._zod.run=(a,p)=>{if(p.skipChecks)return e._zod.parse(a,p);if(p.direction==="backward"){let f=e._zod.parse({value:a.value,issues:[]},{...p,skipChecks:!0});if(f instanceof Promise)return f.then((g)=>i(g,a,p));return i(f,a,p)}let d=e._zod.parse(a,p);if(d instanceof Promise){if(p.async===!1)throw new de;return d.then((f)=>s(f,o,p))}return s(d,o,p)}}},{get "~standard"(){return yt(this,"~standard",Nn(this))},set "~standard"(e){he(this,"~standard",e)}}),ii=(e,t)=>e.issues.length?{issues:e.issues.map((n)=>le(n,t,X()))}:{value:e.value};async function Dl(e,t){let n={async:!0};return ii(await e._zod.run({value:t,issues:[]},n),n)}function Nn(e){return{validate:(t)=>{let n={async:!1};try{let r=e._zod.run({value:t,issues:[]},n);if(!(r instanceof Promise))return ii(r,n)}catch(r){}return Dl(e,t)},vendor:"zod",version:1}}var Tt=_("$ZodString",(e,t)=>{A.init(e,t),e._zod.pattern=t.pattern??Rs,e._zod.parse=(n,r)=>{if(t.coerce)try{n.value=String(n.value)}catch(o){}if(typeof n.value==="string")return n;return n.issues.push({expected:"string",code:"invalid_type",input:n.value,inst:e}),n}}),j=_("$ZodStringFormat",(e,t)=>{Ve.init(e,t),Tt.init(e,t)}),ci=_("$ZodGUID",(e,t)=>{t.pattern??(t.pattern=zs),j.init(e,t)}),ai=_("$ZodUUID",(e,t)=>{if(t.version){let r={v1:1,v2:2,v3:3,v4:4,v5:5,v6:6,v7:7,v8:8}[t.version];if(r===void 0)throw Error(`Invalid UUID version: "${t.version}"`);t.pattern??(t.pattern=Cn(r))}else t.pattern??(t.pattern=Cn());j.init(e,t)}),ui=_("$ZodEmail",(e,t)=>{t.pattern??(t.pattern=gs),j.init(e,t)}),li=1,Ct=2;function di(e){try{if(typeof URL<"u"&&typeof URL.canParse==="function")return URL.canParse(e);return new URL(e),!0}catch{return!1}}function Ll(e,t){if(!("normalize"in t)&&!("hostname"in t)&&!("protocol"in t))return di(e)||Ct;return Ul(e,t)}function Ul(e,t){if(!t.normalize&&t.protocol?.source===Ss.source&&!/^https?:\/\//i.test(e))return li;try{if(typeof URL<"u"){let n=URL;if(typeof n.parse==="function")return n.parse(e)??Ct}return new URL(e)}catch{return Ct}}var ql=/[\t\n\r]/g;function Vs(e){return e.replace(ql,"")}function Fl(e,t){return t.lastIndex=0,t.test(e.hostname)}function Bl(e,t){return t.lastIndex=0,t.test(e.protocol.endsWith(":")?e.protocol.slice(0,-1):e.protocol)}var pi=_("$ZodURL",(e,t)=>{j.init(e,t),e._zod.check=(n)=>{try{let r=n.value.trim(),o=Ll(r,t);if(o===li){n.issues.push({code:"invalid_format",format:"url",note:"Invalid URL format",input:n.value,inst:e,continue:!t.abort});return}if(o===Ct){n.issues.push({code:"invalid_format",format:"url",input:n.value,inst:e,continue:!t.abort});return}if(o===!0){n.value=Vs(r);return}if(t.hostname&&!Fl(o,t.hostname))n.issues.push({code:"invalid_format",format:"url",note:"Invalid hostname",pattern:t.hostname.source,input:n.value,inst:e,continue:!t.abort});if(t.protocol&&!Bl(o,t.protocol))n.issues.push({code:"invalid_format",format:"url",note:"Invalid protocol",pattern:t.protocol.source,input:n.value,inst:e,continue:!t.abort});n.value=t.normalize?o.href:Vs(r);return}catch(r){n.issues.push({code:"invalid_format",format:"url",input:n.value,inst:e,continue:!t.abort})}}}),fi=_("$ZodEmoji",(e,t)=>{t.pattern??(t.pattern=_s()),j.init(e,t)}),mi=_("$ZodNanoID",(e,t)=>{if(t.length!==void 0&&(!Number.isInteger(t.length)||t.length<1))throw Error(`Invalid nanoid length: ${t.length}`);t.pattern??(t.pattern=t.length===void 0?fs:ms(t.length)),j.init(e,t)}),hi=_("$ZodCUID",(e,t)=>{t.pattern??(t.pattern=as),j.init(e,t)}),zi=_("$ZodCUID2",(e,t)=>{t.pattern??(t.pattern=us),j.init(e,t)}),gi=_("$ZodULID",(e,t)=>{t.pattern??(t.pattern=ls),j.init(e,t)}),_i=_("$ZodXID",(e,t)=>{t.pattern??(t.pattern=ds),j.init(e,t)}),bi=_("$ZodKSUID",(e,t)=>{t.pattern??(t.pattern=ps),j.init(e,t)}),xi=_("$ZodISODateTime",(e,t)=>{t.pattern??(t.pattern=Cs(t)),j.init(e,t)}),yi=_("$ZodISODate",(e,t)=>{t.pattern??(t.pattern=Is),j.init(e,t)}),wi=_("$ZodISOTime",(e,t)=>{t.pattern??(t.pattern=Es(t)),j.init(e,t)}),vi=_("$ZodISODuration",(e,t)=>{t.pattern??(t.pattern=hs),j.init(e,t)}),ki=_("$ZodIPv4",(e,t)=>{t.pattern??(t.pattern=bs),j.init(e,t)}),Hl=/^[0-9a-fA-F:.]+$/;function Si(e){if(!Hl.test(e))return!1;return di(`http://[${e}]`)}var $i=_("$ZodIPv6",(e,t)=>{t.pattern??(t.pattern=xs),j.init(e,t),e._zod.check=(n)=>{if(!Si(n.value))n.issues.push({code:"invalid_format",format:"ipv6",input:n.value,inst:e,continue:!t.abort})}});var Pi=_("$ZodCIDRv4",(e,t)=>{t.pattern??(t.pattern=ys),j.init(e,t)});function Jl(e){let t=e.split("/");if(t.length!==2)return!1;let[n,r]=t;if(!r)return!1;let o=Number(r);if(`${o}`!==r)return!1;if(o<0||o>128)return!1;return Si(n)}var Ii=_("$ZodCIDRv6",(e,t)=>{t.pattern??(t.pattern=ws),j.init(e,t),e._zod.check=(n)=>{if(!Jl(n.value))n.issues.push({code:"invalid_format",format:"cidrv6",input:n.value,inst:e,continue:!t.abort})}});function Ei(e){if(e==="")return!0;if(/\s/.test(e))return!1;if(e.length%4!==0)return!1;try{return atob(e),!0}catch{return!1}}var Mn=/^[0-9a-zA-Z+/]*={0,2}$/,Ci=_("$ZodBase64",(e,t)=>{t.pattern??(t.pattern=Mn),j.init(e,t),e._zod.check=(n)=>{if(Ei(n.value))return;n.issues.push({code:"invalid_format",format:"base64",input:n.value,inst:e,continue:!t.abort})}}),Ot=/^[A-Za-z0-9_-]*$/;function Gl(e){if(!Ot.test(e))return!1;let t=e.replace(/[-_]/g,(r)=>r==="-"?"+":"/"),n=t.padEnd(Math.ceil(t.length/4)*4,"=");return Ei(n)}var Ri=_("$ZodBase64URL",(e,t)=>{t.pattern??(t.pattern=Ot),j.init(e,t),e._zod.check=(n)=>{if(Gl(n.value))return;n.issues.push({code:"invalid_format",format:"base64url",input:n.value,inst:e,continue:!t.abort})}}),Ti=_("$ZodE164",(e,t)=>{t.pattern??(t.pattern=$s),j.init(e,t)});function Kl(e,t=null){try{let n=e.split(".");if(n.length!==3)return!1;let[r]=n;if(!r)return!1;let o=JSON.parse(atob(r));if("typ"in o&&o?.typ!=="JWT")return!1;if(!o.alg)return!1;if(t&&(!("alg"in o)||o.alg!==t))return!1;return!0}catch{return!1}}var Oi=_("$ZodJWT",(e,t)=>{j.init(e,t),e._zod.check=(n)=>{if(Kl(n.value,t.alg))return;n.issues.push({code:"invalid_format",format:"jwt",input:n.value,inst:e,continue:!t.abort})}});var Dn=_("$ZodNumber",(e,t)=>{A.init(e,t),e._zod.pattern=We,e._zod.parse=(n,r)=>{if(t.coerce)try{n.value=Number(n.value)}catch(i){}let o=n.value;if(typeof o==="number"&&!Number.isNaN(o)&&Number.isFinite(o))return n;let s=typeof o==="number"?Number.isNaN(o)?"NaN":!Number.isFinite(o)?String(o):void 0:void 0;return n.issues.push({expected:"number",code:"invalid_type",input:o,inst:e,...s?{received:s}:{}}),n}}),Zi=_("$ZodNumberFormat",(e,t)=>{Ns.init(e,t),Dn.init(e,t)}),Ai=_("$ZodBoolean",(e,t)=>{A.init(e,t),e._zod.pattern=Ts,e._zod.parse=(n,r)=>{if(t.coerce)try{n.value=Boolean(n.value)}catch(s){}let o=n.value;if(typeof o==="boolean")return n;return n.issues.push({expected:"boolean",code:"invalid_type",input:o,inst:e}),n}});var ji=_("$ZodNull",(e,t)=>{A.init(e,t),e._zod.pattern=Os,e._zod.values=new Set([null]),e._zod.parse=(n,r)=>{let o=n.value;if(o===null)return n;return n.issues.push({expected:"null",code:"invalid_type",input:o,inst:e}),n}});var Ni=_("$ZodUnknown",(e,t)=>{A.init(e,t),e._zod.parse=(n)=>n}),Mi=_("$ZodNever",(e,t)=>{A.init(e,t),e._zod.parse=(n,r)=>(n.issues.push({expected:"never",code:"invalid_type",input:n.value,inst:e}),n)});function Wl(e,t){let n=yn(e._zod.def.checks);if(!n.length)return;let r=Math.min(...n.map((s)=>s[0])),o=e._zod.parse;e._zod.parse=(s,i)=>{let a=t(s.value);if(a>r&&!i?.skipChecks&&i?.direction!=="backward"){for(let[p,d]of yn(e._zod.def.checks))if(a>p&&d._zod.def.when(s)){let f=s.issues.length;return d._zod.check(s),s.issues[f].continue=!1,_t(s.issues,f,e),s}}return o(s,i)}}var Vl=(e)=>Array.isArray(e)?e.length:-1;function Xs(e,t,n){if(e.issues.length)t.issues.push(...be(n,e.issues));t.value[n]=e.value}var Di=_("$ZodArray",(e,t)=>{A.init(e,t);let n=V.memoizer;n?.attach(e),e._zod.parse=(r,o)=>{let s=r.value;if(!Array.isArray(s))return r.issues.push({expected:"array",code:"invalid_type",input:s,inst:e}),r;r.value=n?n.alloc(e,r,Array(s.length),o):Array(s.length);let i=[],a=o?.abortEarly;for(let p=0;p<s.length;p++){let d=s[p],f=t.element._zod.run({value:d,issues:[]},o);if(f instanceof Promise)i.push(f.then((g)=>Xs(g,r,p)));else if(Xs(f,r,p),a&&f.issues.length!==0&&ue(f))break}if(i.length)return Promise.all(i).then(()=>r);return r},Wl(e,Vl)});function Rt(e,t,n,r,o,s){let i=n in r,a=s==="optional";if(!i&&a&&o==="optional")return;if(e.issues.length){if(o!==void 0&&a&&!i)return;t.issues.push(...be(n,e.issues))}if(!i&&o===void 0){if(!e.issues.length)t.issues.push({code:"invalid_type",expected:"nonoptional",input:void 0,path:[n]});return}if(e.value===void 0){if(i||o==="defaulted"&&!a)t.value[n]=void 0}else t.value[n]=e.value}var Xl=[];function Li(e){let t=Object.keys(e.shape),n=Object.getOwnPropertySymbols(e.shape),r=n.length?n:Xl,o=r.length?[...t,...r]:t;for(let i of o)if(!e.shape?.[i]?._zod?.traits?.has("$ZodType"))throw Error(`Invalid element at key "${String(i)}": expected a Zod schema`);let s=Lo(e.shape);return{...e,allKeys:o,symbolKeys:r,keySet:new Set(t),numKeys:t.length,optionalKeys:new Set(s)}}function Ui(e,t,n,r,o,s,i){let a=[],p=o.keySet,d=o.catchall._zod,f=d.def.type,{optin:g,optout:b}=d,x=0;for(let y in t){if(i&&n.issues.length!==x){if(ue(n,x))break;x=n.issues.length}if(p.has(y))continue;if(y==="__proto__"){if(f==="never")a.push(y);continue}if(f==="never"){a.push(y);continue}let w=d.run({value:t[y],issues:[]},r);if(w instanceof Promise)e.push(w.then((k)=>Rt(k,n,y,t,g,b)));else Rt(w,n,y,t,g,b)}if(a.length)n.issues.push({code:"unrecognized_keys",keys:a,input:t,inst:s,continue:!0});if(!e.length)return n;return Promise.all(e).then(()=>n)}var Yl=_("$ZodObject",(e,t)=>{A.init(e,t);let n=Object.getOwnPropertyDescriptor(t,"shape"),r=n?.get?n.get.raw:t.shape??{};if(r){let d=()=>{let f={...r};return Object.defineProperty(t,"shape",{value:f}),d.raw=f,f};d.raw=r,Object.defineProperty(t,"shape",{get:d})}let o=ft(()=>Li(t));E(e,"propValues",(d)=>{let f=d.def.shape,g={};for(let b in f){let x=f[b]._zod;if(x.values){if(!Object.prototype.hasOwnProperty.call(g,b))ie(g,b,new Set);for(let y of x.values)g[b].add(y);if(x.optin!==void 0)g[b].add(void 0)}}return g});let s=He,i=t.catchall,a,p=V.memoizer;p?.attach(e),e._zod.parse=(d,f)=>{a??(a=o.value);let g=d.value;if(!s(g))return d.issues.push({expected:"object",code:"invalid_type",input:g,inst:e}),d;d.value=p?p.alloc(e,d,{},f):{};let b=[],x=a.shape,y=f?.abortEarly,w=d.issues.length;for(let k of a.allKeys){if(y&&d.issues.length!==w){if(ue(d,w))break;w=d.issues.length}if(k==="__proto__")continue;let P=x[k],U=P._zod.optin,Q=P._zod.optout,Fe=P._zod.run({value:g[k],issues:[]},f);if(Fe instanceof Promise)b.push(Fe.then((B)=>Rt(B,d,k,g,U,Q)));else Rt(Fe,d,k,g,U,Q)}if(!i)return b.length?Promise.all(b).then(()=>d):d;return Ui(b,g,d,f,o.value,e,y===!0)}}),qi=_("$ZodObjectJIT",(e,t)=>{Yl.init(e,t);let n=e._zod.parse,r=ft(()=>Li(t)),o=V.memoizer,s=(x)=>{let y=r.value,w=y.symbolKeys,k=new An(["payload","ctx"],{shape:x,inst:e,memo:o,syms:w}),P=(B)=>`shape[${B}]._zod.run({ value: input[${B}], issues: [] }, ctx)`,U=(B,Z)=>`
-          let ${B}_ab = false;
-          for (let i = 0; i < ${B}.issues.length; i++) {
-            const iss = ${B}.issues[i];
-            iss.path = iss.path ? [${Z}, ...iss.path] : [${Z}];
-            payload.issues.push(iss);
-            if (iss.continue !== true) ${B}_ab = true;
+// scripts/antigravity-bridge.ts
+import { spawn } from "child_process";
+import { mkdtemp as mkdtemp2, rm as rm2 } from "fs/promises";
+import { createServer } from "http";
+import { homedir, tmpdir as tmpdir2 } from "os";
+import { join as join2 } from "path";
+import { createInterface } from "readline";
+import { Readable, Writable } from "stream";
+
+// node_modules/@agentclientprotocol/sdk/dist/v1/unstable/schema/index.js
+var AGENT_METHODS = {
+  initialize: "initialize",
+  authenticate: "authenticate",
+  providers_list: "providers/list",
+  providers_set: "providers/set",
+  providers_disable: "providers/disable",
+  session_new: "session/new",
+  session_load: "session/load",
+  session_set_mode: "session/set_mode",
+  session_set_config_option: "session/set_config_option",
+  session_prompt: "session/prompt",
+  session_cancel: "session/cancel",
+  mcp_message: "mcp/message",
+  session_list: "session/list",
+  session_delete: "session/delete",
+  session_fork: "session/fork",
+  session_resume: "session/resume",
+  session_close: "session/close",
+  logout: "logout"
+};
+var CLIENT_METHODS = {
+  session_request_permission: "session/request_permission",
+  session_update: "session/update",
+  fs_write_text_file: "fs/write_text_file",
+  fs_read_text_file: "fs/read_text_file",
+  terminal_create: "terminal/create",
+  terminal_output: "terminal/output",
+  terminal_release: "terminal/release",
+  terminal_wait_for_exit: "terminal/wait_for_exit",
+  terminal_kill: "terminal/kill",
+  mcp_message: "mcp/message",
+  elicitation_create: "elicitation/create",
+  elicitation_complete: "elicitation/complete"
+};
+var PROTOCOL_METHODS = {
+  cancel_request: "$/cancel_request"
+};
+var PROTOCOL_VERSION = 1;
+
+// node_modules/zod/v4/core/util.js
+function getEnumValues(entries) {
+  const numericValues = Object.values(entries).filter((v) => typeof v === "number");
+  const values = Object.entries(entries).filter(([k, _]) => numericValues.indexOf(+k) === -1).map(([_, v]) => v);
+  return values;
+}
+function joinValues(array, separator = "|") {
+  return array.map((val) => stringifyPrimitive(val)).join(separator);
+}
+function jsonStringifyReplacer(_, value) {
+  if (typeof value === "bigint")
+    return value.toString();
+  return value;
+}
+
+class Cached {
+  constructor(getter) {
+    this._getter = getter;
+    this._value = undefined;
+  }
+  get value() {
+    const getter = this._getter;
+    if (getter !== undefined) {
+      this._value = getter();
+      this._getter = undefined;
+    }
+    return this._value;
+  }
+}
+function cached(getter) {
+  return new Cached(getter);
+}
+function nullish(input) {
+  return input === null || input === undefined;
+}
+function cleanRegex(source) {
+  const start = source.startsWith("^") ? 1 : 0;
+  const end = source.endsWith("$") ? source.length - 1 : source.length;
+  return source.slice(start, end);
+}
+function floatSafeRemainder(val, step) {
+  const ratio = val / step;
+  const roundedRatio = Math.round(ratio);
+  const tolerance = 4 * Number.EPSILON * Math.max(Math.abs(ratio), 1);
+  if (Math.abs(ratio - roundedRatio) < tolerance)
+    return 0;
+  return ratio - roundedRatio;
+}
+function assignProp(target, prop, value) {
+  Object.defineProperty(target, prop, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true
+  });
+}
+function rawShape(def) {
+  const desc = Object.getOwnPropertyDescriptor(def, "shape");
+  return desc?.get ? desc.get.raw : desc?.value;
+}
+function sourceShape(schema) {
+  return rawShape(schema._zod.def) ?? schema._zod.def.shape;
+}
+function deferProp(target, key, getter) {
+  Object.defineProperty(target, key, {
+    get() {
+      const value = getter();
+      assignProp(this, key, value);
+      return value;
+    },
+    enumerable: true,
+    configurable: true
+  });
+}
+function putProp(target, key, value) {
+  if (key in target)
+    assignProp(target, key, value);
+  else
+    target[key] = value;
+}
+function mirrorShape(target, source, keys, wrap) {
+  const raw = sourceShape(source);
+  for (const key of keys) {
+    const desc = Object.getOwnPropertyDescriptor(raw, key);
+    if (!desc.enumerable)
+      continue;
+    if (desc.get) {
+      deferProp(target, key, () => {
+        const value = source._zod.def.shape[key];
+        return wrap ? wrap(value, key) : value;
+      });
+    } else
+      putProp(target, key, wrap ? wrap(desc.value, key) : desc.value);
+  }
+}
+function mirrorProps(target, source) {
+  for (const key of Reflect.ownKeys(source)) {
+    const desc = Object.getOwnPropertyDescriptor(source, key);
+    if (!desc.enumerable)
+      continue;
+    if (desc.get)
+      deferProp(target, key, () => source[key]);
+    else
+      putProp(target, key, desc.value);
+  }
+}
+function mergeDefs(...defs) {
+  const mergedDescriptors = {};
+  for (const def of defs) {
+    const descriptors = Object.getOwnPropertyDescriptors(def);
+    Object.assign(mergedDescriptors, descriptors);
+  }
+  return Object.defineProperties({}, mergedDescriptors);
+}
+function esc(str) {
+  return JSON.stringify(str);
+}
+function slugify(input) {
+  return input.toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/[\s_-]+/g, "-").replace(/^-+|-+$/g, "");
+}
+var captureStackTrace = "captureStackTrace" in Error ? Error.captureStackTrace : (..._args) => {};
+function isObject(data) {
+  return typeof data === "object" && data !== null && !Array.isArray(data);
+}
+var allowsEval = /* @__PURE__ */ cached(() => {
+  if (globalConfig.jitless) {
+    return false;
+  }
+  if (typeof navigator !== "undefined" && navigator?.userAgent?.includes("Cloudflare")) {
+    return false;
+  }
+  try {
+    const F = Function;
+    new F("");
+    return true;
+  } catch (_) {
+    return false;
+  }
+});
+function isPlainObject(o) {
+  if (isObject(o) === false)
+    return false;
+  const ctor = o.constructor;
+  if (ctor === undefined)
+    return true;
+  if (typeof ctor !== "function")
+    return true;
+  const prot = ctor.prototype;
+  if (isObject(prot) === false)
+    return false;
+  if (Object.prototype.hasOwnProperty.call(prot, "isPrototypeOf") === false) {
+    return false;
+  }
+  return true;
+}
+function shallowClone(o) {
+  if (isPlainObject(o))
+    return { ...o };
+  if (Array.isArray(o))
+    return [...o];
+  if (o instanceof Map)
+    return new Map(o);
+  if (o instanceof Set)
+    return new Set(o);
+  return o;
+}
+var propertyKeyTypes = /* @__PURE__ */ new Set(["string", "number", "symbol"]);
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function clone(inst, def, params) {
+  const cl = new inst._zod.constr(def ?? inst._zod.def);
+  if (!def || params?.parent)
+    cl._zod.parent = inst;
+  return cl;
+}
+function normalizeParams(_params) {
+  const params = _params;
+  if (!params)
+    return {};
+  if (typeof params === "string")
+    return { error: () => params };
+  if (params?.message !== undefined) {
+    if (params?.error !== undefined)
+      throw new Error("Cannot specify both `message` and `error` params");
+    params.error = params.message;
+  }
+  delete params.message;
+  if (typeof params.error === "string")
+    return { ...params, error: () => params.error };
+  return params;
+}
+function stringifyPrimitive(value) {
+  if (typeof value === "bigint")
+    return value.toString() + "n";
+  if (typeof value === "string")
+    return `"${value}"`;
+  return `${value}`;
+}
+function optionalKeys(shape) {
+  return Object.keys(shape).filter((k) => {
+    return shape[k]._zod.optin !== undefined && shape[k]._zod.optout === "optional";
+  });
+}
+var NUMBER_FORMAT_RANGES = /* @__PURE__ */ (() => ({
+  safeint: [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
+  int32: [-2147483648, 2147483647],
+  uint32: [0, 4294967295],
+  float32: [-340282346638528860000000000000000000000, 340282346638528860000000000000000000000],
+  float64: [-Number.MAX_VALUE, Number.MAX_VALUE]
+}))();
+var BIGINT_FORMAT_RANGES = {
+  int64: [/* @__PURE__ */ BigInt("-9223372036854775808"), /* @__PURE__ */ BigInt("9223372036854775807")],
+  uint64: [/* @__PURE__ */ BigInt(0), /* @__PURE__ */ BigInt("18446744073709551615")]
+};
+function pick(schema, mask) {
+  const currDef = schema._zod.def;
+  const checks = currDef.checks;
+  const hasChecks = checks && checks.length > 0;
+  if (hasChecks) {
+    throw new Error(".pick() cannot be used on object schemas containing refinements");
+  }
+  const newShape = {};
+  mirrorShape(newShape, schema, maskedKeys(schema, mask));
+  return clone(schema, mergeDefs(currDef, { shape: newShape, checks: [] }));
+}
+function maskedKeys(schema, mask) {
+  const raw = sourceShape(schema);
+  const keys = [];
+  for (const key of Reflect.ownKeys(mask)) {
+    if (!Object.getOwnPropertyDescriptor(raw, key)?.enumerable) {
+      throw new Error(`Unrecognized key: "${String(key)}"`);
+    }
+    if (mask[key])
+      keys.push(key);
+  }
+  return keys;
+}
+function omit(schema, mask) {
+  const currDef = schema._zod.def;
+  const checks = currDef.checks;
+  const hasChecks = checks && checks.length > 0;
+  if (hasChecks) {
+    throw new Error(".omit() cannot be used on object schemas containing refinements");
+  }
+  const omitted = new Set(maskedKeys(schema, mask));
+  const newShape = {};
+  mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)).filter((key) => !omitted.has(key)));
+  return clone(schema, mergeDefs(currDef, { shape: newShape, checks: [] }));
+}
+function extend(schema, shape) {
+  if (!isPlainObject(shape)) {
+    throw new Error("Invalid input to extend: expected a plain object");
+  }
+  const checks = schema._zod.def.checks;
+  const hasChecks = checks && checks.length > 0;
+  if (hasChecks) {
+    const existingShape = sourceShape(schema);
+    for (const key of Reflect.ownKeys(shape)) {
+      if (Object.getOwnPropertyDescriptor(existingShape, key) !== undefined) {
+        throw new Error("Cannot overwrite keys on object schemas containing refinements. Use `.safeExtend()` instead.");
+      }
+    }
+  }
+  return clone(schema, mergeDefs(schema._zod.def, { shape: extended(schema, shape) }));
+}
+function extended(schema, shape) {
+  const newShape = {};
+  mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)));
+  mirrorProps(newShape, shape);
+  return newShape;
+}
+function safeExtend(schema, shape) {
+  if (!isPlainObject(shape)) {
+    throw new Error("Invalid input to safeExtend: expected a plain object");
+  }
+  return clone(schema, mergeDefs(schema._zod.def, { shape: extended(schema, shape) }));
+}
+function merge(a, b) {
+  if (!b?._zod?.def) {
+    throw new Error("Invalid input to merge: expected an object schema. To merge a plain shape, use `.extend()`.");
+  }
+  if (a._zod.def.checks?.length) {
+    throw new Error(".merge() cannot be used on object schemas containing refinements. Use .safeExtend() instead.");
+  }
+  const newShape = {};
+  mirrorShape(newShape, a, Reflect.ownKeys(sourceShape(a)));
+  mirrorShape(newShape, b, Reflect.ownKeys(sourceShape(b)));
+  const def = mergeDefs(a._zod.def, {
+    shape: newShape,
+    get catchall() {
+      return b._zod.def.catchall;
+    },
+    checks: b._zod.def.checks ?? []
+  });
+  return clone(a, def);
+}
+function partial(Class, schema, mask, name = "partial") {
+  const currDef = schema._zod.def;
+  const checks = currDef.checks;
+  const hasChecks = checks && checks.length > 0;
+  if (hasChecks) {
+    throw new Error(`.${name}() cannot be used on object schemas containing refinements`);
+  }
+  const selected = mask ? new Set(maskedKeys(schema, mask)) : undefined;
+  const newShape = {};
+  mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)), Class && ((value, key) => selected && !selected.has(key) ? value : new Class({ type: "optional", innerType: value })));
+  return clone(schema, mergeDefs(schema._zod.def, { shape: newShape, checks: [] }));
+}
+function required(Class, schema, mask) {
+  const selected = mask ? new Set(maskedKeys(schema, mask)) : undefined;
+  const newShape = {};
+  mirrorShape(newShape, schema, Reflect.ownKeys(sourceShape(schema)), (value, key) => selected && !selected.has(key) ? value : new Class({ type: "nonoptional", innerType: value }));
+  return clone(schema, mergeDefs(schema._zod.def, { shape: newShape }));
+}
+function aborted(x, startIndex = 0) {
+  if (x.aborted === true)
+    return true;
+  for (let i = startIndex;i < x.issues.length; i++) {
+    if (x.issues[i]?.continue !== true) {
+      return true;
+    }
+  }
+  return false;
+}
+function explicitlyAborted(x, startIndex = 0) {
+  if (x.aborted === true)
+    return true;
+  for (let i = startIndex;i < x.issues.length; i++) {
+    if (x.issues[i]?.continue === false) {
+      return true;
+    }
+  }
+  return false;
+}
+function prefixIssues(path, issues) {
+  return issues.map((iss) => {
+    var _a;
+    (_a = iss).path ?? (_a.path = []);
+    iss.path.unshift(path);
+    return iss;
+  });
+}
+function unwrapMessage(message) {
+  return typeof message === "string" ? message : message?.message;
+}
+function sizeCaps(defChecks) {
+  const caps = [];
+  for (const ch of defChecks ?? []) {
+    const d = ch._zod.def;
+    if (!/_(length|size)$|_equals$/.test(d.check))
+      break;
+    const max = d.maximum ?? d.length ?? d.size;
+    if (max >= 0)
+      caps.push([max, ch]);
+  }
+  return caps;
+}
+function attachSchema(issues, start, inst) {
+  var _a;
+  for (let i = start;i < issues.length; i++) {
+    (_a = issues[i]).schema ?? (_a.schema = inst);
+  }
+}
+function finalizeIssue(iss, ctx, config) {
+  var _a;
+  const traits = iss.inst?._zod?.traits;
+  if (traits?.has("$ZodType")) {
+    if (traits.has("$ZodCheck"))
+      (_a = iss).schema ?? (_a.schema = iss.inst);
+    else
+      iss.schema = iss.inst;
+  }
+  const schemaError = iss.schema !== iss.inst ? iss.schema?._zod.def?.error : undefined;
+  const message = iss.message ? iss.message : unwrapMessage(iss.inst?._zod.def?.error?.(iss)) ?? unwrapMessage(schemaError?.(iss)) ?? unwrapMessage(ctx?.error?.(iss)) ?? unwrapMessage(config.customError?.(iss)) ?? unwrapMessage(config.localeError?.(iss)) ?? "Invalid input";
+  const full = {};
+  for (const k of Object.keys(iss)) {
+    if (k === "inst" || k === "schema" || k === "continue" || k === "input" || k === "__proto__")
+      continue;
+    full[k] = iss[k];
+  }
+  full.path ?? (full.path = []);
+  full.message = message;
+  if (ctx?.reportInput) {
+    full.input = iss.input;
+  }
+  return full;
+}
+var highSurrogate = /[\uD800-\uDBFF]/;
+function codePointLength(str) {
+  const units = str.length;
+  if (!highSurrogate.test(str))
+    return units;
+  let count = units;
+  for (let i = 0;i < units - 1; i++) {
+    if ((str.charCodeAt(i) & 64512) === 55296 && (str.charCodeAt(i + 1) & 64512) === 56320) {
+      count--;
+      i++;
+    }
+  }
+  return count;
+}
+function getLengthableOrigin(input) {
+  if (Array.isArray(input))
+    return "array";
+  if (typeof input === "string")
+    return "string";
+  return "unknown";
+}
+function parsedType(data) {
+  const t = typeof data;
+  switch (t) {
+    case "number": {
+      return Number.isNaN(data) ? "nan" : "number";
+    }
+    case "object": {
+      if (data === null) {
+        return "null";
+      }
+      if (Array.isArray(data)) {
+        return "array";
+      }
+      const obj = data;
+      if (obj && Object.getPrototypeOf(obj) !== Object.prototype && "constructor" in obj && obj.constructor) {
+        return obj.constructor.name;
+      }
+    }
+  }
+  return t;
+}
+function issue(...args) {
+  const [iss, input, inst] = args;
+  if (typeof iss === "string") {
+    return {
+      message: iss,
+      code: "custom",
+      input,
+      inst
+    };
+  }
+  return { ...iss };
+}
+function members(proto, table) {
+  for (const key in table) {
+    const desc = Object.getOwnPropertyDescriptor(table, key);
+    if (desc.get)
+      Object.defineProperty(proto, key, { ...desc, enumerable: false });
+    else
+      defineBound(proto, key, desc.value);
+  }
+}
+function own(inst, key, value, enumerable = true) {
+  Object.defineProperty(inst, key, { configurable: true, writable: true, enumerable, value });
+  return value;
+}
+function hide(inst, key, value) {
+  return own(inst, key, value, false);
+}
+function derived(computes, table) {
+  for (const key in computes) {
+    const compute = computes[key];
+    Object.defineProperty(table, key, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        return own(this, key, compute(this));
+      },
+      set(value) {
+        own(this, key, value);
+      }
+    });
+  }
+  return table;
+}
+function defineBound(proto, key, fn) {
+  Object.defineProperty(proto, key, {
+    configurable: true,
+    get() {
+      return this == null ? fn : own(this, key, fn.bind(this));
+    },
+    set(value) {
+      own(this, key, value);
+    }
+  });
+}
+function claim(inst, sentinel) {
+  const proto = Object.getPrototypeOf(inst);
+  return sentinel in proto ? undefined : proto;
+}
+var installing;
+var broke = false;
+var breaker = {
+  configurable: true,
+  get() {
+    broke = true;
+    return;
+  }
+};
+function defineLazyInternal(inst, key, compute) {
+  const proto = Object.getPrototypeOf(inst._zod);
+  if (key in proto && installing !== inst._zod) {
+    installing = undefined;
+    return;
+  }
+  installing = inst._zod;
+  Object.defineProperty(proto, key, {
+    configurable: true,
+    get() {
+      Object.defineProperty(this, key, breaker);
+      const outer = broke;
+      broke = false;
+      try {
+        const value = compute(this);
+        if (broke)
+          delete this[key];
+        else
+          Object.defineProperty(this, key, { configurable: true, writable: true, value });
+        broke = broke || outer;
+        return value;
+      } catch (err) {
+        delete this[key];
+        broke = broke || outer;
+        throw err;
+      }
+    },
+    set(value) {
+      Object.defineProperty(this, key, { configurable: true, writable: true, value });
+    }
+  });
+}
+function installLazyProp(inst, key, make, enumerable) {
+  const proto = claim(inst, key);
+  if (!proto)
+    return;
+  Object.defineProperty(proto, key, {
+    configurable: true,
+    get() {
+      const desc = { configurable: true, writable: true, enumerable, value: undefined };
+      Object.defineProperty(this, key, desc);
+      desc.value = make(this);
+      Object.defineProperty(this, key, desc);
+      return desc.value;
+    },
+    set(value) {
+      Object.defineProperty(this, key, { configurable: true, writable: true, enumerable, value });
+    }
+  });
+}
+var CONSTANT_CATCH = "~constantCatch";
+function constantCatch(value) {
+  const fn = () => value;
+  fn[CONSTANT_CATCH] = true;
+  return fn;
+}
+
+// node_modules/zod/v4/core/core.js
+var _a;
+var NEVER = /* @__PURE__ */ Object.freeze({
+  status: "aborted"
+});
+var _zodDesc = { value: undefined, enumerable: false };
+var _E = "captureStackTrace" in Error ? Error : null;
+function newError(Definition) {
+  const E = _E;
+  if (E) {
+    const saved = E.stackTraceLimit;
+    if (typeof saved === "number") {
+      try {
+        E.stackTraceLimit = 0;
+      } catch {
+        _E = null;
+        return new Definition;
+      }
+      try {
+        return new Definition;
+      } finally {
+        E.stackTraceLimit = saved;
+      }
+    }
+  }
+  return new Definition;
+}
+function $constructor(name, initializer, proto, params) {
+  const zodProto = {};
+  function Internals(def) {
+    this.def = def;
+    this.constr = _;
+    this.traits = new Set;
+  }
+  Internals.prototype = zodProto;
+  const protoMembers = proto;
+  const initialized = protoMembers && new WeakSet;
+  function init(inst, def) {
+    if (!inst._zod) {
+      _zodDesc.value = new Internals(def);
+      try {
+        Object.defineProperty(inst, "_zod", _zodDesc);
+      } finally {
+        _zodDesc.value = undefined;
+      }
+    } else if (inst._zod.traits.has(name)) {
+      return;
+    }
+    inst._zod.traits.add(name);
+    initializer(inst, def);
+    if (initialized) {
+      const own = Object.getPrototypeOf(inst);
+      const ctorProto = inst._zod.constr.prototype;
+      let up = own;
+      while (up && up !== ctorProto)
+        up = Object.getPrototypeOf(up);
+      const target = up ?? own;
+      if (!initialized.has(target)) {
+        initialized.add(target);
+        members(target, protoMembers);
+      }
+    }
+    const proto = _.prototype;
+    for (const k in proto) {
+      if (!Object.prototype.hasOwnProperty.call(proto, k))
+        continue;
+      if (!(k in inst)) {
+        inst[k] = proto[k].bind(inst);
+      }
+    }
+  }
+  const Parent = params?.Parent ?? Object;
+
+  class Definition extends Parent {
+  }
+  Object.defineProperty(Definition, "name", { value: name });
+  function _(def) {
+    const inst = params?.Parent ? newError(Definition) : this;
+    init(inst, def);
+    const deferred = inst._zod.deferred;
+    if (deferred) {
+      for (const fn of deferred) {
+        fn();
+      }
+      inst._zod.deferred = undefined;
+    }
+    const pp = globalThis.__zod_globalConfig?.postProcessor;
+    if (pp)
+      pp(inst);
+    return inst;
+  }
+  Object.defineProperty(_, "init", { value: init });
+  Object.defineProperty(_, Symbol.hasInstance, {
+    value: (inst) => {
+      if (params?.Parent && inst instanceof params.Parent)
+        return true;
+      return inst?._zod?.traits?.has(name);
+    }
+  });
+  Object.defineProperty(_, "name", { value: name });
+  return _;
+}
+class $ZodAsyncError extends Error {
+  constructor() {
+    super(`Encountered Promise during synchronous parse. Use .parseAsync() instead.`);
+  }
+}
+
+class $ZodEncodeError extends Error {
+  constructor(name) {
+    super(`Encountered unidirectional transform during encode: ${name}`);
+    this.name = "ZodEncodeError";
+  }
+}
+(_a = globalThis).__zod_globalConfig ?? (_a.__zod_globalConfig = {});
+var globalConfig = globalThis.__zod_globalConfig;
+function config(newConfig) {
+  if (newConfig)
+    Object.assign(globalConfig, newConfig);
+  return globalConfig;
+}
+// node_modules/zod/v4/core/errors.js
+function _getMessage() {
+  const internals = this._zod;
+  internals.message ?? (internals.message = JSON.stringify(internals.def, jsonStringifyReplacer, 2));
+  return internals.message;
+}
+function _setMessage(value) {
+  this._zod.message = value;
+}
+var _messageDesc = {
+  get: _getMessage,
+  set: _setMessage,
+  enumerable: true,
+  configurable: true
+};
+var _issuesDesc = { value: undefined, enumerable: false };
+var _installedToString = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
+var initializer = (inst, def) => {
+  inst.name = "$ZodError";
+  _issuesDesc.value = def;
+  Object.defineProperty(inst, "issues", _issuesDesc);
+  _issuesDesc.value = undefined;
+  Object.defineProperty(inst, "message", _messageDesc);
+  const proto = Object.getPrototypeOf(inst);
+  if (!_installedToString.has(proto)) {
+    _installedToString.add(proto);
+    Object.defineProperty(proto, "toString", {
+      configurable: true,
+      enumerable: false,
+      get() {
+        const value = () => this.message;
+        Object.defineProperty(this, "toString", { value, configurable: true, writable: true });
+        return value;
+      },
+      set(value) {
+        Object.defineProperty(this, "toString", { value, configurable: true, writable: true });
+      }
+    });
+  }
+};
+var $ZodError = $constructor("$ZodError", initializer);
+var $ZodRealError = $constructor("$ZodError", initializer, undefined, {
+  Parent: Error
+});
+function node(obj, key, make) {
+  if (!Object.prototype.hasOwnProperty.call(obj, key)) {
+    if (key === "__proto__") {
+      Object.defineProperty(obj, key, { value: make(), writable: true, enumerable: true, configurable: true });
+    } else {
+      obj[key] = make();
+    }
+  }
+  return obj[key];
+}
+function flattenError(error, mapper = (issue) => issue.message) {
+  const fieldErrors = {};
+  const formErrors = [];
+  for (const sub of error.issues) {
+    if (sub.path.length > 0) {
+      node(fieldErrors, sub.path[0], () => []).push(mapper(sub));
+    } else {
+      formErrors.push(mapper(sub));
+    }
+  }
+  return { formErrors, fieldErrors };
+}
+function formatError(error, mapper = (issue) => issue.message) {
+  const fieldErrors = { _errors: [] };
+  const processError = (error, path = []) => {
+    for (const issue of error.issues) {
+      if (issue.code === "invalid_union" && issue.errors.length) {
+        issue.errors.map((issues) => processError({ issues }, [...path, ...issue.path]));
+      } else if (issue.code === "invalid_key") {
+        processError({ issues: issue.issues }, [...path, ...issue.path]);
+      } else if (issue.code === "invalid_element") {
+        processError({ issues: issue.issues }, [...path, ...issue.path]);
+      } else {
+        const fullpath = [...path, ...issue.path];
+        if (fullpath.length === 0) {
+          fieldErrors._errors.push(mapper(issue));
+        } else {
+          let curr = fieldErrors;
+          let i = 0;
+          while (i < fullpath.length) {
+            const el = fullpath[i];
+            const terminal = i === fullpath.length - 1;
+            if (el === "_errors") {
+              if (terminal)
+                curr._errors.push(mapper(issue));
+              i++;
+              continue;
+            }
+            if (!Object.prototype.hasOwnProperty.call(curr, el)) {
+              Object.defineProperty(curr, el, {
+                value: { _errors: [] },
+                enumerable: true,
+                writable: true,
+                configurable: true
+              });
+            }
+            const node = curr[el];
+            if (terminal) {
+              node._errors.push(mapper(issue));
+            }
+            curr = node;
+            i++;
           }
-          if (${B}_ab && ctx && ctx.abortEarly) {
+        }
+      }
+    }
+  };
+  processError(error);
+  return fieldErrors;
+}
+
+// node_modules/zod/v4/core/parse.js
+function finalizeParams(callee, params) {
+  return { callee: params?.callee ?? callee, Err: params?.Err };
+}
+var _parse = (_Err) => {
+  const fn = (schema, value, _ctx, _params) => {
+    const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
+    const result = schema._zod.run({ value, issues: [] }, ctx);
+    if (result instanceof Promise) {
+      throw new $ZodAsyncError;
+    }
+    if (result.issues.length) {
+      const e = new (_params?.Err ?? _Err)(result.issues.map((iss) => finalizeIssue(iss, ctx, config())));
+      captureStackTrace(e, _params?.callee ?? fn);
+      throw e;
+    }
+    return result.value;
+  };
+  return fn;
+};
+var _parseAsync = (_Err) => {
+  const fn = async (schema, value, _ctx, params) => {
+    const ctx = _ctx ? { ..._ctx, async: true } : { async: true };
+    let result = schema._zod.run({ value, issues: [] }, ctx);
+    if (result instanceof Promise)
+      result = await result;
+    if (result.issues.length) {
+      const e = new (params?.Err ?? _Err)(result.issues.map((iss) => finalizeIssue(iss, ctx, config())));
+      captureStackTrace(e, params?.callee ?? fn);
+      throw e;
+    }
+    return result.value;
+  };
+  return fn;
+};
+var _safeParse = (_Err) => (schema, value, _ctx) => {
+  const ctx = _ctx ? { ..._ctx, async: false } : { async: false };
+  const result = schema._zod.run({ value, issues: [] }, ctx);
+  if (result instanceof Promise) {
+    throw new $ZodAsyncError;
+  }
+  return result.issues.length ? failure(_Err, result.issues, ctx) : { success: true, data: result.value };
+};
+function failure(Err, issues, ctx) {
+  let error;
+  return {
+    success: false,
+    get error() {
+      if (!error) {
+        error = new Err(issues.map((iss) => finalizeIssue(iss, ctx, config())));
+        issues = undefined;
+        ctx = undefined;
+      }
+      return error;
+    },
+    set error(e) {
+      error = e;
+      issues = undefined;
+      ctx = undefined;
+    }
+  };
+}
+var _safeParseAsync = (_Err) => async (schema, value, _ctx) => {
+  const ctx = _ctx ? { ..._ctx, async: true } : { async: true };
+  let result = schema._zod.run({ value, issues: [] }, ctx);
+  if (result instanceof Promise)
+    result = await result;
+  return result.issues.length ? failure(_Err, result.issues, ctx) : { success: true, data: result.value };
+};
+var COMPILE_INVALID = /* @__PURE__ */ Symbol.for("zod.compile.invalid");
+var COMPILE_FALLBACK = /* @__PURE__ */ Symbol.for("zod.compile.fallback");
+var validate = (schema, value, _ctx) => {
+  const validator = schema._zod.bag.validator;
+  if (validator !== undefined) {
+    if (validator(value) !== COMPILE_INVALID)
+      return true;
+    if (validator.definite === true && _ctx === undefined)
+      return false;
+  }
+  return validateFallback(schema, value, _ctx);
+};
+function validateFallback(schema, value, _ctx) {
+  const ctx = _ctx ? { ..._ctx, async: false, abortEarly: true } : { async: false, abortEarly: true };
+  const fallbackRun = schema._zod.bag.fallbackRun;
+  let result;
+  if (fallbackRun) {
+    ctx[COMPILE_FALLBACK] = true;
+    result = fallbackRun({ value, issues: [] }, ctx);
+  } else {
+    result = schema._zod.run({ value, issues: [] }, ctx);
+  }
+  if (result instanceof Promise) {
+    throw new $ZodAsyncError;
+  }
+  return result.issues.length === 0;
+}
+var validateAsync = async (schema, value, _ctx) => {
+  const ctx = _ctx ? { ..._ctx, async: true, abortEarly: true } : { async: true, abortEarly: true };
+  let result = schema._zod.run({ value, issues: [] }, ctx);
+  if (result instanceof Promise)
+    result = await result;
+  return result.issues.length === 0;
+};
+var _encode = (_Err) => {
+  const parse = _parse(_Err);
+  const fn = (schema, value, _ctx, _params) => {
+    const ctx = _ctx ? { ..._ctx, direction: "backward" } : { direction: "backward" };
+    return parse(schema, value, ctx, finalizeParams(fn, _params));
+  };
+  return fn;
+};
+var _decode = (_Err) => {
+  const parse = _parse(_Err);
+  const fn = (schema, value, _ctx, _params) => {
+    return parse(schema, value, _ctx, finalizeParams(fn, _params));
+  };
+  return fn;
+};
+var _encodeAsync = (_Err) => {
+  const parseAsync = _parseAsync(_Err);
+  const fn = async (schema, value, _ctx, _params) => {
+    const ctx = _ctx ? { ..._ctx, direction: "backward" } : { direction: "backward" };
+    return await parseAsync(schema, value, ctx, finalizeParams(fn, _params));
+  };
+  return fn;
+};
+var _decodeAsync = (_Err) => {
+  const parseAsync = _parseAsync(_Err);
+  const fn = async (schema, value, _ctx, _params) => {
+    return await parseAsync(schema, value, _ctx, finalizeParams(fn, _params));
+  };
+  return fn;
+};
+var _safeEncode = (_Err) => (schema, value, _ctx) => {
+  const ctx = _ctx ? { ..._ctx, direction: "backward" } : { direction: "backward" };
+  return _safeParse(_Err)(schema, value, ctx);
+};
+var _safeDecode = (_Err) => (schema, value, _ctx) => {
+  return _safeParse(_Err)(schema, value, _ctx);
+};
+var _safeEncodeAsync = (_Err) => async (schema, value, _ctx) => {
+  const ctx = _ctx ? { ..._ctx, direction: "backward" } : { direction: "backward" };
+  return _safeParseAsync(_Err)(schema, value, ctx);
+};
+var _safeDecodeAsync = (_Err) => async (schema, value, _ctx) => {
+  return _safeParseAsync(_Err)(schema, value, _ctx);
+};
+// node_modules/zod/v4/core/regexes.js
+var cuid = /^[cC][0-9a-z]{6,}$/;
+var cuid2 = /^[0-9a-z]+$/;
+var ulid = /^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$/;
+var xid = /^[0-9a-vA-V]{20}$/;
+var ksuid = /^[A-Za-z0-9]{27}$/;
+var nanoid = /^[a-zA-Z0-9_-]{21}$/;
+function nanoidOfLength(length) {
+  return new RegExp(`^[a-zA-Z0-9_-]{${length}}$`);
+}
+var duration = /^P(?:(\d+W)|(?!.*W)(?=\d|T\d)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+([.,]\d+)?S)?)?)$/;
+var guid = /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/;
+var uuid = (version) => {
+  if (!version)
+    return /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/;
+  return new RegExp(`^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-${version}[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$`);
+};
+var email = /^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/;
+var _emoji = `^(?=[\\s\\S]*[\\p{Extended_Pictographic}\\p{Regional_Indicator}\\u20E3])[\\p{Extended_Pictographic}\\p{Emoji_Component}]+$`;
+function emoji() {
+  return new RegExp(_emoji, "u");
+}
+var ipv4 = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/;
+var ipv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$/;
+var cidrv4 = /^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/([0-9]|[1-2][0-9]|3[0-2])$/;
+var cidrv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))\/(12[0-8]|1[01][0-9]|[1-9]?[0-9])$/;
+var base64 = /^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$/;
+var base64url = /^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{2,3})?$/;
+var httpProtocol = /^https?$/;
+var e164 = /^\+[1-9]\d{6,14}$/;
+var dateSource = `(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))`;
+function anchor(source) {
+  return new RegExp(`^${source}$`);
+}
+var date = /* @__PURE__ */ anchor(dateSource);
+function timeSource(args) {
+  const hhmm = `(?:[01]\\d|2[0-3]):[0-5]\\d`;
+  const regex = typeof args.precision === "number" ? args.precision === -1 ? `${hhmm}` : args.precision === 0 ? `${hhmm}:[0-5]\\d` : `${hhmm}:[0-5]\\d\\.\\d{${args.precision}}` : args.seconds ? `${hhmm}:[0-5]\\d(?:\\.\\d+)?` : `${hhmm}(?::[0-5]\\d(?:\\.\\d+)?)?`;
+  return regex;
+}
+function time(args) {
+  return new RegExp(`^${timeSource(args)}$`);
+}
+function datetime(args) {
+  const opts = ["Z"];
+  if (args.offset)
+    opts.push(`([+-](?:[01]\\d|2[0-3]):[0-5]\\d)`);
+  const qualified = `${timeSource({ precision: args.precision, seconds: true })}(?:${opts.join("|")})`;
+  const timeRegex = args.local ? `${qualified}|${timeSource({ precision: args.precision })}` : qualified;
+  return new RegExp(`^${dateSource}T(?:${timeRegex})$`);
+}
+var anyString = /^[\s\S]{0,}$/;
+var integer = /^-?\d+$/;
+var number = /^-?\d+(?:\.\d+)?$/;
+var boolean = /^(?:true|false)$/i;
+var _null = /^null$/i;
+var lowercase = /^[^A-Z]*$/;
+var uppercase = /^[^a-z]*$/;
+
+// node_modules/zod/v4/core/checks.js
+var $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
+  var _a;
+  inst._zod ?? (inst._zod = {});
+  inst._zod.def = def;
+  (_a = inst._zod).onattach ?? (_a.onattach = []);
+});
+var _whenHasLength = (payload) => {
+  const val = payload.value;
+  return !nullish(val) && val.length !== undefined;
+};
+var numericOriginMap = {
+  number: "number",
+  bigint: "bigint",
+  object: "date"
+};
+var $ZodCheckLessThan = /* @__PURE__ */ $constructor("$ZodCheckLessThan", (inst, def) => {
+  $ZodCheck.init(inst, def);
+  const origin = numericOriginMap[typeof def.value];
+  inst._zod.check = (payload) => {
+    if (def.inclusive ? payload.value <= def.value : payload.value < def.value) {
+      return;
+    }
+    payload.issues.push({
+      origin: numericOriginMap[typeof payload.value] ?? origin,
+      code: "too_big",
+      maximum: typeof def.value === "object" ? def.value.getTime() : def.value,
+      input: payload.value,
+      inclusive: def.inclusive,
+      inst,
+      continue: !def.abort
+    });
+  };
+});
+var $ZodCheckGreaterThan = /* @__PURE__ */ $constructor("$ZodCheckGreaterThan", (inst, def) => {
+  $ZodCheck.init(inst, def);
+  const origin = numericOriginMap[typeof def.value];
+  inst._zod.check = (payload) => {
+    if (def.inclusive ? payload.value >= def.value : payload.value > def.value) {
+      return;
+    }
+    payload.issues.push({
+      origin: numericOriginMap[typeof payload.value] ?? origin,
+      code: "too_small",
+      minimum: typeof def.value === "object" ? def.value.getTime() : def.value,
+      input: payload.value,
+      inclusive: def.inclusive,
+      inst,
+      continue: !def.abort
+    });
+  };
+});
+var $ZodCheckMultipleOf = /* @__PURE__ */ $constructor("$ZodCheckMultipleOf", (inst, def) => {
+  $ZodCheck.init(inst, def);
+  inst._zod.check = (payload) => {
+    if (typeof payload.value !== typeof def.value)
+      throw new Error("Cannot mix number and bigint in multiple_of check.");
+    const isMultiple = typeof payload.value === "bigint" ? def.value !== BigInt(0) && payload.value % def.value === BigInt(0) : floatSafeRemainder(payload.value, def.value) === 0;
+    if (isMultiple)
+      return;
+    payload.issues.push({
+      origin: typeof payload.value,
+      code: "not_multiple_of",
+      divisor: def.value,
+      input: payload.value,
+      inst,
+      continue: !def.abort
+    });
+  };
+});
+var $ZodCheckNumberFormat = /* @__PURE__ */ $constructor("$ZodCheckNumberFormat", (inst, def) => {
+  $ZodCheck.init(inst, def);
+  def.format = def.format || "float64";
+  const isInt = def.format?.includes("int");
+  const origin = isInt ? "int" : "number";
+  const [minimum, maximum] = NUMBER_FORMAT_RANGES[def.format];
+  inst._zod.check = (payload) => {
+    const input = payload.value;
+    if (isInt) {
+      if (!Number.isInteger(input)) {
+        payload.issues.push({
+          expected: origin,
+          format: def.format,
+          code: "invalid_type",
+          continue: false,
+          input,
+          inst
+        });
+        return;
+      }
+      if (!Number.isSafeInteger(input)) {
+        if (input > 0) {
+          payload.issues.push({
+            input,
+            code: "too_big",
+            maximum: Number.MAX_SAFE_INTEGER,
+            note: "Integers must be within the safe integer range.",
+            inst,
+            origin,
+            inclusive: true,
+            continue: !def.abort
+          });
+        } else {
+          payload.issues.push({
+            input,
+            code: "too_small",
+            minimum: Number.MIN_SAFE_INTEGER,
+            note: "Integers must be within the safe integer range.",
+            inst,
+            origin,
+            inclusive: true,
+            continue: !def.abort
+          });
+        }
+        return;
+      }
+    }
+    if (input < minimum) {
+      payload.issues.push({
+        origin: "number",
+        input,
+        code: "too_small",
+        minimum,
+        inclusive: true,
+        inst,
+        continue: !def.abort
+      });
+    }
+    if (input > maximum) {
+      payload.issues.push({
+        origin: "number",
+        input,
+        code: "too_big",
+        maximum,
+        inclusive: true,
+        inst,
+        continue: !def.abort
+      });
+    }
+  };
+});
+var $ZodCheckMaxLength = /* @__PURE__ */ $constructor("$ZodCheckMaxLength", (inst, def) => {
+  var _a;
+  $ZodCheck.init(inst, def);
+  (_a = inst._zod.def).when ?? (_a.when = _whenHasLength);
+  inst._zod.check = (payload) => {
+    const input = payload.value;
+    const units = input.length;
+    const length = typeof input === "string" && units > def.maximum ? codePointLength(input) : units;
+    if (length <= def.maximum)
+      return;
+    const origin = getLengthableOrigin(input);
+    payload.issues.push({
+      origin,
+      code: "too_big",
+      maximum: def.maximum,
+      inclusive: true,
+      input,
+      inst,
+      continue: !def.abort
+    });
+  };
+});
+var $ZodCheckMinLength = /* @__PURE__ */ $constructor("$ZodCheckMinLength", (inst, def) => {
+  var _a;
+  $ZodCheck.init(inst, def);
+  (_a = inst._zod.def).when ?? (_a.when = _whenHasLength);
+  inst._zod.check = (payload) => {
+    const input = payload.value;
+    const units = input.length;
+    const length = typeof input === "string" && units >= def.minimum && units < def.minimum * 2 ? codePointLength(input) : units;
+    if (length >= def.minimum)
+      return;
+    const origin = getLengthableOrigin(input);
+    payload.issues.push({
+      origin,
+      code: "too_small",
+      minimum: def.minimum,
+      inclusive: true,
+      input,
+      inst,
+      continue: !def.abort
+    });
+  };
+});
+var $ZodCheckLengthEquals = /* @__PURE__ */ $constructor("$ZodCheckLengthEquals", (inst, def) => {
+  var _a;
+  $ZodCheck.init(inst, def);
+  (_a = inst._zod.def).when ?? (_a.when = _whenHasLength);
+  inst._zod.check = (payload) => {
+    const input = payload.value;
+    const units = input.length;
+    const length = typeof input === "string" && units >= def.length && units <= def.length * 2 ? codePointLength(input) : units;
+    if (length === def.length)
+      return;
+    const origin = getLengthableOrigin(input);
+    const tooBig = length > def.length;
+    payload.issues.push({
+      origin,
+      ...tooBig ? { code: "too_big", maximum: def.length } : { code: "too_small", minimum: def.length },
+      inclusive: true,
+      exact: true,
+      input: payload.value,
+      inst,
+      continue: !def.abort
+    });
+  };
+});
+var $ZodCheckStringFormat = /* @__PURE__ */ $constructor("$ZodCheckStringFormat", (inst, def) => {
+  var _a, _b;
+  $ZodCheck.init(inst, def);
+  if (def.pattern)
+    (_a = inst._zod).check ?? (_a.check = (payload) => {
+      def.pattern.lastIndex = 0;
+      if (def.pattern.test(payload.value))
+        return;
+      payload.issues.push({
+        origin: "string",
+        code: "invalid_format",
+        format: def.format,
+        input: payload.value,
+        ...def.pattern ? { pattern: def.pattern.toString() } : {},
+        inst,
+        continue: !def.abort
+      });
+    });
+  else
+    (_b = inst._zod).check ?? (_b.check = () => {});
+});
+var $ZodCheckRegex = /* @__PURE__ */ $constructor("$ZodCheckRegex", (inst, def) => {
+  $ZodCheckStringFormat.init(inst, def);
+  inst._zod.check = (payload) => {
+    def.pattern.lastIndex = 0;
+    if (def.pattern.test(payload.value))
+      return;
+    payload.issues.push({
+      origin: "string",
+      code: "invalid_format",
+      format: "regex",
+      input: payload.value,
+      pattern: def.pattern.toString(),
+      inst,
+      continue: !def.abort
+    });
+  };
+});
+var $ZodCheckLowerCase = /* @__PURE__ */ $constructor("$ZodCheckLowerCase", (inst, def) => {
+  def.pattern ?? (def.pattern = lowercase);
+  $ZodCheckStringFormat.init(inst, def);
+});
+var $ZodCheckUpperCase = /* @__PURE__ */ $constructor("$ZodCheckUpperCase", (inst, def) => {
+  def.pattern ?? (def.pattern = uppercase);
+  $ZodCheckStringFormat.init(inst, def);
+});
+var $ZodCheckIncludes = /* @__PURE__ */ $constructor("$ZodCheckIncludes", (inst, def) => {
+  $ZodCheck.init(inst, def);
+  const escapedRegex = escapeRegex(def.includes);
+  const pattern = new RegExp(typeof def.position === "number" ? `^.{${def.position},}${escapedRegex}` : escapedRegex);
+  def.pattern = pattern;
+  inst._zod.check = (payload) => {
+    if (payload.value.includes(def.includes, def.position))
+      return;
+    payload.issues.push({
+      origin: "string",
+      code: "invalid_format",
+      format: "includes",
+      includes: def.includes,
+      input: payload.value,
+      inst,
+      continue: !def.abort
+    });
+  };
+});
+var $ZodCheckStartsWith = /* @__PURE__ */ $constructor("$ZodCheckStartsWith", (inst, def) => {
+  $ZodCheck.init(inst, def);
+  const pattern = new RegExp(`^${escapeRegex(def.prefix)}.*`);
+  def.pattern ?? (def.pattern = pattern);
+  inst._zod.check = (payload) => {
+    if (payload.value.startsWith(def.prefix))
+      return;
+    payload.issues.push({
+      origin: "string",
+      code: "invalid_format",
+      format: "starts_with",
+      prefix: def.prefix,
+      input: payload.value,
+      inst,
+      continue: !def.abort
+    });
+  };
+});
+var $ZodCheckEndsWith = /* @__PURE__ */ $constructor("$ZodCheckEndsWith", (inst, def) => {
+  $ZodCheck.init(inst, def);
+  const pattern = new RegExp(`.*${escapeRegex(def.suffix)}$`);
+  def.pattern ?? (def.pattern = pattern);
+  inst._zod.check = (payload) => {
+    if (payload.value.endsWith(def.suffix))
+      return;
+    payload.issues.push({
+      origin: "string",
+      code: "invalid_format",
+      format: "ends_with",
+      suffix: def.suffix,
+      input: payload.value,
+      inst,
+      continue: !def.abort
+    });
+  };
+});
+var $ZodCheckOverwrite = /* @__PURE__ */ $constructor("$ZodCheckOverwrite", (inst, def) => {
+  $ZodCheck.init(inst, def);
+  inst._zod.check = (payload) => {
+    payload.value = def.tx(payload.value);
+  };
+});
+
+// node_modules/zod/v4/core/doc.js
+class Doc {
+  constructor(args = [], closed = {}) {
+    this.content = [];
+    this.indent = 0;
+    this.args = args;
+    this.closed = closed;
+  }
+  indented(fn) {
+    this.indent += 1;
+    try {
+      fn(this);
+    } finally {
+      this.indent -= 1;
+    }
+  }
+  write(arg) {
+    if (typeof arg === "function") {
+      arg(this, { execution: "sync" });
+      arg(this, { execution: "async" });
+      return;
+    }
+    const content = arg;
+    const lines = content.split(`
+`).filter((x) => x);
+    const minIndent = Math.min(...lines.map((x) => x.length - x.trimStart().length));
+    const dedented = lines.map((x) => x.slice(minIndent)).map((x) => " ".repeat(this.indent * 2) + x);
+    for (const line of dedented) {
+      this.content.push(line);
+    }
+  }
+  compile() {
+    const F = Function;
+    const content = this?.content ?? [``];
+    const factory = new F(...Object.keys(this.closed), `return function (${this.args.join(", ")}) {
+${content.join(`
+`)}
+};`);
+    return factory(...Object.values(this.closed));
+  }
+}
+
+// node_modules/zod/v4/core/versions.js
+var version = {
+  major: 4,
+  minor: 6,
+  patch: 7
+};
+
+// node_modules/zod/v4/core/schemas.js
+var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
+  var _a;
+  inst ?? (inst = {});
+  inst._zod.def = def;
+  inst._zod.bag = inst._zod.bag || {};
+  inst._zod.version = version;
+  const defChecks = inst._zod.def.checks;
+  const checks = inst._zod.traits.has("$ZodCheck") ? [inst, ...defChecks ?? []] : defChecks?.length ? [...defChecks] : [];
+  for (const ch of checks) {
+    for (const fn of ch._zod.onattach) {
+      fn(inst);
+    }
+  }
+  if (checks.length === 0) {
+    (_a = inst._zod).deferred ?? (_a.deferred = []);
+    inst._zod.deferred?.push(() => {
+      inst._zod.run = inst._zod.parse;
+    });
+  } else {
+    const runChecks = (payload, checks, ctx) => {
+      if (payload.memo)
+        return payload;
+      let isAborted = aborted(payload);
+      let asyncResult;
+      for (const ch of checks) {
+        if (ch._zod.def.when) {
+          if (explicitlyAborted(payload))
+            continue;
+          const shouldRun = ch._zod.def.when(payload);
+          if (!shouldRun)
+            continue;
+        } else if (isAborted) {
+          continue;
+        }
+        const currLen = payload.issues.length;
+        const _ = ch._zod.check(payload);
+        if (_ instanceof Promise && ctx?.async === false) {
+          throw new $ZodAsyncError;
+        }
+        if (asyncResult || _ instanceof Promise) {
+          asyncResult = (asyncResult ?? Promise.resolve()).then(async () => {
+            await _;
+            const nextLen = payload.issues.length;
+            if (nextLen === currLen)
+              return;
+            attachSchema(payload.issues, currLen, inst);
+            if (!isAborted)
+              isAborted = aborted(payload, currLen);
+          });
+        } else {
+          const nextLen = payload.issues.length;
+          if (nextLen === currLen)
+            continue;
+          attachSchema(payload.issues, currLen, inst);
+          if (!isAborted)
+            isAborted = aborted(payload, currLen);
+        }
+      }
+      if (asyncResult) {
+        return asyncResult.then(() => {
+          return payload;
+        });
+      }
+      return payload;
+    };
+    const handleCanaryResult = (canary, payload, ctx) => {
+      if (aborted(canary)) {
+        canary.aborted = true;
+        return canary;
+      }
+      const checkResult = runChecks(payload, checks, ctx);
+      if (checkResult instanceof Promise) {
+        if (ctx.async === false)
+          throw new $ZodAsyncError;
+        return checkResult.then((checkResult) => inst._zod.parse(checkResult, ctx));
+      }
+      return inst._zod.parse(checkResult, ctx);
+    };
+    inst._zod.run = (payload, ctx) => {
+      if (ctx.skipChecks) {
+        return inst._zod.parse(payload, ctx);
+      }
+      if (ctx.direction === "backward") {
+        const canary = inst._zod.parse({ value: payload.value, issues: [] }, { ...ctx, skipChecks: true });
+        if (canary instanceof Promise) {
+          return canary.then((canary) => {
+            return handleCanaryResult(canary, payload, ctx);
+          });
+        }
+        return handleCanaryResult(canary, payload, ctx);
+      }
+      const result = inst._zod.parse(payload, ctx);
+      if (result instanceof Promise) {
+        if (ctx.async === false)
+          throw new $ZodAsyncError;
+        return result.then((result) => runChecks(result, checks, ctx));
+      }
+      return runChecks(result, checks, ctx);
+    };
+  }
+}, {
+  get "~standard"() {
+    return hide(this, "~standard", standardProps(this));
+  },
+  set "~standard"(value) {
+    own(this, "~standard", value);
+  }
+});
+var toStandardResult = (r, ctx) => r.issues.length ? { issues: r.issues.map((iss) => finalizeIssue(iss, ctx, config())) } : { value: r.value };
+async function validateAsync2(inst, value) {
+  const ctx = { async: true };
+  return toStandardResult(await inst._zod.run({ value, issues: [] }, ctx), ctx);
+}
+function standardProps(inst) {
+  return {
+    validate: (value) => {
+      const ctx = { async: false };
+      try {
+        const r = inst._zod.run({ value, issues: [] }, ctx);
+        if (!(r instanceof Promise))
+          return toStandardResult(r, ctx);
+      } catch (_) {}
+      return validateAsync2(inst, value);
+    },
+    vendor: "zod",
+    version: 1
+  };
+}
+var $ZodString = /* @__PURE__ */ $constructor("$ZodString", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.pattern = def.pattern ?? anyString;
+  inst._zod.parse = (payload, _) => {
+    if (def.coerce)
+      try {
+        payload.value = String(payload.value);
+      } catch (_) {}
+    if (typeof payload.value === "string")
+      return payload;
+    payload.issues.push({
+      expected: "string",
+      code: "invalid_type",
+      input: payload.value,
+      inst
+    });
+    return payload;
+  };
+});
+var $ZodStringFormat = /* @__PURE__ */ $constructor("$ZodStringFormat", (inst, def) => {
+  $ZodCheckStringFormat.init(inst, def);
+  $ZodString.init(inst, def);
+});
+var $ZodGUID = /* @__PURE__ */ $constructor("$ZodGUID", (inst, def) => {
+  def.pattern ?? (def.pattern = guid);
+  $ZodStringFormat.init(inst, def);
+});
+var $ZodUUID = /* @__PURE__ */ $constructor("$ZodUUID", (inst, def) => {
+  if (def.version) {
+    const versionMap = {
+      v1: 1,
+      v2: 2,
+      v3: 3,
+      v4: 4,
+      v5: 5,
+      v6: 6,
+      v7: 7,
+      v8: 8
+    };
+    const v = versionMap[def.version];
+    if (v === undefined)
+      throw new Error(`Invalid UUID version: "${def.version}"`);
+    def.pattern ?? (def.pattern = uuid(v));
+  } else
+    def.pattern ?? (def.pattern = uuid());
+  $ZodStringFormat.init(inst, def);
+});
+var $ZodEmail = /* @__PURE__ */ $constructor("$ZodEmail", (inst, def) => {
+  def.pattern ?? (def.pattern = email);
+  $ZodStringFormat.init(inst, def);
+});
+var URL_BAD_FORMAT = 1;
+var URL_UNPARSEABLE = 2;
+function canParseURL(input) {
+  try {
+    if (typeof URL !== "undefined" && typeof URL.canParse === "function")
+      return URL.canParse(input);
+    new URL(input);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function validateURL(trimmed, def) {
+  if (!("normalize" in def) && !("hostname" in def) && !("protocol" in def)) {
+    return canParseURL(trimmed) || URL_UNPARSEABLE;
+  }
+  return parseURLObject(trimmed, def);
+}
+function parseURLObject(trimmed, def) {
+  if (!def.normalize && def.protocol?.source === httpProtocol.source && !/^https?:\/\//i.test(trimmed)) {
+    return URL_BAD_FORMAT;
+  }
+  try {
+    if (typeof URL !== "undefined") {
+      const URLStatic = URL;
+      if (typeof URLStatic.parse === "function")
+        return URLStatic.parse(trimmed) ?? URL_UNPARSEABLE;
+    }
+    return new URL(trimmed);
+  } catch {
+    return URL_UNPARSEABLE;
+  }
+}
+var asciiTabOrNewline = /[\t\n\r]/g;
+function stripTabAndNewline(value) {
+  return value.replace(asciiTabOrNewline, "");
+}
+function urlHostnameOk(url, hostname) {
+  hostname.lastIndex = 0;
+  return hostname.test(url.hostname);
+}
+function urlProtocolOk(url, protocol) {
+  protocol.lastIndex = 0;
+  return protocol.test(url.protocol.endsWith(":") ? url.protocol.slice(0, -1) : url.protocol);
+}
+var $ZodURL = /* @__PURE__ */ $constructor("$ZodURL", (inst, def) => {
+  $ZodStringFormat.init(inst, def);
+  inst._zod.check = (payload) => {
+    try {
+      const trimmed = payload.value.trim();
+      const url = validateURL(trimmed, def);
+      if (url === URL_BAD_FORMAT) {
+        payload.issues.push({
+          code: "invalid_format",
+          format: "url",
+          note: "Invalid URL format",
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+        return;
+      }
+      if (url === URL_UNPARSEABLE) {
+        payload.issues.push({
+          code: "invalid_format",
+          format: "url",
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+        return;
+      }
+      if (url === true) {
+        payload.value = stripTabAndNewline(trimmed);
+        return;
+      }
+      if (def.hostname && !urlHostnameOk(url, def.hostname)) {
+        payload.issues.push({
+          code: "invalid_format",
+          format: "url",
+          note: "Invalid hostname",
+          pattern: def.hostname.source,
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+      }
+      if (def.protocol && !urlProtocolOk(url, def.protocol)) {
+        payload.issues.push({
+          code: "invalid_format",
+          format: "url",
+          note: "Invalid protocol",
+          pattern: def.protocol.source,
+          input: payload.value,
+          inst,
+          continue: !def.abort
+        });
+      }
+      payload.value = def.normalize ? url.href : stripTabAndNewline(trimmed);
+      return;
+    } catch (_) {
+      payload.issues.push({
+        code: "invalid_format",
+        format: "url",
+        input: payload.value,
+        inst,
+        continue: !def.abort
+      });
+    }
+  };
+});
+var $ZodEmoji = /* @__PURE__ */ $constructor("$ZodEmoji", (inst, def) => {
+  def.pattern ?? (def.pattern = emoji());
+  $ZodStringFormat.init(inst, def);
+});
+var $ZodNanoID = /* @__PURE__ */ $constructor("$ZodNanoID", (inst, def) => {
+  if (def.length !== undefined && (!Number.isInteger(def.length) || def.length < 1))
+    throw new Error(`Invalid nanoid length: ${def.length}`);
+  def.pattern ?? (def.pattern = def.length === undefined ? nanoid : nanoidOfLength(def.length));
+  $ZodStringFormat.init(inst, def);
+});
+var $ZodCUID = /* @__PURE__ */ $constructor("$ZodCUID", (inst, def) => {
+  def.pattern ?? (def.pattern = cuid);
+  $ZodStringFormat.init(inst, def);
+});
+var $ZodCUID2 = /* @__PURE__ */ $constructor("$ZodCUID2", (inst, def) => {
+  def.pattern ?? (def.pattern = cuid2);
+  $ZodStringFormat.init(inst, def);
+});
+var $ZodULID = /* @__PURE__ */ $constructor("$ZodULID", (inst, def) => {
+  def.pattern ?? (def.pattern = ulid);
+  $ZodStringFormat.init(inst, def);
+});
+var $ZodXID = /* @__PURE__ */ $constructor("$ZodXID", (inst, def) => {
+  def.pattern ?? (def.pattern = xid);
+  $ZodStringFormat.init(inst, def);
+});
+var $ZodKSUID = /* @__PURE__ */ $constructor("$ZodKSUID", (inst, def) => {
+  def.pattern ?? (def.pattern = ksuid);
+  $ZodStringFormat.init(inst, def);
+});
+var $ZodISODateTime = /* @__PURE__ */ $constructor("$ZodISODateTime", (inst, def) => {
+  def.pattern ?? (def.pattern = datetime(def));
+  $ZodStringFormat.init(inst, def);
+});
+var $ZodISODate = /* @__PURE__ */ $constructor("$ZodISODate", (inst, def) => {
+  def.pattern ?? (def.pattern = date);
+  $ZodStringFormat.init(inst, def);
+});
+var $ZodISOTime = /* @__PURE__ */ $constructor("$ZodISOTime", (inst, def) => {
+  def.pattern ?? (def.pattern = time(def));
+  $ZodStringFormat.init(inst, def);
+});
+var $ZodISODuration = /* @__PURE__ */ $constructor("$ZodISODuration", (inst, def) => {
+  def.pattern ?? (def.pattern = duration);
+  $ZodStringFormat.init(inst, def);
+});
+var $ZodIPv4 = /* @__PURE__ */ $constructor("$ZodIPv4", (inst, def) => {
+  def.pattern ?? (def.pattern = ipv4);
+  $ZodStringFormat.init(inst, def);
+});
+var ipv6Alphabet = /^[0-9a-fA-F:.]+$/;
+function isValidIPv6(value) {
+  if (!ipv6Alphabet.test(value))
+    return false;
+  return canParseURL(`http://[${value}]`);
+}
+var $ZodIPv6 = /* @__PURE__ */ $constructor("$ZodIPv6", (inst, def) => {
+  def.pattern ?? (def.pattern = ipv6);
+  $ZodStringFormat.init(inst, def);
+  inst._zod.check = (payload) => {
+    if (!isValidIPv6(payload.value)) {
+      payload.issues.push({
+        code: "invalid_format",
+        format: "ipv6",
+        input: payload.value,
+        inst,
+        continue: !def.abort
+      });
+    }
+  };
+});
+var $ZodCIDRv4 = /* @__PURE__ */ $constructor("$ZodCIDRv4", (inst, def) => {
+  def.pattern ?? (def.pattern = cidrv4);
+  $ZodStringFormat.init(inst, def);
+});
+function isValidCIDRv6(value) {
+  const parts = value.split("/");
+  if (parts.length !== 2)
+    return false;
+  const [address, prefix] = parts;
+  if (!prefix)
+    return false;
+  const prefixNum = Number(prefix);
+  if (`${prefixNum}` !== prefix)
+    return false;
+  if (prefixNum < 0 || prefixNum > 128)
+    return false;
+  return isValidIPv6(address);
+}
+var $ZodCIDRv6 = /* @__PURE__ */ $constructor("$ZodCIDRv6", (inst, def) => {
+  def.pattern ?? (def.pattern = cidrv6);
+  $ZodStringFormat.init(inst, def);
+  inst._zod.check = (payload) => {
+    if (!isValidCIDRv6(payload.value)) {
+      payload.issues.push({
+        code: "invalid_format",
+        format: "cidrv6",
+        input: payload.value,
+        inst,
+        continue: !def.abort
+      });
+    }
+  };
+});
+function isValidBase64(data) {
+  if (data === "")
+    return true;
+  if (/\s/.test(data))
+    return false;
+  if (data.length % 4 !== 0)
+    return false;
+  try {
+    atob(data);
+    return true;
+  } catch {
+    return false;
+  }
+}
+var base64Charset = /^[0-9a-zA-Z+/]*={0,2}$/;
+var $ZodBase64 = /* @__PURE__ */ $constructor("$ZodBase64", (inst, def) => {
+  def.pattern ?? (def.pattern = base64Charset);
+  $ZodStringFormat.init(inst, def);
+  inst._zod.check = (payload) => {
+    if (isValidBase64(payload.value))
+      return;
+    payload.issues.push({
+      code: "invalid_format",
+      format: "base64",
+      input: payload.value,
+      inst,
+      continue: !def.abort
+    });
+  };
+});
+var base64urlCharset = /^[A-Za-z0-9_-]*$/;
+function isValidBase64URL(data) {
+  if (!base64urlCharset.test(data))
+    return false;
+  const base64 = data.replace(/[-_]/g, (c) => c === "-" ? "+" : "/");
+  const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+  return isValidBase64(padded);
+}
+var $ZodBase64URL = /* @__PURE__ */ $constructor("$ZodBase64URL", (inst, def) => {
+  def.pattern ?? (def.pattern = base64urlCharset);
+  $ZodStringFormat.init(inst, def);
+  inst._zod.check = (payload) => {
+    if (isValidBase64URL(payload.value))
+      return;
+    payload.issues.push({
+      code: "invalid_format",
+      format: "base64url",
+      input: payload.value,
+      inst,
+      continue: !def.abort
+    });
+  };
+});
+var $ZodE164 = /* @__PURE__ */ $constructor("$ZodE164", (inst, def) => {
+  def.pattern ?? (def.pattern = e164);
+  $ZodStringFormat.init(inst, def);
+});
+function isValidJWT(token, algorithm = null) {
+  try {
+    const tokensParts = token.split(".");
+    if (tokensParts.length !== 3)
+      return false;
+    const [header] = tokensParts;
+    if (!header)
+      return false;
+    const parsedHeader = JSON.parse(atob(header));
+    if ("typ" in parsedHeader && parsedHeader?.typ !== "JWT")
+      return false;
+    if (!parsedHeader.alg)
+      return false;
+    if (algorithm && (!("alg" in parsedHeader) || parsedHeader.alg !== algorithm))
+      return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+var $ZodJWT = /* @__PURE__ */ $constructor("$ZodJWT", (inst, def) => {
+  $ZodStringFormat.init(inst, def);
+  inst._zod.check = (payload) => {
+    if (isValidJWT(payload.value, def.alg))
+      return;
+    payload.issues.push({
+      code: "invalid_format",
+      format: "jwt",
+      input: payload.value,
+      inst,
+      continue: !def.abort
+    });
+  };
+});
+var $ZodNumber = /* @__PURE__ */ $constructor("$ZodNumber", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.pattern = number;
+  inst._zod.parse = (payload, _ctx) => {
+    if (def.coerce)
+      try {
+        payload.value = Number(payload.value);
+      } catch (_) {}
+    const input = payload.value;
+    if (typeof input === "number" && !Number.isNaN(input) && Number.isFinite(input)) {
+      return payload;
+    }
+    const received = typeof input === "number" ? Number.isNaN(input) ? "NaN" : !Number.isFinite(input) ? String(input) : undefined : undefined;
+    payload.issues.push({
+      expected: "number",
+      code: "invalid_type",
+      input,
+      inst,
+      ...received ? { received } : {}
+    });
+    return payload;
+  };
+});
+var $ZodNumberFormat = /* @__PURE__ */ $constructor("$ZodNumberFormat", (inst, def) => {
+  $ZodCheckNumberFormat.init(inst, def);
+  $ZodNumber.init(inst, def);
+});
+var $ZodBoolean = /* @__PURE__ */ $constructor("$ZodBoolean", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.pattern = boolean;
+  inst._zod.parse = (payload, _ctx) => {
+    if (def.coerce)
+      try {
+        payload.value = Boolean(payload.value);
+      } catch (_) {}
+    const input = payload.value;
+    if (typeof input === "boolean")
+      return payload;
+    payload.issues.push({
+      expected: "boolean",
+      code: "invalid_type",
+      input,
+      inst
+    });
+    return payload;
+  };
+});
+var $ZodNull = /* @__PURE__ */ $constructor("$ZodNull", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.pattern = _null;
+  inst._zod.values = new Set([null]);
+  inst._zod.parse = (payload, _ctx) => {
+    const input = payload.value;
+    if (input === null)
+      return payload;
+    payload.issues.push({
+      expected: "null",
+      code: "invalid_type",
+      input,
+      inst
+    });
+    return payload;
+  };
+});
+var $ZodUnknown = /* @__PURE__ */ $constructor("$ZodUnknown", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.parse = (payload) => payload;
+});
+var $ZodNever = /* @__PURE__ */ $constructor("$ZodNever", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.parse = (payload, _ctx) => {
+    payload.issues.push({
+      expected: "never",
+      code: "invalid_type",
+      input: payload.value,
+      inst
+    });
+    return payload;
+  };
+});
+function capSize(inst, size) {
+  const caps = sizeCaps(inst._zod.def.checks);
+  if (!caps.length)
+    return;
+  const cap = Math.min(...caps.map((c) => c[0]));
+  const parse = inst._zod.parse;
+  inst._zod.parse = (payload, ctx) => {
+    const n = size(payload.value);
+    if (n > cap && !ctx?.skipChecks && ctx?.direction !== "backward") {
+      for (const [max, ch] of sizeCaps(inst._zod.def.checks)) {
+        if (n > max && ch._zod.def.when(payload)) {
+          const start = payload.issues.length;
+          ch._zod.check(payload);
+          payload.issues[start].continue = false;
+          attachSchema(payload.issues, start, inst);
+          return payload;
+        }
+      }
+    }
+    return parse(payload, ctx);
+  };
+}
+var arraySize = (input) => Array.isArray(input) ? input.length : -1;
+function handleArrayResult(result, final, index) {
+  if (result.issues.length) {
+    final.issues.push(...prefixIssues(index, result.issues));
+  }
+  final.value[index] = result.value;
+}
+var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
+  $ZodType.init(inst, def);
+  const memo = globalConfig.memoizer;
+  memo?.attach(inst);
+  inst._zod.parse = (payload, ctx) => {
+    const input = payload.value;
+    if (!Array.isArray(input)) {
+      payload.issues.push({
+        expected: "array",
+        code: "invalid_type",
+        input,
+        inst
+      });
+      return payload;
+    }
+    payload.value = memo ? memo.alloc(inst, payload, Array(input.length), ctx) : Array(input.length);
+    const proms = [];
+    const abortEarly = ctx?.abortEarly;
+    for (let i = 0;i < input.length; i++) {
+      const item = input[i];
+      const result = def.element._zod.run({
+        value: item,
+        issues: []
+      }, ctx);
+      if (result instanceof Promise) {
+        proms.push(result.then((result) => handleArrayResult(result, payload, i)));
+      } else {
+        handleArrayResult(result, payload, i);
+        if (abortEarly && result.issues.length !== 0 && aborted(result))
+          break;
+      }
+    }
+    if (proms.length) {
+      return Promise.all(proms).then(() => payload);
+    }
+    return payload;
+  };
+  capSize(inst, arraySize);
+});
+function handlePropertyResult(result, final, key, input, optin, optout) {
+  const isPresent = key in input;
+  const isOptionalOut = optout === "optional";
+  if (!isPresent && isOptionalOut && optin === "optional") {
+    return;
+  }
+  if (result.issues.length) {
+    if (optin !== undefined && isOptionalOut && !isPresent) {
+      return;
+    }
+    final.issues.push(...prefixIssues(key, result.issues));
+  }
+  if (!isPresent && optin === undefined) {
+    if (!result.issues.length) {
+      final.issues.push({
+        code: "invalid_type",
+        expected: "nonoptional",
+        input: undefined,
+        path: [key]
+      });
+    }
+    return;
+  }
+  if (result.value === undefined) {
+    if (isPresent || optin === "defaulted" && !isOptionalOut) {
+      final.value[key] = undefined;
+    }
+  } else {
+    final.value[key] = result.value;
+  }
+}
+var NO_SYMBOL_KEYS = [];
+function normalizeDef(def) {
+  const keys = Object.keys(def.shape);
+  const ownSymbols = Object.getOwnPropertySymbols(def.shape);
+  const symbolKeys = ownSymbols.length ? ownSymbols : NO_SYMBOL_KEYS;
+  const allKeys = symbolKeys.length ? [...keys, ...symbolKeys] : keys;
+  for (const k of allKeys) {
+    if (!def.shape?.[k]?._zod?.traits?.has("$ZodType")) {
+      throw new Error(`Invalid element at key "${String(k)}": expected a Zod schema`);
+    }
+  }
+  const okeys = optionalKeys(def.shape);
+  return {
+    ...def,
+    allKeys,
+    symbolKeys,
+    keySet: new Set(keys),
+    numKeys: keys.length,
+    optionalKeys: new Set(okeys)
+  };
+}
+function handleCatchall(proms, input, payload, ctx, def, inst, abortEarly) {
+  const unrecognized = [];
+  const keySet = def.keySet;
+  const _catchall = def.catchall._zod;
+  const t = _catchall.def.type;
+  const optin = _catchall.optin;
+  const optout = _catchall.optout;
+  let seen = 0;
+  for (const key in input) {
+    if (abortEarly && payload.issues.length !== seen) {
+      if (aborted(payload, seen))
+        break;
+      seen = payload.issues.length;
+    }
+    if (keySet.has(key))
+      continue;
+    if (key === "__proto__") {
+      if (t === "never")
+        unrecognized.push(key);
+      continue;
+    }
+    if (t === "never") {
+      unrecognized.push(key);
+      continue;
+    }
+    const r = _catchall.run({ value: input[key], issues: [] }, ctx);
+    if (r instanceof Promise) {
+      proms.push(r.then((r) => handlePropertyResult(r, payload, key, input, optin, optout)));
+    } else {
+      handlePropertyResult(r, payload, key, input, optin, optout);
+    }
+  }
+  if (unrecognized.length) {
+    payload.issues.push({
+      code: "unrecognized_keys",
+      keys: unrecognized,
+      input,
+      inst,
+      continue: true
+    });
+  }
+  if (!proms.length)
+    return payload;
+  return Promise.all(proms).then(() => {
+    return payload;
+  });
+}
+var $ZodObject = /* @__PURE__ */ $constructor("$ZodObject", (inst, def) => {
+  $ZodType.init(inst, def);
+  const desc = Object.getOwnPropertyDescriptor(def, "shape");
+  const sh = desc?.get ? desc.get.raw : def.shape ?? {};
+  if (sh) {
+    const get = () => {
+      const newSh = { ...sh };
+      Object.defineProperty(def, "shape", { value: newSh });
+      get.raw = newSh;
+      return newSh;
+    };
+    get.raw = sh;
+    Object.defineProperty(def, "shape", { get });
+  }
+  const _normalized = cached(() => normalizeDef(def));
+  defineLazyInternal(inst, "propValues", (zod) => {
+    const shape = zod.def.shape;
+    const propValues = {};
+    for (const key in shape) {
+      const field = shape[key]._zod;
+      if (field.values) {
+        if (!Object.prototype.hasOwnProperty.call(propValues, key)) {
+          assignProp(propValues, key, new Set);
+        }
+        for (const v of field.values)
+          propValues[key].add(v);
+        if (field.optin !== undefined)
+          propValues[key].add(undefined);
+      }
+    }
+    return propValues;
+  });
+  const isObject2 = isObject;
+  const catchall = def.catchall;
+  let value;
+  const memo = globalConfig.memoizer;
+  memo?.attach(inst);
+  inst._zod.parse = (payload, ctx) => {
+    value ?? (value = _normalized.value);
+    const input = payload.value;
+    if (!isObject2(input)) {
+      payload.issues.push({
+        expected: "object",
+        code: "invalid_type",
+        input,
+        inst
+      });
+      return payload;
+    }
+    payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+    const proms = [];
+    const shape = value.shape;
+    const abortEarly = ctx?.abortEarly;
+    let seen = payload.issues.length;
+    for (const key of value.allKeys) {
+      if (abortEarly && payload.issues.length !== seen) {
+        if (aborted(payload, seen))
+          break;
+        seen = payload.issues.length;
+      }
+      if (key === "__proto__")
+        continue;
+      const el = shape[key];
+      const optin = el._zod.optin;
+      const optout = el._zod.optout;
+      const r = el._zod.run({ value: input[key], issues: [] }, ctx);
+      if (r instanceof Promise) {
+        proms.push(r.then((r) => handlePropertyResult(r, payload, key, input, optin, optout)));
+      } else {
+        handlePropertyResult(r, payload, key, input, optin, optout);
+      }
+    }
+    if (!catchall) {
+      return proms.length ? Promise.all(proms).then(() => payload) : payload;
+    }
+    return handleCatchall(proms, input, payload, ctx, _normalized.value, inst, abortEarly === true);
+  };
+});
+var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) => {
+  $ZodObject.init(inst, def);
+  const superParse = inst._zod.parse;
+  const _normalized = cached(() => normalizeDef(def));
+  const memo = globalConfig.memoizer;
+  const generateFastpass = (shape) => {
+    const normalized = _normalized.value;
+    const syms = normalized.symbolKeys;
+    const doc = new Doc(["payload", "ctx"], { shape, inst, memo, syms });
+    const parseStr = (k) => `shape[${k}]._zod.run({ value: input[${k}], issues: [] }, ctx)`;
+    const prefixStr = (id, k) => `
+          let ${id}_ab = false;
+          for (let i = 0; i < ${id}.issues.length; i++) {
+            const iss = ${id}.issues[i];
+            iss.path = iss.path ? [${k}, ...iss.path] : [${k}];
+            payload.issues.push(iss);
+            if (iss.continue !== true) ${id}_ab = true;
+          }
+          if (${id}_ab && ctx && ctx.abortEarly) {
             payload.value = newResult;
             return payload;
-          }`;k.write("const input = payload.value;");let Q=Object.create(null),Fe=0;for(let B of y.allKeys)Q[B]=`key_${Fe++}`;k.write(o?"const newResult = memo.alloc(inst, payload, {}, ctx);":"const newResult = {};");for(let B of y.allKeys){if(B==="__proto__")continue;let Z=Q[B],ae=typeof B==="symbol"?`syms[${w.indexOf(B)}]`:jo(B),dn=`${ae} in input`,Eo=x[B],pn=Eo?._zod?.optin,Co=pn!==void 0,fl=Eo?._zod?.optout==="optional";if(k.write(`const ${Z} = ${P(ae)};`),Co&&fl){let ml=pn==="optional"?`${Z}_present`:`${Z}.value !== undefined || ${Z}_present`;k.write(`
-        const ${Z}_present = ${dn};
-        if (!${Z}.issues.length || ${Z}_present) {
-          if (${Z}.issues.length) {${U(Z,ae)}
+          }`;
+    doc.write(`const input = payload.value;`);
+    const ids = Object.create(null);
+    let counter = 0;
+    for (const key of normalized.allKeys) {
+      ids[key] = `key_${counter++}`;
+    }
+    doc.write(memo ? `const newResult = memo.alloc(inst, payload, {}, ctx);` : `const newResult = {};`);
+    for (const key of normalized.allKeys) {
+      if (key === "__proto__")
+        continue;
+      const id = ids[key];
+      const k = typeof key === "symbol" ? `syms[${syms.indexOf(key)}]` : esc(key);
+      const isPresent = `${k} in input`;
+      const schema = shape[key];
+      const optin = schema?._zod?.optin;
+      const isOptionalIn = optin !== undefined;
+      const isOptionalOut = schema?._zod?.optout === "optional";
+      doc.write(`const ${id} = ${parseStr(k)};`);
+      if (isOptionalIn && isOptionalOut) {
+        const assign = optin === "optional" ? `${id}_present` : `${id}.value !== undefined || ${id}_present`;
+        doc.write(`
+        const ${id}_present = ${isPresent};
+        if (!${id}.issues.length || ${id}_present) {
+          if (${id}.issues.length) {${prefixStr(id, k)}
           }
 
-          if (${ml}) {
-            newResult[${ae}] = ${Z}.value;
+          if (${assign}) {
+            newResult[${k}] = ${id}.value;
           }
         }
 
-      `)}else if(!Co)k.write(`
-        const ${Z}_present = ${dn};
-        if (${Z}.issues.length) {${U(Z,ae)}
+      `);
+      } else if (!isOptionalIn) {
+        doc.write(`
+        const ${id}_present = ${isPresent};
+        if (${id}.issues.length) {${prefixStr(id, k)}
         }
-        if (!${Z}_present && !${Z}.issues.length) {
+        if (!${id}_present && !${id}.issues.length) {
           payload.issues.push({
             code: "invalid_type",
             expected: "nonoptional",
             input: undefined,
-            path: [${ae}]
+            path: [${k}]
           });
           if (ctx && ctx.abortEarly) {
             payload.value = newResult;
@@ -42,19 +2293,8248 @@ ${t.join(`
           }
         }
 
-        if (${Z}_present) {
-          newResult[${ae}] = ${Z}.value;
+        if (${id}_present) {
+          newResult[${k}] = ${id}.value;
         }
 
-      `);else if(k.write(`
-        if (${Z}.issues.length) {${U(Z,ae)}
+      `);
+      } else {
+        doc.write(`
+        if (${id}.issues.length) {${prefixStr(id, k)}
         }
-      `),pn==="defaulted")k.write(`newResult[${ae}] = ${Z}.value;`);else k.write(`
-        if (${Z}.value !== undefined || ${dn}) {
-          newResult[${ae}] = ${Z}.value;
+      `);
+        if (optin === "defaulted") {
+          doc.write(`newResult[${k}] = ${id}.value;`);
+        } else {
+          doc.write(`
+        if (${id}.value !== undefined || ${isPresent}) {
+          newResult[${k}] = ${id}.value;
         }
-      `)}return k.write("payload.value = newResult;"),k.write("return payload;"),k.compile()},i,a=He,p=!V.jitless,f=p&&Mo.value,g=t.catchall,b;e._zod.parse=(x,y)=>{b??(b=r.value);let w=x.value;if(!a(w))return x.issues.push({expected:"object",code:"invalid_type",input:w,inst:e}),x;if(p&&f&&y?.async===!1&&y.jitless!==!0){if(!i)i=s(t.shape);if(x=i(x,y),!g)return x;return Ui([],w,x,y,b,e,y?.abortEarly===!0)}return n(x,y)}});function Ys(e,t,n,r){for(let s of e)if(s.issues.length===0)return t.value=s.value,t;let o=e.filter((s)=>!ue(s));if(o.length===1)return t.value=o[0].value,o[0];return t.issues.push({code:"invalid_union",input:t.value,inst:n,errors:e.map((s)=>s.issues.map((i)=>le(i,r,X())))}),t}var Fi=_("$ZodUnion",(e,t)=>{A.init(e,t),E(e,"optin",(r)=>r.def.options.some((o)=>o._zod.optin==="defaulted")?"defaulted":r.def.options.some((o)=>o._zod.optin!==void 0)?"optional":void 0),E(e,"optout",(r)=>r.def.options.some((o)=>o._zod.optout==="optional")?"optional":void 0),E(e,"values",(r)=>{if(r.def.options.every((o)=>o._zod.values))return new Set(r.def.options.flatMap((o)=>Array.from(o._zod.values)));return}),E(e,"pattern",(r)=>{if(r.def.options.every((o)=>o._zod.pattern)){let o=r.def.options.map((s)=>s._zod.pattern);return new RegExp(`^(${o.map((s)=>mt(s.source)).join("|")})$`)}return});let n=t.options.length===1?t.options[0]._zod.run:null;e._zod.parse=(r,o)=>{if(n)return n(r,o);let s=!1,i=[];for(let a of t.options){let p=a._zod.run({value:r.value,issues:[]},o);if(p instanceof Promise)i.push(p),s=!0;else{if(p.issues.length===0)return p;i.push(p)}}if(!s)return Ys(i,r,e,o);return Promise.all(i).then((a)=>Ys(a,r,e,o))}});var Bi=_("$ZodIntersection",(e,t)=>{A.init(e,t),e._zod.parse=(n,r)=>{let o=n.value,s=t.left._zod.run({value:o,issues:[]},r),i=t.right._zod.run({value:o,issues:[]},r);if(s instanceof Promise||i instanceof Promise)return Promise.all([s,i]).then(([p,d])=>Qs(n,p,d));return Qs(n,s,i)}});function jn(e,t){if(e===t)return{valid:!0,data:e};if(e instanceof Date&&t instanceof Date&&+e===+t)return{valid:!0,data:e};if(Pe(e)&&Pe(t)){let n=Object.keys(t),r=Object.keys(e).filter((s)=>n.indexOf(s)!==-1),o={...e,...t};if(Object.prototype.hasOwnProperty.call(o,"__proto__"))delete o.__proto__;for(let s of r){if(s==="__proto__")continue;let i=jn(e[s],t[s]);if(!i.valid)return{valid:!1,mergeErrorPath:[s,...i.mergeErrorPath]};o[s]=i.data}return{valid:!0,data:o}}if(Array.isArray(e)&&Array.isArray(t)){if(e.length!==t.length)return{valid:!1,mergeErrorPath:[]};let n=[];for(let r=0;r<e.length;r++){let o=e[r],s=t[r],i=jn(o,s);if(!i.valid)return{valid:!1,mergeErrorPath:[r,...i.mergeErrorPath]};n.push(i.data)}return{valid:!0,data:n}}return{valid:!1,mergeErrorPath:[]}}function Qs(e,t,n){let r=new Map,o,s=new Map,i=(d,f)=>{let g;if(d.code==="unrecognized_keys"&&!d.path?.length)o??(o=d),g=d.keys;else if(d.code==="invalid_key"&&d.origin==="record"&&d.path?.length===1){let b=String(d.path[0]);if(!s.has(b))s.set(b,d);g=[b]}else return!1;for(let b of g){if(!r.has(b))r.set(b,{});r.get(b)[f]=!0}return!0};for(let d of t.issues)if(!i(d,"l"))e.issues.push(d);for(let d of n.issues)if(!i(d,"r"))e.issues.push(d);let a=[...r].filter(([,d])=>d.l&&d.r).map(([d])=>d);if(a.length){let d=o?a.filter((f)=>o.keys.includes(f)):[];if(d.length)e.issues.push({...o,keys:d});for(let f of a)if(!d.includes(f)&&s.has(f))e.issues.push(s.get(f))}let p=jn(t.value,n.value);if(!p.valid){if(ue(e))return e;throw Error(`Unmergable intersection. Error path: ${JSON.stringify(p.mergeErrorPath)}`)}return e.value=p.data,e}var Hi=_("$ZodRecord",(e,t)=>{A.init(e,t);let n=V.memoizer;n?.attach(e),e._zod.parse=(r,o)=>{let s=r.value;if(!Pe(s))return r.issues.push({expected:"record",code:"invalid_type",input:s,inst:e}),r;let i=[],a=t.keyType._zod.values;if(a&&!t.partial){r.value=n?n.alloc(e,r,{},o):{};let p=new Set;for(let f of a)if(typeof f==="string"||typeof f==="number"||typeof f==="symbol"){if(p.add(typeof f==="number"?f.toString():f),f==="__proto__")continue;let g=t.keyType._zod.run({value:f,issues:[]},o);if(g instanceof Promise)throw Error("Async schemas not supported in object keys currently");if(g.issues.length){r.issues.push({code:"invalid_key",origin:"record",issues:g.issues.map((y)=>le(y,o,X())),input:f,path:[f],inst:e});continue}let b=g.value;if(b==="__proto__")continue;let x=t.valueType._zod.run({value:s[f],issues:[]},o);if(x instanceof Promise)i.push(x.then((y)=>{if(y.issues.length)r.issues.push(...be(f,y.issues));r.value[b]=y.value}));else{if(x.issues.length)r.issues.push(...be(f,x.issues));r.value[b]=x.value}}let d;for(let f in s)if(!p.has(f))if(t.mode==="loose"){if(f==="__proto__")continue;r.value[f]=s[f]}else d=d??[],d.push(f);if(d&&d.length>0)r.issues.push({code:"unrecognized_keys",input:s,inst:e,keys:d,continue:!0})}else{r.value=n?n.alloc(e,r,{},o):{};let p;for(let d of Reflect.ownKeys(s)){if(d==="__proto__")continue;if(!Object.prototype.propertyIsEnumerable.call(s,d))continue;let f=t.keyType._zod.run({value:d,issues:[]},o);if(f instanceof Promise)throw Error("Async schemas not supported in object keys currently");if(typeof d==="string"&&We.test(d)&&f.issues.length){let y=t.keyType._zod.run({value:Number(d),issues:[]},o);if(y instanceof Promise)throw Error("Async schemas not supported in object keys currently");if(y.issues.length===0)f=y}if(f.issues.length){if(t.mode==="loose")r.value[d]=s[d];else if(a)p=p??[],p.push(d);else r.issues.push({code:"invalid_key",origin:"record",issues:f.issues.map((y)=>le(y,o,X())),input:d,path:[d],inst:e});continue}let b=f.value;if(b==="__proto__")continue;let x=t.valueType._zod.run({value:s[d],issues:[]},o);if(x instanceof Promise)i.push(x.then((y)=>{if(y.issues.length)r.issues.push(...be(d,y.issues));r.value[b]=y.value}));else{if(x.issues.length)r.issues.push(...be(d,x.issues));r.value[b]=x.value}}if(p&&p.length>0)r.issues.push({code:"unrecognized_keys",input:s,inst:e,keys:p,continue:!0})}if(i.length)return Promise.all(i).then(()=>r);return r}});var Ji=_("$ZodEnum",(e,t)=>{A.init(e,t);let n=Je(t.entries),r=new Set(n);e._zod.values=r,E(e,"pattern",(o)=>{let s=Je(o.def.entries).filter((i)=>Do.has(typeof i));return new RegExp(s.length?`^(${s.map((i)=>_e(i.toString())).join("|")})$`:"^[^\\s\\S]$")}),e._zod.parse=(o,s)=>{let i=o.value;if(r.has(i))return o;return o.issues.push({code:"invalid_value",values:n,input:i,inst:e}),o}}),Gi=_("$ZodLiteral",(e,t)=>{A.init(e,t);let n=new Set(t.values);e._zod.values=n,E(e,"pattern",(r)=>{let o=r.def.values;return new RegExp(o.length?`^(${o.map((s)=>typeof s==="string"?_e(s):s?_e(s.toString()):String(s)).join("|")})$`:"^[^\\s\\S]$")}),e._zod.parse=(r,o)=>{let s=r.value;if(n.has(s))return r;return r.issues.push({code:"invalid_value",values:t.values,input:s,inst:e}),r}});var Ki=_("$ZodTransform",(e,t)=>{A.init(e,t),e._zod.optin="optional",V.memoizer?.guard(e),e._zod.parse=(n,r)=>{if(r.direction==="backward")throw new Ke(e.constructor.name);let o=t.transform(n.value,n);if(r.async)return(o instanceof Promise?o:Promise.resolve(o)).then((i)=>(n.value=i,n));if(o instanceof Promise)throw new de;return n.value=o,n}});function ei(e,t){return e.value=t.issues.length?void 0:t.value,e}var Ln=_("$ZodOptional",(e,t)=>{A.init(e,t),E(e,"optin",(n)=>n.def.innerType._zod.optin==="defaulted"?"defaulted":"optional"),e._zod.optout="optional",E(e,"values",(n)=>{let r=n.def.innerType._zod.values;return r?new Set([...r,void 0]):void 0}),E(e,"pattern",(n)=>{let r=n.def.innerType._zod.pattern;return r?new RegExp(`^(${mt(r.source)})?$`):void 0}),e._zod.parse=(n,r)=>{if(n.value===void 0){if(t.innerType._zod.optin!=="defaulted")return n;let o=t.innerType._zod.run({value:n.value,issues:[]},r);if(o instanceof Promise)return o.then((s)=>ei(n,s));return ei(n,o)}return t.innerType._zod.run(n,r)}}),Wi=_("$ZodExactOptional",(e,t)=>{Ln.init(e,t),E(e,"values",(n)=>n.def.innerType._zod.values),E(e,"pattern",(n)=>n.def.innerType._zod.pattern),e._zod.parse=(n,r)=>t.innerType._zod.run(n,r)}),Vi=_("$ZodNullable",(e,t)=>{A.init(e,t),E(e,"optin",(n)=>n.def.innerType._zod.optin),E(e,"optout",(n)=>n.def.innerType._zod.optout),E(e,"pattern",(n)=>{let r=n.def.innerType._zod.pattern;return r?new RegExp(`^(${mt(r.source)}|null)$`):void 0}),E(e,"values",(n)=>n.def.innerType._zod.values?new Set([...n.def.innerType._zod.values,null]):void 0),e._zod.parse=(n,r)=>{if(n.value===null)return n;return t.innerType._zod.run(n,r)}}),Xi=_("$ZodDefault",(e,t)=>{A.init(e,t),e._zod.optin="defaulted",E(e,"values",(n)=>n.def.innerType._zod.values),e._zod.parse=(n,r)=>{if(r.direction==="backward")return t.innerType._zod.run(n,r);if(n.value===void 0)return n.value=t.defaultValue,n;let o=t.innerType._zod.run(n,r);if(o instanceof Promise)return o.then((s)=>ti(s,t));return ti(o,t)}});function ti(e,t){if(e.value===void 0)e.value=t.defaultValue;return e}var Yi=_("$ZodPrefault",(e,t)=>{A.init(e,t),e._zod.optin="defaulted",E(e,"values",(n)=>n.def.innerType._zod.values),e._zod.parse=(n,r)=>{if(r.direction==="backward")return t.innerType._zod.run(n,r);if(n.value===void 0)n.value=t.defaultValue;return t.innerType._zod.run(n,r)}}),Qi=_("$ZodNonOptional",(e,t)=>{A.init(e,t),E(e,"values",(n)=>{let r=n.def.innerType._zod.values;return r?new Set([...r].filter((o)=>o!==void 0)):void 0}),e._zod.parse=(n,r)=>{let o=t.innerType._zod.run(n,r);if(o instanceof Promise)return o.then((s)=>ni(s,e));return ni(o,e)}});function ni(e,t){if(!e.issues.length&&e.value===void 0)e.issues.push({code:"invalid_type",expected:"nonoptional",input:e.value,inst:t});return e}function ri(e,t,n,r){if(!t.issues.length){if(e.value=t.value,t.memo)e.memo=!0;return e}return e.value=n.catchValue({...t,value:e.value,error:{issues:t.issues.map((o)=>le(o,r,X()))},input:e.value}),e}var ec=_("$ZodCatch",(e,t)=>{A.init(e,t),E(e,"optin",(n)=>n.def.innerType._zod.optin==="defaulted"?"defaulted":"optional"),E(e,"optout",(n)=>n.def.innerType._zod.optout),E(e,"values",(n)=>n.def.innerType._zod.values),e._zod.parse=(n,r)=>{if(r.direction==="backward")return t.innerType._zod.run(n,r);let o=t.innerType._zod.run({value:n.value,issues:[]},r);if(o instanceof Promise)return o.then((s)=>ri(n,s,t,r));return ri(n,o,t,r)}});var Un=_("$ZodPipe",(e,t)=>{A.init(e,t),E(e,"values",(n)=>n.def.in._zod.values),E(e,"optin",(n)=>n.def.in._zod.optin),E(e,"optout",(n)=>n.def.out._zod.optout),E(e,"propValues",(n)=>n.def.in._zod.propValues),e._zod.parse=(n,r)=>{if(r.direction==="backward"){let s=t.out._zod.run(n,r);if(s instanceof Promise)return s.then((i)=>Et(i,t.in,r));return Et(s,t.in,r)}let o=t.in._zod.run(n,r);if(o instanceof Promise)return o.then((s)=>Et(s,t.out,r));return Et(o,t.out,r)}});function Et(e,t,n){if(e.issues.some((r)=>r.code!=="unrecognized_keys"))return e.aborted=!0,e;return t._zod.run({value:e.value,issues:e.issues},n)}var tc=_("$ZodPreprocess",(e,t)=>{Un.init(e,t)}),nc=_("$ZodReadonly",(e,t)=>{A.init(e,t),E(e,"propValues",(n)=>n.def.innerType._zod.propValues),E(e,"values",(n)=>n.def.innerType._zod.values),E(e,"optin",(n)=>n.def.innerType?._zod?.optin),E(e,"optout",(n)=>n.def.innerType?._zod?.optout),e._zod.parse=(n,r)=>{if(r.direction==="backward")return t.innerType._zod.run(n,r);let o=t.innerType._zod.run(n,r);if(o instanceof Promise)return o.then(oi);return oi(o)}});function oi(e){if(!e.memo)e.value=Object.freeze(e.value);return e}var rc=_("$ZodCustom",(e,t)=>{J.init(e,t),A.init(e,t),e._zod.parse=(n,r)=>n,e._zod.check=(n)=>{let r=n.value,o=t.fn(r);if(o instanceof Promise)return o.then((s)=>si(s,n,r,e));si(o,n,r,e);return}});function si(e,t,n,r){if(!e){let o={code:"custom",input:n,inst:r,path:[...r._zod.def.path??[]],continue:!r._zod.def.abort};if(r._zod.def.params)o.params=r._zod.def.params;t.issues.push(Ie(o))}}class sc extends Error{constructor(){super("Cannot parse a reference cycle that closes through a transform");this.name="ZodCyclicError"}}var Fn="~memo",oc=[];function ic(e){return e!==null&&typeof e==="object"}function qn(e){return e.map((t)=>t.path?{...t,path:t.path.slice()}:{...t})}var cc=new WeakMap,Xe=0,jt=1,Ye=2;function Nt(e,t,n){let r=cc.get(e);if(r!==void 0)return r?Ye:Xe;if(t.has(e))return Ye;t.add(e);let o=Xe,s=(f)=>{if(o!==Ye&&f?._zod){let g=Nt(f,t,n);if(g>o)o=g}},i=(f,g)=>{let b=Xe;for(let x of Reflect.ownKeys(f)){let y=Object.getOwnPropertyDescriptor(f,x);if(g&&!y.enumerable)continue;let w=y.get?jt:y.value?._zod?Nt(y.value,t,n):Xe;if(w>b)b=w}return b},a=(f)=>{if(f>o)o=f},p=e._zod.def,d=p.type;switch(d){case"object":{let f=ht(p);a(f?i(f,!0):jt),s(p.catchall);break}case"array":s(p.element);break;case"tuple":for(let f of p.items)s(f);s(p.rest);break;case"record":case"map":s(p.keyType),s(p.valueType);break;case"set":s(p.valueType);break;case"union":for(let f of p.options)s(f);break;case"intersection":s(p.left),s(p.right);break;case"optional":case"nullable":case"default":case"prefault":case"catch":case"readonly":case"nonoptional":case"promise":case"success":s(p.innerType);break;case"pipe":s(p.in),s(p.out);break;case"function":s(p.input),s(p.output);break;case"lazy":{let f=p._cachedInner??(n?e._zod.innerType:void 0);a(f?Nt(f,t,!1):jt);break}case"template_literal":case"string":case"number":case"int":case"boolean":case"bigint":case"symbol":case"undefined":case"null":case"void":case"never":case"any":case"unknown":case"date":case"nan":case"enum":case"literal":case"file":case"transform":case"custom":break;default:for(let f in p){let g=Object.getOwnPropertyDescriptor(p,f);if(!g||g.get)continue;let b=g.value;if(!b||typeof b!=="object")continue;if(b._zod)s(b);else if(Array.isArray(b))for(let x of b)s(x)}}return t.delete(e),Ql(e,o)}function Ql(e,t){if(t!==jt)cc.set(e,t===Ye);return t}function ed(e,t){let n=e.buckets.get(t);if(!n)n=new WeakMap,e.buckets.set(t,n);return n}var Zt,At=[],td={alloc(e,t,n){let r=Zt;if(!r)return n;Zt=void 0;let o={value:n,issues:null};return r.set(t.value,o),At.push(o),n},guard(e){var t;(t=e._zod).deferred??(t.deferred=[]),e._zod.deferred.push(()=>{let n=e._zod.parse,r=(o,s)=>{if(s.direction!=="backward"&&nd(s,o.value))throw new sc;return n(o,s)};if(e._zod.parse=r,e._zod.run===n)e._zod.run=r})},attach(e){var t;let n,r=!1,o,s;(t=e._zod).deferred??(t.deferred=[]),e._zod.deferred.push(()=>{let i=e._zod.parse,a=(p,d)=>{if(n===void 0){let P=Nt(e,new Set,!1);if(P===Xe){if(e._zod.parse=i,e._zod.run===a)e._zod.run=i;return i(p,d)}if(P===Ye||r)n=!0;else r=!0}let f=p.value;if(!ic(f))return i(p,d);let g=d[Fn];if(!g)g={buckets:new WeakMap,backEdges:void 0},d[Fn]=g;let b;if(o===d)b=s;else b=ed(g,e),o=d,s=b;let x=b.get(f);if(x){if(p.value=x.value,x.issues){if(x.issues.length)p.issues.push(...qn(x.issues))}else p.memo=!0,g.backEdges??(g.backEdges=new WeakSet),g.backEdges.add(x.value);return p}Zt=b;let y=At.length,w=i(p,d);Zt=void 0;let k=At.length>y?At.pop():void 0;if(w instanceof Promise)return w.then((P)=>{if(k)k.issues=P.issues.length?qn(P.issues):oc;return P});if(k)k.issues=w.issues.length?qn(w.issues):oc;return w};if(e._zod.parse=a,e._zod.run===i)e._zod.run=a})}};function Bn(){return td}function nd(e,t){let n=e[Fn]?.backEdges;return n!==void 0&&ic(t)&&n.has(t)}var rd=()=>{let e={string:{unit:"characters",verb:"to have"},file:{unit:"bytes",verb:"to have"},array:{unit:"items",verb:"to have"},set:{unit:"items",verb:"to have"},map:{unit:"entries",verb:"to have"}};function t(s){return e[s]??null}let n={regex:"input",email:"email address",url:"URL",emoji:"emoji",uuid:"UUID",uuidv4:"UUIDv4",uuidv6:"UUIDv6",nanoid:"nanoid",guid:"GUID",cuid:"cuid",cuid2:"cuid2",ulid:"ULID",xid:"XID",ksuid:"KSUID",datetime:"ISO datetime",date:"ISO date",time:"ISO time",duration:"ISO duration",ipv4:"IPv4 address",ipv6:"IPv6 address",mac:"MAC address",cidrv4:"IPv4 range",cidrv6:"IPv6 range",base64:"base64-encoded string",base64url:"base64url-encoded string",json_string:"JSON string",e164:"E.164 number",currency_code:"currency code",credit_card:"credit card number",iban:"IBAN",jwt:"JWT",template_literal:"input"},r={nan:"NaN"};function o(s,i){if(s==="number"&&typeof i==="number"&&!Number.isFinite(i))return String(i);return r[s]??s}return(s)=>{switch(s.code){case"invalid_type":{let i=o(s.expected),a=Bo(s.input),p=o(a,s.input);return`Invalid input: expected ${i}, received ${p}`}case"invalid_value":if(s.values.length===1)return`Invalid input: expected ${bn(s.values[0])}`;return`Invalid option: expected one of ${zn(s.values,"|")}`;case"too_big":{let i=s.exact?"exactly ":s.inclusive?"<=":"<",a=t(s.origin);if(a)return`Too big: expected ${s.origin??"value"} to have ${i}${s.maximum.toString()} ${a.unit??"elements"}`;return`Too big: expected ${s.origin??"value"} to be ${i}${s.maximum.toString()}`}case"too_small":{let i=s.exact?"exactly ":s.inclusive?">=":">",a=t(s.origin);if(a)return`Too small: expected ${s.origin} to have ${i}${s.minimum.toString()} ${a.unit}`;return`Too small: expected ${s.origin} to be ${i}${s.minimum.toString()}`}case"invalid_format":{let i=s;if(i.format==="starts_with")return`Invalid string: must start with "${i.prefix}"`;if(i.format==="ends_with")return`Invalid string: must end with "${i.suffix}"`;if(i.format==="includes")return`Invalid string: must include "${i.includes}"`;if(i.format==="regex")return`Invalid string: must match pattern ${i.pattern}`;return`Invalid ${n[i.format]??s.format}`}case"not_multiple_of":return`Invalid number: must be a multiple of ${s.divisor}`;case"unrecognized_keys":return`Unrecognized key${s.keys.length>1?"s":""}: ${zn(s.keys,", ")}`;case"invalid_key":return`Invalid key in ${s.origin}`;case"invalid_union":if(s.options&&Array.isArray(s.options)&&s.options.length>0)return`Invalid discriminator value. Expected ${s.options.map((a)=>`'${a}'`).join(" | ")}`;if(s.inclusive===!1)return"Invalid input: more than one option matched";return"Invalid input";case"invalid_element":return`Invalid value in ${s.origin}`;default:return"Invalid input"}}};function Hn(){return{localeError:rd()}}var ac;class uc{constructor(){this._map=new WeakMap,this._idmap=new Map}add(e,...t){let n=t[0];if(this._map.set(e,n),n&&typeof n==="object"&&"id"in n)this._idmap.set(n.id,e);return this}clear(){return this._map=new WeakMap,this._idmap=new Map,this}remove(e){let t=this._map.get(e);if(t&&typeof t==="object"&&"id"in t)this._idmap.delete(t.id);return this._map.delete(e),this}get(e){let t=e._zod.parent;if(t){let n={...this.get(t)??{}};delete n.id;let r={...n,...this._map.get(e)};return Object.keys(r).length?r:void 0}return this._map.get(e)}has(e){return this._map.has(e)}}function lc(){return new uc}(ac=globalThis).__zod_globalRegistry??(ac.__zod_globalRegistry=lc());var xe=globalThis.__zod_globalRegistry;function dc(e){if(e.checks)e.checks=[...e.checks];return e}function pc(e,t){return new e(dc({type:"string",...v(t)}))}function fc(e,t){return new e({type:"string",format:"email",check:"string_format",abort:!1,...v(t)})}function mc(e,t){return new e({type:"string",format:"guid",check:"string_format",abort:!1,...v(t)})}function hc(e,t){return new e({type:"string",format:"uuid",check:"string_format",abort:!1,...v(t)})}function zc(e,t){return new e({type:"string",format:"uuid",check:"string_format",abort:!1,version:"v4",...v(t)})}function gc(e,t){return new e({type:"string",format:"uuid",check:"string_format",abort:!1,version:"v6",...v(t)})}function _c(e,t){return new e({type:"string",format:"uuid",check:"string_format",abort:!1,version:"v7",...v(t)})}function Jn(e,t){return new e({type:"string",format:"url",check:"string_format",abort:!1,...v(t)})}function bc(e,t){return new e({type:"string",format:"emoji",check:"string_format",abort:!1,...v(t)})}function xc(e,t){return new e({type:"string",format:"nanoid",check:"string_format",abort:!1,...v(t)})}function yc(e,t){return new e({type:"string",format:"cuid",check:"string_format",abort:!1,...v(t)})}function wc(e,t){return new e({type:"string",format:"cuid2",check:"string_format",abort:!1,...v(t)})}function vc(e,t){return new e({type:"string",format:"ulid",check:"string_format",abort:!1,...v(t)})}function kc(e,t){return new e({type:"string",format:"xid",check:"string_format",abort:!1,...v(t)})}function Sc(e,t){return new e({type:"string",format:"ksuid",check:"string_format",abort:!1,...v(t)})}function $c(e,t){return new e({type:"string",format:"ipv4",check:"string_format",abort:!1,...v(t)})}function Pc(e,t){return new e({type:"string",format:"ipv6",check:"string_format",abort:!1,...v(t)})}function Ic(e,t){return new e({type:"string",format:"cidrv4",check:"string_format",abort:!1,...v(t)})}function Ec(e,t){return new e({type:"string",format:"cidrv6",check:"string_format",abort:!1,...v(t)})}function Cc(e,t){return new e({type:"string",format:"base64",check:"string_format",abort:!1,...v(t)})}function Rc(e,t){return new e({type:"string",format:"base64url",check:"string_format",abort:!1,...v(t)})}function Tc(e,t){return new e({type:"string",format:"e164",check:"string_format",abort:!1,...v(t)})}function Oc(e,t){return new e({type:"string",format:"jwt",check:"string_format",abort:!1,...v(t)})}function Zc(e,t){return new e({type:"string",format:"datetime",check:"string_format",offset:!1,local:!1,precision:null,...v(t)})}function Ac(e,t){return new e({type:"string",format:"date",check:"string_format",...v(t)})}function jc(e,t){return new e({type:"string",format:"time",check:"string_format",precision:null,...v(t)})}function Nc(e,t){return new e({type:"string",format:"duration",check:"string_format",...v(t)})}function Mc(e,t){return new e(dc({type:"number",checks:[],...v(t)}))}function Dc(e,t){return new e({type:"number",check:"number_format",abort:!1,format:"safeint",...v(t)})}function Lc(e,t){return new e({type:"boolean",...v(t)})}function Uc(e,t){return new e({type:"null",...v(t)})}function qc(e){return new e({type:"unknown"})}function Fc(e,t){return new e({type:"never",...v(t)})}function Mt(e,t){return new On({check:"less_than",...v(t),value:e,inclusive:!1})}function Qe(e,t){return new On({check:"less_than",...v(t),value:e,inclusive:!0})}function Dt(e,t){return new Zn({check:"greater_than",...v(t),value:e,inclusive:!1})}function et(e,t){return new Zn({check:"greater_than",...v(t),value:e,inclusive:!0})}function Lt(e,t){return new js({check:"multiple_of",...v(t),value:e})}function Ut(e,t){return new Ms({check:"max_length",...v(t),maximum:e})}function Ze(e,t){return new Ds({check:"min_length",...v(t),minimum:e})}function qt(e,t){return new Ls({check:"length_equals",...v(t),length:e})}function Gn(e,t){return new Us({check:"string_format",format:"regex",...v(t),pattern:e})}function Kn(e){return new qs({check:"string_format",format:"lowercase",...v(e)})}function Wn(e){return new Fs({check:"string_format",format:"uppercase",...v(e)})}function Vn(e,t){return new Bs({check:"string_format",format:"includes",...v(t),includes:e})}function Xn(e,t){return new Hs({check:"string_format",format:"starts_with",...v(t),prefix:e})}function Yn(e,t){return new Js({check:"string_format",format:"ends_with",...v(t),suffix:e})}function ye(e){return new Gs({check:"overwrite",tx:e})}function Qn(e){return ye((t)=>t.normalize(e))}function er(){return ye((e)=>e.trim())}function tr(){return ye((e)=>e.toLowerCase())}function nr(){return ye((e)=>e.toUpperCase())}function rr(){return ye((e)=>No(e))}function Bc(e,t,n){return new e({type:"array",element:t,...v(n)})}function Hc(e,t,n){return new e({type:"custom",check:"custom",fn:t,...v(n)})}function Jc(e,t){let n=od((r)=>(r.addIssue=(o)=>{if(typeof o==="string")r.issues.push(Ie(o,r.value,n._zod.def));else{let s=o;if(s.fatal)s.continue=!1;if(s.code??(s.code="custom"),!("input"in s))s.input=r.value;s.inst??(s.inst=n),s.continue??(s.continue=!n._zod.def.abort),r.issues.push(Ie(s))}},e(r.value,r)),t);return n}function od(e,t){let n=new J({check:"custom",...v(t)});return n._zod.check=e,n}function tt(e,...t){for(let n of t)for(let r of Reflect.ownKeys(n))if(Object.prototype.propertyIsEnumerable.call(n,r))ie(e,r,n[r]);return e}function sr(e){let t=e?.target??"draft-2020-12";if(t==="draft-4")t="draft-04";if(t==="draft-7")t="draft-07";return{processors:e.processors??{},metadataRegistry:e?.metadata??xe,target:t,unrepresentable:e?.unrepresentable??"throw",override:e?.override??(()=>{}),io:e?.io??"output",counter:0,seen:new Map,sharedDefsExtractedFor:void 0,sharedEmitDoneFor:void 0,cycles:e?.cycles??"ref",reused:e?.reused??"inline",intersections:[],deferred:[],external:e?.external??void 0}}function ze(e,t,n,r,o){let s=typeof t.unrepresentable==="function"?t.unrepresentable({zodSchema:e,path:r.path,message:o}):t.unrepresentable;if(s==="any")return!1;if(s===void 0||s==="throw")throw Error(o);return Object.assign(n,s),!0}function F(e,t,n={path:[],schemaPath:[]}){var r;let o=e._zod.def,s=t.seen.get(e);if(s){if(s.count++,n.schemaPath.includes(e))s.cycle=n.path;return s.schema}let i={schema:{},count:1,cycle:void 0,path:n.path};t.seen.set(e,i),t.sharedDefsExtractedFor=void 0,t.sharedEmitDoneFor=void 0;let a=e._zod.toJSONSchema?.();if(a)i.schema=a;else{let f={...n,schemaPath:[...n.schemaPath,e],path:n.path};if(e._zod.processJSONSchema)e._zod.processJSONSchema(t,i.schema,f);else{let b=i.schema,x=t.processors[o.type];if(!x)throw Error(`[toJSONSchema]: Non-representable type encountered: ${o.type}`);x(e,t,b,f)}let g=e._zod.parent;if(g){if(!i.ref)i.ref=g;F(g,t,f),t.seen.get(g).isParent=!0}}let p=t.metadataRegistry.get(e);if(p)tt(i.schema,p);if(t.io==="input"&&G(e))delete i.schema.examples,delete i.schema.default;if(t.io==="input"&&"_prefault"in i.schema)(r=i.schema).default??(r.default=i.schema._prefault);return delete i.schema._prefault,t.seen.get(e).schema}function Gc(e){return e.replace(/~/g,"~0").replace(/\//g,"~1")}function ir(e,t){let n=e.seen.get(t);if(!n)throw Error("Unprocessed schema. This is a bug in Zod.");if(e.external&&e.sharedDefsExtractedFor===e.external)return;let r=new Map;for(let i of e.seen.entries()){let a=e.metadataRegistry.get(i[0])?.id;if(a){let p=r.get(a);if(p&&p!==i[0])throw Error(`Duplicate schema id "${a}" detected during JSON Schema conversion. Two different schemas cannot share the same id when converted together.`);r.set(a,i[0])}}let o=(i)=>{let a=e.target==="draft-2020-12"?"$defs":"definitions";if(e.external){let g=e.external.registry.get(i[0])?.id,b=e.external.uri??((y)=>y);if(g)return{ref:b(g)};let x=i[1].defId??i[1].schema.id??`schema${e.counter++}`;return i[1].defId=x,{defId:x,ref:`${b("__shared")}#/${a}/${Gc(x)}`}}let p="#",d=`${p}/${a}/`;if(i[1]===n&&!i[1].schema.id)return{ref:p};let f=i[1].schema.id??`__schema${e.counter++}`;return{defId:f,ref:d+Gc(f)}},s=(i)=>{if(i[1].schema.$ref)return;let a=i[1],{ref:p,defId:d}=o(i);if(a.def={...a.schema},d)a.defId=d;let f=a.schema;for(let g in f)delete f[g];f.$ref=p};if(e.cycles==="throw")for(let i of e.seen.entries()){let a=i[1];if(a.cycle)throw Error(`Cycle detected: #/${a.cycle?.join("/")}/<root>
+      `);
+        }
+      }
+    }
+    doc.write(`payload.value = newResult;`);
+    doc.write(`return payload;`);
+    return doc.compile();
+  };
+  let fastpass;
+  const isObject2 = isObject;
+  const jit = !globalConfig.jitless;
+  const allowsEval2 = allowsEval;
+  const fastEnabled = jit && allowsEval2.value;
+  const catchall = def.catchall;
+  let value;
+  inst._zod.parse = (payload, ctx) => {
+    value ?? (value = _normalized.value);
+    const input = payload.value;
+    if (!isObject2(input)) {
+      payload.issues.push({
+        expected: "object",
+        code: "invalid_type",
+        input,
+        inst
+      });
+      return payload;
+    }
+    if (jit && fastEnabled && ctx?.async === false && ctx.jitless !== true) {
+      if (!fastpass)
+        fastpass = generateFastpass(def.shape);
+      payload = fastpass(payload, ctx);
+      if (!catchall)
+        return payload;
+      return handleCatchall([], input, payload, ctx, value, inst, ctx?.abortEarly === true);
+    }
+    return superParse(payload, ctx);
+  };
+});
+function handleUnionResults(results, final, inst, ctx) {
+  for (const result of results) {
+    if (result.issues.length === 0) {
+      final.value = result.value;
+      return final;
+    }
+  }
+  const nonaborted = results.filter((r) => !aborted(r));
+  if (nonaborted.length === 1) {
+    final.value = nonaborted[0].value;
+    return nonaborted[0];
+  }
+  final.issues.push({
+    code: "invalid_union",
+    input: final.value,
+    inst,
+    errors: results.map((result) => result.issues.map((iss) => finalizeIssue(iss, ctx, config())))
+  });
+  return final;
+}
+var $ZodUnion = /* @__PURE__ */ $constructor("$ZodUnion", (inst, def) => {
+  $ZodType.init(inst, def);
+  defineLazyInternal(inst, "optin", (zod) => zod.def.options.some((o) => o._zod.optin === "defaulted") ? "defaulted" : zod.def.options.some((o) => o._zod.optin !== undefined) ? "optional" : undefined);
+  defineLazyInternal(inst, "optout", (zod) => zod.def.options.some((o) => o._zod.optout === "optional") ? "optional" : undefined);
+  defineLazyInternal(inst, "values", (zod) => {
+    if (zod.def.options.every((o) => o._zod.values)) {
+      return new Set(zod.def.options.flatMap((option) => Array.from(option._zod.values)));
+    }
+    return;
+  });
+  defineLazyInternal(inst, "pattern", (zod) => {
+    if (zod.def.options.every((o) => o._zod.pattern)) {
+      const patterns = zod.def.options.map((o) => o._zod.pattern);
+      return new RegExp(`^(${patterns.map((p) => cleanRegex(p.source)).join("|")})$`);
+    }
+    return;
+  });
+  const first = def.options.length === 1 ? def.options[0]._zod.run : null;
+  inst._zod.parse = (payload, ctx) => {
+    if (first) {
+      return first(payload, ctx);
+    }
+    let async = false;
+    const results = [];
+    for (const option of def.options) {
+      const result = option._zod.run({
+        value: payload.value,
+        issues: []
+      }, ctx);
+      if (result instanceof Promise) {
+        results.push(result);
+        async = true;
+      } else {
+        if (result.issues.length === 0)
+          return result;
+        results.push(result);
+      }
+    }
+    if (!async)
+      return handleUnionResults(results, payload, inst, ctx);
+    return Promise.all(results).then((results) => {
+      return handleUnionResults(results, payload, inst, ctx);
+    });
+  };
+});
+var $ZodIntersection = /* @__PURE__ */ $constructor("$ZodIntersection", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.parse = (payload, ctx) => {
+    const input = payload.value;
+    const left = def.left._zod.run({ value: input, issues: [] }, ctx);
+    const right = def.right._zod.run({ value: input, issues: [] }, ctx);
+    const async = left instanceof Promise || right instanceof Promise;
+    if (async) {
+      return Promise.all([left, right]).then(([left, right]) => {
+        return handleIntersectionResults(payload, left, right);
+      });
+    }
+    return handleIntersectionResults(payload, left, right);
+  };
+});
+function mergeValues(a, b) {
+  if (a === b) {
+    return { valid: true, data: a };
+  }
+  if (a instanceof Date && b instanceof Date && +a === +b) {
+    return { valid: true, data: a };
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const bKeys = Object.keys(b);
+    const sharedKeys = Object.keys(a).filter((key) => bKeys.indexOf(key) !== -1);
+    const newObj = { ...a, ...b };
+    if (Object.prototype.hasOwnProperty.call(newObj, "__proto__"))
+      delete newObj.__proto__;
+    for (const key of sharedKeys) {
+      if (key === "__proto__")
+        continue;
+      const sharedValue = mergeValues(a[key], b[key]);
+      if (!sharedValue.valid) {
+        return {
+          valid: false,
+          mergeErrorPath: [key, ...sharedValue.mergeErrorPath]
+        };
+      }
+      newObj[key] = sharedValue.data;
+    }
+    return { valid: true, data: newObj };
+  }
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) {
+      return { valid: false, mergeErrorPath: [] };
+    }
+    const newArray = [];
+    for (let index = 0;index < a.length; index++) {
+      const itemA = a[index];
+      const itemB = b[index];
+      const sharedValue = mergeValues(itemA, itemB);
+      if (!sharedValue.valid) {
+        return {
+          valid: false,
+          mergeErrorPath: [index, ...sharedValue.mergeErrorPath]
+        };
+      }
+      newArray.push(sharedValue.data);
+    }
+    return { valid: true, data: newArray };
+  }
+  return { valid: false, mergeErrorPath: [] };
+}
+function handleIntersectionResults(result, left, right) {
+  const unrecKeys = new Map;
+  let unrecIssue;
+  const keyIssues = new Map;
+  const collect = (iss, side) => {
+    let keys;
+    if (iss.code === "unrecognized_keys" && !iss.path?.length) {
+      unrecIssue ?? (unrecIssue = iss);
+      keys = iss.keys;
+    } else if (iss.code === "invalid_key" && iss.origin === "record" && iss.path?.length === 1) {
+      const k = String(iss.path[0]);
+      if (!keyIssues.has(k))
+        keyIssues.set(k, iss);
+      keys = [k];
+    } else {
+      return false;
+    }
+    for (const k of keys) {
+      if (!unrecKeys.has(k))
+        unrecKeys.set(k, {});
+      unrecKeys.get(k)[side] = true;
+    }
+    return true;
+  };
+  for (const iss of left.issues) {
+    if (!collect(iss, "l"))
+      result.issues.push(iss);
+  }
+  for (const iss of right.issues) {
+    if (!collect(iss, "r"))
+      result.issues.push(iss);
+  }
+  const bothKeys = [...unrecKeys].filter(([, f]) => f.l && f.r).map(([k]) => k);
+  if (bothKeys.length) {
+    const aggregated = unrecIssue ? bothKeys.filter((k) => unrecIssue.keys.includes(k)) : [];
+    if (aggregated.length)
+      result.issues.push({ ...unrecIssue, keys: aggregated });
+    for (const k of bothKeys) {
+      if (!aggregated.includes(k) && keyIssues.has(k))
+        result.issues.push(keyIssues.get(k));
+    }
+  }
+  const merged = mergeValues(left.value, right.value);
+  if (!merged.valid) {
+    if (aborted(result))
+      return result;
+    throw new Error(`Unmergable intersection. Error path: ` + `${JSON.stringify(merged.mergeErrorPath)}`);
+  }
+  result.value = merged.data;
+  return result;
+}
+var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
+  $ZodType.init(inst, def);
+  const memo = globalConfig.memoizer;
+  memo?.attach(inst);
+  inst._zod.parse = (payload, ctx) => {
+    const input = payload.value;
+    if (!isPlainObject(input)) {
+      payload.issues.push({
+        expected: "record",
+        code: "invalid_type",
+        input,
+        inst
+      });
+      return payload;
+    }
+    const proms = [];
+    const values = def.keyType._zod.values;
+    if (values && !def.partial) {
+      payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+      const recordKeys = new Set;
+      for (const key of values) {
+        if (typeof key === "string" || typeof key === "number" || typeof key === "symbol") {
+          recordKeys.add(typeof key === "number" ? key.toString() : key);
+          if (key === "__proto__")
+            continue;
+          const keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
+          if (keyResult instanceof Promise) {
+            throw new Error("Async schemas not supported in object keys currently");
+          }
+          if (keyResult.issues.length) {
+            payload.issues.push({
+              code: "invalid_key",
+              origin: "record",
+              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
+              input: key,
+              path: [key],
+              inst
+            });
+            continue;
+          }
+          const outKey = keyResult.value;
+          if (outKey === "__proto__")
+            continue;
+          const result = def.valueType._zod.run({ value: input[key], issues: [] }, ctx);
+          if (result instanceof Promise) {
+            proms.push(result.then((result) => {
+              if (result.issues.length) {
+                payload.issues.push(...prefixIssues(key, result.issues));
+              }
+              payload.value[outKey] = result.value;
+            }));
+          } else {
+            if (result.issues.length) {
+              payload.issues.push(...prefixIssues(key, result.issues));
+            }
+            payload.value[outKey] = result.value;
+          }
+        }
+      }
+      let unrecognized;
+      for (const key in input) {
+        if (!recordKeys.has(key)) {
+          if (def.mode === "loose") {
+            if (key === "__proto__")
+              continue;
+            payload.value[key] = input[key];
+          } else {
+            unrecognized = unrecognized ?? [];
+            unrecognized.push(key);
+          }
+        }
+      }
+      if (unrecognized && unrecognized.length > 0) {
+        payload.issues.push({
+          code: "unrecognized_keys",
+          input,
+          inst,
+          keys: unrecognized,
+          continue: true
+        });
+      }
+    } else {
+      payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+      let unrecognized;
+      for (const key of Reflect.ownKeys(input)) {
+        if (key === "__proto__")
+          continue;
+        if (!Object.prototype.propertyIsEnumerable.call(input, key))
+          continue;
+        let keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
+        if (keyResult instanceof Promise) {
+          throw new Error("Async schemas not supported in object keys currently");
+        }
+        const checkNumericKey = typeof key === "string" && number.test(key) && keyResult.issues.length;
+        if (checkNumericKey) {
+          const retryResult = def.keyType._zod.run({ value: Number(key), issues: [] }, ctx);
+          if (retryResult instanceof Promise) {
+            throw new Error("Async schemas not supported in object keys currently");
+          }
+          if (retryResult.issues.length === 0) {
+            keyResult = retryResult;
+          }
+        }
+        if (keyResult.issues.length) {
+          if (def.mode === "loose") {
+            payload.value[key] = input[key];
+          } else if (values) {
+            unrecognized = unrecognized ?? [];
+            unrecognized.push(key);
+          } else {
+            payload.issues.push({
+              code: "invalid_key",
+              origin: "record",
+              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
+              input: key,
+              path: [key],
+              inst
+            });
+          }
+          continue;
+        }
+        const outKey = keyResult.value;
+        if (outKey === "__proto__")
+          continue;
+        const result = def.valueType._zod.run({ value: input[key], issues: [] }, ctx);
+        if (result instanceof Promise) {
+          proms.push(result.then((result) => {
+            if (result.issues.length) {
+              payload.issues.push(...prefixIssues(key, result.issues));
+            }
+            payload.value[outKey] = result.value;
+          }));
+        } else {
+          if (result.issues.length) {
+            payload.issues.push(...prefixIssues(key, result.issues));
+          }
+          payload.value[outKey] = result.value;
+        }
+      }
+      if (unrecognized && unrecognized.length > 0) {
+        payload.issues.push({
+          code: "unrecognized_keys",
+          input,
+          inst,
+          keys: unrecognized,
+          continue: true
+        });
+      }
+    }
+    if (proms.length) {
+      return Promise.all(proms).then(() => payload);
+    }
+    return payload;
+  };
+});
+var $ZodEnum = /* @__PURE__ */ $constructor("$ZodEnum", (inst, def) => {
+  $ZodType.init(inst, def);
+  const values = getEnumValues(def.entries);
+  const valuesSet = new Set(values);
+  inst._zod.values = valuesSet;
+  defineLazyInternal(inst, "pattern", (zod) => {
+    const patternValues = getEnumValues(zod.def.entries).filter((k) => propertyKeyTypes.has(typeof k));
+    return new RegExp(patternValues.length ? `^(${patternValues.map((o) => escapeRegex(o.toString())).join("|")})$` : "^[^\\s\\S]$");
+  });
+  inst._zod.parse = (payload, _ctx) => {
+    const input = payload.value;
+    if (valuesSet.has(input)) {
+      return payload;
+    }
+    payload.issues.push({
+      code: "invalid_value",
+      values,
+      input,
+      inst
+    });
+    return payload;
+  };
+});
+var $ZodLiteral = /* @__PURE__ */ $constructor("$ZodLiteral", (inst, def) => {
+  $ZodType.init(inst, def);
+  const values = new Set(def.values);
+  inst._zod.values = values;
+  defineLazyInternal(inst, "pattern", (zod) => {
+    const vals = zod.def.values;
+    return new RegExp(vals.length ? `^(${vals.map((o) => typeof o === "string" ? escapeRegex(o) : o ? escapeRegex(o.toString()) : String(o)).join("|")})$` : "^[^\\s\\S]$");
+  });
+  inst._zod.parse = (payload, _ctx) => {
+    const input = payload.value;
+    if (values.has(input)) {
+      return payload;
+    }
+    payload.issues.push({
+      code: "invalid_value",
+      values: def.values,
+      input,
+      inst
+    });
+    return payload;
+  };
+});
+var $ZodTransform = /* @__PURE__ */ $constructor("$ZodTransform", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.optin = "optional";
+  globalConfig.memoizer?.guard(inst);
+  inst._zod.parse = (payload, ctx) => {
+    if (ctx.direction === "backward") {
+      throw new $ZodEncodeError(inst.constructor.name);
+    }
+    const _out = def.transform(payload.value, payload);
+    if (ctx.async) {
+      const output = _out instanceof Promise ? _out : Promise.resolve(_out);
+      return output.then((output) => {
+        payload.value = output;
+        return payload;
+      });
+    }
+    if (_out instanceof Promise) {
+      throw new $ZodAsyncError;
+    }
+    payload.value = _out;
+    return payload;
+  };
+});
+function handleOptionalResult(payload, result) {
+  payload.value = result.issues.length ? undefined : result.value;
+  return payload;
+}
+var $ZodOptional = /* @__PURE__ */ $constructor("$ZodOptional", (inst, def) => {
+  $ZodType.init(inst, def);
+  defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin === "defaulted" ? "defaulted" : "optional");
+  inst._zod.optout = "optional";
+  defineLazyInternal(inst, "values", (zod) => {
+    const values = zod.def.innerType._zod.values;
+    return values ? new Set([...values, undefined]) : undefined;
+  });
+  defineLazyInternal(inst, "pattern", (zod) => {
+    const pattern = zod.def.innerType._zod.pattern;
+    return pattern ? new RegExp(`^(${cleanRegex(pattern.source)})?$`) : undefined;
+  });
+  inst._zod.parse = (payload, ctx) => {
+    if (payload.value === undefined) {
+      if (def.innerType._zod.optin !== "defaulted")
+        return payload;
+      const result = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
+      if (result instanceof Promise)
+        return result.then((result) => handleOptionalResult(payload, result));
+      return handleOptionalResult(payload, result);
+    }
+    return def.innerType._zod.run(payload, ctx);
+  };
+});
+var $ZodExactOptional = /* @__PURE__ */ $constructor("$ZodExactOptional", (inst, def) => {
+  $ZodOptional.init(inst, def);
+  defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+  defineLazyInternal(inst, "pattern", (zod) => zod.def.innerType._zod.pattern);
+  inst._zod.parse = (payload, ctx) => {
+    return def.innerType._zod.run(payload, ctx);
+  };
+});
+var $ZodNullable = /* @__PURE__ */ $constructor("$ZodNullable", (inst, def) => {
+  $ZodType.init(inst, def);
+  defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin);
+  defineLazyInternal(inst, "optout", (zod) => zod.def.innerType._zod.optout);
+  defineLazyInternal(inst, "pattern", (zod) => {
+    const pattern = zod.def.innerType._zod.pattern;
+    return pattern ? new RegExp(`^(${cleanRegex(pattern.source)}|null)$`) : undefined;
+  });
+  defineLazyInternal(inst, "values", (zod) => {
+    return zod.def.innerType._zod.values ? new Set([...zod.def.innerType._zod.values, null]) : undefined;
+  });
+  inst._zod.parse = (payload, ctx) => {
+    if (payload.value === null)
+      return payload;
+    return def.innerType._zod.run(payload, ctx);
+  };
+});
+var $ZodDefault = /* @__PURE__ */ $constructor("$ZodDefault", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.optin = "defaulted";
+  defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+  inst._zod.parse = (payload, ctx) => {
+    if (ctx.direction === "backward") {
+      return def.innerType._zod.run(payload, ctx);
+    }
+    if (payload.value === undefined) {
+      payload.value = def.defaultValue;
+      return payload;
+    }
+    const result = def.innerType._zod.run(payload, ctx);
+    if (result instanceof Promise) {
+      return result.then((result) => handleDefaultResult(result, def));
+    }
+    return handleDefaultResult(result, def);
+  };
+});
+function handleDefaultResult(payload, def) {
+  if (payload.value === undefined) {
+    payload.value = def.defaultValue;
+  }
+  return payload;
+}
+var $ZodPrefault = /* @__PURE__ */ $constructor("$ZodPrefault", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.optin = "defaulted";
+  defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+  inst._zod.parse = (payload, ctx) => {
+    if (ctx.direction === "backward") {
+      return def.innerType._zod.run(payload, ctx);
+    }
+    if (payload.value === undefined) {
+      payload.value = def.defaultValue;
+    }
+    return def.innerType._zod.run(payload, ctx);
+  };
+});
+var $ZodNonOptional = /* @__PURE__ */ $constructor("$ZodNonOptional", (inst, def) => {
+  $ZodType.init(inst, def);
+  defineLazyInternal(inst, "values", (zod) => {
+    const v = zod.def.innerType._zod.values;
+    return v ? new Set([...v].filter((x) => x !== undefined)) : undefined;
+  });
+  inst._zod.parse = (payload, ctx) => {
+    const result = def.innerType._zod.run(payload, ctx);
+    if (result instanceof Promise) {
+      return result.then((result) => handleNonOptionalResult(result, inst));
+    }
+    return handleNonOptionalResult(result, inst);
+  };
+});
+function handleNonOptionalResult(payload, inst) {
+  if (!payload.issues.length && payload.value === undefined) {
+    payload.issues.push({
+      code: "invalid_type",
+      expected: "nonoptional",
+      input: payload.value,
+      inst
+    });
+  }
+  return payload;
+}
+function handleCatchResult(payload, result, def, ctx) {
+  if (!result.issues.length) {
+    payload.value = result.value;
+    if (result.memo)
+      payload.memo = true;
+    return payload;
+  }
+  payload.value = def.catchValue({
+    ...result,
+    value: payload.value,
+    error: {
+      issues: result.issues.map((iss) => finalizeIssue(iss, ctx, config()))
+    },
+    input: payload.value
+  });
+  return payload;
+}
+var $ZodCatch = /* @__PURE__ */ $constructor("$ZodCatch", (inst, def) => {
+  $ZodType.init(inst, def);
+  defineLazyInternal(inst, "optin", (zod) => zod.def.innerType._zod.optin === "defaulted" ? "defaulted" : "optional");
+  defineLazyInternal(inst, "optout", (zod) => zod.def.innerType._zod.optout);
+  defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+  inst._zod.parse = (payload, ctx) => {
+    if (ctx.direction === "backward") {
+      return def.innerType._zod.run(payload, ctx);
+    }
+    const result = def.innerType._zod.run({ value: payload.value, issues: [] }, ctx);
+    if (result instanceof Promise) {
+      return result.then((result) => handleCatchResult(payload, result, def, ctx));
+    }
+    return handleCatchResult(payload, result, def, ctx);
+  };
+});
+var $ZodPipe = /* @__PURE__ */ $constructor("$ZodPipe", (inst, def) => {
+  $ZodType.init(inst, def);
+  defineLazyInternal(inst, "values", (zod) => zod.def.in._zod.values);
+  defineLazyInternal(inst, "optin", (zod) => zod.def.in._zod.optin);
+  defineLazyInternal(inst, "optout", (zod) => zod.def.out._zod.optout);
+  defineLazyInternal(inst, "propValues", (zod) => zod.def.in._zod.propValues);
+  inst._zod.parse = (payload, ctx) => {
+    if (ctx.direction === "backward") {
+      const right = def.out._zod.run(payload, ctx);
+      if (right instanceof Promise) {
+        return right.then((right) => handlePipeResult(right, def.in, ctx));
+      }
+      return handlePipeResult(right, def.in, ctx);
+    }
+    const left = def.in._zod.run(payload, ctx);
+    if (left instanceof Promise) {
+      return left.then((left) => handlePipeResult(left, def.out, ctx));
+    }
+    return handlePipeResult(left, def.out, ctx);
+  };
+});
+function handlePipeResult(left, next, ctx) {
+  if (left.issues.some((iss) => iss.code !== "unrecognized_keys")) {
+    left.aborted = true;
+    return left;
+  }
+  return next._zod.run({ value: left.value, issues: left.issues }, ctx);
+}
+var $ZodPreprocess = /* @__PURE__ */ $constructor("$ZodPreprocess", (inst, def) => {
+  $ZodPipe.init(inst, def);
+});
+var $ZodReadonly = /* @__PURE__ */ $constructor("$ZodReadonly", (inst, def) => {
+  $ZodType.init(inst, def);
+  defineLazyInternal(inst, "propValues", (zod) => zod.def.innerType._zod.propValues);
+  defineLazyInternal(inst, "values", (zod) => zod.def.innerType._zod.values);
+  defineLazyInternal(inst, "optin", (zod) => zod.def.innerType?._zod?.optin);
+  defineLazyInternal(inst, "optout", (zod) => zod.def.innerType?._zod?.optout);
+  inst._zod.parse = (payload, ctx) => {
+    if (ctx.direction === "backward") {
+      return def.innerType._zod.run(payload, ctx);
+    }
+    const result = def.innerType._zod.run(payload, ctx);
+    if (result instanceof Promise) {
+      return result.then(handleReadonlyResult);
+    }
+    return handleReadonlyResult(result);
+  };
+});
+function handleReadonlyResult(payload) {
+  if (!payload.memo)
+    payload.value = Object.freeze(payload.value);
+  return payload;
+}
+var $ZodCustom = /* @__PURE__ */ $constructor("$ZodCustom", (inst, def) => {
+  $ZodCheck.init(inst, def);
+  $ZodType.init(inst, def);
+  inst._zod.parse = (payload, _) => {
+    return payload;
+  };
+  inst._zod.check = (payload) => {
+    const input = payload.value;
+    const r = def.fn(input);
+    if (r instanceof Promise) {
+      return r.then((r) => handleRefineResult(r, payload, input, inst));
+    }
+    handleRefineResult(r, payload, input, inst);
+    return;
+  };
+});
+function handleRefineResult(result, payload, input, inst) {
+  if (!result) {
+    const _iss = {
+      code: "custom",
+      input,
+      inst,
+      path: [...inst._zod.def.path ?? []],
+      continue: !inst._zod.def.abort
+    };
+    if (inst._zod.def.params)
+      _iss.params = inst._zod.def.params;
+    payload.issues.push(issue(_iss));
+  }
+}
+// node_modules/zod/v4/core/memoizer.js
+class $ZodCyclicError extends Error {
+  constructor() {
+    super(`Cannot parse a reference cycle that closes through a transform`);
+    this.name = "ZodCyclicError";
+  }
+}
+var STATE = "~memo";
+var NO_ISSUES = [];
+function isRef(value) {
+  return value !== null && typeof value === "object";
+}
+function cloneIssues(issues) {
+  return issues.map((iss) => iss.path ? { ...iss, path: iss.path.slice() } : { ...iss });
+}
+var recursive = /* @__PURE__ */ new WeakMap;
+var NONE = 0;
+var ASSUMED = 1;
+var PROVEN = 2;
+function isRecursive(inst, stack, resolve) {
+  const cached = recursive.get(inst);
+  if (cached !== undefined)
+    return cached ? PROVEN : NONE;
+  if (stack.has(inst))
+    return PROVEN;
+  stack.add(inst);
+  let result = NONE;
+  const check = (child) => {
+    if (result !== PROVEN && child?._zod) {
+      const answer = isRecursive(child, stack, resolve);
+      if (answer > result)
+        result = answer;
+    }
+  };
+  const shape = (sh, spread) => {
+    let answer = NONE;
+    for (const key of Reflect.ownKeys(sh)) {
+      const desc = Object.getOwnPropertyDescriptor(sh, key);
+      if (spread && !desc.enumerable)
+        continue;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve) : NONE;
+      if (child > answer)
+        answer = child;
+    }
+    return answer;
+  };
+  const merge = (answer) => {
+    if (answer > result)
+      result = answer;
+  };
+  const def = inst._zod.def;
+  const kind = def.type;
+  switch (kind) {
+    case "object": {
+      const raw = rawShape(def);
+      merge(raw ? shape(raw, true) : ASSUMED);
+      check(def.catchall);
+      break;
+    }
+    case "array":
+      check(def.element);
+      break;
+    case "tuple":
+      for (const el of def.items)
+        check(el);
+      check(def.rest);
+      break;
+    case "record":
+    case "map":
+      check(def.keyType);
+      check(def.valueType);
+      break;
+    case "set":
+      check(def.valueType);
+      break;
+    case "union":
+      for (const el of def.options)
+        check(el);
+      break;
+    case "intersection":
+      check(def.left);
+      check(def.right);
+      break;
+    case "optional":
+    case "nullable":
+    case "default":
+    case "prefault":
+    case "catch":
+    case "readonly":
+    case "nonoptional":
+    case "promise":
+    case "success":
+      check(def.innerType);
+      break;
+    case "pipe":
+      check(def.in);
+      check(def.out);
+      break;
+    case "function":
+      check(def.input);
+      check(def.output);
+      break;
+    case "lazy": {
+      const inner = def._cachedInner ?? (resolve ? inst._zod.innerType : undefined);
+      merge(inner ? isRecursive(inner, stack, false) : ASSUMED);
+      break;
+    }
+    case "template_literal":
+    case "string":
+    case "number":
+    case "int":
+    case "boolean":
+    case "bigint":
+    case "symbol":
+    case "undefined":
+    case "null":
+    case "void":
+    case "never":
+    case "any":
+    case "unknown":
+    case "date":
+    case "nan":
+    case "enum":
+    case "literal":
+    case "file":
+    case "transform":
+    case "custom":
+      break;
+    default: {
+      for (const key in def) {
+        const desc = Object.getOwnPropertyDescriptor(def, key);
+        if (!desc || desc.get)
+          continue;
+        const value = desc.value;
+        if (!value || typeof value !== "object")
+          continue;
+        if (value._zod)
+          check(value);
+        else if (Array.isArray(value))
+          for (const el of value)
+            check(el);
+      }
+    }
+  }
+  stack.delete(inst);
+  return settle(inst, result);
+}
+function settle(inst, answer) {
+  if (answer !== ASSUMED)
+    recursive.set(inst, answer === PROVEN);
+  return answer;
+}
+function bucketFor(state, inst) {
+  let bucket = state.buckets.get(inst);
+  if (!bucket) {
+    bucket = new WeakMap;
+    state.buckets.set(inst, bucket);
+  }
+  return bucket;
+}
+var handoff;
+var open = [];
+var memo = {
+  alloc(_inst, payload, empty) {
+    const bucket = handoff;
+    if (!bucket)
+      return empty;
+    handoff = undefined;
+    const entry = { value: empty, issues: null };
+    bucket.set(payload.value, entry);
+    open.push(entry);
+    return empty;
+  },
+  guard(inst) {
+    var _a;
+    (_a = inst._zod).deferred ?? (_a.deferred = []);
+    inst._zod.deferred.push(() => {
+      const base = inst._zod.parse;
+      const wrapped = (payload, ctx) => {
+        if (ctx.direction !== "backward" && isBackEdge(ctx, payload.value))
+          throw new $ZodCyclicError;
+        return base(payload, ctx);
+      };
+      inst._zod.parse = wrapped;
+      if (inst._zod.run === base)
+        inst._zod.run = wrapped;
+    });
+  },
+  attach(inst) {
+    var _a;
+    let isRecursiveInst;
+    let rechecked = false;
+    let lastCtx;
+    let lastBucket;
+    (_a = inst._zod).deferred ?? (_a.deferred = []);
+    inst._zod.deferred.push(() => {
+      const base = inst._zod.parse;
+      const wrapped = (payload, ctx) => {
+        if (isRecursiveInst === undefined) {
+          const walked = isRecursive(inst, new Set, false);
+          if (walked === NONE) {
+            inst._zod.parse = base;
+            if (inst._zod.run === wrapped)
+              inst._zod.run = base;
+            return base(payload, ctx);
+          }
+          if (walked === PROVEN || rechecked)
+            isRecursiveInst = true;
+          else
+            rechecked = true;
+        }
+        const input = payload.value;
+        if (!isRef(input))
+          return base(payload, ctx);
+        let state = ctx[STATE];
+        if (!state) {
+          state = { buckets: new WeakMap, backEdges: undefined };
+          ctx[STATE] = state;
+        }
+        let bucket;
+        if (lastCtx === ctx) {
+          bucket = lastBucket;
+        } else {
+          bucket = bucketFor(state, inst);
+          lastCtx = ctx;
+          lastBucket = bucket;
+        }
+        const hit = bucket.get(input);
+        if (hit) {
+          payload.value = hit.value;
+          if (hit.issues) {
+            if (hit.issues.length)
+              payload.issues.push(...cloneIssues(hit.issues));
+          } else {
+            payload.memo = true;
+            state.backEdges ?? (state.backEdges = new WeakSet);
+            state.backEdges.add(hit.value);
+          }
+          return payload;
+        }
+        handoff = bucket;
+        const depth = open.length;
+        const result = base(payload, ctx);
+        handoff = undefined;
+        const entry = open.length > depth ? open.pop() : undefined;
+        if (result instanceof Promise) {
+          return result.then((r) => {
+            if (entry)
+              entry.issues = r.issues.length ? cloneIssues(r.issues) : NO_ISSUES;
+            return r;
+          });
+        }
+        if (entry)
+          entry.issues = result.issues.length ? cloneIssues(result.issues) : NO_ISSUES;
+        return result;
+      };
+      inst._zod.parse = wrapped;
+      if (inst._zod.run === base)
+        inst._zod.run = wrapped;
+    });
+  }
+};
+function memoizer() {
+  return memo;
+}
+function isBackEdge(ctx, value) {
+  const backEdges = ctx[STATE]?.backEdges;
+  return backEdges !== undefined && isRef(value) && backEdges.has(value);
+}
+// node_modules/zod/v4/locales/en.js
+var error = () => {
+  const Sizable = {
+    string: { unit: "characters", verb: "to have" },
+    file: { unit: "bytes", verb: "to have" },
+    array: { unit: "items", verb: "to have" },
+    set: { unit: "items", verb: "to have" },
+    map: { unit: "entries", verb: "to have" }
+  };
+  function getSizing(origin) {
+    return Sizable[origin] ?? null;
+  }
+  const FormatDictionary = {
+    regex: "input",
+    email: "email address",
+    url: "URL",
+    emoji: "emoji",
+    uuid: "UUID",
+    uuidv4: "UUIDv4",
+    uuidv6: "UUIDv6",
+    nanoid: "nanoid",
+    guid: "GUID",
+    cuid: "cuid",
+    cuid2: "cuid2",
+    ulid: "ULID",
+    xid: "XID",
+    ksuid: "KSUID",
+    datetime: "ISO datetime",
+    date: "ISO date",
+    time: "ISO time",
+    duration: "ISO duration",
+    ipv4: "IPv4 address",
+    ipv6: "IPv6 address",
+    mac: "MAC address",
+    cidrv4: "IPv4 range",
+    cidrv6: "IPv6 range",
+    base64: "base64-encoded string",
+    base64url: "base64url-encoded string",
+    json_string: "JSON string",
+    e164: "E.164 number",
+    currency_code: "currency code",
+    credit_card: "credit card number",
+    iban: "IBAN",
+    jwt: "JWT",
+    template_literal: "input"
+  };
+  const TypeDictionary = {
+    nan: "NaN"
+  };
+  function getTypeName(type, input) {
+    if (type === "number" && typeof input === "number" && !Number.isFinite(input)) {
+      return String(input);
+    }
+    return TypeDictionary[type] ?? type;
+  }
+  return (issue) => {
+    switch (issue.code) {
+      case "invalid_type": {
+        const expected = getTypeName(issue.expected);
+        const receivedType = parsedType(issue.input);
+        const received = getTypeName(receivedType, issue.input);
+        return `Invalid input: expected ${expected}, received ${received}`;
+      }
+      case "invalid_value":
+        if (issue.values.length === 1)
+          return `Invalid input: expected ${stringifyPrimitive(issue.values[0])}`;
+        return `Invalid option: expected one of ${joinValues(issue.values, "|")}`;
+      case "too_big": {
+        const adj = issue.exact ? "exactly " : issue.inclusive ? "<=" : "<";
+        const sizing = getSizing(issue.origin);
+        if (sizing)
+          return `Too big: expected ${issue.origin ?? "value"} to have ${adj}${issue.maximum.toString()} ${sizing.unit ?? "elements"}`;
+        return `Too big: expected ${issue.origin ?? "value"} to be ${adj}${issue.maximum.toString()}`;
+      }
+      case "too_small": {
+        const adj = issue.exact ? "exactly " : issue.inclusive ? ">=" : ">";
+        const sizing = getSizing(issue.origin);
+        if (sizing) {
+          return `Too small: expected ${issue.origin} to have ${adj}${issue.minimum.toString()} ${sizing.unit}`;
+        }
+        return `Too small: expected ${issue.origin} to be ${adj}${issue.minimum.toString()}`;
+      }
+      case "invalid_format": {
+        const _issue = issue;
+        if (_issue.format === "starts_with") {
+          return `Invalid string: must start with "${_issue.prefix}"`;
+        }
+        if (_issue.format === "ends_with")
+          return `Invalid string: must end with "${_issue.suffix}"`;
+        if (_issue.format === "includes")
+          return `Invalid string: must include "${_issue.includes}"`;
+        if (_issue.format === "regex")
+          return `Invalid string: must match pattern ${_issue.pattern}`;
+        return `Invalid ${FormatDictionary[_issue.format] ?? issue.format}`;
+      }
+      case "not_multiple_of":
+        return `Invalid number: must be a multiple of ${issue.divisor}`;
+      case "unrecognized_keys":
+        return `Unrecognized key${issue.keys.length > 1 ? "s" : ""}: ${joinValues(issue.keys, ", ")}`;
+      case "invalid_key":
+        return `Invalid key in ${issue.origin}`;
+      case "invalid_union":
+        if (issue.options && Array.isArray(issue.options) && issue.options.length > 0) {
+          const opts = issue.options.map((o) => `'${o}'`).join(" | ");
+          return `Invalid discriminator value. Expected ${opts}`;
+        }
+        if (issue.inclusive === false) {
+          return "Invalid input: more than one option matched";
+        }
+        return "Invalid input";
+      case "invalid_element":
+        return `Invalid value in ${issue.origin}`;
+      default:
+        return `Invalid input`;
+    }
+  };
+};
+function en_default() {
+  return {
+    localeError: error()
+  };
+}
+// node_modules/zod/v4/core/registries.js
+var _a2;
+class $ZodRegistry {
+  constructor() {
+    this._map = new WeakMap;
+    this._idmap = new Map;
+  }
+  add(schema, ..._meta) {
+    const meta = _meta[0];
+    this._map.set(schema, meta);
+    if (meta && typeof meta === "object" && "id" in meta) {
+      this._idmap.set(meta.id, schema);
+    }
+    return this;
+  }
+  clear() {
+    this._map = new WeakMap;
+    this._idmap = new Map;
+    return this;
+  }
+  remove(schema) {
+    const meta = this._map.get(schema);
+    if (meta && typeof meta === "object" && "id" in meta) {
+      this._idmap.delete(meta.id);
+    }
+    this._map.delete(schema);
+    return this;
+  }
+  get(schema) {
+    const p = schema._zod.parent;
+    if (p) {
+      const pm = { ...this.get(p) ?? {} };
+      delete pm.id;
+      const f = { ...pm, ...this._map.get(schema) };
+      return Object.keys(f).length ? f : undefined;
+    }
+    return this._map.get(schema);
+  }
+  has(schema) {
+    return this._map.has(schema);
+  }
+}
+function registry() {
+  return new $ZodRegistry;
+}
+(_a2 = globalThis).__zod_globalRegistry ?? (_a2.__zod_globalRegistry = registry());
+var globalRegistry = globalThis.__zod_globalRegistry;
+// node_modules/zod/v4/core/api.js
+function snapshotChecks(def) {
+  if (def.checks)
+    def.checks = [...def.checks];
+  return def;
+}
+function _string(Class, params) {
+  return new Class(snapshotChecks({ type: "string", ...normalizeParams(params) }));
+}
+function _email(Class, params) {
+  return new Class({
+    type: "string",
+    format: "email",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _guid(Class, params) {
+  return new Class({
+    type: "string",
+    format: "guid",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _uuid(Class, params) {
+  return new Class({
+    type: "string",
+    format: "uuid",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _uuidv4(Class, params) {
+  return new Class({
+    type: "string",
+    format: "uuid",
+    check: "string_format",
+    abort: false,
+    version: "v4",
+    ...normalizeParams(params)
+  });
+}
+function _uuidv6(Class, params) {
+  return new Class({
+    type: "string",
+    format: "uuid",
+    check: "string_format",
+    abort: false,
+    version: "v6",
+    ...normalizeParams(params)
+  });
+}
+function _uuidv7(Class, params) {
+  return new Class({
+    type: "string",
+    format: "uuid",
+    check: "string_format",
+    abort: false,
+    version: "v7",
+    ...normalizeParams(params)
+  });
+}
+function _url(Class, params) {
+  return new Class({
+    type: "string",
+    format: "url",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _emoji2(Class, params) {
+  return new Class({
+    type: "string",
+    format: "emoji",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _nanoid(Class, params) {
+  return new Class({
+    type: "string",
+    format: "nanoid",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _cuid(Class, params) {
+  return new Class({
+    type: "string",
+    format: "cuid",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _cuid2(Class, params) {
+  return new Class({
+    type: "string",
+    format: "cuid2",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _ulid(Class, params) {
+  return new Class({
+    type: "string",
+    format: "ulid",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _xid(Class, params) {
+  return new Class({
+    type: "string",
+    format: "xid",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _ksuid(Class, params) {
+  return new Class({
+    type: "string",
+    format: "ksuid",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _ipv4(Class, params) {
+  return new Class({
+    type: "string",
+    format: "ipv4",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _ipv6(Class, params) {
+  return new Class({
+    type: "string",
+    format: "ipv6",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _cidrv4(Class, params) {
+  return new Class({
+    type: "string",
+    format: "cidrv4",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _cidrv6(Class, params) {
+  return new Class({
+    type: "string",
+    format: "cidrv6",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _base64(Class, params) {
+  return new Class({
+    type: "string",
+    format: "base64",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _base64url(Class, params) {
+  return new Class({
+    type: "string",
+    format: "base64url",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _e164(Class, params) {
+  return new Class({
+    type: "string",
+    format: "e164",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _jwt(Class, params) {
+  return new Class({
+    type: "string",
+    format: "jwt",
+    check: "string_format",
+    abort: false,
+    ...normalizeParams(params)
+  });
+}
+function _isoDateTime(Class, params) {
+  return new Class({
+    type: "string",
+    format: "datetime",
+    check: "string_format",
+    offset: false,
+    local: false,
+    precision: null,
+    ...normalizeParams(params)
+  });
+}
+function _isoDate(Class, params) {
+  return new Class({
+    type: "string",
+    format: "date",
+    check: "string_format",
+    ...normalizeParams(params)
+  });
+}
+function _isoTime(Class, params) {
+  return new Class({
+    type: "string",
+    format: "time",
+    check: "string_format",
+    precision: null,
+    ...normalizeParams(params)
+  });
+}
+function _isoDuration(Class, params) {
+  return new Class({
+    type: "string",
+    format: "duration",
+    check: "string_format",
+    ...normalizeParams(params)
+  });
+}
+function _number(Class, params) {
+  return new Class(snapshotChecks({ type: "number", checks: [], ...normalizeParams(params) }));
+}
+function _int(Class, params) {
+  return new Class({
+    type: "number",
+    check: "number_format",
+    abort: false,
+    format: "safeint",
+    ...normalizeParams(params)
+  });
+}
+function _boolean(Class, params) {
+  return new Class({
+    type: "boolean",
+    ...normalizeParams(params)
+  });
+}
+function _null2(Class, params) {
+  return new Class({
+    type: "null",
+    ...normalizeParams(params)
+  });
+}
+function _unknown(Class) {
+  return new Class({
+    type: "unknown"
+  });
+}
+function _never(Class, params) {
+  return new Class({
+    type: "never",
+    ...normalizeParams(params)
+  });
+}
+function _lt(value, params) {
+  return new $ZodCheckLessThan({
+    check: "less_than",
+    ...normalizeParams(params),
+    value,
+    inclusive: false
+  });
+}
+function _lte(value, params) {
+  return new $ZodCheckLessThan({
+    check: "less_than",
+    ...normalizeParams(params),
+    value,
+    inclusive: true
+  });
+}
+function _gt(value, params) {
+  return new $ZodCheckGreaterThan({
+    check: "greater_than",
+    ...normalizeParams(params),
+    value,
+    inclusive: false
+  });
+}
+function _gte(value, params) {
+  return new $ZodCheckGreaterThan({
+    check: "greater_than",
+    ...normalizeParams(params),
+    value,
+    inclusive: true
+  });
+}
+function _multipleOf(value, params) {
+  return new $ZodCheckMultipleOf({
+    check: "multiple_of",
+    ...normalizeParams(params),
+    value
+  });
+}
+function _maxLength(maximum, params) {
+  const ch = new $ZodCheckMaxLength({
+    check: "max_length",
+    ...normalizeParams(params),
+    maximum
+  });
+  return ch;
+}
+function _minLength(minimum, params) {
+  return new $ZodCheckMinLength({
+    check: "min_length",
+    ...normalizeParams(params),
+    minimum
+  });
+}
+function _length(length, params) {
+  return new $ZodCheckLengthEquals({
+    check: "length_equals",
+    ...normalizeParams(params),
+    length
+  });
+}
+function _regex(pattern, params) {
+  return new $ZodCheckRegex({
+    check: "string_format",
+    format: "regex",
+    ...normalizeParams(params),
+    pattern
+  });
+}
+function _lowercase(params) {
+  return new $ZodCheckLowerCase({
+    check: "string_format",
+    format: "lowercase",
+    ...normalizeParams(params)
+  });
+}
+function _uppercase(params) {
+  return new $ZodCheckUpperCase({
+    check: "string_format",
+    format: "uppercase",
+    ...normalizeParams(params)
+  });
+}
+function _includes(includes, params) {
+  return new $ZodCheckIncludes({
+    check: "string_format",
+    format: "includes",
+    ...normalizeParams(params),
+    includes
+  });
+}
+function _startsWith(prefix, params) {
+  return new $ZodCheckStartsWith({
+    check: "string_format",
+    format: "starts_with",
+    ...normalizeParams(params),
+    prefix
+  });
+}
+function _endsWith(suffix, params) {
+  return new $ZodCheckEndsWith({
+    check: "string_format",
+    format: "ends_with",
+    ...normalizeParams(params),
+    suffix
+  });
+}
+function _overwrite(tx) {
+  return new $ZodCheckOverwrite({
+    check: "overwrite",
+    tx
+  });
+}
+function _normalize(form) {
+  return _overwrite((input) => input.normalize(form));
+}
+function _trim() {
+  return _overwrite((input) => input.trim());
+}
+function _toLowerCase() {
+  return _overwrite((input) => input.toLowerCase());
+}
+function _toUpperCase() {
+  return _overwrite((input) => input.toUpperCase());
+}
+function _slugify() {
+  return _overwrite((input) => slugify(input));
+}
+function _array(Class, element, params) {
+  return new Class({
+    type: "array",
+    element,
+    ...normalizeParams(params)
+  });
+}
+function _refine(Class, fn, _params) {
+  const schema = new Class({
+    type: "custom",
+    check: "custom",
+    fn,
+    ...normalizeParams(_params)
+  });
+  return schema;
+}
+function _superRefine(fn, params) {
+  const ch = _check((payload) => {
+    payload.addIssue = (issue2) => {
+      if (typeof issue2 === "string") {
+        payload.issues.push(issue(issue2, payload.value, ch._zod.def));
+      } else {
+        const _issue = issue2;
+        if (_issue.fatal)
+          _issue.continue = false;
+        _issue.code ?? (_issue.code = "custom");
+        if (!("input" in _issue))
+          _issue.input = payload.value;
+        _issue.inst ?? (_issue.inst = ch);
+        _issue.continue ?? (_issue.continue = !ch._zod.def.abort);
+        payload.issues.push(issue(_issue));
+      }
+    };
+    return fn(payload.value, payload);
+  }, params);
+  return ch;
+}
+function _check(fn, params) {
+  const ch = new $ZodCheck({
+    check: "custom",
+    ...normalizeParams(params)
+  });
+  ch._zod.check = fn;
+  return ch;
+}
+// node_modules/zod/v4/core/to-json-schema.js
+function assignProps(target, ...sources) {
+  for (const source of sources) {
+    for (const key of Reflect.ownKeys(source)) {
+      if (Object.prototype.propertyIsEnumerable.call(source, key)) {
+        assignProp(target, key, source[key]);
+      }
+    }
+  }
+  return target;
+}
+function initializeContext(params) {
+  let target = params?.target ?? "draft-2020-12";
+  if (target === "draft-4")
+    target = "draft-04";
+  if (target === "draft-7")
+    target = "draft-07";
+  return {
+    processors: params.processors ?? {},
+    metadataRegistry: params?.metadata ?? globalRegistry,
+    target,
+    unrepresentable: params?.unrepresentable ?? "throw",
+    override: params?.override ?? (() => {}),
+    io: params?.io ?? "output",
+    counter: 0,
+    seen: new Map,
+    sharedDefsExtractedFor: undefined,
+    sharedEmitDoneFor: undefined,
+    cycles: params?.cycles ?? "ref",
+    reused: params?.reused ?? "inline",
+    intersections: [],
+    deferred: [],
+    external: params?.external ?? undefined
+  };
+}
+function handleUnrepresentable(schema, ctx, json, params, message) {
+  const result = typeof ctx.unrepresentable === "function" ? ctx.unrepresentable({ zodSchema: schema, path: params.path, message }) : ctx.unrepresentable;
+  if (result === "any")
+    return false;
+  if (result === undefined || result === "throw")
+    throw new Error(message);
+  Object.assign(json, result);
+  return true;
+}
+function processSchema(schema, ctx, _params = { path: [], schemaPath: [] }) {
+  var _a;
+  const def = schema._zod.def;
+  const seen = ctx.seen.get(schema);
+  if (seen) {
+    seen.count++;
+    const isCycle = _params.schemaPath.includes(schema);
+    if (isCycle) {
+      seen.cycle = _params.path;
+    }
+    return seen.schema;
+  }
+  const result = { schema: {}, count: 1, cycle: undefined, path: _params.path };
+  ctx.seen.set(schema, result);
+  ctx.sharedDefsExtractedFor = undefined;
+  ctx.sharedEmitDoneFor = undefined;
+  const overrideSchema = schema._zod.toJSONSchema?.();
+  if (overrideSchema) {
+    result.schema = overrideSchema;
+  } else {
+    const params = {
+      ..._params,
+      schemaPath: [..._params.schemaPath, schema],
+      path: _params.path
+    };
+    if (schema._zod.processJSONSchema) {
+      schema._zod.processJSONSchema(ctx, result.schema, params);
+    } else {
+      const _json = result.schema;
+      const processor = ctx.processors[def.type];
+      if (!processor) {
+        throw new Error(`[toJSONSchema]: Non-representable type encountered: ${def.type}`);
+      }
+      processor(schema, ctx, _json, params);
+    }
+    const parent = schema._zod.parent;
+    if (parent) {
+      if (!result.ref)
+        result.ref = parent;
+      processSchema(parent, ctx, params);
+      ctx.seen.get(parent).isParent = true;
+    }
+  }
+  const meta = ctx.metadataRegistry.get(schema);
+  if (meta)
+    assignProps(result.schema, meta);
+  if (ctx.io === "input" && isTransforming(schema)) {
+    delete result.schema.examples;
+    delete result.schema.default;
+  }
+  if (ctx.io === "input" && "_prefault" in result.schema)
+    (_a = result.schema).default ?? (_a.default = result.schema._prefault);
+  delete result.schema._prefault;
+  const _result = ctx.seen.get(schema);
+  return _result.schema;
+}
+function encodeJSONPointerSegment(segment) {
+  return segment.replace(/~/g, "~0").replace(/\//g, "~1");
+}
+function extractDefs(ctx, schema) {
+  const root = ctx.seen.get(schema);
+  if (!root)
+    throw new Error("Unprocessed schema. This is a bug in Zod.");
+  if (ctx.external && ctx.sharedDefsExtractedFor === ctx.external)
+    return;
+  const idToSchema = new Map;
+  for (const entry of ctx.seen.entries()) {
+    const id = ctx.metadataRegistry.get(entry[0])?.id;
+    if (id) {
+      const existing = idToSchema.get(id);
+      if (existing && existing !== entry[0]) {
+        throw new Error(`Duplicate schema id "${id}" detected during JSON Schema conversion. Two different schemas cannot share the same id when converted together.`);
+      }
+      idToSchema.set(id, entry[0]);
+    }
+  }
+  const makeURI = (entry) => {
+    const defsSegment = ctx.target === "draft-2020-12" ? "$defs" : "definitions";
+    if (ctx.external) {
+      const externalId = ctx.external.registry.get(entry[0])?.id;
+      const uriGenerator = ctx.external.uri ?? ((id) => id);
+      if (externalId) {
+        return { ref: uriGenerator(externalId) };
+      }
+      const id = entry[1].defId ?? entry[1].schema.id ?? `schema${ctx.counter++}`;
+      entry[1].defId = id;
+      return { defId: id, ref: `${uriGenerator("__shared")}#/${defsSegment}/${encodeJSONPointerSegment(id)}` };
+    }
+    const uriPrefix = `#`;
+    const defUriPrefix = `${uriPrefix}/${defsSegment}/`;
+    if (entry[1] === root && !entry[1].schema.id) {
+      return { ref: uriPrefix };
+    }
+    const defId = entry[1].schema.id ?? `__schema${ctx.counter++}`;
+    return { defId, ref: defUriPrefix + encodeJSONPointerSegment(defId) };
+  };
+  const extractToDef = (entry) => {
+    if (entry[1].schema.$ref) {
+      return;
+    }
+    const seen = entry[1];
+    const { ref, defId } = makeURI(entry);
+    seen.def = { ...seen.schema };
+    if (defId)
+      seen.defId = defId;
+    const schema = seen.schema;
+    for (const key in schema) {
+      delete schema[key];
+    }
+    schema.$ref = ref;
+  };
+  if (ctx.cycles === "throw") {
+    for (const entry of ctx.seen.entries()) {
+      const seen = entry[1];
+      if (seen.cycle) {
+        throw new Error("Cycle detected: " + `#/${seen.cycle?.join("/")}/<root>` + '\n\nSet the `cycles` parameter to `"ref"` to resolve cyclical schemas with defs.');
+      }
+    }
+  }
+  for (const entry of ctx.seen.entries()) {
+    const seen = entry[1];
+    if (schema === entry[0]) {
+      extractToDef(entry);
+      continue;
+    }
+    if (ctx.external) {
+      const ext = ctx.external.registry.get(entry[0])?.id;
+      if (schema !== entry[0] && ext) {
+        extractToDef(entry);
+        continue;
+      }
+    }
+    const id = ctx.metadataRegistry.get(entry[0])?.id;
+    if (id) {
+      extractToDef(entry);
+      continue;
+    }
+    if (seen.cycle) {
+      extractToDef(entry);
+      continue;
+    }
+    if (seen.count > 1) {
+      if (ctx.reused === "ref") {
+        extractToDef(entry);
+      }
+    }
+  }
+  if (ctx.external)
+    ctx.sharedDefsExtractedFor = ctx.external;
+}
+function compactTypeUnion(schema) {
+  const options = schema.anyOf;
+  if (!Array.isArray(options) || options.length === 0 || schema.type !== undefined)
+    return;
+  const types = [];
+  for (const option of options) {
+    if (!option || typeof option !== "object")
+      return;
+    compactTypeUnion(option);
+    const keys = Object.keys(option);
+    if (keys.length !== 1 || keys[0] !== "type")
+      return;
+    const type = option.type;
+    for (const member of Array.isArray(type) ? type : [type]) {
+      if (typeof member !== "string")
+        return;
+      if (!types.includes(member))
+        types.push(member);
+    }
+  }
+  delete schema.anyOf;
+  schema.type = types.length === 1 ? types[0] : types;
+}
+var FOLDABLE_KEYS = new Set(["type", "properties", "required", "additionalProperties"]);
+var UNION_KEYS = ["oneOf", "anyOf"];
+function undeclaredConstraint(member) {
+  const extra = member.additionalProperties;
+  if (extra === undefined || extra === false || typeof extra !== "object" || extra === null)
+    return null;
+  return Object.keys(extra).length ? extra : null;
+}
+function foldObjects(members) {
+  const objects = [];
+  for (const member of members) {
+    if (typeof member !== "object" || member.type !== "object")
+      return null;
+    for (const key in member) {
+      if (!FOLDABLE_KEYS.has(key))
+        return null;
+    }
+    objects.push(member);
+  }
+  const properties = {};
+  const required = new Set;
+  for (const object of objects) {
+    for (const key in object.properties) {
+      if (Object.prototype.hasOwnProperty.call(properties, key))
+        continue;
+      const parts = [];
+      for (const other of objects) {
+        const part = other.properties?.[key] ?? undeclaredConstraint(other);
+        if (part === null || part === undefined)
+          continue;
+        if (!parts.some((seen) => JSON.stringify(seen) === JSON.stringify(part)))
+          parts.push(part);
+      }
+      const merged = parts.length === 1 ? parts[0] : foldObjects(parts) ?? { allOf: parts };
+      assignProp(properties, key, merged);
+    }
+    for (const key of object.required ?? [])
+      required.add(key);
+  }
+  const folded = { type: "object", properties };
+  if (required.size)
+    folded.required = [...required];
+  if (objects.every((object) => object.additionalProperties === false)) {
+    folded.additionalProperties = false;
+  } else {
+    const constraints = [];
+    for (const object of objects) {
+      const constraint = undeclaredConstraint(object);
+      if (constraint && !constraints.some((seen) => JSON.stringify(seen) === JSON.stringify(constraint)))
+        constraints.push(constraint);
+    }
+    if (constraints.length === 1)
+      folded.additionalProperties = constraints[0];
+    else if (constraints.length > 1)
+      folded.additionalProperties = { allOf: constraints };
+  }
+  return folded;
+}
+function foldIntersection(json) {
+  const allOf = json.allOf;
+  if (!Array.isArray(allOf) || allOf.length < 2)
+    return;
+  for (const key of FOLDABLE_KEYS)
+    if (key in json)
+      return;
+  const unions = allOf.filter((m) => UNION_KEYS.some((k) => Array.isArray(m[k])));
+  let folded = null;
+  if (!unions.length) {
+    folded = foldObjects(allOf);
+  } else {
+    const union = unions[0];
+    const keyword = UNION_KEYS.find((k) => Array.isArray(union[k]));
+    if (Object.keys(union).length !== 1)
+      return;
+    const rest = allOf.filter((m) => m !== union);
+    const branches = union[keyword].map((branch) => foldObjects([...rest, branch]));
+    if (branches.some((b) => !b))
+      return;
+    folded = { [keyword]: branches };
+  }
+  if (!folded)
+    return;
+  delete json.allOf;
+  assignProps(json, folded);
+}
+function finalize(ctx, schema) {
+  const root = ctx.seen.get(schema);
+  if (!root)
+    throw new Error("Unprocessed schema. This is a bug in Zod.");
+  const flattenRef = (zodSchema) => {
+    const seen = ctx.seen.get(zodSchema);
+    if (seen.ref === null)
+      return;
+    const schema = seen.def ?? seen.schema;
+    const _cached = { ...schema };
+    const ref = seen.ref;
+    seen.ref = null;
+    if (ref) {
+      flattenRef(ref);
+      const refSeen = ctx.seen.get(ref);
+      const refSchema = refSeen.schema;
+      if (refSchema.$ref && (ctx.target === "draft-07" || ctx.target === "draft-04" || ctx.target === "openapi-3.0")) {
+        schema.allOf = schema.allOf ?? [];
+        schema.allOf.push(refSchema);
+      } else {
+        assignProps(schema, refSchema);
+      }
+      assignProps(schema, _cached);
+      const isParentRef = zodSchema._zod.parent === ref;
+      if (isParentRef) {
+        for (const key in schema) {
+          if (key === "$ref" || key === "allOf")
+            continue;
+          if (!(key in _cached)) {
+            delete schema[key];
+          }
+        }
+      }
+      if (refSchema.$ref && refSeen.def) {
+        for (const key in schema) {
+          if (key === "$ref" || key === "allOf")
+            continue;
+          if (key in refSeen.def && JSON.stringify(schema[key]) === JSON.stringify(refSeen.def[key])) {
+            delete schema[key];
+          }
+        }
+      }
+    }
+    const parent = zodSchema._zod.parent;
+    if (parent && parent !== ref) {
+      flattenRef(parent);
+      const parentSeen = ctx.seen.get(parent);
+      if (parentSeen?.schema.$ref) {
+        schema.$ref = parentSeen.schema.$ref;
+        if (parentSeen.def) {
+          for (const key in schema) {
+            if (key === "$ref" || key === "allOf")
+              continue;
+            if (key in parentSeen.def && JSON.stringify(schema[key]) === JSON.stringify(parentSeen.def[key])) {
+              delete schema[key];
+            }
+          }
+        }
+      }
+    }
+    ctx.override({
+      zodSchema,
+      jsonSchema: schema,
+      path: seen.path ?? []
+    });
+  };
+  if (!ctx.external || ctx.sharedEmitDoneFor !== ctx.external) {
+    for (const entry of [...ctx.seen.entries()].reverse()) {
+      flattenRef(entry[0]);
+    }
+    if (ctx.target !== "openapi-3.0") {
+      for (const entry of ctx.seen.entries()) {
+        compactTypeUnion(entry[1].def ?? entry[1].schema);
+      }
+    }
+    for (const rewrite of ctx.deferred)
+      rewrite();
+    if (ctx.intersections.length) {
+      const carriers = new Map;
+      for (const seen of ctx.seen.values()) {
+        for (const json of [seen.schema, seen.def]) {
+          const allOf = json?.allOf;
+          if (!Array.isArray(allOf))
+            continue;
+          const existing = carriers.get(allOf);
+          if (existing)
+            existing.push(json);
+          else
+            carriers.set(allOf, [json]);
+        }
+      }
+      for (const allOf of ctx.intersections) {
+        for (const json of carriers.get(allOf) ?? [])
+          foldIntersection(json);
+      }
+    }
+  }
+  const result = {};
+  if (ctx.target === "draft-2020-12") {
+    result.$schema = "https://json-schema.org/draft/2020-12/schema";
+  } else if (ctx.target === "draft-07") {
+    result.$schema = "http://json-schema.org/draft-07/schema#";
+  } else if (ctx.target === "draft-04") {
+    result.$schema = "http://json-schema.org/draft-04/schema#";
+  } else if (ctx.target === "openapi-3.0") {}
+  if (ctx.external?.uri) {
+    const id = ctx.external.registry.get(schema)?.id;
+    if (!id)
+      throw new Error("Schema is missing an `id` property");
+    result.$id = ctx.external.uri(id);
+  }
+  assignProps(result, root.defId ? root.schema : root.def ?? root.schema);
+  const rootMetaId = ctx.metadataRegistry.get(schema)?.id;
+  if (rootMetaId !== undefined && result.id === rootMetaId)
+    delete result.id;
+  const defs = ctx.external?.defs ?? {};
+  if (!ctx.external || ctx.sharedEmitDoneFor !== ctx.external) {
+    for (const entry of ctx.seen.entries()) {
+      const seen = entry[1];
+      if (seen.def && seen.defId) {
+        if (seen.def.id === seen.defId)
+          delete seen.def.id;
+        assignProp(defs, seen.defId, seen.def);
+      }
+    }
+  }
+  if (ctx.external)
+    ctx.sharedEmitDoneFor = ctx.external;
+  if (ctx.external) {} else {
+    if (Object.keys(defs).length > 0) {
+      if (ctx.target === "draft-2020-12") {
+        result.$defs = defs;
+      } else {
+        result.definitions = defs;
+      }
+    }
+  }
+  try {
+    const finalized = JSON.parse(JSON.stringify(result));
+    Object.defineProperty(finalized, "~standard", {
+      value: {
+        ...schema["~standard"],
+        jsonSchema: {
+          input: createStandardJSONSchemaMethod(schema, "input", ctx.processors),
+          output: createStandardJSONSchemaMethod(schema, "output", ctx.processors)
+        }
+      },
+      enumerable: false,
+      writable: false
+    });
+    return finalized;
+  } catch (_err) {
+    throw new Error("Error converting schema to JSON.");
+  }
+}
+function isTransforming(_schema, _ctx) {
+  const ctx = _ctx ?? { seen: new Set };
+  if (ctx.seen.has(_schema))
+    return false;
+  ctx.seen.add(_schema);
+  const def = _schema._zod.def;
+  if (def.type === "transform")
+    return true;
+  if (def.type === "array")
+    return isTransforming(def.element, ctx);
+  if (def.type === "set")
+    return isTransforming(def.valueType, ctx);
+  if (def.type === "lazy")
+    return isTransforming(def.getter(), ctx);
+  if (def.type === "promise" || def.type === "optional" || def.type === "nonoptional" || def.type === "nullable" || def.type === "readonly" || def.type === "default" || def.type === "prefault" || def.type === "catch") {
+    return isTransforming(def.innerType, ctx);
+  }
+  if (def.type === "intersection") {
+    return isTransforming(def.left, ctx) || isTransforming(def.right, ctx);
+  }
+  if (def.type === "record" || def.type === "map") {
+    return isTransforming(def.keyType, ctx) || isTransforming(def.valueType, ctx);
+  }
+  if (def.type === "pipe") {
+    if (_schema._zod.traits.has("$ZodCodec"))
+      return true;
+    return isTransforming(def.in, ctx) || isTransforming(def.out, ctx);
+  }
+  if (def.type === "object") {
+    for (const key in def.shape) {
+      if (isTransforming(def.shape[key], ctx))
+        return true;
+    }
+    return false;
+  }
+  if (def.type === "union") {
+    for (const option of def.options) {
+      if (isTransforming(option, ctx))
+        return true;
+    }
+    return false;
+  }
+  if (def.type === "tuple") {
+    for (const item of def.items) {
+      if (isTransforming(item, ctx))
+        return true;
+    }
+    if (def.rest && isTransforming(def.rest, ctx))
+      return true;
+    return false;
+  }
+  return false;
+}
+var createToJSONSchemaMethod = (schema, processors = {}) => (params) => {
+  const ctx = initializeContext({ ...params, processors });
+  processSchema(schema, ctx);
+  extractDefs(ctx, schema);
+  return finalize(ctx, schema);
+};
+var createStandardJSONSchemaMethod = (schema, io, processors = {}) => (params) => {
+  const { libraryOptions, target } = params ?? {};
+  const ctx = initializeContext({ ...libraryOptions ?? {}, target, io, processors });
+  processSchema(schema, ctx);
+  extractDefs(ctx, schema);
+  return finalize(ctx, schema);
+};
+// node_modules/zod/v4/core/json-schema-processors.js
+var narrowMin = (agg, key, value) => {
+  if (agg[key] === undefined || value > agg[key])
+    agg[key] = value;
+};
+var narrowMax = (agg, key, value) => {
+  if (agg[key] === undefined || value < agg[key])
+    agg[key] = value;
+};
+var narrowBoth = (agg, value) => {
+  narrowMin(agg, "minimum", value);
+  narrowMax(agg, "maximum", value);
+};
+var addDivisor = (agg, value) => {
+  agg.multipleOf ?? (agg.multipleOf = []);
+  if (!agg.multipleOf.includes(value))
+    agg.multipleOf.push(value);
+};
+var addPattern = (agg, pattern) => {
+  agg.patterns ?? (agg.patterns = new Set);
+  agg.patterns.add(pattern);
+};
+var intersectMime = (agg, mime) => {
+  agg.mime = agg.mime ? agg.mime.filter((m) => mime.includes(m)) : [...mime];
+};
+var setFormat = (agg, format) => {
+  agg.format = format;
+  if (format.includes("int"))
+    agg.isInt = true;
+};
+var minContributor = (agg, def) => narrowMin(agg, "minimum", def.minimum);
+var maxContributor = (agg, def) => narrowMax(agg, "maximum", def.maximum);
+var formatContributor = (ranges) => (agg, def) => {
+  setFormat(agg, def.format);
+  const [minimum, maximum] = ranges[def.format];
+  narrowMin(agg, "minimum", minimum);
+  narrowMax(agg, "maximum", maximum);
+};
+var contributors = {
+  greater_than: (agg, def) => narrowMin(agg, def.inclusive ? "minimum" : "exclusiveMinimum", def.value),
+  less_than: (agg, def) => narrowMax(agg, def.inclusive ? "maximum" : "exclusiveMaximum", def.value),
+  multiple_of: (agg, def) => addDivisor(agg, def.value),
+  number_format: formatContributor(NUMBER_FORMAT_RANGES),
+  bigint_format: formatContributor(BIGINT_FORMAT_RANGES),
+  min_length: minContributor,
+  max_length: maxContributor,
+  length_equals: (agg, def) => narrowBoth(agg, def.length),
+  min_size: minContributor,
+  max_size: maxContributor,
+  size_equals: (agg, def) => narrowBoth(agg, def.size),
+  string_format: (agg, def) => {
+    setFormat(agg, def.format);
+    if (def.pattern)
+      addPattern(agg, def.pattern);
+    if (def.format === "base64" || def.format === "base64url")
+      agg.contentEncoding = def.format;
+    if (def.local || def.precision === -1)
+      agg.laxFormat = true;
+  },
+  mime_type: (agg, def) => intersectMime(agg, def.mime)
+};
+function aggregateChecks(schema) {
+  const agg = {};
+  const def = schema._zod.def;
+  const list = schema._zod.traits.has("$ZodCheck") ? [schema, ...def.checks ?? []] : def.checks ?? [];
+  for (const ch of list)
+    contributors[ch._zod.def.check]?.(agg, ch._zod.def);
+  const bag = schema._zod.bag;
+  if (bag.minimum !== undefined)
+    narrowMin(agg, "minimum", bag.minimum);
+  if (bag.exclusiveMinimum !== undefined)
+    narrowMin(agg, "exclusiveMinimum", bag.exclusiveMinimum);
+  if (bag.maximum !== undefined)
+    narrowMax(agg, "maximum", bag.maximum);
+  if (bag.exclusiveMaximum !== undefined)
+    narrowMax(agg, "exclusiveMaximum", bag.exclusiveMaximum);
+  if (bag.multipleOf !== undefined)
+    addDivisor(agg, bag.multipleOf);
+  if (bag.format !== undefined) {
+    agg.format ?? (agg.format = bag.format);
+    if (bag.format.includes("int"))
+      agg.isInt = true;
+  }
+  if (bag.mime)
+    intersectMime(agg, bag.mime);
+  for (const pattern of bag.patterns ?? [])
+    addPattern(agg, pattern);
+  return agg;
+}
+var formatMap = {
+  guid: "uuid",
+  url: "uri",
+  datetime: "date-time",
+  json_string: "json-string",
+  regex: ""
+};
+var exactPatterns = new Map([
+  [base64Charset, base64],
+  [base64urlCharset, base64url]
+]);
+var exactPattern = (p) => exactPatterns.get(p) ?? p;
+var stringProcessor = (schema, ctx, _json, _params) => {
+  const json = _json;
+  json.type = "string";
+  const { minimum, maximum, format, patterns, contentEncoding, laxFormat } = aggregateChecks(schema);
+  if (typeof minimum === "number")
+    json.minLength = minimum;
+  if (typeof maximum === "number")
+    json.maxLength = maximum;
+  if (format) {
+    json.format = formatMap[format] ?? format;
+    if (json.format === "")
+      delete json.format;
+    if (format === "time" || laxFormat) {
+      delete json.format;
+    }
+  }
+  if (contentEncoding)
+    json.contentEncoding = contentEncoding;
+  if (patterns && patterns.size > 0) {
+    const patternList = [...patterns].map(exactPattern);
+    if (patternList.length === 1)
+      json.pattern = patternList[0].source;
+    else if (patternList.length > 1) {
+      json.allOf = [
+        ...patternList.map((regex) => ({
+          ...ctx.target === "draft-07" || ctx.target === "draft-04" || ctx.target === "openapi-3.0" ? { type: "string" } : {},
+          pattern: regex.source
+        }))
+      ];
+    }
+  }
+};
+var numberProcessor = (schema, ctx, _json, params) => {
+  const json = _json;
+  const { minimum, maximum, multipleOf, exclusiveMaximum, exclusiveMinimum, isInt } = aggregateChecks(schema);
+  json.type = isInt ? "integer" : "number";
+  const exMin = typeof exclusiveMinimum === "number" && exclusiveMinimum >= (minimum ?? Number.NEGATIVE_INFINITY);
+  const exMax = typeof exclusiveMaximum === "number" && exclusiveMaximum <= (maximum ?? Number.POSITIVE_INFINITY);
+  const legacy = ctx.target === "draft-04" || ctx.target === "openapi-3.0";
+  if (exMin) {
+    if (legacy) {
+      json.minimum = exclusiveMinimum;
+      json.exclusiveMinimum = true;
+    } else {
+      json.exclusiveMinimum = exclusiveMinimum;
+    }
+  } else if (typeof minimum === "number") {
+    json.minimum = minimum;
+  }
+  if (exMax) {
+    if (legacy) {
+      json.maximum = exclusiveMaximum;
+      json.exclusiveMaximum = true;
+    } else {
+      json.exclusiveMaximum = exclusiveMaximum;
+    }
+  } else if (typeof maximum === "number") {
+    json.maximum = maximum;
+  }
+  if (multipleOf) {
+    const divisors = new Set;
+    for (const divisor of multipleOf) {
+      if (Number.isFinite(divisor) && divisor !== 0)
+        divisors.add(Math.abs(divisor));
+      else
+        handleUnrepresentable(schema, ctx, json, params, `A multipleOf divisor of ${divisor} cannot be represented in JSON Schema`);
+    }
+    const [first, ...rest] = divisors;
+    if (first !== undefined)
+      json.multipleOf = first;
+    if (rest.length)
+      json.allOf = [...json.allOf ?? [], ...rest.map((m) => ({ multipleOf: m }))];
+  }
+};
+var booleanProcessor = (_schema, _ctx, json, _params) => {
+  json.type = "boolean";
+};
+var nullProcessor = (_schema, ctx, json, _params) => {
+  if (ctx.target === "openapi-3.0") {
+    json.type = "string";
+    json.nullable = true;
+    json.enum = [null];
+  } else {
+    json.type = "null";
+  }
+};
+var neverProcessor = (_schema, _ctx, json, _params) => {
+  json.not = {};
+};
+var unknownProcessor = (_schema, _ctx, _json, _params) => {};
+var enumProcessor = (schema, _ctx, json, _params) => {
+  const def = schema._zod.def;
+  const values = getEnumValues(def.entries);
+  if (values.length === 0) {
+    json.not = {};
+    return;
+  }
+  if (values.every((v) => typeof v === "number"))
+    json.type = "number";
+  if (values.every((v) => typeof v === "string"))
+    json.type = "string";
+  json.enum = values;
+};
+var literalProcessor = (schema, ctx, json, params) => {
+  const def = schema._zod.def;
+  if (def.values.length === 0) {
+    json.not = {};
+    return;
+  }
+  const vals = [];
+  for (const val of def.values) {
+    if (val === undefined) {
+      if (handleUnrepresentable(schema, ctx, json, params, "Literal `undefined` cannot be represented in JSON Schema"))
+        return;
+    } else if (typeof val === "bigint") {
+      if (handleUnrepresentable(schema, ctx, json, params, "BigInt literals cannot be represented in JSON Schema"))
+        return;
+      vals.push(Number(val));
+    } else {
+      vals.push(val);
+    }
+  }
+  if (vals.length === 0) {} else if (vals.length === 1) {
+    const val = vals[0];
+    json.type = val === null ? "null" : typeof val;
+    if (ctx.target === "draft-04" || ctx.target === "openapi-3.0") {
+      json.enum = [val];
+    } else {
+      json.const = val;
+    }
+  } else {
+    if (vals.every((v) => typeof v === "number"))
+      json.type = "number";
+    if (vals.every((v) => typeof v === "string"))
+      json.type = "string";
+    if (vals.every((v) => typeof v === "boolean"))
+      json.type = "boolean";
+    if (vals.every((v) => v === null))
+      json.type = "null";
+    json.enum = vals;
+  }
+};
+var customProcessor = (schema, ctx, json, params) => {
+  handleUnrepresentable(schema, ctx, json, params, "Custom types cannot be represented in JSON Schema");
+};
+var transformProcessor = (schema, ctx, json, params) => {
+  handleUnrepresentable(schema, ctx, json, params, "Transforms cannot be represented in JSON Schema");
+};
+var arrayProcessor = (schema, ctx, _json, params) => {
+  const json = _json;
+  const def = schema._zod.def;
+  const { minimum, maximum } = aggregateChecks(schema);
+  if (typeof minimum === "number")
+    json.minItems = minimum;
+  if (typeof maximum === "number")
+    json.maxItems = maximum;
+  json.type = "array";
+  json.items = processSchema(def.element, ctx, {
+    ...params,
+    path: [...params.path, "items"]
+  });
+};
+function inputOptin(schema) {
+  const def = schema._zod.def;
+  if (def.type === "pipe" && def.in._zod.traits.has("$ZodTransform")) {
+    return inputOptin(def.out);
+  }
+  if (def.type === "catch") {
+    return inputOptin(def.innerType);
+  }
+  return schema._zod.optin;
+}
+var objectProcessor = (schema, ctx, _json, params) => {
+  const json = _json;
+  const def = schema._zod.def;
+  const shape = def.shape;
+  const symbolKeys = Object.getOwnPropertySymbols(shape);
+  if (symbolKeys.length && handleUnrepresentable(schema, ctx, json, params, "Symbol keys cannot be represented in JSON Schema")) {
+    return;
+  }
+  json.type = "object";
+  json.properties = {};
+  for (const key in shape) {
+    assignProp(json.properties, key, processSchema(shape[key], ctx, {
+      ...params,
+      path: [...params.path, "properties", key]
+    }));
+  }
+  const requiredKeys = [];
+  for (const key of Object.keys(shape)) {
+    const field = def.shape[key];
+    if (ctx.io === "input" ? inputOptin(field) === undefined : field._zod.optout === undefined) {
+      requiredKeys.push(key);
+    }
+  }
+  if (requiredKeys.length > 0) {
+    json.required = requiredKeys;
+  }
+  if (def.catchall?._zod.def.type === "never") {
+    json.additionalProperties = false;
+  } else if (!def.catchall) {
+    if (ctx.io === "output")
+      json.additionalProperties = false;
+  } else if (def.catchall) {
+    json.additionalProperties = processSchema(def.catchall, ctx, {
+      ...params,
+      path: [...params.path, "additionalProperties"]
+    });
+  }
+};
+var unionProcessor = (schema, ctx, json, params) => {
+  const def = schema._zod.def;
+  const isExclusive = def.inclusive === false;
+  const options = def.options.map((x, i) => processSchema(x, ctx, {
+    ...params,
+    path: [...params.path, isExclusive ? "oneOf" : "anyOf", i]
+  }));
+  if (isExclusive) {
+    json.oneOf = options;
+  } else {
+    json.anyOf = options;
+  }
+};
+var intersectionProcessor = (schema, ctx, json, params) => {
+  const def = schema._zod.def;
+  const a = processSchema(def.left, ctx, {
+    ...params,
+    path: [...params.path, "allOf", 0]
+  });
+  const b = processSchema(def.right, ctx, {
+    ...params,
+    path: [...params.path, "allOf", 1]
+  });
+  const isSimpleIntersection = (val) => ("allOf" in val) && Object.keys(val).length === 1;
+  const allOf = [
+    ...isSimpleIntersection(a) ? a.allOf : [a],
+    ...isSimpleIntersection(b) ? b.allOf : [b]
+  ];
+  json.allOf = allOf;
+  ctx.intersections.push(allOf);
+};
+function stringifyKeyNames(bySchema, json, visited) {
+  if (json.$ref) {
+    if (visited.has(json))
+      return json;
+    visited.add(json);
+    const def = bySchema.get(json)?.def;
+    if (!def)
+      return json;
+    const inlined = stringifyKeyNames(bySchema, def, visited);
+    return inlined === def ? json : inlined;
+  }
+  for (const keyword of ["anyOf", "oneOf"]) {
+    const branches = json[keyword];
+    if (!Array.isArray(branches))
+      continue;
+    const mapped = branches.map((branch) => stringifyKeyNames(bySchema, branch, visited));
+    if (mapped.some((branch, i) => branch !== branches[i]))
+      json = { ...json, [keyword]: mapped };
+  }
+  const types = Array.isArray(json.type) ? json.type : [json.type];
+  const numericType = !types.includes("string") && types.some((t) => t === "number" || t === "integer");
+  const values = json.enum ?? (json.const !== undefined ? [json.const] : undefined);
+  if (!numericType && !values?.some((v) => typeof v === "number"))
+    return json;
+  const { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf, format, id, ...rest } = json;
+  if (rest.enum)
+    rest.enum = rest.enum.map((v) => typeof v === "number" ? String(v) : v);
+  else if (typeof rest.const === "number")
+    rest.const = String(rest.const);
+  if (!numericType)
+    return rest;
+  rest.type = "string";
+  if (!values)
+    rest.pattern = (types.includes("number") ? number : integer).source;
+  return rest;
+}
+var pendingRecords = new WeakMap;
+function rewriteKeyNames(ctx) {
+  const bySchema = new Map;
+  for (const entry of ctx.seen.values()) {
+    if (entry.def && !bySchema.has(entry.schema))
+      bySchema.set(entry.schema, entry);
+  }
+  const rewrites = new Map;
+  for (const record of pendingRecords.get(ctx) ?? []) {
+    const seen = ctx.seen.get(record);
+    const names = (seen?.def ?? seen?.schema)?.propertyNames;
+    if (!names || names === true || rewrites.has(names))
+      continue;
+    const rewritten = stringifyKeyNames(bySchema, names, new Set);
+    if (rewritten !== names)
+      rewrites.set(names, rewritten);
+  }
+  if (!rewrites.size)
+    return;
+  for (const entry of ctx.seen.values()) {
+    for (const carrier of [entry.schema, entry.def]) {
+      const rewritten = carrier && rewrites.get(carrier.propertyNames);
+      if (rewritten)
+        carrier.propertyNames = rewritten;
+    }
+  }
+}
+var recordProcessor = (schema, ctx, _json, params) => {
+  const json = _json;
+  const def = schema._zod.def;
+  json.type = "object";
+  const keyType = def.keyType;
+  const patterns = aggregateChecks(keyType).patterns;
+  if (def.mode === "loose" && patterns && patterns.size > 0) {
+    const valueSchema = processSchema(def.valueType, ctx, {
+      ...params,
+      path: [...params.path, "patternProperties", "*"]
+    });
+    json.patternProperties = {};
+    for (const pattern of patterns) {
+      assignProp(json.patternProperties, exactPattern(pattern).source, valueSchema);
+    }
+  } else {
+    if (ctx.target === "draft-07" || ctx.target === "draft-2020-12") {
+      json.propertyNames = processSchema(def.keyType, ctx, {
+        ...params,
+        path: [...params.path, "propertyNames"]
+      });
+      let pending = pendingRecords.get(ctx);
+      if (!pending) {
+        pending = [];
+        pendingRecords.set(ctx, pending);
+        ctx.deferred.push(() => rewriteKeyNames(ctx));
+      }
+      pending.push(schema);
+    }
+    json.additionalProperties = processSchema(def.valueType, ctx, {
+      ...params,
+      path: [...params.path, "additionalProperties"]
+    });
+  }
+  const keyValues = keyType._zod.values;
+  const omittableOnInput = ctx.io === "input" && inputOptin(def.valueType) !== undefined;
+  if (keyValues && !def.partial && !omittableOnInput) {
+    const validKeyValues = [...keyValues].filter((v) => typeof v === "string" || typeof v === "number");
+    if (validKeyValues.length > 0) {
+      json.required = validKeyValues.map(String);
+    }
+  }
+};
+var nullableProcessor = (schema, ctx, json, params) => {
+  const def = schema._zod.def;
+  const inner = processSchema(def.innerType, ctx, params);
+  const seen = ctx.seen.get(schema);
+  if (ctx.target === "openapi-3.0") {
+    seen.ref = def.innerType;
+    json.nullable = true;
+  } else {
+    json.anyOf = [inner, { type: "null" }];
+  }
+};
+var nonoptionalProcessor = (schema, ctx, _json, params) => {
+  const def = schema._zod.def;
+  processSchema(def.innerType, ctx, params);
+  const seen = ctx.seen.get(schema);
+  seen.ref = def.innerType;
+};
+var UNREPRESENTABLE_DEFAULT = Symbol();
+function serializeDefaultValue(value, schema, ctx, json, params) {
+  let unrepresentable = false;
+  const serialized = JSON.stringify(value, (_, val) => {
+    if (typeof val !== "bigint")
+      return val;
+    unrepresentable = true;
+    return null;
+  });
+  if (!unrepresentable)
+    return JSON.parse(serialized);
+  handleUnrepresentable(schema, ctx, json, params, "BigInt defaults cannot be represented in JSON Schema");
+  return UNREPRESENTABLE_DEFAULT;
+}
+var defaultProcessor = (schema, ctx, json, params) => {
+  const def = schema._zod.def;
+  processSchema(def.innerType, ctx, params);
+  const seen = ctx.seen.get(schema);
+  seen.ref = def.innerType;
+  const value = serializeDefaultValue(def.defaultValue, schema, ctx, json, params);
+  if (value !== UNREPRESENTABLE_DEFAULT)
+    json.default = value;
+};
+var prefaultProcessor = (schema, ctx, json, params) => {
+  const def = schema._zod.def;
+  processSchema(def.innerType, ctx, params);
+  const seen = ctx.seen.get(schema);
+  seen.ref = def.innerType;
+  if (ctx.io !== "input")
+    return;
+  const value = serializeDefaultValue(def.defaultValue, schema, ctx, json, params);
+  if (value !== UNREPRESENTABLE_DEFAULT)
+    json._prefault = value;
+};
+var catchProcessor = (schema, ctx, json, params) => {
+  const def = schema._zod.def;
+  processSchema(def.innerType, ctx, params);
+  const seen = ctx.seen.get(schema);
+  seen.ref = def.innerType;
+  let catchValue;
+  try {
+    catchValue = def.catchValue(undefined);
+  } catch {
+    handleUnrepresentable(schema, ctx, json, params, "Dynamic catch values are not supported in JSON Schema");
+    return;
+  }
+  json.default = catchValue;
+};
+var pipeProcessor = (schema, ctx, _json, params) => {
+  const def = schema._zod.def;
+  const inIsTransform = def.in._zod.traits.has("$ZodTransform");
+  const innerType = ctx.io === "input" ? inIsTransform ? def.out : def.in : def.out;
+  processSchema(innerType, ctx, params);
+  const seen = ctx.seen.get(schema);
+  seen.ref = innerType;
+};
+var readonlyProcessor = (schema, ctx, json, params) => {
+  const def = schema._zod.def;
+  processSchema(def.innerType, ctx, params);
+  const seen = ctx.seen.get(schema);
+  seen.ref = def.innerType;
+  json.readOnly = true;
+};
+var optionalProcessor = (schema, ctx, _json, params) => {
+  const def = schema._zod.def;
+  processSchema(def.innerType, ctx, params);
+  const seen = ctx.seen.get(schema);
+  seen.ref = def.innerType;
+};
+// node_modules/zod/v4/classic/errors.js
+var _installedErrorProtos = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
+function _lazyMethod(proto, key, make) {
+  Object.defineProperty(proto, key, {
+    configurable: true,
+    enumerable: false,
+    get() {
+      const value = make(this);
+      Object.defineProperty(this, key, { value, configurable: true, writable: true });
+      return value;
+    },
+    set(value) {
+      Object.defineProperty(this, key, { value, configurable: true, writable: true });
+    }
+  });
+}
+var initializer2 = (inst, issues) => {
+  $ZodError.init(inst, issues);
+  inst.name = "ZodError";
+  const proto = Object.getPrototypeOf(inst);
+  if (_installedErrorProtos.has(proto))
+    return;
+  _installedErrorProtos.add(proto);
+  _lazyMethod(proto, "format", (self) => (mapper) => formatError(self, mapper));
+  _lazyMethod(proto, "flatten", (self) => (mapper) => flattenError(self, mapper));
+  _lazyMethod(proto, "addIssue", (self) => (issue) => {
+    self.issues.push(issue);
+    self.message = JSON.stringify(self.issues, jsonStringifyReplacer, 2);
+  });
+  _lazyMethod(proto, "addIssues", (self) => (issues) => {
+    self.issues.push(...issues);
+    self.message = JSON.stringify(self.issues, jsonStringifyReplacer, 2);
+  });
+  Object.defineProperty(proto, "isEmpty", {
+    configurable: true,
+    enumerable: false,
+    get() {
+      return this.issues.length === 0;
+    }
+  });
+};
+var ZodRealError = /* @__PURE__ */ $constructor("ZodError", initializer2, undefined, {
+  Parent: Error
+});
 
-Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.`)}for(let i of e.seen.entries()){let a=i[1];if(t===i[0]){s(i);continue}if(e.external){let d=e.external.registry.get(i[0])?.id;if(t!==i[0]&&d){s(i);continue}}if(e.metadataRegistry.get(i[0])?.id){s(i);continue}if(a.cycle){s(i);continue}if(a.count>1){if(e.reused==="ref")s(i)}}if(e.external)e.sharedDefsExtractedFor=e.external}function Vc(e){let t=e.anyOf;if(!Array.isArray(t)||t.length===0||e.type!==void 0)return;let n=[];for(let r of t){if(!r||typeof r!=="object")return;Vc(r);let o=Object.keys(r);if(o.length!==1||o[0]!=="type")return;let s=r.type;for(let i of Array.isArray(s)?s:[s]){if(typeof i!=="string")return;if(!n.includes(i))n.push(i)}}delete e.anyOf,e.type=n.length===1?n[0]:n}var Xc=new Set(["type","properties","required","additionalProperties"]),Kc=["oneOf","anyOf"];function Wc(e){let t=e.additionalProperties;if(t===void 0||t===!1||typeof t!=="object"||t===null)return null;return Object.keys(t).length?t:null}function or(e){let t=[];for(let s of e){if(typeof s!=="object"||s.type!=="object")return null;for(let i in s)if(!Xc.has(i))return null;t.push(s)}let n={},r=new Set;for(let s of t){for(let i in s.properties){if(Object.prototype.hasOwnProperty.call(n,i))continue;let a=[];for(let d of t){let f=d.properties?.[i]??Wc(d);if(f===null||f===void 0)continue;if(!a.some((g)=>JSON.stringify(g)===JSON.stringify(f)))a.push(f)}let p=a.length===1?a[0]:or(a)??{allOf:a};ie(n,i,p)}for(let i of s.required??[])r.add(i)}let o={type:"object",properties:n};if(r.size)o.required=[...r];if(t.every((s)=>s.additionalProperties===!1))o.additionalProperties=!1;else{let s=[];for(let i of t){let a=Wc(i);if(a&&!s.some((p)=>JSON.stringify(p)===JSON.stringify(a)))s.push(a)}if(s.length===1)o.additionalProperties=s[0];else if(s.length>1)o.additionalProperties={allOf:s}}return o}function sd(e){let t=e.allOf;if(!Array.isArray(t)||t.length<2)return;for(let o of Xc)if(o in e)return;let n=t.filter((o)=>Kc.some((s)=>Array.isArray(o[s]))),r=null;if(!n.length)r=or(t);else{let o=n[0],s=Kc.find((p)=>Array.isArray(o[p]));if(Object.keys(o).length!==1)return;let i=t.filter((p)=>p!==o),a=o[s].map((p)=>or([...i,p]));if(a.some((p)=>!p))return;r={[s]:a}}if(!r)return;delete e.allOf,tt(e,r)}function cr(e,t){let n=e.seen.get(t);if(!n)throw Error("Unprocessed schema. This is a bug in Zod.");let r=(a)=>{let p=e.seen.get(a);if(p.ref===null)return;let d=p.def??p.schema,f={...d},g=p.ref;if(p.ref=null,g){r(g);let x=e.seen.get(g),y=x.schema;if(y.$ref&&(e.target==="draft-07"||e.target==="draft-04"||e.target==="openapi-3.0"))d.allOf=d.allOf??[],d.allOf.push(y);else tt(d,y);if(tt(d,f),a._zod.parent===g)for(let k in d){if(k==="$ref"||k==="allOf")continue;if(!(k in f))delete d[k]}if(y.$ref&&x.def)for(let k in d){if(k==="$ref"||k==="allOf")continue;if(k in x.def&&JSON.stringify(d[k])===JSON.stringify(x.def[k]))delete d[k]}}let b=a._zod.parent;if(b&&b!==g){r(b);let x=e.seen.get(b);if(x?.schema.$ref){if(d.$ref=x.schema.$ref,x.def)for(let y in d){if(y==="$ref"||y==="allOf")continue;if(y in x.def&&JSON.stringify(d[y])===JSON.stringify(x.def[y]))delete d[y]}}}e.override({zodSchema:a,jsonSchema:d,path:p.path??[]})};if(!e.external||e.sharedEmitDoneFor!==e.external){for(let a of[...e.seen.entries()].reverse())r(a[0]);if(e.target!=="openapi-3.0")for(let a of e.seen.entries())Vc(a[1].def??a[1].schema);for(let a of e.deferred)a();if(e.intersections.length){let a=new Map;for(let p of e.seen.values())for(let d of[p.schema,p.def]){let f=d?.allOf;if(!Array.isArray(f))continue;let g=a.get(f);if(g)g.push(d);else a.set(f,[d])}for(let p of e.intersections)for(let d of a.get(p)??[])sd(d)}}let o={};if(e.target==="draft-2020-12")o.$schema="https://json-schema.org/draft/2020-12/schema";else if(e.target==="draft-07")o.$schema="http://json-schema.org/draft-07/schema#";else if(e.target==="draft-04")o.$schema="http://json-schema.org/draft-04/schema#";else if(e.target==="openapi-3.0");if(e.external?.uri){let a=e.external.registry.get(t)?.id;if(!a)throw Error("Schema is missing an `id` property");o.$id=e.external.uri(a)}tt(o,n.defId?n.schema:n.def??n.schema);let s=e.metadataRegistry.get(t)?.id;if(s!==void 0&&o.id===s)delete o.id;let i=e.external?.defs??{};if(!e.external||e.sharedEmitDoneFor!==e.external)for(let a of e.seen.entries()){let p=a[1];if(p.def&&p.defId){if(p.def.id===p.defId)delete p.def.id;ie(i,p.defId,p.def)}}if(e.external)e.sharedEmitDoneFor=e.external;if(e.external);else if(Object.keys(i).length>0)if(e.target==="draft-2020-12")o.$defs=i;else o.definitions=i;try{let a=JSON.parse(JSON.stringify(o));return Object.defineProperty(a,"~standard",{value:{...t["~standard"],jsonSchema:{input:nt(t,"input",e.processors),output:nt(t,"output",e.processors)}},enumerable:!1,writable:!1}),a}catch(a){throw Error("Error converting schema to JSON.")}}function G(e,t){let n=t??{seen:new Set};if(n.seen.has(e))return!1;n.seen.add(e);let r=e._zod.def;if(r.type==="transform")return!0;if(r.type==="array")return G(r.element,n);if(r.type==="set")return G(r.valueType,n);if(r.type==="lazy")return G(r.getter(),n);if(r.type==="promise"||r.type==="optional"||r.type==="nonoptional"||r.type==="nullable"||r.type==="readonly"||r.type==="default"||r.type==="prefault"||r.type==="catch")return G(r.innerType,n);if(r.type==="intersection")return G(r.left,n)||G(r.right,n);if(r.type==="record"||r.type==="map")return G(r.keyType,n)||G(r.valueType,n);if(r.type==="pipe"){if(e._zod.traits.has("$ZodCodec"))return!0;return G(r.in,n)||G(r.out,n)}if(r.type==="object"){for(let o in r.shape)if(G(r.shape[o],n))return!0;return!1}if(r.type==="union"){for(let o of r.options)if(G(o,n))return!0;return!1}if(r.type==="tuple"){for(let o of r.items)if(G(o,n))return!0;if(r.rest&&G(r.rest,n))return!0;return!1}return!1}var Yc=(e,t={})=>(n)=>{let r=sr({...n,processors:t});return F(e,r),ir(r,e),cr(r,e)},nt=(e,t,n={})=>(r)=>{let{libraryOptions:o,target:s}=r??{},i=sr({...o??{},target:s,io:t,processors:n});return F(e,i),ir(i,e),cr(i,e)};var Ae=(e,t,n)=>{if(e[t]===void 0||n>e[t])e[t]=n},je=(e,t,n)=>{if(e[t]===void 0||n<e[t])e[t]=n},Qc=(e,t)=>{Ae(e,"minimum",t),je(e,"maximum",t)},ra=(e,t)=>{if(e.multipleOf??(e.multipleOf=[]),!e.multipleOf.includes(t))e.multipleOf.push(t)},oa=(e,t)=>{e.patterns??(e.patterns=new Set),e.patterns.add(t)},sa=(e,t)=>{e.mime=e.mime?e.mime.filter((n)=>t.includes(n)):[...t]},ia=(e,t)=>{if(e.format=t,t.includes("int"))e.isInt=!0},ea=(e,t)=>Ae(e,"minimum",t.minimum),ta=(e,t)=>je(e,"maximum",t.maximum),na=(e)=>(t,n)=>{ia(t,n.format);let[r,o]=e[n.format];Ae(t,"minimum",r),je(t,"maximum",o)},id={greater_than:(e,t)=>Ae(e,t.inclusive?"minimum":"exclusiveMinimum",t.value),less_than:(e,t)=>je(e,t.inclusive?"maximum":"exclusiveMaximum",t.value),multiple_of:(e,t)=>ra(e,t.value),number_format:na(zt),bigint_format:na(xn),min_length:ea,max_length:ta,length_equals:(e,t)=>Qc(e,t.length),min_size:ea,max_size:ta,size_equals:(e,t)=>Qc(e,t.size),string_format:(e,t)=>{if(ia(e,t.format),t.pattern)oa(e,t.pattern);if(t.format==="base64"||t.format==="base64url")e.contentEncoding=t.format;if(t.local||t.precision===-1)e.laxFormat=!0},mime_type:(e,t)=>sa(e,t.mime)};function se(e){let t={},n=e._zod.def,r=e._zod.traits.has("$ZodCheck")?[e,...n.checks??[]]:n.checks??[];for(let s of r)id[s._zod.def.check]?.(t,s._zod.def);let o=e._zod.bag;if(o.minimum!==void 0)Ae(t,"minimum",o.minimum);if(o.exclusiveMinimum!==void 0)Ae(t,"exclusiveMinimum",o.exclusiveMinimum);if(o.maximum!==void 0)je(t,"maximum",o.maximum);if(o.exclusiveMaximum!==void 0)je(t,"exclusiveMaximum",o.exclusiveMaximum);if(o.multipleOf!==void 0)ra(t,o.multipleOf);if(o.format!==void 0){if(t.format??(t.format=o.format),o.format.includes("int"))t.isInt=!0}if(o.mime)sa(t,o.mime);for(let s of o.patterns??[])oa(t,s);return t}var cd={guid:"uuid",url:"uri",datetime:"date-time",json_string:"json-string",regex:""},ad=new Map([[Mn,vs],[Ot,ks]]),ca=(e)=>ad.get(e)??e,aa=(e,t,n,r)=>{let o=n;o.type="string";let{minimum:s,maximum:i,format:a,patterns:p,contentEncoding:d,laxFormat:f}=se(e);if(typeof s==="number")o.minLength=s;if(typeof i==="number")o.maxLength=i;if(a){if(o.format=cd[a]??a,o.format==="")delete o.format;if(a==="time"||f)delete o.format}if(d)o.contentEncoding=d;if(p&&p.size>0){let g=[...p].map(ca);if(g.length===1)o.pattern=g[0].source;else if(g.length>1)o.allOf=[...g.map((b)=>({...t.target==="draft-07"||t.target==="draft-04"||t.target==="openapi-3.0"?{type:"string"}:{},pattern:b.source}))]}},ua=(e,t,n,r)=>{let o=n,{minimum:s,maximum:i,multipleOf:a,exclusiveMaximum:p,exclusiveMinimum:d,isInt:f}=se(e);o.type=f?"integer":"number";let g=typeof d==="number"&&d>=(s??Number.NEGATIVE_INFINITY),b=typeof p==="number"&&p<=(i??Number.POSITIVE_INFINITY),x=t.target==="draft-04"||t.target==="openapi-3.0";if(g)if(x)o.minimum=d,o.exclusiveMinimum=!0;else o.exclusiveMinimum=d;else if(typeof s==="number")o.minimum=s;if(b)if(x)o.maximum=p,o.exclusiveMaximum=!0;else o.exclusiveMaximum=p;else if(typeof i==="number")o.maximum=i;if(a){let y=new Set;for(let P of a)if(Number.isFinite(P)&&P!==0)y.add(Math.abs(P));else ze(e,t,o,r,`A multipleOf divisor of ${P} cannot be represented in JSON Schema`);let[w,...k]=y;if(w!==void 0)o.multipleOf=w;if(k.length)o.allOf=[...o.allOf??[],...k.map((P)=>({multipleOf:P}))]}},la=(e,t,n,r)=>{n.type="boolean"};var da=(e,t,n,r)=>{if(t.target==="openapi-3.0")n.type="string",n.nullable=!0,n.enum=[null];else n.type="null"};var pa=(e,t,n,r)=>{n.not={}};var fa=(e,t,n,r)=>{};var ma=(e,t,n,r)=>{let o=e._zod.def,s=Je(o.entries);if(s.length===0){n.not={};return}if(s.every((i)=>typeof i==="number"))n.type="number";if(s.every((i)=>typeof i==="string"))n.type="string";n.enum=s},ha=(e,t,n,r)=>{let o=e._zod.def;if(o.values.length===0){n.not={};return}let s=[];for(let i of o.values)if(i===void 0){if(ze(e,t,n,r,"Literal `undefined` cannot be represented in JSON Schema"))return}else if(typeof i==="bigint"){if(ze(e,t,n,r,"BigInt literals cannot be represented in JSON Schema"))return;s.push(Number(i))}else s.push(i);if(s.length===0);else if(s.length===1){let i=s[0];if(n.type=i===null?"null":typeof i,t.target==="draft-04"||t.target==="openapi-3.0")n.enum=[i];else n.const=i}else{if(s.every((i)=>typeof i==="number"))n.type="number";if(s.every((i)=>typeof i==="string"))n.type="string";if(s.every((i)=>typeof i==="boolean"))n.type="boolean";if(s.every((i)=>i===null))n.type="null";n.enum=s}};var za=(e,t,n,r)=>{ze(e,t,n,r,"Custom types cannot be represented in JSON Schema")};var ga=(e,t,n,r)=>{ze(e,t,n,r,"Transforms cannot be represented in JSON Schema")};var _a=(e,t,n,r)=>{let o=n,s=e._zod.def,{minimum:i,maximum:a}=se(e);if(typeof i==="number")o.minItems=i;if(typeof a==="number")o.maxItems=a;o.type="array",o.items=F(s.element,t,{...r,path:[...r.path,"items"]})};function Ft(e){let t=e._zod.def;if(t.type==="pipe"&&t.in._zod.traits.has("$ZodTransform"))return Ft(t.out);if(t.type==="catch")return Ft(t.innerType);return e._zod.optin}var ba=(e,t,n,r)=>{let o=n,s=e._zod.def,i=s.shape;if(Object.getOwnPropertySymbols(i).length&&ze(e,t,o,r,"Symbol keys cannot be represented in JSON Schema"))return;o.type="object",o.properties={};for(let d in i)ie(o.properties,d,F(i[d],t,{...r,path:[...r.path,"properties",d]}));let p=[];for(let d of Object.keys(i)){let f=s.shape[d];if(t.io==="input"?Ft(f)===void 0:f._zod.optout===void 0)p.push(d)}if(p.length>0)o.required=p;if(s.catchall?._zod.def.type==="never")o.additionalProperties=!1;else if(!s.catchall){if(t.io==="output")o.additionalProperties=!1}else if(s.catchall)o.additionalProperties=F(s.catchall,t,{...r,path:[...r.path,"additionalProperties"]})},xa=(e,t,n,r)=>{let o=e._zod.def,s=o.inclusive===!1,i=o.options.map((a,p)=>F(a,t,{...r,path:[...r.path,s?"oneOf":"anyOf",p]}));if(s)n.oneOf=i;else n.anyOf=i},ya=(e,t,n,r)=>{let o=e._zod.def,s=F(o.left,t,{...r,path:[...r.path,"allOf",0]}),i=F(o.right,t,{...r,path:[...r.path,"allOf",1]}),a=(d)=>("allOf"in d)&&Object.keys(d).length===1,p=[...a(s)?s.allOf:[s],...a(i)?i.allOf:[i]];n.allOf=p,t.intersections.push(p)};function ar(e,t,n){if(t.$ref){if(n.has(t))return t;n.add(t);let y=e.get(t)?.def;if(!y)return t;let w=ar(e,y,n);return w===y?t:w}for(let y of["anyOf","oneOf"]){let w=t[y];if(!Array.isArray(w))continue;let k=w.map((P)=>ar(e,P,n));if(k.some((P,U)=>P!==w[U]))t={...t,[y]:k}}let r=Array.isArray(t.type)?t.type:[t.type],o=!r.includes("string")&&r.some((y)=>y==="number"||y==="integer"),s=t.enum??(t.const!==void 0?[t.const]:void 0);if(!o&&!s?.some((y)=>typeof y==="number"))return t;let{minimum:i,maximum:a,exclusiveMinimum:p,exclusiveMaximum:d,multipleOf:f,format:g,id:b,...x}=t;if(x.enum)x.enum=x.enum.map((y)=>typeof y==="number"?String(y):y);else if(typeof x.const==="number")x.const=String(x.const);if(!o)return x;if(x.type="string",!s)x.pattern=(r.includes("number")?We:Rn).source;return x}var ur=new WeakMap;function ud(e){let t=new Map;for(let r of e.seen.values())if(r.def&&!t.has(r.schema))t.set(r.schema,r);let n=new Map;for(let r of ur.get(e)??[]){let o=e.seen.get(r),s=(o?.def??o?.schema)?.propertyNames;if(!s||s===!0||n.has(s))continue;let i=ar(t,s,new Set);if(i!==s)n.set(s,i)}if(!n.size)return;for(let r of e.seen.values())for(let o of[r.schema,r.def]){let s=o&&n.get(o.propertyNames);if(s)o.propertyNames=s}}var wa=(e,t,n,r)=>{let o=n,s=e._zod.def;o.type="object";let i=s.keyType,a=se(i).patterns;if(s.mode==="loose"&&a&&a.size>0){let f=F(s.valueType,t,{...r,path:[...r.path,"patternProperties","*"]});o.patternProperties={};for(let g of a)ie(o.patternProperties,ca(g).source,f)}else{if(t.target==="draft-07"||t.target==="draft-2020-12"){o.propertyNames=F(s.keyType,t,{...r,path:[...r.path,"propertyNames"]});let f=ur.get(t);if(!f)f=[],ur.set(t,f),t.deferred.push(()=>ud(t));f.push(e)}o.additionalProperties=F(s.valueType,t,{...r,path:[...r.path,"additionalProperties"]})}let p=i._zod.values,d=t.io==="input"&&Ft(s.valueType)!==void 0;if(p&&!s.partial&&!d){let f=[...p].filter((g)=>typeof g==="string"||typeof g==="number");if(f.length>0)o.required=f.map(String)}},va=(e,t,n,r)=>{let o=e._zod.def,s=F(o.innerType,t,r),i=t.seen.get(e);if(t.target==="openapi-3.0")i.ref=o.innerType,n.nullable=!0;else n.anyOf=[s,{type:"null"}]},ka=(e,t,n,r)=>{let o=e._zod.def;F(o.innerType,t,r);let s=t.seen.get(e);s.ref=o.innerType},lr=Symbol();function Sa(e,t,n,r,o){let s=!1,i=JSON.stringify(e,(a,p)=>{if(typeof p!=="bigint")return p;return s=!0,null});if(!s)return JSON.parse(i);return ze(t,n,r,o,"BigInt defaults cannot be represented in JSON Schema"),lr}var $a=(e,t,n,r)=>{let o=e._zod.def;F(o.innerType,t,r);let s=t.seen.get(e);s.ref=o.innerType;let i=Sa(o.defaultValue,e,t,n,r);if(i!==lr)n.default=i},Pa=(e,t,n,r)=>{let o=e._zod.def;F(o.innerType,t,r);let s=t.seen.get(e);if(s.ref=o.innerType,t.io!=="input")return;let i=Sa(o.defaultValue,e,t,n,r);if(i!==lr)n._prefault=i},Ia=(e,t,n,r)=>{let o=e._zod.def;F(o.innerType,t,r);let s=t.seen.get(e);s.ref=o.innerType;let i;try{i=o.catchValue(void 0)}catch{ze(e,t,n,r,"Dynamic catch values are not supported in JSON Schema");return}n.default=i},Ea=(e,t,n,r)=>{let o=e._zod.def,s=o.in._zod.traits.has("$ZodTransform"),i=t.io==="input"?s?o.out:o.in:o.out;F(i,t,r);let a=t.seen.get(e);a.ref=i},Ca=(e,t,n,r)=>{let o=e._zod.def;F(o.innerType,t,r);let s=t.seen.get(e);s.ref=o.innerType,n.readOnly=!0};var dr=(e,t,n,r)=>{let o=e._zod.def;F(o.innerType,t,r);let s=t.seen.get(e);s.ref=o.innerType};var Ra=new WeakSet([Object.prototype,Error.prototype]);function Ht(e,t,n){Object.defineProperty(e,t,{configurable:!0,enumerable:!1,get(){let r=n(this);return Object.defineProperty(this,t,{value:r,configurable:!0,writable:!0}),r},set(r){Object.defineProperty(this,t,{value:r,configurable:!0,writable:!0})}})}var _d=(e,t)=>{Yo.init(e,t),e.name="ZodError";let n=Object.getPrototypeOf(e);if(Ra.has(n))return;Ra.add(n),Ht(n,"format",(r)=>(o)=>$n(r,o)),Ht(n,"flatten",(r)=>(o)=>Sn(r,o)),Ht(n,"addIssue",(r)=>(o)=>{r.issues.push(o),r.message=JSON.stringify(r.issues,Ge,2)}),Ht(n,"addIssues",(r)=>(o)=>{r.issues.push(...o),r.message=JSON.stringify(r.issues,Ge,2)}),Object.defineProperty(n,"isEmpty",{configurable:!0,enumerable:!1,get(){return this.issues.length===0}})};var te=_("ZodError",_d,void 0,{Parent:Error});var Ta=kt(te),Oa=St(te),Za=$t(te),Aa=Pt(te),ja=es(te),Na=ts(te),Ma=ns(te),Da=rs(te),La=os(te),Ua=ss(te),qa=is(te),Fa=cs(te);function xd(){if(!V.localeError)X(Hn())}function Gt(){if(!V.memoizer)X({memoizer:Bn()})}var M=_("ZodType",(e,t)=>(xd(),A.init(e,t),e.def=t,e.type=t.type,e),{check(...e){let t=this.def;return this.clone(ee(t,{checks:[...t.checks??[],...e.map((n)=>typeof n==="function"?{_zod:{check:n,def:{check:"custom"},onattach:[]}}:n)]}),{parent:!0})},with(...e){return this.check(...e)},clone(e,t){return ce(this,e,t)},brand(){return this},register(e,t){return e.add(this,t),this},refine(e,t){return this.check(mp(e,t))},superRefine(e,t){return this.check(hp(e,t))},overwrite(e){return this.check(ye(e))},optional(){return Ha(this)},exactOptional(){return tp(this)},nullable(){return Ja(this)},nullish(){return Ha(Ja(this))},nonoptional(e){return cp(this,e)},array(){return C(this)},or(e){return S([this,e])},and(e){return pe(this,e)},transform(e){return Ga(this,eu(e))},default(e){return op(this,e)},prefault(e){return ip(this,e)},catch(e){return up(this,e)},pipe(e){return Ga(this,e)},readonly(){return pp(this)},describe(e){let t=this.clone();return xe.add(t,{description:e}),t},meta(...e){if(e.length===0)return xe.get(this);let t=this.clone();return xe.add(t,e[0]),t},isOptional(){return this.safeParse(void 0).success},isNullable(){return this.safeParse(null).success},apply(e,...t){return t.length===0?e(this):e(this,...t)},get "~standard"(){return yt(this,"~standard",{...Nn(this),jsonSchema:{input:nt(this,"input"),output:nt(this,"output")}})},set "~standard"(e){he(this,"~standard",e)},parse:function e(t,n){return Ta(this,t,n,{callee:e})},parseAsync:async function e(t,n){return await Oa(this,t,n,{callee:e})},safeParse(e,t){return Za(this,e,t)},async safeParseAsync(e,t){return Aa(this,e,t)},get spa(){return this?.safeParseAsync},set spa(e){he(this,"spa",e)},validate(e,t){return Pn(this,e,t)},validateAsync(e,t){return In(this,e,t)},encode:function e(t,n){return ja(this,t,n,{callee:e})},decode:function e(t,n){return Na(this,t,n,{callee:e})},encodeAsync:async function e(t,n){return await Ma(this,t,n,{callee:e})},decodeAsync:async function e(t,n){return await Da(this,t,n,{callee:e})},safeEncode(e,t){return La(this,e,t)},safeDecode(e,t){return Ua(this,e,t)},async safeEncodeAsync(e,t){return qa(this,e,t)},async safeDecodeAsync(e,t){return Fa(this,e,t)},toJSONSchema(e){return Yc(this,{})(e)},get description(){return xe.get(this)?.description},get _def(){return this._zod.def}}),Ka=_("_ZodString",(e,t)=>{Tt.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>aa(e,n,r,o)},Jo({format:(e)=>se(e).format??null,minLength:(e)=>se(e).minimum??null,maxLength:(e)=>se(e).maximum??null},{regex(...e){return this.check(Gn(...e))},includes(...e){return this.check(Vn(...e))},startsWith(...e){return this.check(Xn(...e))},endsWith(...e){return this.check(Yn(...e))},min(...e){return this.check(Ze(...e))},max(...e){return this.check(Ut(...e))},length(...e){return this.check(qt(...e))},nonempty(...e){return this.check(Ze(1,...e))},lowercase(e){return this.check(Kn(e))},uppercase(e){return this.check(Wn(e))},trim(){return this.check(er())},normalize(...e){return this.check(Qn(...e))},toLowerCase(){return this.check(tr())},toUpperCase(){return this.check(nr())},slugify(){return this.check(rr())}})),yd=_("ZodString",(e,t)=>{Tt.init(e,t),Ka.init(e,t)},{email(e){return this.check(fc($d,e))},url(e){return this.check(Jn(Wa,e))},jwt(e){return this.check(Oc(qd,e))},emoji(e){return this.check(bc(Id,e))},guid(e){return this.check(mc(Pd,e))},uuid(e){return this.check(hc(Jt,e))},uuidv4(e){return this.check(zc(Jt,e))},uuidv6(e){return this.check(gc(Jt,e))},uuidv7(e){return this.check(_c(Jt,e))},nanoid(e){return this.check(xc(Ed,e))},cuid(e){return this.check(yc(Cd,e))},cuid2(e){return this.check(wc(Rd,e))},ulid(e){return this.check(vc(Td,e))},base64(e){return this.check(Cc(Dd,e))},base64url(e){return this.check(Rc(Ld,e))},xid(e){return this.check(kc(Od,e))},ksuid(e){return this.check(Sc(Zd,e))},ipv4(e){return this.check($c(Ad,e))},ipv6(e){return this.check(Pc(jd,e))},cidrv4(e){return this.check(Ic(Nd,e))},cidrv6(e){return this.check(Ec(Md,e))},e164(e){return this.check(Tc(Ud,e))},datetime(e){return this.check(Zc(wd,e))},date(e){return this.check(Ac(vd,e))},time(e){return this.check(jc(kd,e))},duration(e){return this.check(Nc(Sd,e))}});function c(e){return pc(yd,e)}var q=_("ZodStringFormat",(e,t)=>{j.init(e,t),Ka.init(e,t)}),wd=_("ZodISODateTime",(e,t)=>{xi.init(e,t),q.init(e,t)}),vd=_("ZodISODate",(e,t)=>{yi.init(e,t),q.init(e,t)}),kd=_("ZodISOTime",(e,t)=>{wi.init(e,t),q.init(e,t)}),Sd=_("ZodISODuration",(e,t)=>{vi.init(e,t),q.init(e,t)}),$d=_("ZodEmail",(e,t)=>{ui.init(e,t),q.init(e,t)});var Pd=_("ZodGUID",(e,t)=>{ci.init(e,t),q.init(e,t)});var Jt=_("ZodUUID",(e,t)=>{ai.init(e,t),q.init(e,t)});var Wa=_("ZodURL",(e,t)=>{pi.init(e,t),q.init(e,t)});function Va(e){return Jn(Wa,e)}var Id=_("ZodEmoji",(e,t)=>{fi.init(e,t),q.init(e,t)});var Ed=_("ZodNanoID",(e,t)=>{mi.init(e,t),q.init(e,t)});var Cd=_("ZodCUID",(e,t)=>{hi.init(e,t),q.init(e,t)});var Rd=_("ZodCUID2",(e,t)=>{zi.init(e,t),q.init(e,t)});var Td=_("ZodULID",(e,t)=>{gi.init(e,t),q.init(e,t)});var Od=_("ZodXID",(e,t)=>{_i.init(e,t),q.init(e,t)});var Zd=_("ZodKSUID",(e,t)=>{bi.init(e,t),q.init(e,t)});var Ad=_("ZodIPv4",(e,t)=>{ki.init(e,t),q.init(e,t)});var jd=_("ZodIPv6",(e,t)=>{$i.init(e,t),q.init(e,t)});var Nd=_("ZodCIDRv4",(e,t)=>{Pi.init(e,t),q.init(e,t)});var Md=_("ZodCIDRv6",(e,t)=>{Ii.init(e,t),q.init(e,t)});var Dd=_("ZodBase64",(e,t)=>{Ci.init(e,t),q.init(e,t)});var Ld=_("ZodBase64URL",(e,t)=>{Ri.init(e,t),q.init(e,t)});var Ud=_("ZodE164",(e,t)=>{Ti.init(e,t),q.init(e,t)});var qd=_("ZodJWT",(e,t)=>{Oi.init(e,t),q.init(e,t)});var Xa=_("ZodNumber",(e,t)=>{Dn.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>ua(e,n,r,o),e.isFinite=!0},Jo({minValue:(e)=>{let{minimum:t,exclusiveMinimum:n}=se(e);return Math.max(t??Number.NEGATIVE_INFINITY,n??Number.NEGATIVE_INFINITY)},maxValue:(e)=>{let{maximum:t,exclusiveMaximum:n}=se(e);return Math.min(t??Number.POSITIVE_INFINITY,n??Number.POSITIVE_INFINITY)},isInt:(e)=>{let{isInt:t,multipleOf:n}=se(e);return!!t||!!n?.some(Number.isSafeInteger)},format:(e)=>se(e).format??null},{gt(e,t){return this.check(Dt(e,t))},gte(e,t){return this.check(et(e,t))},min(e,t){return this.check(et(e,t))},lt(e,t){return this.check(Mt(e,t))},lte(e,t){return this.check(Qe(e,t))},max(e,t){return this.check(Qe(e,t))},int(e){return this.check(ne(e))},safe(e){return this.check(ne(e))},positive(e){return this.check(Dt(0,e))},nonnegative(e){return this.check(et(0,e))},negative(e){return this.check(Mt(0,e))},nonpositive(e){return this.check(Qe(0,e))},multipleOf(e,t){return this.check(Lt(e,t))},step(e,t){return this.check(Lt(e,t))},finite(){return this}}));function D(e){return Mc(Xa,e)}var Fd=_("ZodNumberFormat",(e,t)=>{Zi.init(e,t),Xa.init(e,t)});function ne(e){return Dc(Fd,e)}var Bd=_("ZodBoolean",(e,t)=>{Ai.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>la(e,n,r,o)});function H(e){return Lc(Bd,e)}var Hd=_("ZodNull",(e,t)=>{ji.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>da(e,n,r,o)});function Kt(e){return Uc(Hd,e)}var Jd=_("ZodUnknown",(e,t)=>{Ni.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>fa(e,n,r,o)});function m(){return qc(Jd)}var Gd=_("ZodNever",(e,t)=>{Mi.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>pa(e,n,r,o)});function Kd(e){return Fc(Gd,e)}var Wd=_("ZodArray",(e,t)=>{Gt(),Di.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>_a(e,n,r,o),e.element=t.element},{min(e,t){return this.check(Ze(e,t))},nonempty(e){return this.check(Ze(1,e))},max(e,t){return this.check(Ut(e,t))},length(e,t){return this.check(qt(e,t))},unwrap(){return this.element}});function C(e,t){return Bc(Wd,e,t)}var Ya=_("ZodObject",(e,t)=>{Gt(),qi.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>ba(e,n,r,o),Pl(e,"shape",(n)=>n._zod.def.shape,!1)},{keyof(){return Yd(Object.keys(this._zod.def.shape))},catchall(e){return this.clone(ee(this._zod.def,{catchall:e}))},passthrough(){return this.clone(ee(this._zod.def,{catchall:m()}))},loose(){return this.clone(ee(this._zod.def,{catchall:m()}))},strict(){return this.clone(ee(this._zod.def,{catchall:Kd()}))},strip(){return this.clone(ee(this._zod.def,{catchall:void 0}))},extend(e){return bl(this,e)},safeExtend(e){return xl(this,e)},merge(e){return yl(this,e)},pick(e){return gl(this,e)},omit(e){return _l(this,e)},partial(...e){return qo(tu,this,e[0])},exactPartial(...e){return qo(nu,this,e[0],"exactPartial")},required(...e){return wl(ru,this,e[0])}});function l(e,t){let n={type:"object",shape:e??{},...v(t)};return new Ya(n)}function Qa(e,t){return new Ya({type:"object",shape:e,catchall:m(),...v(t)})}var Vd=_("ZodUnion",(e,t)=>{Fi.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>xa(e,n,r,o),e.options=t.options});function S(e,t){return new Vd({type:"union",options:e,...v(t)})}var Xd=_("ZodIntersection",(e,t)=>{Bi.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>ya(e,n,r,o)});function pe(e,t){return new Xd({type:"intersection",left:e,right:t})}var Ba=_("ZodRecord",(e,t)=>{Gt(),Hi.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>wa(e,n,r,o),e.keyType=t.keyType,e.valueType=t.valueType});function h(e,t,n){if(!t||!t._zod)return new Ba({type:"record",keyType:c(),valueType:e,...v(t)});return new Ba({type:"record",keyType:e,valueType:t,...v(n)})}var pr=_("ZodEnum",(e,t)=>{Ji.init(e,t),M.init(e,t),e._zod.processJSONSchema=(r,o,s)=>ma(e,r,o,s),e.enum=t.entries,e.options=[...e._zod.values];let n=new Set(Object.keys(t.entries));e.extract=(r,o)=>{let s={};for(let i of r)if(n.has(i))s[i]=t.entries[i];else throw Error(`Key ${i} not found in enum`);return new pr({...t,checks:[],...v(o),entries:s})},e.exclude=(r,o)=>{let s={...t.entries};for(let i of r)if(n.has(i))delete s[i];else throw Error(`Key ${i} not found in enum`);return new pr({...t,checks:[],...v(o),entries:s})}});function Yd(e,t){let n=Array.isArray(e)?Object.fromEntries(e.map((r)=>[r,r])):e;return new pr({type:"enum",entries:n,...v(t)})}var Qd=_("ZodLiteral",(e,t)=>{Gi.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>ha(e,n,r,o),e.values=new Set(t.values),Object.defineProperty(e,"value",{get(){if(t.values.length>1)throw Error("This schema contains multiple valid literal values. Use `.values` instead.");return t.values[0]}})});function z(e,t){return new Qd({type:"literal",values:Array.isArray(e)?e:[e],...v(t)})}var ep=_("ZodTransform",(e,t)=>{Gt(),Ki.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>ga(e,n,r,o),e._zod.parse=(n,r)=>{if(r.direction==="backward")throw new Ke(e.constructor.name);n.addIssue=(s)=>{if(typeof s==="string")n.issues.push(Ie(s,n.value,t));else{let i=s;if(i.fatal)i.continue=!1;if(i.code??(i.code="custom"),!("input"in i))i.input=n.value;i.inst??(i.inst=e),n.issues.push(Ie(i))}};let o=t.transform(n.value,n);if(o instanceof Promise)return o.then((s)=>(n.value=s,n));return n.value=o,n}});function eu(e){return new ep({type:"transform",transform:e})}var tu=_("ZodOptional",(e,t)=>{Ln.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>dr(e,n,r,o),e.unwrap=()=>e._zod.def.innerType});function Ha(e){return new tu({type:"optional",innerType:e})}var nu=_("ZodExactOptional",(e,t)=>{Wi.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>dr(e,n,r,o),e.unwrap=()=>e._zod.def.innerType});function tp(e){return new nu({type:"optional",innerType:e})}var np=_("ZodNullable",(e,t)=>{Vi.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>va(e,n,r,o),e.unwrap=()=>e._zod.def.innerType});function Ja(e){return new np({type:"nullable",innerType:e})}var rp=_("ZodDefault",(e,t)=>{Xi.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>$a(e,n,r,o),e.unwrap=()=>e._zod.def.innerType,e.removeDefault=e.unwrap});function op(e,t){return new rp({type:"default",innerType:e,get defaultValue(){return typeof t==="function"?t():_n(t)}})}var sp=_("ZodPrefault",(e,t)=>{Yi.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>Pa(e,n,r,o),e.unwrap=()=>e._zod.def.innerType});function ip(e,t){return new sp({type:"prefault",innerType:e,get defaultValue(){return typeof t==="function"?t():_n(t)}})}var ru=_("ZodNonOptional",(e,t)=>{Qi.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>ka(e,n,r,o),e.unwrap=()=>e._zod.def.innerType});function cp(e,t){return new ru({type:"nonoptional",innerType:e,...v(t)})}var ap=_("ZodCatch",(e,t)=>{ec.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>Ia(e,n,r,o),e.unwrap=()=>e._zod.def.innerType,e.removeCatch=e.unwrap});function up(e,t){return new ap({type:"catch",innerType:e,catchValue:typeof t==="function"?t:Go(t)})}var ou=_("ZodPipe",(e,t)=>{Un.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>Ea(e,n,r,o),e.in=t.in,e.out=t.out});function Ga(e,t){return new ou({type:"pipe",in:e,out:t})}var lp=_("ZodPreprocess",(e,t)=>{ou.init(e,t),tc.init(e,t)}),dp=_("ZodReadonly",(e,t)=>{nc.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>Ca(e,n,r,o),e.unwrap=()=>e._zod.def.innerType});function pp(e){return new dp({type:"readonly",innerType:e})}var fp=_("ZodCustom",(e,t)=>{rc.init(e,t),M.init(e,t),e._zod.processJSONSchema=(n,r,o)=>za(e,n,r,o)});function mp(e,t={}){return Hc(fp,e,t)}function hp(e,t){return Jc(e,t)}function su(e,t){return new lp({type:"pipe",in:eu(e),out:t})}var iu=Symbol("skippedItem");function u(e,t){return e.catch(t)}function fe(e,t){let n=e.catch(t);return m().transform((r,o)=>{if(r!==void 0)return n.parse(r);return o.addIssue({code:"custom",message:"Required value is missing"}),wt})}function au(e,t){if(e===null||typeof e!=="object"||Array.isArray(e))return;let n=e[t];return typeof n==="string"?n:void 0}function Ee(e,t,n){return e.superRefine((r,o)=>{let s=au(r,t);if(s!==void 0&&n.includes(s))o.addIssue({code:"custom",path:[t],message:`${t} ${JSON.stringify(s)} is reserved by a known variant, but the value does not match that variant's schema`})})}function Ce(e,t,n){return m().transform((r,o)=>{let s=e.safeParse(r);if(!s.success){for(let p of s.error.issues)o.addIssue({...p,input:r});return wt}let i=s.data,a=au(r,t);if(a!==void 0&&!n.includes(a)){let p=r;for(let[d,f]of Object.entries(p)){if(d==="__proto__")continue;if(!Object.hasOwn(i,d))i[d]=f}}return i})}function uu(e,t){return su((n)=>{if(n===null||typeof n!=="object"||Array.isArray(n))return n;let r=n,o=r[t];if(o===void 0||o===null||typeof o==="string")return n;let s={...r};return delete s[t],s},e)}function L(e){return C(e.catch(iu)).transform((t)=>t.filter((n)=>n!==iu))}var we=S([D(),c()]).nullable(),O=c(),mr=l({sessionId:O,path:c(),content:c(),_meta:u(h(c(),m()).nullish(),()=>{return})}),hr=l({sessionId:O,path:c(),line:ne().gte(0).max(4294967295,{error:"Invalid value: Expected uint32 to be <= 4294967295"}).nullish(),limit:ne().gte(0).max(4294967295,{error:"Invalid value: Expected uint32 to be <= 4294967295"}).nullish(),_meta:u(h(c(),m()).nullish(),()=>{return})}),zr=c(),lu=S([z("read"),z("edit"),z("delete"),z("move"),z("search"),z("execute"),z("think"),z("fetch"),z("switch_mode"),z("other")]),du=S([z("pending"),z("in_progress"),z("completed"),z("failed")]),zp=S([z("assistant"),z("user")]),rt=l({audience:u(L(zp).nullish(),()=>{return}),lastModified:u(c().nullish(),()=>{return}),priority:u(D().nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),gp=l({annotations:u(rt.nullish(),()=>{return}),text:c(),_meta:u(h(c(),m()).nullish(),()=>{return})}),_p=l({annotations:u(rt.nullish(),()=>{return}),data:c(),mimeType:c(),uri:u(c().nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),bp=l({annotations:u(rt.nullish(),()=>{return}),data:c(),mimeType:c(),_meta:u(h(c(),m()).nullish(),()=>{return})}),xp=l({annotations:u(rt.nullish(),()=>{return}),description:u(c().nullish(),()=>{return}),mimeType:u(c().nullish(),()=>{return}),name:c(),size:u(D().nullish(),()=>{return}),title:u(c().nullish(),()=>{return}),uri:c(),_meta:u(h(c(),m()).nullish(),()=>{return})}),yp=l({mimeType:u(c().nullish(),()=>{return}),text:c(),uri:c(),_meta:u(h(c(),m()).nullish(),()=>{return})}),wp=l({blob:c(),mimeType:u(c().nullish(),()=>{return}),uri:c(),_meta:u(h(c(),m()).nullish(),()=>{return})}),vp=S([yp,wp]),kp=l({annotations:u(rt.nullish(),()=>{return}),resource:vp,_meta:u(h(c(),m()).nullish(),()=>{return})}),ve=S([gp.and(l({type:z("text")})),_p.and(l({type:z("image")})),bp.and(l({type:z("audio")})),xp.and(l({type:z("resource_link")})),kp.and(l({type:z("resource")}))]),Sp=l({content:ve,_meta:u(h(c(),m()).nullish(),()=>{return})}),$p=l({path:c(),oldText:u(c().nullish(),()=>{return}),newText:c(),_meta:u(h(c(),m()).nullish(),()=>{return})}),Ne=c(),Pp=l({terminalId:Ne,_meta:u(h(c(),m()).nullish(),()=>{return})}),pu=S([Sp.and(l({type:z("content")})),$p.and(l({type:z("diff")})),Pp.and(l({type:z("terminal")}))]),fu=l({path:c(),line:u(ne().gte(0).max(4294967295,{error:"Invalid value: Expected uint32 to be <= 4294967295"}).nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),mu=l({toolCallId:zr,kind:u(lu.nullish(),()=>{return}),status:u(du.nullish(),()=>{return}),title:u(c().nullish(),()=>{return}),name:u(c().nullish(),()=>{return}),content:u(L(pu).nullish(),()=>{return}),locations:u(L(fu).nullish(),()=>{return}),rawInput:u(m().optional(),()=>{return}),rawOutput:u(m().optional(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),hu=c(),Ip=S([z("allow_once"),z("allow_always"),z("reject_once"),z("reject_always")]),Ep=l({optionId:hu,name:c(),kind:Ip,_meta:u(h(c(),m()).nullish(),()=>{return})}),gr=l({sessionId:O,toolCall:mu,options:C(Ep),_meta:u(h(c(),m()).nullish(),()=>{return})}),zu=l({name:c(),value:c(),_meta:u(h(c(),m()).nullish(),()=>{return})}),_r=l({sessionId:O,command:c(),args:C(c()).optional(),env:C(zu).optional(),cwd:c().nullish(),outputByteLimit:D().nullish(),_meta:u(h(c(),m()).nullish(),()=>{return})}),br=l({sessionId:O,terminalId:Ne,_meta:u(h(c(),m()).nullish(),()=>{return})}),xr=l({sessionId:O,terminalId:Ne,_meta:u(h(c(),m()).nullish(),()=>{return})}),yr=l({sessionId:O,terminalId:Ne,_meta:u(h(c(),m()).nullish(),()=>{return})}),wr=l({sessionId:O,terminalId:Ne,_meta:u(h(c(),m()).nullish(),()=>{return})}),ot=l({sessionId:O,toolCallId:u(zr.nullish(),()=>{return})}),st=l({requestId:we}),Cp=z("object"),Rp=S([z("email"),z("uri"),z("date"),z("date-time")]),gu=l({const:c(),title:c(),description:u(c().nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),vr=l({title:u(c().nullish(),()=>{return}),description:u(c().nullish(),()=>{return}),minLength:ne().gte(0).max(4294967295,{error:"Invalid value: Expected uint32 to be <= 4294967295"}).nullish(),maxLength:ne().gte(0).max(4294967295,{error:"Invalid value: Expected uint32 to be <= 4294967295"}).nullish(),pattern:c().nullish(),format:Rp.nullish(),default:u(c().nullish(),()=>{return}),enum:C(c()).nullish(),oneOf:C(gu).nullish(),_meta:u(h(c(),m()).nullish(),()=>{return})}),kr=l({title:u(c().nullish(),()=>{return}),description:u(c().nullish(),()=>{return}),minimum:D().nullish(),maximum:D().nullish(),default:u(D().nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Sr=l({title:u(c().nullish(),()=>{return}),description:u(c().nullish(),()=>{return}),minimum:D().nullish(),maximum:D().nullish(),default:u(D().nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),$r=l({title:u(c().nullish(),()=>{return}),description:u(c().nullish(),()=>{return}),default:u(H().nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Pr=l({enum:C(c()),_meta:u(h(c(),m()).nullish(),()=>{return})}),_u=l({anyOf:C(gu),_meta:u(h(c(),m()).nullish(),()=>{return})}),Tp=Ce(S([Pr.and(l({type:z("string")})),Ee(l({type:c()}),"type",["string"]),_u]),"type",["string"]),Ir=l({title:u(c().nullish(),()=>{return}),description:u(c().nullish(),()=>{return}),minItems:D().nullish(),maxItems:D().nullish(),items:Tp,default:u(L(c()).nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Op=Ce(S([vr.and(l({type:z("string")})),kr.and(l({type:z("number")})),Sr.and(l({type:z("integer")})),$r.and(l({type:z("boolean")})),Ir.and(l({type:z("array")})),Ee(l({type:c()}),"type",["array","boolean","integer","number","string"])]),"type",["array","boolean","integer","number","string"]),Zp=l({type:u(Cp.optional().default("object"),()=>"object"),title:u(c().nullish(),()=>{return}),properties:h(c(),Op).optional().default({}),required:C(c()).nullish(),description:u(c().nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Er=pe(S([ot,st]),l({requestedSchema:Zp})),bu=c(),Cr=pe(S([ot,st]),l({elicitationId:bu,url:Va()})),Rr=Ce(pe(S([Er.and(l({mode:z("form")})),Cr.and(l({mode:z("url")})),Ee(pe(S([ot,st]),l({mode:c()})),"mode",["form","url"])]),l({message:c(),_meta:u(h(c(),m()).nullish(),()=>{return})})),"mode",["form","url"]),Tr=c(),xu=c(),Ap=l({serverId:Tr,requestId:xu,method:c(),params:h(c(),m()).nullish(),_meta:u(h(c(),m()).nullish(),()=>{return})}),yu=m(),h_=l({id:we,method:c(),params:S([mr,hr,gr,_r,br,xr,yr,wr,Rr,Ap,yu]).nullish()}),wu=ne().gte(0).lte(65535),jp=l({image:u(H().optional().default(!1),()=>!1),audio:u(H().optional().default(!1),()=>!1),embeddedContext:u(H().optional().default(!1),()=>!1),_meta:u(h(c(),m()).nullish(),()=>{return})}),Np=l({http:u(H().optional().default(!1),()=>!1),sse:u(H().optional().default(!1),()=>!1),acp:u(H().optional().default(!1),()=>!1),_meta:u(h(c(),m()).nullish(),()=>{return})}),Mp=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),Dp=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),Lp=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),Up=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),qp=l({override:u(Up.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Fp=l({mode:u(qp.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Bp=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),Hp=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),Jp=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),Gp=l({list:u(Mp.nullish(),()=>{return}),delete:u(Dp.nullish(),()=>{return}),additionalDirectories:u(Lp.nullish(),()=>{return}),systemPrompt:u(Fp.nullish(),()=>{return}),fork:u(Bp.nullish(),()=>{return}),resume:u(Hp.nullish(),()=>{return}),close:u(Jp.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Kp=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),Wp=l({logout:u(Kp.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Vp=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),Xp=l({loadSession:u(H().optional().default(!1),()=>!1),promptCapabilities:u(jp.optional().default({image:!1,audio:!1,embeddedContext:!1}),()=>({image:!1,audio:!1,embeddedContext:!1})),mcpCapabilities:u(Np.optional().default({http:!1,sse:!1,acp:!1}),()=>({http:!1,sse:!1,acp:!1})),sessionCapabilities:u(Gp.optional().default({}),()=>({})),auth:u(Wp.optional().default({}),()=>({})),providers:u(Vp.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Or=c(),Yp=l({id:Or,name:c(),description:u(c().nullish(),()=>{return}),args:C(c()).optional(),env:h(c(),c()).optional(),_meta:u(h(c(),m()).nullish(),()=>{return})}),Qp=l({id:Or,name:c(),description:u(c().nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),ef=S([Yp.and(l({type:z("terminal")})),Qp]),vu=l({name:c(),title:u(c().nullish(),()=>{return}),version:c(),_meta:u(h(c(),m()).nullish(),()=>{return})}),tf=l({protocolVersion:wu,agentCapabilities:u(Xp.optional().default({loadSession:!1,promptCapabilities:{image:!1,audio:!1,embeddedContext:!1},mcpCapabilities:{http:!1,sse:!1,acp:!1},sessionCapabilities:{},auth:{}}),()=>({loadSession:!1,promptCapabilities:{image:!1,audio:!1,embeddedContext:!1},mcpCapabilities:{http:!1,sse:!1,acp:!1},sessionCapabilities:{},auth:{}})),authMethods:u(L(ef).optional().default([]),()=>[]),agentInfo:u(vu.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),nf=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),Zr=c(),Ar=S([z("anthropic"),z("openai"),z("azure"),z("vertex"),z("bedrock"),c()]),rf=l({apiType:Ar,baseUrl:c(),_meta:u(h(c(),m()).nullish(),()=>{return})}),of=l({providerId:Zr,supported:fe(L(Ar),()=>[]),required:H(),current:rf.nullish(),_meta:u(h(c(),m()).nullish(),()=>{return})}),sf=l({providers:C(of),_meta:u(h(c(),m()).nullish(),()=>{return})}),cf=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),af=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),uf=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),Wt=c(),lf=l({id:Wt,name:c(),description:u(c().nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Vt=l({currentModeId:Wt,availableModes:fe(L(lf),()=>[]),_meta:u(h(c(),m()).nullish(),()=>{return})}),ku=c(),df=S([z("mode"),z("model"),z("model_config"),z("thought_level"),c()]),jr=c(),Su=l({value:jr,name:c(),description:u(c().nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),pf=c(),ff=l({group:pf,name:c(),options:fe(L(Su),()=>[]),_meta:u(h(c(),m()).nullish(),()=>{return})}),mf=S([C(Su),C(ff)]),hf=l({currentValue:jr,options:mf}),zf=l({currentValue:H()}),Me=pe(S([hf.and(l({type:z("select")})),zf.and(l({type:z("boolean")}))]),l({id:ku,name:c(),description:u(c().nullish(),()=>{return}),category:u(df.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})})),gf=l({sessionId:O,modes:u(Vt.nullish(),()=>{return}),configOptions:u(L(Me).nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),_f=l({modes:u(Vt.nullish(),()=>{return}),configOptions:u(L(Me).nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),bf=l({sessionId:O,cwd:c(),additionalDirectories:u(L(c()).optional(),()=>[]),title:u(c().nullish(),()=>{return}),updatedAt:u(c().nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),xf=l({sessions:fe(L(bf),()=>[]),nextCursor:u(c().nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),yf=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),wf=l({sessionId:O,modes:u(Vt.nullish(),()=>{return}),configOptions:u(L(Me).nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),vf=l({modes:u(Vt.nullish(),()=>{return}),configOptions:u(L(Me).nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),kf=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),Sf=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),$f=l({configOptions:fe(L(Me),()=>[]),_meta:u(h(c(),m()).nullish(),()=>{return})}),Pf=S([z("end_turn"),z("max_tokens"),z("max_turn_requests"),z("refusal"),z("cancelled")]),Xt=l({totalTokens:D(),inputTokens:D(),outputTokens:D(),thoughtTokens:u(D().nullish(),()=>{return}),cachedReadTokens:u(D().nullish(),()=>{return}),cachedWriteTokens:u(D().nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),If=l({stopReason:Pf,usage:u(Xt.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),$u=m(),Ef=S([z(-32700),z(-32600),z(-32601),z(-32602),z(-32603),z(-32800),z(-32000),z(-32002),ne().min(-2147483648,{error:"Invalid value: Expected int32 to be >= -2147483648"}).max(2147483647,{error:"Invalid value: Expected int32 to be <= 2147483647"})]),it=l({code:Ef,message:c(),data:u(m().optional(),()=>{return})}),z_=S([l({id:we,result:S([tf,nf,sf,cf,af,uf,gf,_f,xf,yf,wf,vf,kf,Sf,$f,If,$u])}),l({id:we,error:it})]),Nr=c(),fr=l({content:ve,messageId:u(Nr.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Cf=l({toolCallId:zr,title:c(),name:u(c().nullish(),()=>{return}),kind:u(lu.optional(),()=>{return}),status:u(du.optional(),()=>{return}),content:u(L(pu).optional(),()=>[]),locations:u(L(fu).optional(),()=>[]),rawInput:u(m().optional(),()=>{return}),rawOutput:u(m().optional(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Rf=S([z("high"),z("medium"),z("low")]),Tf=S([z("pending"),z("in_progress"),z("completed")]),Pu=l({content:c(),priority:Rf,status:Tf,_meta:u(h(c(),m()).nullish(),()=>{return})}),Of=l({entries:fe(L(Pu),()=>[]),_meta:u(h(c(),m()).nullish(),()=>{return})}),Yt=c(),Zf=l({planId:Yt,entries:fe(L(Pu),()=>[]),_meta:u(h(c(),m()).nullish(),()=>{return})}),Af=l({planId:Yt,uri:c(),_meta:u(h(c(),m()).nullish(),()=>{return})}),jf=l({planId:Yt,content:c(),_meta:u(h(c(),m()).nullish(),()=>{return})}),Nf=S([Zf.and(l({type:z("items")})),Af.and(l({type:z("file")})),jf.and(l({type:z("markdown")}))]),Mf=l({plan:Nf,_meta:u(h(c(),m()).nullish(),()=>{return})}),Df=l({planId:Yt,_meta:u(h(c(),m()).nullish(),()=>{return})}),Lf=l({hint:c(),_meta:u(h(c(),m()).nullish(),()=>{return})}),Uf=Lf,qf=l({name:c(),description:c(),input:u(Uf.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Ff=l({availableCommands:fe(L(qf),()=>[]),_meta:u(h(c(),m()).nullish(),()=>{return})}),Bf=l({currentModeId:Wt,_meta:u(h(c(),m()).nullish(),()=>{return})}),Hf=l({configOptions:fe(L(Me),()=>[]),_meta:u(h(c(),m()).nullish(),()=>{return})}),Jf=l({title:u(c().nullish(),()=>{return}),updatedAt:u(c().nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Gf=l({amount:D(),currency:c(),_meta:u(h(c(),m()).nullish(),()=>{return})}),Kf=l({used:D(),size:D(),cost:u(Gf.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Wf=S([z("info"),z("warning"),z("error"),c()]),Vf=l({severity:Wf,title:c().min(1),description:u(c().nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Iu=c(),Xf=S([z("in_progress"),z("completed"),z("failed"),z("cancelled"),c()]),Yf=l({compactionId:Iu,status:Xf,summary:u(L(ve).nullish(),()=>{return}),error:u(c().nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Qf=l({compactionId:Iu,content:ve,_meta:u(h(c(),m()).nullish(),()=>{return})}),em=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),tm=l({cancel:u(em.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Mr=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),Dr=l({error:u(it.nullish(),()=>{return})}),Lr=uu(Ce(pe(S([l({stopReason:z("end_turn")}),l({stopReason:z("max_tokens")}),l({stopReason:z("max_turn_requests")}),l({stopReason:z("refusal")}),l({stopReason:z("cancelled")}),Dr.and(l({stopReason:z("error")})),Ee(l({stopReason:c()}),"stopReason",["cancelled","end_turn","error","max_tokens","max_turn_requests","refusal"]),l({stopReason:Kt().optional()})]),l({usage:u(Xt.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return}),stopReason:u(c().nullish(),()=>{return})})),"stopReason",["cancelled","end_turn","error","max_tokens","max_turn_requests","refusal"]),"stopReason"),Ur=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),qr=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),nm=Ce(S([Mr.and(l({state:z("running")})),Lr.and(l({state:z("idle")})),Ur.and(l({state:z("requires_action")})),qr.and(l({state:z("unknown")})),Ee(l({state:c()}),"state",["idle","requires_action","running","unknown"])]),"state",["idle","requires_action","running","unknown"]),rm=l({sessionId:O,title:u(c().nullish(),()=>{return}),description:u(c().nullish(),()=>{return}),capabilities:u(tm.nullish(),()=>{return}),state:u(nm.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),om=l({messageId:Nr,senderSessionId:u(O.nullish(),()=>{return}),recipientSessionId:u(O.nullish(),()=>{return}),content:u(L(ve).nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),sm=l({messageId:Nr,senderSessionId:u(O.nullish(),()=>{return}),recipientSessionId:u(O.nullish(),()=>{return}),content:ve,_meta:u(h(c(),m()).nullish(),()=>{return})}),im=S([fr.and(l({sessionUpdate:z("user_message_chunk")})),fr.and(l({sessionUpdate:z("agent_message_chunk")})),fr.and(l({sessionUpdate:z("agent_thought_chunk")})),Cf.and(l({sessionUpdate:z("tool_call")})),mu.and(l({sessionUpdate:z("tool_call_update")})),Of.and(l({sessionUpdate:z("plan")})),Mf.and(l({sessionUpdate:z("plan_update")})),Df.and(l({sessionUpdate:z("plan_removed")})),Ff.and(l({sessionUpdate:z("available_commands_update")})),Bf.and(l({sessionUpdate:z("current_mode_update")})),Hf.and(l({sessionUpdate:z("config_option_update")})),Jf.and(l({sessionUpdate:z("session_info_update")})),Kf.and(l({sessionUpdate:z("usage_update")})),Vf.and(l({sessionUpdate:z("notice")})),Yf.and(l({sessionUpdate:z("compaction_update")})),Qf.and(l({sessionUpdate:z("compaction_summary_chunk")})),rm.and(l({sessionUpdate:z("subagent_update")})),om.and(l({sessionUpdate:z("session_message")})),sm.and(l({sessionUpdate:z("session_message_chunk")}))]),Qt=l({sessionId:O,update:im,_meta:u(h(c(),m()).nullish(),()=>{return})}),Fr=l({elicitationId:bu,_meta:u(h(c(),m()).nullish(),()=>{return})}),Eu=m(),g_=l({method:c(),params:S([Qt,Fr,Eu]).nullish()}),cm=l({readTextFile:u(H().optional().default(!1),()=>!1),writeTextFile:u(H().optional().default(!1),()=>!1),_meta:u(h(c(),m()).nullish(),()=>{return})}),am=h(c(),m()),um=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),lm=l({boolean:u(um.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),dm=h(c(),m()),pm=l({compaction:u(am.nullish(),()=>{return}),configOptions:u(lm.nullish(),()=>{return}),notices:u(dm.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),fm=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),mm=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),hm=l({terminal:u(H().optional().default(!1),()=>!1),_meta:u(h(c(),m()).nullish(),()=>{return})}),zm=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),gm=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),_m=l({form:u(zm.nullish(),()=>{return}),url:u(gm.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),bm=l({fs:u(cm.optional().default({readTextFile:!1,writeTextFile:!1}),()=>({readTextFile:!1,writeTextFile:!1})),terminal:u(H().optional().default(!1),()=>!1),session:u(pm.nullish(),()=>{return}),subagents:u(fm.nullish(),()=>{return}),plan:u(mm.nullish(),()=>{return}),auth:u(hm.optional().default({terminal:!1}),()=>({terminal:!1})),elicitation:u(_m.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Br=l({protocolVersion:wu,clientCapabilities:u(bm.optional().default({fs:{readTextFile:!1,writeTextFile:!1},terminal:!1,auth:{terminal:!1}}),()=>({fs:{readTextFile:!1,writeTextFile:!1},terminal:!1,auth:{terminal:!1}})),clientInfo:u(vu.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Hr=l({methodId:Or,_meta:u(h(c(),m()).nullish(),()=>{return})}),Jr=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),Gr=l({providerId:Zr,apiType:Ar,baseUrl:c(),headers:h(c(),c()).optional(),_meta:u(h(c(),m()).nullish(),()=>{return})}),Kr=l({providerId:Zr,_meta:u(h(c(),m()).nullish(),()=>{return})}),Wr=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),Cu=l({name:c(),value:c(),_meta:u(h(c(),m()).nullish(),()=>{return})}),xm=l({name:c(),url:c(),headers:C(Cu),_meta:u(h(c(),m()).nullish(),()=>{return})}),ym=l({name:c(),url:c(),headers:C(Cu),_meta:u(h(c(),m()).nullish(),()=>{return})}),wm=l({name:c(),serverId:Tr,_meta:u(h(c(),m()).nullish(),()=>{return})}),vm=l({name:c(),command:c(),args:C(c()),env:C(zu),_meta:u(h(c(),m()).nullish(),()=>{return})}),en=S([xm.and(l({type:z("http")})),ym.and(l({type:z("sse")})),wm.and(l({type:z("acp")})),vm]),km=S([z("append"),z("override"),c()]),tn=l({mode:km,content:C(ve),_meta:u(h(c(),m()).nullish(),()=>{return})}),Vr=l({cwd:c(),additionalDirectories:C(c()).optional(),mcpServers:C(en),systemPrompt:tn.nullish(),_meta:u(h(c(),m()).nullish(),()=>{return})}),Xr=l({mcpServers:C(en),cwd:c(),additionalDirectories:C(c()).optional(),sessionId:O,systemPrompt:tn.nullish(),_meta:u(h(c(),m()).nullish(),()=>{return})}),Yr=l({cwd:c().nullish(),cursor:c().nullish(),_meta:u(h(c(),m()).nullish(),()=>{return})}),Qr=l({sessionId:O,_meta:u(h(c(),m()).nullish(),()=>{return})}),eo=l({sessionId:O,cwd:c(),additionalDirectories:C(c()).optional(),mcpServers:C(en).optional(),systemPrompt:tn.nullish(),_meta:u(h(c(),m()).nullish(),()=>{return})}),to=l({sessionId:O,cwd:c(),additionalDirectories:C(c()).optional(),mcpServers:C(en).optional(),systemPrompt:tn.nullish(),_meta:u(h(c(),m()).nullish(),()=>{return})}),no=l({sessionId:O,_meta:u(h(c(),m()).nullish(),()=>{return})}),ro=l({sessionId:O,modeId:Wt,_meta:u(h(c(),m()).nullish(),()=>{return})}),oo=pe(S([l({value:H(),type:z("boolean")}),l({value:jr})]),l({sessionId:O,configId:ku,_meta:u(h(c(),m()).nullish(),()=>{return})})),so=l({sessionId:O,prompt:C(ve),_meta:u(h(c(),m()).nullish(),()=>{return})}),__=l({id:we,method:c(),params:S([Br,Hr,Jr,Gr,Kr,Wr,Vr,Xr,Yr,Qr,eo,to,no,ro,oo,so,yu]).nullish()}),Sm=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),$m=l({content:c(),_meta:u(h(c(),m()).nullish(),()=>{return})}),Pm=l({optionId:hu,_meta:u(h(c(),m()).nullish(),()=>{return})}),Im=S([l({outcome:z("cancelled")}),Pm.and(l({outcome:z("selected")}))]),Em=l({outcome:Im,_meta:u(h(c(),m()).nullish(),()=>{return})}),Cm=l({terminalId:Ne,_meta:u(h(c(),m()).nullish(),()=>{return})}),Rm=l({exitCode:u(ne().gte(0).max(4294967295,{error:"Invalid value: Expected uint32 to be <= 4294967295"}).nullish(),()=>{return}),signal:u(c().nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Tm=l({output:c(),truncated:H(),exitStatus:u(Rm.nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Om=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),Zm=l({exitCode:u(ne().gte(0).max(4294967295,{error:"Invalid value: Expected uint32 to be <= 4294967295"}).nullish(),()=>{return}),signal:u(c().nullish(),()=>{return}),_meta:u(h(c(),m()).nullish(),()=>{return})}),Am=l({_meta:u(h(c(),m()).nullish(),()=>{return})}),jm=S([c(),D(),D(),H(),C(c())]),io=l({content:h(c(),jm).nullish()}),Nm=Ce(pe(S([io.and(l({action:z("accept")})),l({action:z("decline")}),l({action:z("cancel")}),Ee(l({action:c()}),"action",["accept","cancel","decline"])]),l({_meta:u(h(c(),m()).nullish(),()=>{return})})),"action",["accept","cancel","decline"]),Mm=Qa({code:ne().min(-2147483648,{error:"Invalid value: Expected int32 to be >= -2147483648"}).max(2147483647,{error:"Invalid value: Expected int32 to be <= 2147483647"}),message:c(),data:m().optional()}),Dm=S([l({result:m(),_meta:u(h(c(),m()).nullish(),()=>{return})}),l({error:Mm,_meta:u(h(c(),m()).nullish(),()=>{return})})]),b_=S([l({id:we,result:S([Sm,$m,Em,Cm,Tm,Om,Zm,Am,Nm,Dm,$u])}),l({id:we,error:it})]),co=l({sessionId:O,_meta:u(h(c(),m()).nullish(),()=>{return})}),Lm=l({serverId:Tr,requestId:xu,method:c(),params:h(c(),m()).nullish(),_meta:u(h(c(),m()).nullish(),()=>{return})}),x_=l({method:c(),params:S([co,Lm,Eu]).nullish()}),y_=l({requestId:we,_meta:u(h(c(),m()).nullish(),()=>{return})});function nn(e){return ao(e)&&"id"in e&&typeof e.method==="string"&&uo(e.id)}function Ou(e){if(!ao(e)||"method"in e)return!1;if(!("id"in e)||!uo(e.id))return!1;let t=Object.hasOwn(e,"result"),n=Object.hasOwn(e,"error");if(t===n)return!1;return!n||Fm(e.error)}function De(e){return ao(e)&&!("id"in e)&&typeof e.method==="string"}function ke(e){return typeof e==="object"&&e!==null}function ao(e){return ke(e)&&e.jsonrpc==="2.0"}function uo(e){return e===null||typeof e==="string"||typeof e==="number"&&Number.isFinite(e)}function Tu(e){return ke(e)&&!("method"in e)&&(("id"in e)||("result"in e)||("error"in e))}function Um(e){let t=!1,n=!1,r=!1,o=!1;for(let s of e){if(t||=nn(s)||De(s),n||=Ou(s),!ke(s))continue;r||="method"in s,o||="result"in s||"error"in s}if(t)return!1;if(n)return!0;return o&&!r}function qm(e){if(!ke(e)||!uo(e.requestId))return;return e.requestId}function Fm(e){return ke(e)&&typeof e.code==="number"&&Number.isInteger(e.code)&&typeof e.message==="string"}var Y={yes(){return{handled:!0}},no(e,t=!1){return{handled:!1,message:e,retry:t}}};function Re(e){let t=Promise.reject(e);return t.catch(()=>{}),t}function Bm(e){if(e instanceof Error)return e.message;if(typeof e==="object"&&e!=null&&"message"in e&&typeof e.message==="string")return e.message;return}function Hm(e){return typeof e==="object"&&e!==null&&"name"in e&&e.name==="ZodError"&&"issues"in e&&Array.isArray(e.issues)&&"format"in e&&typeof e.format==="function"}function Zu(e){if(e instanceof T)return e.toResult();if(Hm(e))return T.invalidParams(e.format()).toResult();let t=Bm(e);try{return T.internalError(t?JSON.parse(t):{}).toResult()}catch{return T.internalError({details:t}).toResult()}}function Jm(e){if(e instanceof T&&e.code===-32800)return e;return T.requestCancelled(e)}function Gm(e,t){let n=Km(e,t);return n?n.toResult():Zu(e)}function Km(e,t){if(!t.aborted||!Wm(e))return;return Jm(t.reason)}function Wm(e){if(typeof e!=="object"||e===null)return!1;let t=e;return t.name==="AbortError"||t.code==="ABORT_ERR"}class Au{id;sendResult;signal;finishRequest;didRespond=!1;constructor(e,t,n=new AbortController().signal,r){this.id=e,this.sendResult=t,this.signal=n,this.finishRequest=r}get responded(){return this.didRespond}respond(e){return this.respondWithResult({result:e??null})}respondWithError(e){let t=e instanceof T?e.toErrorResponse():e;return this.respondWithResult({error:t})}respondWithResult(e){if(this.didRespond)return Re(Error("JSON-RPC request already responded"));return this.didRespond=!0,this.sendResult(e).finally(()=>{this.finishRequest?.()})}}var Vm=new WeakMap;class ct{disposeHandler;active=!0;constructor(e){this.disposeHandler=e}dispose(){if(!this.active)return;this.active=!1,this.disposeHandler()}[Symbol.dispose](){this.dispose()}runIndefinitely(){return this}}class ju{connection;constructor(e){this.connection=e}sendRequest(e,t,n,r){return this.connection.sendRequest(e,t,n,r)}sendNotification(e,t){return this.connection.sendNotification(e,t)}sendBatch(e){return this.connection.sendBatch(e)}sendCancelRequest(e){return this.connection.sendCancelRequest(e)}addDynamicHandler(e){return this.connection.addDynamicHandler(e)}get signal(){return this.connection.signal}get closed(){return this.connection.closed}}class rn{pendingResponses=new Map;incomingRequests=new Map;nextRequestId=0;staticHandlers=[];dynamicHandlers=new Set;fallbackHandlers=[];stream;writeQueue=Promise.resolve();abortController=new AbortController;closedPromise;retryQueue=[];context=new ju(this);receiveReader;allowBatches=!0;constructor(e,t,n,r){if(typeof e==="function"){let a=e,p=t,d=n;this.initialize(d,[...r?.handlers??[],this.legacyHandler(a,p)],r);return}let o=e,s=t,i=n;this.initialize(o,[...i?.handlers??[],...s],i)}static builder(){return new Nu}runUntil(e){let t=!1,n=Promise.resolve().then(()=>e(this.context)).finally(()=>{t=!0}),r=this.closed.then(()=>{if(t)return new Promise(()=>{});throw this.closedReason()});return Promise.race([n,r]).finally(()=>{t=!0,this.close()})}addDynamicHandler(e){if(this.dynamicHandlers.add(e),this.retryQueue.length>0)for(let t of this.retryQueue.splice(0))this.processIncomingMessage(t).catch((n)=>this.close(n));return new ct(()=>{this.dynamicHandlers.delete(e)})}get signal(){return this.abortController.signal}get closed(){return this.closedPromise}getContext(){return this.context}sendRequest(e,t,n,r={}){if(this.abortController.signal.aborted)return Re(this.closedReason());let o=this.prepareRequest(e,t,n,r);if(this.sendWireMessage(o.message).catch(()=>{}),r.cancellationSignal?.aborted)o.cancel();return o.response}sendBatch(e){if(this.abortController.signal.aborted)return Re(this.closedReason());if(!this.allowBatches)return Re(TypeError("JSON-RPC batches are not supported on this connection"));if(e.length===0)return Re(TypeError("JSON-RPC batch must contain at least one entry"));let t=[],n=[],r=[];for(let a of e){if(a.kind==="notification"){t.push({jsonrpc:"2.0",method:a.method,params:a.params}),r.push(Promise.resolve(void 0));continue}let p=this.prepareRequest(a.method,a.params,a.mapResponse,a.options);t.push(p.message),r.push(p.response),n.push({signal:a.options?.cancellationSignal,cancel:p.cancel})}let o=t,s=this.sendWireMessage(o);for(let a of n)if(a.signal?.aborted)a.cancel();let i=Promise.all([s,...r]).then(([,...a])=>a);return i.catch(()=>{}),i}sendCancelRequest(e){return this.sendNotification("$/cancel_request",{requestId:e})}sendNotification(e,t){if(this.abortController.signal.aborted)return Re(this.closedReason());return this.sendWireMessage({jsonrpc:"2.0",method:e,params:t})}prepareRequest(e,t,n,r={}){let o=this.nextRequestId++,s=()=>{},i=new Promise((a,p)=>{let d={resolve:(f)=>{try{a(n?n(f):f)}catch(g){p(g)}},reject:p};s=()=>{if(d.cancellationSent)return;d.cancellationSent=!0,d.cleanup?.(),this.sendCancelRequest(o).catch(()=>{})},r.cancellationSignal?.addEventListener("abort",s,{once:!0}),d.cleanup=()=>{r.cancellationSignal?.removeEventListener("abort",s)},this.pendingResponses.set(o,d)});return i.catch(()=>{}),{message:{jsonrpc:"2.0",id:o,method:e,params:t},response:i,cancel:()=>s()}}close(e){if(this.abortController.signal.aborted)return;let t=e??Error("ACP connection closed");this.abortController.abort(t);for(let n of this.pendingResponses.values())n.cleanup?.(),n.reject(t);this.pendingResponses.clear();for(let n of this.incomingRequests.values())n.abort(t);this.incomingRequests.clear(),this.receiveReader?.cancel(t).catch(()=>{})}initialize(e,t,n){this.stream=e,this.staticHandlers=t,this.fallbackHandlers=[...n?.fallbackHandlers??[]],this.allowBatches=n?.allowBatches??!0,this.closedPromise=new Promise((r)=>{this.abortController.signal.addEventListener("abort",()=>r())}),this.receive()}legacyHandler(e,t){return{handleMessage:async(n,r)=>{if(n.kind==="request"){let o=await e(n.method,n.params,r);await n.responder.respond(o)}else await t(n.method,n.params,r);return Y.yes()}}}async receive(){let e=void 0;try{let t=this.stream.readable.getReader();this.receiveReader=t;try{while(!this.abortController.signal.aborted){let{value:n,done:r}=await t.read();if(this.abortController.signal.aborted)break;if(r)break;this.receiveWireMessage(n)}}finally{if(this.receiveReader===t)this.receiveReader=void 0;t.releaseLock()}}catch(t){e=t}finally{this.close(e)}}receiveWireMessage(e){if(Array.isArray(e)){if(!this.allowBatches){this.close(TypeError("JSON-RPC batches are not supported on this connection"));return}this.receiveBatch(e);return}if(!nn(e)&&!De(e)&&!Tu(e)){this.sendWireMessage(Le(T.invalidRequest(e))).catch(()=>{});return}this.receiveMessage(e)}receiveBatch(e){if(e.length===0){this.sendWireMessage(Le(T.invalidRequest(e))).catch(()=>{});return}let t=Um(e),r=t?0:e.reduce((d,f)=>d+(De(f)?0:1),0),o=e.reduce((d,f)=>d+(De(f)?1:0),0),s=!1,i=[],a=async()=>{if(s||r!==0||o!==0||i.length===0)return;s=!0,await this.sendWireMessage(i)},p=async(d)=>{i.push(d),r-=1,await a()};for(let d of e){if(t){if(Tu(d))this.receiveMessage(d);continue}if(!nn(d)&&!De(d)){p(Le(T.invalidRequest(d))).catch(()=>{});continue}let f=this.receiveMessage(d,nn(d)?p:void 0,e.length);if(De(d))f.finally(()=>{o-=1,a().catch((g)=>this.close(g))})}}receiveMessage(e,t,n){if(this.abortController.signal.aborted)return Promise.resolve();if(!ke(e))return console.error("Invalid message",{message:e}),Promise.resolve();if("method"in e){if(!("id"in e))this.handleProtocolNotification(e);return this.processIncomingMessage(this.toIncomingMessage(e,t,n)).catch((r)=>this.close(r))}else if("id"in e)this.handleResponse(e);else console.error("Invalid message",{message:e});return Promise.resolve()}async processIncomingMessage(e){if(this.abortController.signal.aborted)return;let t=e,n=!1;try{for(let r of[...this.staticHandlers,...this.dynamicHandlers.values(),...this.fallbackHandlers]){if(this.abortController.signal.aborted)return;let o=await r.handleMessage(t,this.context)??{handled:!0};if(o.handled)return;t=o.message??t,n=n||Boolean(o.retry)}if(n)this.retryQueue.push(t);else if(t.kind==="request")await t.responder.respondWithError(T.methodNotFound(t.method))}catch(r){if(this.abortController.signal.aborted)return;if(t.kind==="request"&&!t.responder.responded)await t.responder.respondWithResult(Gm(r,t.responder.signal));else{let o=Zu(r);if("error"in o)console.error("Error handling notification",e.raw,o.error)}}}toIncomingMessage(e,t,n){if("id"in e){let r=new AbortController;this.incomingRequests.set(e.id,r);let o=()=>{if(this.incomingRequests.get(e.id)===r)this.incomingRequests.delete(e.id)},s=new Au(e.id,(i)=>{let a={jsonrpc:"2.0",id:e.id,...i};return t?t(a):this.sendWireMessage(a)},r.signal,o);if(n!==void 0)Vm.set(s,n);return{kind:"request",method:e.method,params:e.params,raw:e,signal:r.signal,responder:s}}return{kind:"notification",method:e.method,params:e.params,raw:e}}handleResponse(e){let t=this.pendingResponses.get(e.id);if(t)if(this.pendingResponses.delete(e.id),t.cleanup?.(),!Ou(e))t.reject(T.invalidRequest(e));else if("result"in e)t.resolve(e.result);else{let{code:n,message:r,data:o}=e.error;t.reject(new T(n,r,o))}else console.error("Got response to unknown request",e.id)}handleProtocolNotification(e){if(e.method!=="$/cancel_request")return;let t=qm(e.params);if(t===void 0)return;let n=this.incomingRequests.get(t);if(!n||n.signal.aborted)return;n.abort(T.requestCancelled({requestId:t}))}closedReason(){return this.abortController.signal.reason??Error("ACP connection closed")}async sendWireMessage(e){if(this.abortController.signal.aborted)return Re(this.closedReason());return this.writeQueue=this.writeQueue.then(async()=>{if(this.abortController.signal.aborted)throw this.closedReason();let t=this.stream.writable.getWriter();try{await t.write(e)}finally{t.releaseLock()}}).catch((t)=>{throw this.close(t),t}),this.writeQueue}}class Nu{handlers=[];fallbackHandlers=[];connectionName;name(e){return this.connectionName=e,this}withHandler(e){return this.handlers.push(e),this}withFallbackHandler(e){return this.fallbackHandlers.push(e),this}onReceiveMessage(e){return this.withHandler({handleMessage:async(t,n)=>await e(t,n)??Y.no(t),describe:()=>this.connectionName??"onReceiveMessage"})}onReceiveRequest(e,t,n){return this.withHandler({handleMessage:async(r,o)=>{if(r.kind!=="request"||r.method!==e)return Y.no(r);let s=t(r.params);return await n(s,r.responder,o)??Y.yes()},describe:()=>`${this.connectionName??"request"}:${e}`})}onReceiveNotification(e,t,n){return this.withHandler({handleMessage:async(r,o)=>{if(r.kind!=="notification"||r.method!==e)return Y.no(r);let s=t(r.params);return await n(s,o)??Y.yes()},describe:()=>`${this.connectionName??"notification"}:${e}`})}connect(e,t){return new rn(e,this.handlers,{...t,fallbackHandlers:[...t?.fallbackHandlers??[],...this.fallbackHandlers]})}connectWith(e,t,n){return this.connect(e,n).runUntil(t)}}class T extends Error{code;data;constructor(e,t,n){super(t);this.code=e,this.name="RequestError",this.data=n}static parseError(e,t){return new T(-32700,`Parse error${t?`: ${t}`:""}`,e)}static invalidRequest(e,t){return new T(-32600,`Invalid request${t?`: ${t}`:""}`,e)}static methodNotFound(e){return new T(-32601,`"Method not found": ${e}`,{method:e})}static invalidParams(e,t){return new T(-32602,`Invalid params${t?`: ${t}`:""}`,e)}static internalError(e,t){return new T(-32603,`Internal error${t?`: ${t}`:""}`,e)}static requestCancelled(e,t){return new T(-32800,`Request cancelled${t?`: ${t}`:""}`,e)}static authRequired(e,t){return new T(-32000,`Authentication required${t?`: ${t}`:""}`,e)}static resourceNotFound(e){return new T(-32002,`Resource not found${e?`: ${e}`:""}`,e&&{uri:e})}static unsupportedProtocolVersion(e,t){return new T(-32022,"Unsupported protocol version",{requested:e,supported:[...t]})}toResult(){return{error:{code:this.code,message:this.message,data:this.data}}}toErrorResponse(){return{code:this.code,message:this.message,data:this.data}}}function Le(e){return{jsonrpc:"2.0",id:null,error:e.toErrorResponse()}}class at extends Error{maxMessageBytes;constructor(e){super(`Incoming ACP data exceeds the configured ${e} byte limit`);this.maxMessageBytes=e,this.name="MessageTooLargeError"}}function ut(e){let t=e??33554432;if(!Number.isSafeInteger(t)||t<=0)throw RangeError("maxMessageBytes must be a positive safe integer");return t}class lo{#e=new Uint8Array(0);#t=0;#n;constructor(e){this.#n=ut(e)}get byteLength(){return this.#t}get lastByte(){return this.#e[this.#t-1]}#r(e){if(e>this.#n-this.#t)throw this.clear(),new at(this.#n)}append(e){this.#r(e.byteLength);let t=this.#t+e.byteLength;if(t>this.#e.byteLength){let n=Math.min(this.#n,Math.max(t,this.#e.byteLength*2,1024)),r=new Uint8Array(n);r.set(this.#e.subarray(0,this.#t)),this.#e=r}this.#e.set(e,this.#t),this.#t=t}take(){let e=this.#e.subarray(0,this.#t);return this.clear(),e}clear(){this.#e=new Uint8Array(0),this.#t=0}}var lt=10,on=13;class fo{#e;#t;#n;#r=!1;constructor(e,{splitOnCarriageReturn:t=!1}={}){this.#t=ut(e),this.#e=new lo(Math.min(Number.MAX_SAFE_INTEGER,this.#t+1)),this.#n=t}*push(e){let t=0;if(this.#r&&e.byteLength>0){if(this.#r=!1,e[0]===lt)t=1}let n=e.indexOf(lt,t),r=this.#n?e.indexOf(on,t):-1;while(n!==-1||r!==-1)if(r===-1||n!==-1&&n<r)yield this.#o(e.subarray(t,n)),t=n+1,n=e.indexOf(lt,t);else{if(yield this.#o(e.subarray(t,r)),t=r+1,t===e.byteLength)this.#r=!0;else if(e[t]===lt)t++,n=e.indexOf(lt,t);r=e.indexOf(on,t)}if(t<e.byteLength){let o=e.subarray(t);this.#s(o),this.#e.append(o)}}flush(){if(this.#r=!1,this.#e.byteLength===0)return;return po(this.#e.take())}clear(){this.#r=!1,this.#e.clear()}#o(e){if(this.#s(e),this.#e.byteLength===0)return po(e);return this.#e.append(e),po(this.#e.take())}#s(e){let t=e.byteLength>0?e[e.byteLength-1]:this.#e.lastByte;if(this.#e.byteLength+e.byteLength-(t===on?1:0)>this.#t)throw this.clear(),new at(this.#t)}}function po(e){return e[e.byteLength-1]===on?e.subarray(0,-1):e}function Mu(e,t,n={}){let r=ut(n.maxMessageBytes),o=new TextEncoder,s=new TextDecoder,i=!1,a,p=Promise.resolve(),d=(b)=>{let x=JSON.stringify(b)+`
-`,y=p.then(async()=>{let w=e.getWriter();try{await w.write(o.encode(x))}finally{w.releaseLock()}});return p=y.catch(()=>{}),y},f=new ReadableStream({async start(b){let x=new fo(r),y=async(k)=>{let P=s.decode(k).trim();if(!P)return;let U;try{U=JSON.parse(P)}catch{await d(Le(T.parseError()));return}if(ke(U)||Array.isArray(U))b.enqueue(U);else await d(Le(T.invalidRequest(U)))},w=t.getReader();a=w;try{while(!0){let{value:P,done:U}=await w.read();if(i)return;if(U)break;if(!P)continue;for(let Q of x.push(P))if(await y(Q),i)return}if(i)return;let k=x.flush();if(k)await y(k)}catch(k){if(i)return;b.error(k),w.cancel(k).catch(()=>{});return}finally{if(x.clear(),a===w)a=void 0;w.releaseLock()}if(i)return;b.close()},cancel(b){return i=!0,a?.cancel(b)}}),g=new WritableStream({write(b){return d(b)}});return{readable:f,writable:g}}var C_=Er.and(l({mode:z("form")})).and(l({message:c()})),R_=Cr.and(l({mode:z("url")})).and(l({message:c()})),T_=S([ot,st]).and(l({message:c()})),O_=vr.and(l({type:z("string")})),Z_=kr.and(l({type:z("number")})),A_=Sr.and(l({type:z("integer")})),j_=$r.and(l({type:z("boolean")})),N_=Ir.and(l({type:z("array")})),M_=Pr.and(l({type:z("string")}));var D_=Mr.and(l({state:z("running")})),L_=Lr.and(l({usage:Xt.nullish()})).and(l({state:z("idle")})),U_=Ur.and(l({state:z("requires_action")})),q_=qr.and(l({state:z("unknown")})),F_=l({stopReason:z("end_turn")}),B_=l({stopReason:z("max_tokens")}),H_=l({stopReason:z("max_turn_requests")}),J_=l({stopReason:z("refusal")}),G_=l({stopReason:z("cancelled")}),K_=Dr.and(l({error:it.nullish()})).and(l({stopReason:z("error")})),W_=l({stopReason:Kt().optional()}),V_=io.and(l({action:z("accept")})),X_=l({action:z("decline")}),Y_=l({action:z("cancel")});function sn(e,t){if(!e)return t;if(typeof e==="function")return e(t);return e.parse(t)}function Du(e,t,n,r,o,s){let i=async(a,p,d,f)=>{try{let g=await r(n(a,d,p.signal,p.id,f)),b=o?o(g):g;await p.respond(b),s?.afterResponse(a,b,d)}catch(g){throw s?.onError(d,g),g}};if(t.method==="*")e.withFallbackHandler({handleMessage:async(a,p)=>{if(a.kind!=="request")return Y.no(a);return await i(a.params,a.responder,p,a.method),Y.yes()}});else e.onReceiveRequest(t.method,(a)=>sn(t.params,a),(a,p,d)=>i(a,p,d,t.method))}function Lu(e,t,n,r){if(t.method==="*")e.withFallbackHandler({handleMessage:async(o,s)=>{if(o.kind!=="notification")return Y.no(o);return await r(n(o.params,s,s.signal,o.method)),Y.yes()}});else e.onReceiveNotification(t.method,(o)=>sn(t.params,o),(o,s)=>r(n(o,s,s.signal,t.method)))}function Hu(e,t,n){return Mu(e,t,n)}function re(e){return e??{}}function Xm(e){return typeof e==="object"&&e!==null&&"readable"in e&&"writable"in e}function Ym(){let e=new TransformStream,t=new TransformStream;return[{readable:t.readable,writable:e.writable},{readable:e.readable,writable:t.writable}]}var K={agent:{initialize:I.initialize,authenticate:I.authenticate,logout:I.logout,providers:{list:I.providers_list,set:I.providers_set,disable:I.providers_disable},session:{new:I.session_new,load:I.session_load,list:I.session_list,delete:I.session_delete,fork:I.session_fork,resume:I.session_resume,close:I.session_close,setMode:I.session_set_mode,setConfigOption:I.session_set_config_option,prompt:I.session_prompt,cancel:I.session_cancel}},client:{session:{requestPermission:R.session_request_permission,update:R.session_update},fs:{writeTextFile:R.fs_write_text_file,readTextFile:R.fs_read_text_file},terminal:{create:R.terminal_create,output:R.terminal_output,release:R.terminal_release,waitForExit:R.terminal_wait_for_exit,kill:R.terminal_kill},elicitation:{create:R.elicitation_create,complete:R.elicitation_complete}},protocol:{cancelRequest:fn.cancel_request}},Ju=Symbol("startActiveSession");class zo{cx;currentRequestId;constructor(e,t){this.cx=e,this.currentRequestId=t}get requestId(){return this.currentRequestId}get connectionContext(){return this.cx}sendRequest(e,t,n,r){return this.cx.sendRequest(e,t,n,r)}sendNotification(e,t){return this.cx.sendNotification(e,t)}addDynamicHandler(e){return this.cx.addDynamicHandler(e)}}class go extends zo{constructor(e,t){super(e,t)}static create(e,t){return new go(e,t)}async createTerminal(e,t){let n=await this.request(R.terminal_create,e,t);return yo.create(n.terminalId,e.sessionId,this.connectionContext)}request(e,t,n){let r=Vu[e];return this.sendRequest(e,t,r?.mapResponse,n)}notify(e,t){return this.sendNotification(e,t)}}class dt extends zo{constructor(e,t){super(e,t)}static create(e,t){return new dt(e,t)}[Ju](e,t){return this.sendRequest(I.session_new,e,(n)=>this.attachSession(n),t)}buildSession(e){if(typeof e==="string")return cn.create(this,{cwd:e,mcpServers:[]});return cn.create(this,e)}attachSession(e){let t=new Wu,n=this.connectionContext.signal,r=()=>{t.fail(n.reason??Error("ACP connection closed"))};if(n.aborted)r();else n.addEventListener("abort",r);let o=Yu(this.connectionContext).attach(e,t),s=new ct(()=>{n.removeEventListener("abort",r)});return bo.create(this,e,t,[o,s])}request(e,t,n){let r=sh[e];return this.sendRequest(e,t,r?.mapResponse,n)}notify(e,t){return this.sendNotification(e,t)}}class _o{connection;constructor(e){this.connection=e}get signal(){return this.connection.signal}get closed(){return this.connection.closed}close(e){this.connection.close(e)}}class Gu extends _o{connectHandlers;client;didStartConnectHandlers=!1;constructor(e,t=[]){super(e);this.connectHandlers=t,this.client=go.create(e.getContext())}startConnectHandlers(){if(this.didStartConnectHandlers)return;this.didStartConnectHandlers=!0,xo(this,this.connectHandlers)}}class Ku extends _o{connectHandlers;agent;didStartConnectHandlers=!1;constructor(e,t=[]){super(e);this.connectHandlers=t,this.agent=dt.create(e.getContext())}startConnectHandlers(){if(this.didStartConnectHandlers)return;this.didStartConnectHandlers=!0,xo(this,this.connectHandlers)}}function Qm(e,t=[]){return new Gu(e,t)}function eh(e,t=[]){return new Ku(e,t)}class Wu{values=[];waiters=[];failed=!1;failure;enqueue(e){if(this.failed)return;let t=this.waiters.shift();if(t)t.resolve(e);else this.values.push({kind:"value",value:e})}reject(e){if(this.failed)return;if(this.waiters.length>0){for(let t of this.waiters.splice(0))t.reject(e);return}this.values.push({kind:"error",error:e})}clearErrors(){this.values=this.values.filter((e)=>e.kind==="value")}fail(e){if(this.failed)return;this.failed=!0,this.failure=e;for(let t of this.waiters.splice(0))t.reject(e)}next(){if(this.values.length>0){let e=this.values.shift();if(e.kind==="error")return Promise.reject(e.error);return Promise.resolve(e.value)}if(this.failed)return Promise.reject(this.failure);return new Promise((e,t)=>{this.waiters.push({resolve:e,reject:t})})}}function Uu(e){return{...e,additionalDirectories:e.additionalDirectories?[...e.additionalDirectories]:void 0,mcpServers:[...e.mcpServers]}}class cn{cx;request;constructor(e,t){this.cx=e,this.request=Uu(t)}static create(e,t){return new cn(e,t)}toRequest(){return Uu(this.request)}withAdditionalDirectories(e){return this.request={...this.request,additionalDirectories:[...e]},this}withMcpServer(e){return this.request={...this.request,mcpServers:[...this.request.mcpServers,e]},this}async start(e){return this.cx[Ju](this.toRequest(),e)}async withSession(e){let t=await this.start();try{return await e(t)}finally{t.dispose()}}}class bo{cx;sessionResponse;updates;registrations;constructor(e,t,n,r){this.cx=e,this.sessionResponse=t,this.updates=n,this.registrations=r}static create(e,t,n,r){return new bo(e,t,n,r)}get sessionId(){return this.sessionResponse.sessionId}get modes(){return this.sessionResponse.modes}get meta(){return this.sessionResponse._meta}get newSessionResponse(){return this.sessionResponse}prompt(e,t){this.updates.clearErrors();let n=this.cx.request(I.session_prompt,{sessionId:this.sessionId,prompt:this.promptBlocks(e)},t);return n.then((r)=>{this.updates.enqueue({kind:"stop",response:r,stopReason:r.stopReason})},(r)=>{this.updates.reject(r)}),n}nextUpdate(){return this.updates.next()}async readText(){let e="";for(;;){let t=await this.nextUpdate();if(t.kind==="stop")return e;let{update:n}=t;if(n.sessionUpdate==="agent_message_chunk"&&n.content.type==="text")e+=n.content.text}}dispose(){for(let e of this.registrations.splice(0))e.dispose();this.updates.fail(Error("Active session disposed"))}[Symbol.dispose](){this.dispose()}promptBlocks(e){if(typeof e==="string")return[{type:"text",text:e}];if(Array.isArray(e))return e;return[e]}}function N(e,t,n){return{method:e,params:(r)=>sn(t,r??{}),mapResponse:n}}function ho(e,t){return{method:e,params:t}}function an(e){let t={};for(let n of Object.values(e))t[n.method]=n;return t}var th={initialize:N(I.initialize,Br),newSession:N(I.session_new,Vr),loadSession:N(I.session_load,Xr,re),unstable_forkSession:N(I.session_fork,eo),listSessions:N(I.session_list,Yr),deleteSession:N(I.session_delete,Qr,re),resumeSession:N(I.session_resume,to),closeSession:N(I.session_close,no,re),setSessionMode:N(I.session_set_mode,ro,re),setSessionConfigOption:N(I.session_set_config_option,oo),authenticate:N(I.authenticate,Hr,re),unstable_listProviders:N(I.providers_list,Jr),unstable_setProvider:N(I.providers_set,Gr,re),unstable_disableProvider:N(I.providers_disable,Kr,re),logout:N(I.logout,Wr,re),prompt:N(I.session_prompt,so)},nh={cancel:ho(I.session_cancel,co)},rh={requestPermission:N(R.session_request_permission,gr),writeTextFile:N(R.fs_write_text_file,mr,re),readTextFile:N(R.fs_read_text_file,hr),createTerminal:N(R.terminal_create,_r),terminalOutput:N(R.terminal_output,br),releaseTerminal:N(R.terminal_release,xr,re),waitForTerminalExit:N(R.terminal_wait_for_exit,yr),killTerminal:N(R.terminal_kill,wr,re),createElicitation:N(R.elicitation_create,Rr)},oh={sessionUpdate:ho(R.session_update,Qt),completeElicitation:ho(R.elicitation_complete,Fr)},sh=an(th),pb=an(nh),Vu=an(rh),ih=an(oh);function ch(e,t,n,r,o){return{method:o,params:e,requestId:r,signal:n,agent:t}}function ah(e,t,n,r){return{method:r,params:e,signal:n,agent:t}}class Xu{activeSessions=new Map;handleMessage(e){if(e.kind!=="notification"||e.method!==R.session_update)return Y.no(e);let t=Qt.parse(e.params),n={kind:"session_update",notification:t,update:t.update},r=this.activeSessions.get(t.sessionId);if(r&&r.size>0)for(let o of r)o.enqueue(n);return Y.no(e)}attach(e,t){let n=this.activeSessions.get(e.sessionId)??new Set;return n.add(t),this.activeSessions.set(e.sessionId,n),new ct(()=>{if(n.delete(t),n.size===0)this.activeSessions.delete(e.sessionId)})}}var qu=new WeakMap;function Yu(e){let t=qu.get(e);if(!t)t=new Xu,qu.set(e,t);return t}function xo(e,t){for(let n of t){let r;try{r=n(e)}catch(o){throw e.close(o),o}Promise.resolve(r).catch((o)=>{e.close(o)})}}var Fu=Symbol("appBuilder"),uh=Symbol("runAgentConnectHandlers"),mo=Symbol("runClientConnectHandlers"),Bu={allowBatches:!1};function Qu(e){return new el(e)}class el{builder=rn.builder();connectHandlers=[];fallbackKinds=new Set;constructor(e={}){if(e.name)this.builder.name(e.name);this.builder.withHandler({handleMessage:(t,n)=>Yu(n).handleMessage(t),describe:()=>"client-session-update-router"})}[Fu](){return this.builder}[mo](e){xo(e,this.connectHandlers)}connect(e){return this.connectConnection(e).connection}connectWith(e,t){let{rawConnection:n,connection:r}=this.connectConnection(e);return n.runUntil(()=>t(r.agent))}onConnect(e){return this.connectHandlers.push(e),this}onRequest(e,t,n){if(e==="*"){if(n)throw Error("Wildcard handlers receive raw params; omit the parser.");if(this.fallbackKinds.has("request"))throw Error("A request fallback is already registered.");return this.fallbackKinds.add("request"),this.request({method:e},t)}if(n)return this.request({method:e,params:t},n);let r=Vu[e];if(!r)throw Error(`Unknown ACP request method '${e}'. Pass a params parser for custom methods.`);return this.request(r,t)}onNotification(e,t,n){if(e==="*"){if(n)throw Error("Wildcard handlers receive raw params; omit the parser.");if(this.fallbackKinds.has("notification"))throw Error("A notification fallback is already registered.");return this.fallbackKinds.add("notification"),this.notification({method:e},t)}if(n)return this.notification({method:e,params:t},n);let r=ih[e];if(!r)throw Error(`Unknown ACP notification method '${e}'. Pass a params parser for custom methods.`);return this.notification(r,t)}request(e,t){return Du(this.builder,e,(n,r,o,s,i)=>ch(n,dt.create(r,s),o,s,i),t,e.mapResponse),this}notification(e,t){return Lu(this.builder,e,(n,r,o,s)=>ah(n,dt.create(r),o,s),t),this}connectConnection(e){if(Xm(e)){let i=this.openStreamConnection(e);return this[mo](i.connection),i}let[t,n]=Ym(),r=e[Fu]().connect(n,Bu),o=Qm(r),s=this.openStreamConnection(t);s.rawConnection.closed.then(()=>o.close()),r.closed.then(()=>s.connection.close());try{e[uh](o),this[mo](s.connection)}catch(i){throw o.close(i),s.connection.close(i),i}return s}openStreamConnection(e){let t=this.builder.connect(e,Bu);return{rawConnection:t,connection:eh(t,this.connectHandlers)}}}class yo{id;sessionId;connection;constructor(e,t,n){this.id=e,this.sessionId=t,this.connection=n}static create(e,t,n){return new yo(e,t,n)}currentOutput(){return this.connection.sendRequest(R.terminal_output,{sessionId:this.sessionId,terminalId:this.id})}waitForExit(){return this.connection.sendRequest(R.terminal_wait_for_exit,{sessionId:this.sessionId,terminalId:this.id})}kill(){return this.connection.sendRequest(R.terminal_kill,{sessionId:this.sessionId,terminalId:this.id},re)}release(){return this.connection.sendRequest(R.terminal_release,{sessionId:this.sessionId,terminalId:this.id},re)}async[Symbol.asyncDispose](){await this.release()}}import{mkdtemp as dh,rm as ph}from"fs/promises";import{tmpdir as fh}from"os";import{join as mh}from"path";function tl(e){let[,t]=e.split(/^### Quota Limits\s*$/m,2);if(t===void 0)return{status:"unavailable"};let[n]=t.split(/^### /m,1);if(/^\s*- Unable to retrieve quota status\b/m.test(n??""))return{status:"error"};let r=[],o=null;for(let s of(n??"").split(/\r?\n/)){let i=/^- \*\*(.+?)\*\*\s*$/.exec(s);if(i)o=i[1]??null;let a=/^\s+- \*\*(.+?):\*\* (\d[\d,]*)(%| units) remaining(?: \(resets (.+)\))?\s*$/.exec(s);if(a===null)continue;let[,p,d,f,g]=a;if(!p||!d)continue;let b=Number(d.replaceAll(",",""));if(!Number.isSafeInteger(b)||f==="%"&&(b>100||d.includes(",")))continue;let x=g===void 0?NaN:Date.parse(g),y={group:o,label:p,resetsAt:Number.isFinite(x)?x:null};r.push(f==="%"?{...y,remainingPercent:b}:{...y,remainingUnits:b})}return r.length===0?{status:"unavailable"}:{status:"ready",limits:r}}class wo{session=null;announcements=null;onCommands=null;output=null;commands(e,t){this.announcements?.set(e,t),this.onCommands?.(e,t)}text(e,t){if(this.output?.sessionId===e&&this.output.text.length<32768)this.output.text+=t.slice(0,32768-this.output.text.length)}async clear(){let e=this.session;this.session=null,await e?.dispose()}async read(e,t){try{let n=this.session??=await this.open(e,t);if(!n.supported)return{tier:n.tier,account:n.account,usage:{status:"unavailable"}};let r={sessionId:n.sessionId,text:""};this.output=r;let o=await e.prompt(n.sessionId,"/usage",t);return t.throwIfAborted(),{tier:n.tier,account:n.account,usage:o.stopReason==="end_turn"?tl(r.text):{status:"error"}}}catch(n){throw await this.clear(),n}finally{this.output=null}}async open(e,t){let n=await dh(mh(fh(),"alwith-antigravity-usage-")),r=new Map;this.announcements=r;let o,s=async()=>{if(o!==void 0)e.close(o.sessionId);await ph(n,{recursive:!0,force:!0}).catch(()=>{})};try{o=await e.open(n,t),t.throwIfAborted();let i=r.get(o.sessionId)??await this.waitForCommands(o.sessionId,t);return{...o,supported:i,dispose:s}}catch(i){throw await s(),i}finally{this.announcements=null}}async waitForCommands(e,t){let{promise:n,resolve:r,reject:o}=Promise.withResolvers(),s=setTimeout(()=>o(Error("Antigravity did not publish session commands")),2000),i=()=>o(t.reason);this.onCommands=(a,p)=>{if(a===e)r(p)},t.addEventListener("abort",i,{once:!0});try{return t.throwIfAborted(),await n}finally{clearTimeout(s),t.removeEventListener("abort",i),this.onCommands=null}}}var al=process.argv[process.argv.indexOf("--binary")+1];if(!process.argv.includes("--binary")||!al)throw Error("Antigravity ACP binary was not supplied");var vo=new Map,pt=new Map,ko=new Map,Te=new Map,Ue=new Map,un=null,Se=null,qe=null,ul="User location is not supported for the API use.";function W(e){process.stdout.write(`${JSON.stringify(e)}
-`)}function So(e,t){W({type:"error",requestId:t,message:(e instanceof Error?e.message:String(e)).slice(0,1000)})}function $o(e){let t=[e],n=new Set,r,o;while(t.length>0){let s=t.shift();if(s===null||typeof s!=="object"||n.has(s))continue;n.add(s);for(let[i,a]of Object.entries(s)){let p=i.toLowerCase().replaceAll("_","");if(typeof a==="string"&&a.trim()!==""){if(r===void 0&&(p==="email"||p==="emailaddress"||p==="useremail")&&a.includes("@"))r=a.trim();if(o===void 0&&(p==="displayname"||p==="accountname"))o=a.trim();if(r===void 0)try{let d=new URL(a),f=d.searchParams.get("Email")??d.searchParams.get("email");if(f!==null&&f.includes("@"))r=f}catch{}}if(a!==null&&typeof a==="object")t.push(a)}}return r===void 0&&o===void 0?null:{email:r,displayName:o}}function xh(e){let t=/[?&]Email=([^&\s'"}]+)/i.exec(e);if(t?.[1]!==void 0)try{let n=decodeURIComponent(t[1]);if(n.includes("@"))qe={...qe,email:n},W({type:"account_hint",account:qe})}catch{}return e.replace(/([?&]Email=)[^&\s'"}]+/gi,"$1<redacted>").replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,"<redacted-email>")}function ll(e,t){if(t.trim()==="")return;e.hasText=!0,W({type:"delta",requestId:e.requestId,text:t})}function yh(e,t){if(e.hasText){W({type:"delta",requestId:e.requestId,text:t});return}if(e.openingText+=t,e.openingText.length<=256&&ul.startsWith(e.openingText.trim()))return;ll(e,e.openingText),e.openingText=""}function ln(){if(Se!==null)return Se;let e=hh(al,[],{cwd:process.env.ANTIGRAVITY_WORKDIR??zh(),env:{...process.env,NO_PROXY:[process.env.NO_PROXY,"127.0.0.1","localhost","::1"].filter(Boolean).join(","),no_proxy:[process.env.no_proxy,"127.0.0.1","localhost","::1"].filter(Boolean).join(",")},stdio:["pipe","pipe","pipe"]});un=e,e.stderr.on("data",(a)=>process.stderr.write(xh(a.toString())));let t=_h.toWeb(e.stdout),n=Hu(bh.toWeb(e.stdin),t),r=new wo,o=Qu({name:"alwith-u-antigravity-bridge"}).onRequest(K.client.session.requestPermission,({params:a})=>{let p=pt.get(a.sessionId);if(p===void 0||p.abort.signal.aborted)return Promise.resolve({outcome:{outcome:"cancelled"}});let d=p.requestId;if(!Ue.has(d))return Promise.resolve({outcome:{outcome:"cancelled"}});let f=`${d}:${String(a.toolCall.toolCallId??crypto.randomUUID())}:${Te.size}`;return Ue.get(d).add(f),new Promise((g)=>{Te.set(f,{resolve:(x)=>{Te.delete(f),Ue.get(d)?.delete(f),g({outcome:x===null?{outcome:"cancelled"}:{outcome:"selected",optionId:x}})}});let b=a.toolCall;W({type:"permission_request",requestId:d,permissionId:f,toolCall:{toolCallId:b.toolCallId??null,kind:b.kind??"other",name:b.name??b.title??null,title:b.title??b.name??null,status:b.status??"pending"},options:(a.options??[]).map((x)=>({optionId:x.optionId,name:x.name,kind:x.kind}))})})}).onNotification(K.client.session.update,({params:a})=>{let p=a.update;if(p.sessionUpdate==="available_commands_update"){r.commands(a.sessionId,p.availableCommands.some((g)=>g.name==="usage"));return}let d=pt.get(a.sessionId);if(d===void 0||d.abort.signal.aborted)return;if(p.sessionUpdate==="tool_call"||p.sessionUpdate==="tool_call_update"){let g=p;W({type:p.sessionUpdate,requestId:d.requestId,toolCall:{toolCallId:g.toolCallId??g.id??null,kind:g.kind??"other",name:g.name??g.title??null,title:g.title??g.name??null,status:g.status??(p.sessionUpdate==="tool_call"?"pending":"in_progress"),rawInput:g.rawInput??null,rawOutput:g.rawOutput??null}});return}if(p.sessionUpdate!=="agent_message_chunk"||p.content.type!=="text")return;let f=p.content.text;if(typeof f!=="string"||f==="")return;r.text(a.sessionId,f),yh(d,f)}).connect(n),s=(a)=>{if(un!==e)return;un=null,Se=null;for(let p of Te.values())p.resolve(null);Te.clear(),ko.clear(),pt.clear(),o.close(a),r.clear(),W({type:"exit"})};e.once("error",s),e.once("close",(a)=>s(Error(`Antigravity ACP exited (${a??"signal"})`)));let i=o.agent;return Se=i.request(K.agent.initialize,{protocolVersion:mn,clientCapabilities:{auth:{terminal:!0}}}).then((a)=>({context:i,ready:a,usage:r})).catch((a)=>{throw s(Error("Antigravity initialization failed")),e.kill(),a}),Se}function Po(e,t){let n=e.ready.agentCapabilities?.sessionCapabilities;if(n?.close!==void 0)e.context.request(K.agent.session.close,{sessionId:t}).catch(()=>{});if(n?.delete!==void 0)e.context.request(K.agent.session.delete,{sessionId:t}).catch(()=>{})}async function nl(e,t,n,r,o,s){let i=n.find((d)=>d.type==="select"&&d.category===r);if(!i||i.type!=="select"){if(r!=="model")return n;throw Error("Antigravity did not publish its model choices. Check your Google sign-in in Settings \u2192 Models.")}if(i.currentValue===o)return n;if(!i.options.flatMap((d)=>("options"in d)?d.options:[d]).some((d)=>d.value===o))throw Error(`Antigravity does not offer ${o} for ${r} on this account.`);return(await e.request(K.agent.session.setConfigOption,{sessionId:t,configId:"configId"in i&&typeof i.configId==="string"?i.configId:i.id,value:o},{cancellationSignal:s})).configOptions??n}async function wh(e){let{requestId:t,model:n,effort:r,prompt:o,cwd:s,sessionKey:i}=e,a=typeof s==="string"&&s.trim()!=="",p={requestId:t,abort:new AbortController,hasText:!1,openingText:""};if(vo.set(t,p),a)Ue.set(t,new Set);let{signal:d}=p.abort,f,g,b,x=!0;try{b=await ln(),d.throwIfAborted(),f=a?s:await ol(cl(il(),"alwith-gemini-chat-"));let{context:y}=b,w=i===void 0?void 0:ko.get(i),k=!1,P=[];if(w!==void 0)g=w,x=!1;else{let Q=await y.request(K.agent.session.new,{cwd:f,mcpServers:[]},{cancellationSignal:d});if(g=Q.sessionId,P=Q.configOptions??[],k=!0,i!==void 0)ko.set(i,g),x=!1}if(d.throwIfAborted(),k){if(P=await nl(y,g,P,"model",n,d),r!==null)await nl(y,g,P,"thought_level",r,d);d.throwIfAborted()}pt.set(g,p);let U=()=>void y.notify(K.agent.session.cancel,{sessionId:g}).catch(()=>{});d.addEventListener("abort",U,{once:!0});try{let Q=await y.request(K.agent.session.prompt,{sessionId:g,prompt:o},{cancellationSignal:d});if(d.throwIfAborted(),p.openingText.trim()===ul)throw Error("Google Antigravity \u5F53\u524D\u5730\u533A\u4E0D\u652F\u6301 API \u8C03\u7528\u3002 Google does not support Antigravity API access from the current location.");if(ll(p,p.openingText),!p.hasText)throw Error(`Antigravity returned no chat text (${Q.stopReason}).`);W({type:"done",requestId:t,stopReason:Q.stopReason})}finally{d.removeEventListener("abort",U)}}catch(y){if(!d.aborted)So(y,t)}finally{vo.delete(t);let y=Ue.get(t);if(y!==void 0){Ue.delete(t);for(let w of y)Te.get(w)?.resolve(null)}if(g!==void 0){if(pt.delete(g),x&&b!==void 0)Po(b,g)}if(f!==void 0&&x)await sl(f,{recursive:!0,force:!0}).catch(()=>{})}}function Io(e){return e?.antigravity?.tier??null}async function vh(e){try{let t=await ln(),{context:n,usage:r}=t,o=await r.read({open:async(s,i)=>{let a=await n.request(K.agent.session.new,{cwd:s,mcpServers:[]},{cancellationSignal:i});return{sessionId:a.sessionId,tier:Io(a._meta),account:$o(a._meta)}},prompt:(s,i,a)=>n.request(K.agent.session.prompt,{sessionId:s,prompt:[{type:"text",text:i}]},{cancellationSignal:a}),close:(s)=>Po(t,s)},AbortSignal.timeout(15000));W({type:"usage",readId:e,...o})}catch{W({type:"usage",readId:e,usage:{status:"error"}})}}async function kh(e){let t,n;try{let r=await ln();t=await ol(cl(il(),"alwith-gemini-profile-"));let o=await r.context.request(K.agent.session.new,{cwd:t,mcpServers:[]},{cancellationSignal:AbortSignal.timeout(15000)});n=o.sessionId,W({type:"profile",readId:e,account:$o(o._meta)??qe,tier:Io(o._meta)})}catch{W({type:"profile",readId:e,account:null})}finally{if(n!==void 0&&Se!==null)Se.then((r)=>Po(r,n)).catch(()=>{});if(t!==void 0)await sl(t,{recursive:!0,force:!0}).catch(()=>{})}}async function Sh(e){if(e.type==="usage")return vh(e.readId);if(e.type==="profile")return kh(e.readId);let{context:t,ready:n,usage:r}=await ln();if(e.type==="initialize")W({type:"ready",agentInfo:n.agentInfo??null,authMethods:n.authMethods??[]});else if(e.type==="login"){let o=await t.request(K.agent.authenticate,{methodId:e.methodId});W({type:"logged_in",tier:Io(o?._meta),account:$o(o?._meta)??qe})}else await t.request(K.agent.logout,{}),await r.clear(),qe=null,W({type:"logged_out"})}var dl=gh({input:process.stdin}),rl=Promise.resolve();dl.on("line",(e)=>{try{let t=JSON.parse(e);if(t.type==="turn")wh(t);else if(t.type==="cancel")vo.get(t.requestId)?.abort.abort();else if(t.type==="permission_answer")Te.get(t.permissionId)?.resolve(t.optionId);else if(t.type==="initialize"||t.type==="login"||t.type==="logout"||t.type==="usage"||t.type==="profile")rl=rl.then(()=>Sh(t)).catch((n)=>So(n))}catch(t){So(t)}});function pl(){let e=Se;un?.kill(),Promise.resolve(e).then((t)=>t?.usage.clear()).catch(()=>{}).finally(()=>process.exit(0))}dl.on("close",pl);process.on("SIGTERM",pl);
+// node_modules/zod/v4/classic/parse.js
+var parse2 = /* @__PURE__ */ _parse(ZodRealError);
+var parseAsync = /* @__PURE__ */ _parseAsync(ZodRealError);
+var safeParse = /* @__PURE__ */ _safeParse(ZodRealError);
+var safeParseAsync = /* @__PURE__ */ _safeParseAsync(ZodRealError);
+var encode = /* @__PURE__ */ _encode(ZodRealError);
+var decode = /* @__PURE__ */ _decode(ZodRealError);
+var encodeAsync = /* @__PURE__ */ _encodeAsync(ZodRealError);
+var decodeAsync = /* @__PURE__ */ _decodeAsync(ZodRealError);
+var safeEncode = /* @__PURE__ */ _safeEncode(ZodRealError);
+var safeDecode = /* @__PURE__ */ _safeDecode(ZodRealError);
+var safeEncodeAsync = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
+var safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
+
+// node_modules/zod/v4/classic/schemas.js
+function _ensureDefaultLocale() {
+  if (!globalConfig.localeError)
+    config(en_default());
+}
+function _ensureDefaultMemoizer() {
+  if (!globalConfig.memoizer)
+    config({ memoizer: memoizer() });
+}
+var ZodType = /* @__PURE__ */ $constructor("ZodType", (inst, def) => {
+  _ensureDefaultLocale();
+  $ZodType.init(inst, def);
+  inst.def = def;
+  inst.type = def.type;
+  return inst;
+}, {
+  check(...chks) {
+    const def = this.def;
+    return this.clone(mergeDefs(def, {
+      checks: [
+        ...def.checks ?? [],
+        ...chks.map((ch) => typeof ch === "function" ? { _zod: { check: ch, def: { check: "custom" }, onattach: [] } } : ch)
+      ]
+    }), { parent: true });
+  },
+  with(...chks) {
+    return this.check(...chks);
+  },
+  clone(def, params) {
+    return clone(this, def, params);
+  },
+  brand() {
+    return this;
+  },
+  register(reg, meta) {
+    reg.add(this, meta);
+    return this;
+  },
+  refine(check, params) {
+    return this.check(refine(check, params));
+  },
+  superRefine(refinement, params) {
+    return this.check(superRefine(refinement, params));
+  },
+  overwrite(fn) {
+    return this.check(_overwrite(fn));
+  },
+  optional() {
+    return optional(this);
+  },
+  exactOptional() {
+    return exactOptional(this);
+  },
+  nullable() {
+    return nullable(this);
+  },
+  nullish() {
+    return optional(nullable(this));
+  },
+  nonoptional(params) {
+    return nonoptional(this, params);
+  },
+  array() {
+    return array(this);
+  },
+  or(arg) {
+    return union([this, arg]);
+  },
+  and(arg) {
+    return intersection(this, arg);
+  },
+  transform(tx) {
+    return pipe(this, transform(tx));
+  },
+  default(d) {
+    return _default(this, d);
+  },
+  prefault(d) {
+    return prefault(this, d);
+  },
+  catch(params) {
+    return _catch(this, params);
+  },
+  pipe(target) {
+    return pipe(this, target);
+  },
+  readonly() {
+    return readonly(this);
+  },
+  describe(description) {
+    const cl = this.clone();
+    globalRegistry.add(cl, { description });
+    return cl;
+  },
+  meta(...args) {
+    if (args.length === 0)
+      return globalRegistry.get(this);
+    const cl = this.clone();
+    globalRegistry.add(cl, args[0]);
+    return cl;
+  },
+  isOptional() {
+    return this.safeParse(undefined).success;
+  },
+  isNullable() {
+    return this.safeParse(null).success;
+  },
+  apply(fn, ...args) {
+    return args.length === 0 ? fn(this) : fn(this, ...args);
+  },
+  get "~standard"() {
+    return hide(this, "~standard", {
+      ...standardProps(this),
+      jsonSchema: {
+        input: createStandardJSONSchemaMethod(this, "input"),
+        output: createStandardJSONSchemaMethod(this, "output")
+      }
+    });
+  },
+  set "~standard"(value) {
+    own(this, "~standard", value);
+  },
+  parse: function _parse(data, params) {
+    return parse2(this, data, params, { callee: _parse });
+  },
+  parseAsync: async function _parseAsync(data, params) {
+    return await parseAsync(this, data, params, { callee: _parseAsync });
+  },
+  safeParse(data, params) {
+    return safeParse(this, data, params);
+  },
+  async safeParseAsync(data, params) {
+    return safeParseAsync(this, data, params);
+  },
+  get spa() {
+    return this?.safeParseAsync;
+  },
+  set spa(value) {
+    own(this, "spa", value);
+  },
+  validate(data, params) {
+    return validate(this, data, params);
+  },
+  validateAsync(data, params) {
+    return validateAsync(this, data, params);
+  },
+  encode: function _encode(data, params) {
+    return encode(this, data, params, { callee: _encode });
+  },
+  decode: function _decode(data, params) {
+    return decode(this, data, params, { callee: _decode });
+  },
+  encodeAsync: async function _encodeAsync(data, params) {
+    return await encodeAsync(this, data, params, { callee: _encodeAsync });
+  },
+  decodeAsync: async function _decodeAsync(data, params) {
+    return await decodeAsync(this, data, params, { callee: _decodeAsync });
+  },
+  safeEncode(data, params) {
+    return safeEncode(this, data, params);
+  },
+  safeDecode(data, params) {
+    return safeDecode(this, data, params);
+  },
+  async safeEncodeAsync(data, params) {
+    return safeEncodeAsync(this, data, params);
+  },
+  async safeDecodeAsync(data, params) {
+    return safeDecodeAsync(this, data, params);
+  },
+  toJSONSchema(params) {
+    return createToJSONSchemaMethod(this, {})(params);
+  },
+  get description() {
+    return globalRegistry.get(this)?.description;
+  },
+  get _def() {
+    return this._zod.def;
+  }
+});
+var _ZodString = /* @__PURE__ */ $constructor("_ZodString", (inst, def) => {
+  $ZodString.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => stringProcessor(inst, ctx, json, params);
+}, /* @__PURE__ */ derived({
+  format: (inst) => aggregateChecks(inst).format ?? null,
+  minLength: (inst) => aggregateChecks(inst).minimum ?? null,
+  maxLength: (inst) => aggregateChecks(inst).maximum ?? null
+}, {
+  regex(...args) {
+    return this.check(_regex(...args));
+  },
+  includes(...args) {
+    return this.check(_includes(...args));
+  },
+  startsWith(...args) {
+    return this.check(_startsWith(...args));
+  },
+  endsWith(...args) {
+    return this.check(_endsWith(...args));
+  },
+  min(...args) {
+    return this.check(_minLength(...args));
+  },
+  max(...args) {
+    return this.check(_maxLength(...args));
+  },
+  length(...args) {
+    return this.check(_length(...args));
+  },
+  nonempty(...args) {
+    return this.check(_minLength(1, ...args));
+  },
+  lowercase(params) {
+    return this.check(_lowercase(params));
+  },
+  uppercase(params) {
+    return this.check(_uppercase(params));
+  },
+  trim() {
+    return this.check(_trim());
+  },
+  normalize(...args) {
+    return this.check(_normalize(...args));
+  },
+  toLowerCase() {
+    return this.check(_toLowerCase());
+  },
+  toUpperCase() {
+    return this.check(_toUpperCase());
+  },
+  slugify() {
+    return this.check(_slugify());
+  }
+}));
+var ZodString = /* @__PURE__ */ $constructor("ZodString", (inst, def) => {
+  $ZodString.init(inst, def);
+  _ZodString.init(inst, def);
+}, {
+  email(params) {
+    return this.check(_email(ZodEmail, params));
+  },
+  url(params) {
+    return this.check(_url(ZodURL, params));
+  },
+  jwt(params) {
+    return this.check(_jwt(ZodJWT, params));
+  },
+  emoji(params) {
+    return this.check(_emoji2(ZodEmoji, params));
+  },
+  guid(params) {
+    return this.check(_guid(ZodGUID, params));
+  },
+  uuid(params) {
+    return this.check(_uuid(ZodUUID, params));
+  },
+  uuidv4(params) {
+    return this.check(_uuidv4(ZodUUID, params));
+  },
+  uuidv6(params) {
+    return this.check(_uuidv6(ZodUUID, params));
+  },
+  uuidv7(params) {
+    return this.check(_uuidv7(ZodUUID, params));
+  },
+  nanoid(params) {
+    return this.check(_nanoid(ZodNanoID, params));
+  },
+  cuid(params) {
+    return this.check(_cuid(ZodCUID, params));
+  },
+  cuid2(params) {
+    return this.check(_cuid2(ZodCUID2, params));
+  },
+  ulid(params) {
+    return this.check(_ulid(ZodULID, params));
+  },
+  base64(params) {
+    return this.check(_base64(ZodBase64, params));
+  },
+  base64url(params) {
+    return this.check(_base64url(ZodBase64URL, params));
+  },
+  xid(params) {
+    return this.check(_xid(ZodXID, params));
+  },
+  ksuid(params) {
+    return this.check(_ksuid(ZodKSUID, params));
+  },
+  ipv4(params) {
+    return this.check(_ipv4(ZodIPv4, params));
+  },
+  ipv6(params) {
+    return this.check(_ipv6(ZodIPv6, params));
+  },
+  cidrv4(params) {
+    return this.check(_cidrv4(ZodCIDRv4, params));
+  },
+  cidrv6(params) {
+    return this.check(_cidrv6(ZodCIDRv6, params));
+  },
+  e164(params) {
+    return this.check(_e164(ZodE164, params));
+  },
+  datetime(params) {
+    return this.check(_isoDateTime(ZodISODateTime, params));
+  },
+  date(params) {
+    return this.check(_isoDate(ZodISODate, params));
+  },
+  time(params) {
+    return this.check(_isoTime(ZodISOTime, params));
+  },
+  duration(params) {
+    return this.check(_isoDuration(ZodISODuration, params));
+  }
+});
+function string2(params) {
+  return _string(ZodString, params);
+}
+var ZodStringFormat = /* @__PURE__ */ $constructor("ZodStringFormat", (inst, def) => {
+  $ZodStringFormat.init(inst, def);
+  _ZodString.init(inst, def);
+});
+var ZodISODateTime = /* @__PURE__ */ $constructor("ZodISODateTime", (inst, def) => {
+  $ZodISODateTime.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodISODate = /* @__PURE__ */ $constructor("ZodISODate", (inst, def) => {
+  $ZodISODate.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodISOTime = /* @__PURE__ */ $constructor("ZodISOTime", (inst, def) => {
+  $ZodISOTime.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodISODuration = /* @__PURE__ */ $constructor("ZodISODuration", (inst, def) => {
+  $ZodISODuration.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodEmail = /* @__PURE__ */ $constructor("ZodEmail", (inst, def) => {
+  $ZodEmail.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodGUID = /* @__PURE__ */ $constructor("ZodGUID", (inst, def) => {
+  $ZodGUID.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodUUID = /* @__PURE__ */ $constructor("ZodUUID", (inst, def) => {
+  $ZodUUID.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodURL = /* @__PURE__ */ $constructor("ZodURL", (inst, def) => {
+  $ZodURL.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+function url(params) {
+  return _url(ZodURL, params);
+}
+var ZodEmoji = /* @__PURE__ */ $constructor("ZodEmoji", (inst, def) => {
+  $ZodEmoji.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodNanoID = /* @__PURE__ */ $constructor("ZodNanoID", (inst, def) => {
+  $ZodNanoID.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodCUID = /* @__PURE__ */ $constructor("ZodCUID", (inst, def) => {
+  $ZodCUID.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodCUID2 = /* @__PURE__ */ $constructor("ZodCUID2", (inst, def) => {
+  $ZodCUID2.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodULID = /* @__PURE__ */ $constructor("ZodULID", (inst, def) => {
+  $ZodULID.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodXID = /* @__PURE__ */ $constructor("ZodXID", (inst, def) => {
+  $ZodXID.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodKSUID = /* @__PURE__ */ $constructor("ZodKSUID", (inst, def) => {
+  $ZodKSUID.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodIPv4 = /* @__PURE__ */ $constructor("ZodIPv4", (inst, def) => {
+  $ZodIPv4.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodIPv6 = /* @__PURE__ */ $constructor("ZodIPv6", (inst, def) => {
+  $ZodIPv6.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodCIDRv4 = /* @__PURE__ */ $constructor("ZodCIDRv4", (inst, def) => {
+  $ZodCIDRv4.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodCIDRv6 = /* @__PURE__ */ $constructor("ZodCIDRv6", (inst, def) => {
+  $ZodCIDRv6.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodBase64 = /* @__PURE__ */ $constructor("ZodBase64", (inst, def) => {
+  $ZodBase64.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodBase64URL = /* @__PURE__ */ $constructor("ZodBase64URL", (inst, def) => {
+  $ZodBase64URL.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodE164 = /* @__PURE__ */ $constructor("ZodE164", (inst, def) => {
+  $ZodE164.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodJWT = /* @__PURE__ */ $constructor("ZodJWT", (inst, def) => {
+  $ZodJWT.init(inst, def);
+  ZodStringFormat.init(inst, def);
+});
+var ZodNumber = /* @__PURE__ */ $constructor("ZodNumber", (inst, def) => {
+  $ZodNumber.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => numberProcessor(inst, ctx, json, params);
+  inst.isFinite = true;
+}, /* @__PURE__ */ derived({
+  minValue: (inst) => {
+    const { minimum, exclusiveMinimum } = aggregateChecks(inst);
+    return Math.max(minimum ?? Number.NEGATIVE_INFINITY, exclusiveMinimum ?? Number.NEGATIVE_INFINITY);
+  },
+  maxValue: (inst) => {
+    const { maximum, exclusiveMaximum } = aggregateChecks(inst);
+    return Math.min(maximum ?? Number.POSITIVE_INFINITY, exclusiveMaximum ?? Number.POSITIVE_INFINITY);
+  },
+  isInt: (inst) => {
+    const { isInt, multipleOf } = aggregateChecks(inst);
+    return !!isInt || !!multipleOf?.some(Number.isSafeInteger);
+  },
+  format: (inst) => aggregateChecks(inst).format ?? null
+}, {
+  gt(value, params) {
+    return this.check(_gt(value, params));
+  },
+  gte(value, params) {
+    return this.check(_gte(value, params));
+  },
+  min(value, params) {
+    return this.check(_gte(value, params));
+  },
+  lt(value, params) {
+    return this.check(_lt(value, params));
+  },
+  lte(value, params) {
+    return this.check(_lte(value, params));
+  },
+  max(value, params) {
+    return this.check(_lte(value, params));
+  },
+  int(params) {
+    return this.check(int(params));
+  },
+  safe(params) {
+    return this.check(int(params));
+  },
+  positive(params) {
+    return this.check(_gt(0, params));
+  },
+  nonnegative(params) {
+    return this.check(_gte(0, params));
+  },
+  negative(params) {
+    return this.check(_lt(0, params));
+  },
+  nonpositive(params) {
+    return this.check(_lte(0, params));
+  },
+  multipleOf(value, params) {
+    return this.check(_multipleOf(value, params));
+  },
+  step(value, params) {
+    return this.check(_multipleOf(value, params));
+  },
+  finite() {
+    return this;
+  }
+}));
+function number2(params) {
+  return _number(ZodNumber, params);
+}
+var ZodNumberFormat = /* @__PURE__ */ $constructor("ZodNumberFormat", (inst, def) => {
+  $ZodNumberFormat.init(inst, def);
+  ZodNumber.init(inst, def);
+});
+function int(params) {
+  return _int(ZodNumberFormat, params);
+}
+var ZodBoolean = /* @__PURE__ */ $constructor("ZodBoolean", (inst, def) => {
+  $ZodBoolean.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => booleanProcessor(inst, ctx, json, params);
+});
+function boolean2(params) {
+  return _boolean(ZodBoolean, params);
+}
+var ZodNull = /* @__PURE__ */ $constructor("ZodNull", (inst, def) => {
+  $ZodNull.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => nullProcessor(inst, ctx, json, params);
+});
+function _null3(params) {
+  return _null2(ZodNull, params);
+}
+var ZodUnknown = /* @__PURE__ */ $constructor("ZodUnknown", (inst, def) => {
+  $ZodUnknown.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => unknownProcessor(inst, ctx, json, params);
+});
+function unknown() {
+  return _unknown(ZodUnknown);
+}
+var ZodNever = /* @__PURE__ */ $constructor("ZodNever", (inst, def) => {
+  $ZodNever.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => neverProcessor(inst, ctx, json, params);
+});
+function never(params) {
+  return _never(ZodNever, params);
+}
+var ZodArray = /* @__PURE__ */ $constructor("ZodArray", (inst, def) => {
+  _ensureDefaultMemoizer();
+  $ZodArray.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => arrayProcessor(inst, ctx, json, params);
+  inst.element = def.element;
+}, {
+  min(n, params) {
+    return this.check(_minLength(n, params));
+  },
+  nonempty(params) {
+    return this.check(_minLength(1, params));
+  },
+  max(n, params) {
+    return this.check(_maxLength(n, params));
+  },
+  length(n, params) {
+    return this.check(_length(n, params));
+  },
+  unwrap() {
+    return this.element;
+  }
+});
+function array(element, params) {
+  return _array(ZodArray, element, params);
+}
+var ZodObject = /* @__PURE__ */ $constructor("ZodObject", (inst, def) => {
+  _ensureDefaultMemoizer();
+  $ZodObjectJIT.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => objectProcessor(inst, ctx, json, params);
+  installLazyProp(inst, "shape", (self) => self._zod.def.shape, false);
+}, {
+  keyof() {
+    return _enum(Object.keys(this._zod.def.shape));
+  },
+  catchall(catchall) {
+    return this.clone(mergeDefs(this._zod.def, { catchall }));
+  },
+  passthrough() {
+    return this.clone(mergeDefs(this._zod.def, { catchall: unknown() }));
+  },
+  loose() {
+    return this.clone(mergeDefs(this._zod.def, { catchall: unknown() }));
+  },
+  strict() {
+    return this.clone(mergeDefs(this._zod.def, { catchall: never() }));
+  },
+  strip() {
+    return this.clone(mergeDefs(this._zod.def, { catchall: undefined }));
+  },
+  extend(incoming) {
+    return extend(this, incoming);
+  },
+  safeExtend(incoming) {
+    return safeExtend(this, incoming);
+  },
+  merge(other) {
+    return merge(this, other);
+  },
+  pick(mask) {
+    return pick(this, mask);
+  },
+  omit(mask) {
+    return omit(this, mask);
+  },
+  partial(...args) {
+    return partial(ZodOptional, this, args[0]);
+  },
+  exactPartial(...args) {
+    return partial(ZodExactOptional, this, args[0], "exactPartial");
+  },
+  required(...args) {
+    return required(ZodNonOptional, this, args[0]);
+  }
+});
+function object(shape, params) {
+  const def = {
+    type: "object",
+    shape: shape ?? {},
+    ...normalizeParams(params)
+  };
+  return new ZodObject(def);
+}
+function looseObject(shape, params) {
+  return new ZodObject({
+    type: "object",
+    shape,
+    catchall: unknown(),
+    ...normalizeParams(params)
+  });
+}
+var ZodUnion = /* @__PURE__ */ $constructor("ZodUnion", (inst, def) => {
+  $ZodUnion.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => unionProcessor(inst, ctx, json, params);
+  inst.options = def.options;
+});
+function union(options, params) {
+  return new ZodUnion({
+    type: "union",
+    options,
+    ...normalizeParams(params)
+  });
+}
+var ZodIntersection = /* @__PURE__ */ $constructor("ZodIntersection", (inst, def) => {
+  $ZodIntersection.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => intersectionProcessor(inst, ctx, json, params);
+});
+function intersection(left, right) {
+  return new ZodIntersection({
+    type: "intersection",
+    left,
+    right
+  });
+}
+var ZodRecord = /* @__PURE__ */ $constructor("ZodRecord", (inst, def) => {
+  _ensureDefaultMemoizer();
+  $ZodRecord.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => recordProcessor(inst, ctx, json, params);
+  inst.keyType = def.keyType;
+  inst.valueType = def.valueType;
+});
+function record(keyType, valueType, params) {
+  if (!valueType || !valueType._zod) {
+    return new ZodRecord({
+      type: "record",
+      keyType: string2(),
+      valueType: keyType,
+      ...normalizeParams(valueType)
+    });
+  }
+  return new ZodRecord({
+    type: "record",
+    keyType,
+    valueType,
+    ...normalizeParams(params)
+  });
+}
+var ZodEnum = /* @__PURE__ */ $constructor("ZodEnum", (inst, def) => {
+  $ZodEnum.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => enumProcessor(inst, ctx, json, params);
+  inst.enum = def.entries;
+  inst.options = [...inst._zod.values];
+  const keys = new Set(Object.keys(def.entries));
+  inst.extract = (values, params) => {
+    const newEntries = {};
+    for (const value of values) {
+      if (keys.has(value)) {
+        newEntries[value] = def.entries[value];
+      } else
+        throw new Error(`Key ${value} not found in enum`);
+    }
+    return new ZodEnum({
+      ...def,
+      checks: [],
+      ...normalizeParams(params),
+      entries: newEntries
+    });
+  };
+  inst.exclude = (values, params) => {
+    const newEntries = { ...def.entries };
+    for (const value of values) {
+      if (keys.has(value)) {
+        delete newEntries[value];
+      } else
+        throw new Error(`Key ${value} not found in enum`);
+    }
+    return new ZodEnum({
+      ...def,
+      checks: [],
+      ...normalizeParams(params),
+      entries: newEntries
+    });
+  };
+});
+function _enum(values, params) {
+  const entries = Array.isArray(values) ? Object.fromEntries(values.map((v) => [v, v])) : values;
+  return new ZodEnum({
+    type: "enum",
+    entries,
+    ...normalizeParams(params)
+  });
+}
+var ZodLiteral = /* @__PURE__ */ $constructor("ZodLiteral", (inst, def) => {
+  $ZodLiteral.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => literalProcessor(inst, ctx, json, params);
+  inst.values = new Set(def.values);
+  Object.defineProperty(inst, "value", {
+    get() {
+      if (def.values.length > 1) {
+        throw new Error("This schema contains multiple valid literal values. Use `.values` instead.");
+      }
+      return def.values[0];
+    }
+  });
+});
+function literal(value, params) {
+  return new ZodLiteral({
+    type: "literal",
+    values: Array.isArray(value) ? value : [value],
+    ...normalizeParams(params)
+  });
+}
+var ZodTransform = /* @__PURE__ */ $constructor("ZodTransform", (inst, def) => {
+  _ensureDefaultMemoizer();
+  $ZodTransform.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => transformProcessor(inst, ctx, json, params);
+  inst._zod.parse = (payload, _ctx) => {
+    if (_ctx.direction === "backward") {
+      throw new $ZodEncodeError(inst.constructor.name);
+    }
+    payload.addIssue = (issue2) => {
+      if (typeof issue2 === "string") {
+        payload.issues.push(issue(issue2, payload.value, def));
+      } else {
+        const _issue = issue2;
+        if (_issue.fatal)
+          _issue.continue = false;
+        _issue.code ?? (_issue.code = "custom");
+        if (!("input" in _issue))
+          _issue.input = payload.value;
+        _issue.inst ?? (_issue.inst = inst);
+        payload.issues.push(issue(_issue));
+      }
+    };
+    const output = def.transform(payload.value, payload);
+    if (output instanceof Promise) {
+      return output.then((output) => {
+        payload.value = output;
+        return payload;
+      });
+    }
+    payload.value = output;
+    return payload;
+  };
+});
+function transform(fn) {
+  return new ZodTransform({
+    type: "transform",
+    transform: fn
+  });
+}
+var ZodOptional = /* @__PURE__ */ $constructor("ZodOptional", (inst, def) => {
+  $ZodOptional.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => optionalProcessor(inst, ctx, json, params);
+  inst.unwrap = () => inst._zod.def.innerType;
+});
+function optional(innerType) {
+  return new ZodOptional({
+    type: "optional",
+    innerType
+  });
+}
+var ZodExactOptional = /* @__PURE__ */ $constructor("ZodExactOptional", (inst, def) => {
+  $ZodExactOptional.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => optionalProcessor(inst, ctx, json, params);
+  inst.unwrap = () => inst._zod.def.innerType;
+});
+function exactOptional(innerType) {
+  return new ZodExactOptional({
+    type: "optional",
+    innerType
+  });
+}
+var ZodNullable = /* @__PURE__ */ $constructor("ZodNullable", (inst, def) => {
+  $ZodNullable.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => nullableProcessor(inst, ctx, json, params);
+  inst.unwrap = () => inst._zod.def.innerType;
+});
+function nullable(innerType) {
+  return new ZodNullable({
+    type: "nullable",
+    innerType
+  });
+}
+var ZodDefault = /* @__PURE__ */ $constructor("ZodDefault", (inst, def) => {
+  $ZodDefault.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => defaultProcessor(inst, ctx, json, params);
+  inst.unwrap = () => inst._zod.def.innerType;
+  inst.removeDefault = inst.unwrap;
+});
+function _default(innerType, defaultValue) {
+  return new ZodDefault({
+    type: "default",
+    innerType,
+    get defaultValue() {
+      return typeof defaultValue === "function" ? defaultValue() : shallowClone(defaultValue);
+    }
+  });
+}
+var ZodPrefault = /* @__PURE__ */ $constructor("ZodPrefault", (inst, def) => {
+  $ZodPrefault.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => prefaultProcessor(inst, ctx, json, params);
+  inst.unwrap = () => inst._zod.def.innerType;
+});
+function prefault(innerType, defaultValue) {
+  return new ZodPrefault({
+    type: "prefault",
+    innerType,
+    get defaultValue() {
+      return typeof defaultValue === "function" ? defaultValue() : shallowClone(defaultValue);
+    }
+  });
+}
+var ZodNonOptional = /* @__PURE__ */ $constructor("ZodNonOptional", (inst, def) => {
+  $ZodNonOptional.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => nonoptionalProcessor(inst, ctx, json, params);
+  inst.unwrap = () => inst._zod.def.innerType;
+});
+function nonoptional(innerType, params) {
+  return new ZodNonOptional({
+    type: "nonoptional",
+    innerType,
+    ...normalizeParams(params)
+  });
+}
+var ZodCatch = /* @__PURE__ */ $constructor("ZodCatch", (inst, def) => {
+  $ZodCatch.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => catchProcessor(inst, ctx, json, params);
+  inst.unwrap = () => inst._zod.def.innerType;
+  inst.removeCatch = inst.unwrap;
+});
+function _catch(innerType, catchValue) {
+  return new ZodCatch({
+    type: "catch",
+    innerType,
+    catchValue: typeof catchValue === "function" ? catchValue : constantCatch(catchValue)
+  });
+}
+var ZodPipe = /* @__PURE__ */ $constructor("ZodPipe", (inst, def) => {
+  $ZodPipe.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => pipeProcessor(inst, ctx, json, params);
+  inst.in = def.in;
+  inst.out = def.out;
+});
+function pipe(in_, out) {
+  return new ZodPipe({
+    type: "pipe",
+    in: in_,
+    out
+  });
+}
+var ZodPreprocess = /* @__PURE__ */ $constructor("ZodPreprocess", (inst, def) => {
+  ZodPipe.init(inst, def);
+  $ZodPreprocess.init(inst, def);
+});
+var ZodReadonly = /* @__PURE__ */ $constructor("ZodReadonly", (inst, def) => {
+  $ZodReadonly.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => readonlyProcessor(inst, ctx, json, params);
+  inst.unwrap = () => inst._zod.def.innerType;
+});
+function readonly(innerType) {
+  return new ZodReadonly({
+    type: "readonly",
+    innerType
+  });
+}
+var ZodCustom = /* @__PURE__ */ $constructor("ZodCustom", (inst, def) => {
+  $ZodCustom.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => customProcessor(inst, ctx, json, params);
+});
+function refine(fn, _params = {}) {
+  return _refine(ZodCustom, fn, _params);
+}
+function superRefine(fn, params) {
+  return _superRefine(fn, params);
+}
+function preprocess(fn, schema) {
+  return new ZodPreprocess({
+    type: "pipe",
+    in: transform(fn),
+    out: schema
+  });
+}
+// node_modules/@agentclientprotocol/sdk/dist/core/schema-deserialize.js
+var skippedItem = Symbol("skippedItem");
+function defaultOnError(schema, fallback) {
+  return schema.catch(fallback);
+}
+function requiredDefaultOnError(schema, fallback) {
+  const schemaWithCatch = schema.catch(fallback);
+  return unknown().transform((value, context) => {
+    if (value !== undefined)
+      return schemaWithCatch.parse(value);
+    context.addIssue({
+      code: "custom",
+      message: "Required value is missing"
+    });
+    return NEVER;
+  });
+}
+function stringTag(value, key) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return;
+  }
+  const tag = value[key];
+  return typeof tag === "string" ? tag : undefined;
+}
+function excludeKnownTags(schema, key, knownTags) {
+  return schema.superRefine((value, context) => {
+    const tag = stringTag(value, key);
+    if (tag !== undefined && knownTags.includes(tag)) {
+      context.addIssue({
+        code: "custom",
+        path: [key],
+        message: `${key} ${JSON.stringify(tag)} is reserved by a known variant, ` + `but the value does not match that variant's schema`
+      });
+    }
+  });
+}
+function preserveCustomPayload(schema, key, knownTags) {
+  return unknown().transform((value, context) => {
+    const result = schema.safeParse(value);
+    if (!result.success) {
+      for (const issue of result.error.issues) {
+        context.addIssue({ ...issue, input: value });
+      }
+      return NEVER;
+    }
+    const output = result.data;
+    const tag = stringTag(value, key);
+    if (tag !== undefined && !knownTags.includes(tag)) {
+      const raw = value;
+      for (const [property, rawValue] of Object.entries(raw)) {
+        if (property === "__proto__")
+          continue;
+        if (!Object.hasOwn(output, property))
+          output[property] = rawValue;
+      }
+    }
+    return output;
+  });
+}
+function defaultOnErrorOptionalStringTag(schema, key) {
+  return preprocess((value) => {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      return value;
+    }
+    const record = value;
+    const tag = record[key];
+    if (tag === undefined || tag === null || typeof tag === "string") {
+      return value;
+    }
+    const normalized = { ...record };
+    delete normalized[key];
+    return normalized;
+  }, schema);
+}
+function vecSkipError(itemSchema) {
+  return array(itemSchema.catch(skippedItem)).transform((items) => items.filter((item) => item !== skippedItem));
+}
+
+// node_modules/@agentclientprotocol/sdk/dist/v1/unstable/schema/zod.gen.js
+var zRequestId = union([number2(), string2()]).nullable();
+var zSessionId = string2();
+var zWriteTextFileRequest = object({
+  sessionId: zSessionId,
+  path: string2(),
+  content: string2(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zReadTextFileRequest = object({
+  sessionId: zSessionId,
+  path: string2(),
+  line: int().gte(0).max(4294967295, {
+    error: "Invalid value: Expected uint32 to be <= 4294967295"
+  }).nullish(),
+  limit: int().gte(0).max(4294967295, {
+    error: "Invalid value: Expected uint32 to be <= 4294967295"
+  }).nullish(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zToolCallId = string2();
+var zToolKind = union([
+  literal("read"),
+  literal("edit"),
+  literal("delete"),
+  literal("move"),
+  literal("search"),
+  literal("execute"),
+  literal("think"),
+  literal("fetch"),
+  literal("switch_mode"),
+  literal("other")
+]);
+var zToolCallStatus = union([
+  literal("pending"),
+  literal("in_progress"),
+  literal("completed"),
+  literal("failed")
+]);
+var zRole = union([literal("assistant"), literal("user")]);
+var zAnnotations = object({
+  audience: defaultOnError(vecSkipError(zRole).nullish(), () => {
+    return;
+  }),
+  lastModified: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  priority: defaultOnError(number2().nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zTextContent = object({
+  annotations: defaultOnError(zAnnotations.nullish(), () => {
+    return;
+  }),
+  text: string2(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zImageContent = object({
+  annotations: defaultOnError(zAnnotations.nullish(), () => {
+    return;
+  }),
+  data: string2(),
+  mimeType: string2(),
+  uri: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zAudioContent = object({
+  annotations: defaultOnError(zAnnotations.nullish(), () => {
+    return;
+  }),
+  data: string2(),
+  mimeType: string2(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zResourceLink = object({
+  annotations: defaultOnError(zAnnotations.nullish(), () => {
+    return;
+  }),
+  description: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  mimeType: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  name: string2(),
+  size: defaultOnError(number2().nullish(), () => {
+    return;
+  }),
+  title: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  uri: string2(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zTextResourceContents = object({
+  mimeType: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  text: string2(),
+  uri: string2(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zBlobResourceContents = object({
+  blob: string2(),
+  mimeType: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  uri: string2(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zEmbeddedResourceResource = union([
+  zTextResourceContents,
+  zBlobResourceContents
+]);
+var zEmbeddedResource = object({
+  annotations: defaultOnError(zAnnotations.nullish(), () => {
+    return;
+  }),
+  resource: zEmbeddedResourceResource,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zContentBlock = union([
+  zTextContent.and(object({
+    type: literal("text")
+  })),
+  zImageContent.and(object({
+    type: literal("image")
+  })),
+  zAudioContent.and(object({
+    type: literal("audio")
+  })),
+  zResourceLink.and(object({
+    type: literal("resource_link")
+  })),
+  zEmbeddedResource.and(object({
+    type: literal("resource")
+  }))
+]);
+var zContent = object({
+  content: zContentBlock,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zDiff = object({
+  path: string2(),
+  oldText: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  newText: string2(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zTerminalId = string2();
+var zTerminal = object({
+  terminalId: zTerminalId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zToolCallContent = union([
+  zContent.and(object({
+    type: literal("content")
+  })),
+  zDiff.and(object({
+    type: literal("diff")
+  })),
+  zTerminal.and(object({
+    type: literal("terminal")
+  }))
+]);
+var zToolCallLocation = object({
+  path: string2(),
+  line: defaultOnError(int().gte(0).max(4294967295, {
+    error: "Invalid value: Expected uint32 to be <= 4294967295"
+  }).nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zToolCallUpdate = object({
+  toolCallId: zToolCallId,
+  kind: defaultOnError(zToolKind.nullish(), () => {
+    return;
+  }),
+  status: defaultOnError(zToolCallStatus.nullish(), () => {
+    return;
+  }),
+  title: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  name: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  content: defaultOnError(vecSkipError(zToolCallContent).nullish(), () => {
+    return;
+  }),
+  locations: defaultOnError(vecSkipError(zToolCallLocation).nullish(), () => {
+    return;
+  }),
+  rawInput: defaultOnError(unknown().optional(), () => {
+    return;
+  }),
+  rawOutput: defaultOnError(unknown().optional(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zPermissionOptionId = string2();
+var zPermissionOptionKind = union([
+  literal("allow_once"),
+  literal("allow_always"),
+  literal("reject_once"),
+  literal("reject_always")
+]);
+var zPermissionOption = object({
+  optionId: zPermissionOptionId,
+  name: string2(),
+  kind: zPermissionOptionKind,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zRequestPermissionRequest = object({
+  sessionId: zSessionId,
+  toolCall: zToolCallUpdate,
+  options: array(zPermissionOption),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zEnvVariable = object({
+  name: string2(),
+  value: string2(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zCreateTerminalRequest = object({
+  sessionId: zSessionId,
+  command: string2(),
+  args: array(string2()).optional(),
+  env: array(zEnvVariable).optional(),
+  cwd: string2().nullish(),
+  outputByteLimit: number2().nullish(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zTerminalOutputRequest = object({
+  sessionId: zSessionId,
+  terminalId: zTerminalId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zReleaseTerminalRequest = object({
+  sessionId: zSessionId,
+  terminalId: zTerminalId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zWaitForTerminalExitRequest = object({
+  sessionId: zSessionId,
+  terminalId: zTerminalId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zKillTerminalRequest = object({
+  sessionId: zSessionId,
+  terminalId: zTerminalId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zElicitationSessionScope = object({
+  sessionId: zSessionId,
+  toolCallId: defaultOnError(zToolCallId.nullish(), () => {
+    return;
+  })
+});
+var zElicitationRequestScope = object({
+  requestId: zRequestId
+});
+var zElicitationSchemaType = literal("object");
+var zStringFormat = union([
+  literal("email"),
+  literal("uri"),
+  literal("date"),
+  literal("date-time")
+]);
+var zEnumOption = object({
+  const: string2(),
+  title: string2(),
+  description: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zStringPropertySchema = object({
+  title: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  description: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  minLength: int().gte(0).max(4294967295, {
+    error: "Invalid value: Expected uint32 to be <= 4294967295"
+  }).nullish(),
+  maxLength: int().gte(0).max(4294967295, {
+    error: "Invalid value: Expected uint32 to be <= 4294967295"
+  }).nullish(),
+  pattern: string2().nullish(),
+  format: zStringFormat.nullish(),
+  default: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  enum: array(string2()).nullish(),
+  oneOf: array(zEnumOption).nullish(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zNumberPropertySchema = object({
+  title: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  description: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  minimum: number2().nullish(),
+  maximum: number2().nullish(),
+  default: defaultOnError(number2().nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zIntegerPropertySchema = object({
+  title: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  description: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  minimum: number2().nullish(),
+  maximum: number2().nullish(),
+  default: defaultOnError(number2().nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zBooleanPropertySchema = object({
+  title: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  description: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  default: defaultOnError(boolean2().nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zStringMultiSelectItems = object({
+  enum: array(string2()),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zTitledMultiSelectItems = object({
+  anyOf: array(zEnumOption),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zMultiSelectItems = preserveCustomPayload(union([
+  zStringMultiSelectItems.and(object({
+    type: literal("string")
+  })),
+  excludeKnownTags(object({
+    type: string2()
+  }), "type", ["string"]),
+  zTitledMultiSelectItems
+]), "type", ["string"]);
+var zMultiSelectPropertySchema = object({
+  title: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  description: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  minItems: number2().nullish(),
+  maxItems: number2().nullish(),
+  items: zMultiSelectItems,
+  default: defaultOnError(vecSkipError(string2()).nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zElicitationPropertySchema = preserveCustomPayload(union([
+  zStringPropertySchema.and(object({
+    type: literal("string")
+  })),
+  zNumberPropertySchema.and(object({
+    type: literal("number")
+  })),
+  zIntegerPropertySchema.and(object({
+    type: literal("integer")
+  })),
+  zBooleanPropertySchema.and(object({
+    type: literal("boolean")
+  })),
+  zMultiSelectPropertySchema.and(object({
+    type: literal("array")
+  })),
+  excludeKnownTags(object({
+    type: string2()
+  }), "type", ["array", "boolean", "integer", "number", "string"])
+]), "type", ["array", "boolean", "integer", "number", "string"]);
+var zElicitationSchema = object({
+  type: defaultOnError(zElicitationSchemaType.optional().default("object"), () => "object"),
+  title: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  properties: record(string2(), zElicitationPropertySchema).optional().default({}),
+  required: array(string2()).nullish(),
+  description: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zElicitationFormMode = intersection(union([zElicitationSessionScope, zElicitationRequestScope]), object({
+  requestedSchema: zElicitationSchema
+}));
+var zElicitationId = string2();
+var zElicitationUrlMode = intersection(union([zElicitationSessionScope, zElicitationRequestScope]), object({
+  elicitationId: zElicitationId,
+  url: url()
+}));
+var zCreateElicitationRequest = preserveCustomPayload(intersection(union([
+  zElicitationFormMode.and(object({
+    mode: literal("form")
+  })),
+  zElicitationUrlMode.and(object({
+    mode: literal("url")
+  })),
+  excludeKnownTags(intersection(union([zElicitationSessionScope, zElicitationRequestScope]), object({
+    mode: string2()
+  })), "mode", ["form", "url"])
+]), object({
+  message: string2(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+})), "mode", ["form", "url"]);
+var zMcpServerAcpId = string2();
+var zMcpRequestId = string2();
+var zMessageMcpRequest = object({
+  serverId: zMcpServerAcpId,
+  requestId: zMcpRequestId,
+  method: string2(),
+  params: record(string2(), unknown()).nullish(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zExtRequest = unknown();
+var zAgentRequest = object({
+  id: zRequestId,
+  method: string2(),
+  params: union([
+    zWriteTextFileRequest,
+    zReadTextFileRequest,
+    zRequestPermissionRequest,
+    zCreateTerminalRequest,
+    zTerminalOutputRequest,
+    zReleaseTerminalRequest,
+    zWaitForTerminalExitRequest,
+    zKillTerminalRequest,
+    zCreateElicitationRequest,
+    zMessageMcpRequest,
+    zExtRequest
+  ]).nullish()
+});
+var zProtocolVersion = int().gte(0).lte(65535);
+var zPromptCapabilities = object({
+  image: defaultOnError(boolean2().optional().default(false), () => false),
+  audio: defaultOnError(boolean2().optional().default(false), () => false),
+  embeddedContext: defaultOnError(boolean2().optional().default(false), () => false),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zMcpCapabilities = object({
+  http: defaultOnError(boolean2().optional().default(false), () => false),
+  sse: defaultOnError(boolean2().optional().default(false), () => false),
+  acp: defaultOnError(boolean2().optional().default(false), () => false),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionListCapabilities = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionDeleteCapabilities = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionAdditionalDirectoriesCapabilities = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionSystemPromptOverrideCapabilities = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionSystemPromptModeCapabilities = object({
+  override: defaultOnError(zSessionSystemPromptOverrideCapabilities.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionSystemPromptCapabilities = object({
+  mode: defaultOnError(zSessionSystemPromptModeCapabilities.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionForkCapabilities = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionResumeCapabilities = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionCloseCapabilities = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionCapabilities = object({
+  list: defaultOnError(zSessionListCapabilities.nullish(), () => {
+    return;
+  }),
+  delete: defaultOnError(zSessionDeleteCapabilities.nullish(), () => {
+    return;
+  }),
+  additionalDirectories: defaultOnError(zSessionAdditionalDirectoriesCapabilities.nullish(), () => {
+    return;
+  }),
+  systemPrompt: defaultOnError(zSessionSystemPromptCapabilities.nullish(), () => {
+    return;
+  }),
+  fork: defaultOnError(zSessionForkCapabilities.nullish(), () => {
+    return;
+  }),
+  resume: defaultOnError(zSessionResumeCapabilities.nullish(), () => {
+    return;
+  }),
+  close: defaultOnError(zSessionCloseCapabilities.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zLogoutCapabilities = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zAgentAuthCapabilities = object({
+  logout: defaultOnError(zLogoutCapabilities.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zProvidersCapabilities = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zAgentCapabilities = object({
+  loadSession: defaultOnError(boolean2().optional().default(false), () => false),
+  promptCapabilities: defaultOnError(zPromptCapabilities.optional().default({
+    image: false,
+    audio: false,
+    embeddedContext: false
+  }), () => ({
+    image: false,
+    audio: false,
+    embeddedContext: false
+  })),
+  mcpCapabilities: defaultOnError(zMcpCapabilities.optional().default({
+    http: false,
+    sse: false,
+    acp: false
+  }), () => ({
+    http: false,
+    sse: false,
+    acp: false
+  })),
+  sessionCapabilities: defaultOnError(zSessionCapabilities.optional().default({}), () => ({})),
+  auth: defaultOnError(zAgentAuthCapabilities.optional().default({}), () => ({})),
+  providers: defaultOnError(zProvidersCapabilities.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zAuthMethodId = string2();
+var zAuthMethodTerminal = object({
+  id: zAuthMethodId,
+  name: string2(),
+  description: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  args: array(string2()).optional(),
+  env: record(string2(), string2()).optional(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zAuthMethodAgent = object({
+  id: zAuthMethodId,
+  name: string2(),
+  description: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zAuthMethod = union([
+  zAuthMethodTerminal.and(object({
+    type: literal("terminal")
+  })),
+  zAuthMethodAgent
+]);
+var zImplementation = object({
+  name: string2(),
+  title: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  version: string2(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zInitializeResponse = object({
+  protocolVersion: zProtocolVersion,
+  agentCapabilities: defaultOnError(zAgentCapabilities.optional().default({
+    loadSession: false,
+    promptCapabilities: {
+      image: false,
+      audio: false,
+      embeddedContext: false
+    },
+    mcpCapabilities: {
+      http: false,
+      sse: false,
+      acp: false
+    },
+    sessionCapabilities: {},
+    auth: {}
+  }), () => ({
+    loadSession: false,
+    promptCapabilities: {
+      image: false,
+      audio: false,
+      embeddedContext: false
+    },
+    mcpCapabilities: {
+      http: false,
+      sse: false,
+      acp: false
+    },
+    sessionCapabilities: {},
+    auth: {}
+  })),
+  authMethods: defaultOnError(vecSkipError(zAuthMethod).optional().default([]), () => []),
+  agentInfo: defaultOnError(zImplementation.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zAuthenticateResponse = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zProviderId = string2();
+var zLlmProtocol = union([
+  literal("anthropic"),
+  literal("openai"),
+  literal("azure"),
+  literal("vertex"),
+  literal("bedrock"),
+  string2()
+]);
+var zProviderCurrentConfig = object({
+  apiType: zLlmProtocol,
+  baseUrl: string2(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zProviderInfo = object({
+  providerId: zProviderId,
+  supported: requiredDefaultOnError(vecSkipError(zLlmProtocol), () => []),
+  required: boolean2(),
+  current: zProviderCurrentConfig.nullish(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zListProvidersResponse = object({
+  providers: array(zProviderInfo),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSetProviderResponse = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zDisableProviderResponse = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zLogoutResponse = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionModeId = string2();
+var zSessionMode = object({
+  id: zSessionModeId,
+  name: string2(),
+  description: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionModeState = object({
+  currentModeId: zSessionModeId,
+  availableModes: requiredDefaultOnError(vecSkipError(zSessionMode), () => []),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionConfigId = string2();
+var zSessionConfigOptionCategory = union([
+  literal("mode"),
+  literal("model"),
+  literal("model_config"),
+  literal("thought_level"),
+  string2()
+]);
+var zSessionConfigValueId = string2();
+var zSessionConfigSelectOption = object({
+  value: zSessionConfigValueId,
+  name: string2(),
+  description: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionConfigGroupId = string2();
+var zSessionConfigSelectGroup = object({
+  group: zSessionConfigGroupId,
+  name: string2(),
+  options: requiredDefaultOnError(vecSkipError(zSessionConfigSelectOption), () => []),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionConfigSelectOptions = union([
+  array(zSessionConfigSelectOption),
+  array(zSessionConfigSelectGroup)
+]);
+var zSessionConfigSelect = object({
+  currentValue: zSessionConfigValueId,
+  options: zSessionConfigSelectOptions
+});
+var zSessionConfigBoolean = object({
+  currentValue: boolean2()
+});
+var zSessionConfigOption = intersection(union([
+  zSessionConfigSelect.and(object({
+    type: literal("select")
+  })),
+  zSessionConfigBoolean.and(object({
+    type: literal("boolean")
+  }))
+]), object({
+  id: zSessionConfigId,
+  name: string2(),
+  description: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  category: defaultOnError(zSessionConfigOptionCategory.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+}));
+var zNewSessionResponse = object({
+  sessionId: zSessionId,
+  modes: defaultOnError(zSessionModeState.nullish(), () => {
+    return;
+  }),
+  configOptions: defaultOnError(vecSkipError(zSessionConfigOption).nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zLoadSessionResponse = object({
+  modes: defaultOnError(zSessionModeState.nullish(), () => {
+    return;
+  }),
+  configOptions: defaultOnError(vecSkipError(zSessionConfigOption).nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionInfo = object({
+  sessionId: zSessionId,
+  cwd: string2(),
+  additionalDirectories: defaultOnError(vecSkipError(string2()).optional(), () => []),
+  title: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  updatedAt: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zListSessionsResponse = object({
+  sessions: requiredDefaultOnError(vecSkipError(zSessionInfo), () => []),
+  nextCursor: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zDeleteSessionResponse = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zForkSessionResponse = object({
+  sessionId: zSessionId,
+  modes: defaultOnError(zSessionModeState.nullish(), () => {
+    return;
+  }),
+  configOptions: defaultOnError(vecSkipError(zSessionConfigOption).nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zResumeSessionResponse = object({
+  modes: defaultOnError(zSessionModeState.nullish(), () => {
+    return;
+  }),
+  configOptions: defaultOnError(vecSkipError(zSessionConfigOption).nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zCloseSessionResponse = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSetSessionModeResponse = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSetSessionConfigOptionResponse = object({
+  configOptions: requiredDefaultOnError(vecSkipError(zSessionConfigOption), () => []),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zStopReason = union([
+  literal("end_turn"),
+  literal("max_tokens"),
+  literal("max_turn_requests"),
+  literal("refusal"),
+  literal("cancelled")
+]);
+var zUsage = object({
+  totalTokens: number2(),
+  inputTokens: number2(),
+  outputTokens: number2(),
+  thoughtTokens: defaultOnError(number2().nullish(), () => {
+    return;
+  }),
+  cachedReadTokens: defaultOnError(number2().nullish(), () => {
+    return;
+  }),
+  cachedWriteTokens: defaultOnError(number2().nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zPromptResponse = object({
+  stopReason: zStopReason,
+  usage: defaultOnError(zUsage.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zExtResponse = unknown();
+var zErrorCode = union([
+  literal(-32700),
+  literal(-32600),
+  literal(-32601),
+  literal(-32602),
+  literal(-32603),
+  literal(-32800),
+  literal(-32000),
+  literal(-32002),
+  int().min(-2147483648, {
+    error: "Invalid value: Expected int32 to be >= -2147483648"
+  }).max(2147483647, {
+    error: "Invalid value: Expected int32 to be <= 2147483647"
+  })
+]);
+var zError = object({
+  code: zErrorCode,
+  message: string2(),
+  data: defaultOnError(unknown().optional(), () => {
+    return;
+  })
+});
+var zAgentResponse = union([
+  object({
+    id: zRequestId,
+    result: union([
+      zInitializeResponse,
+      zAuthenticateResponse,
+      zListProvidersResponse,
+      zSetProviderResponse,
+      zDisableProviderResponse,
+      zLogoutResponse,
+      zNewSessionResponse,
+      zLoadSessionResponse,
+      zListSessionsResponse,
+      zDeleteSessionResponse,
+      zForkSessionResponse,
+      zResumeSessionResponse,
+      zCloseSessionResponse,
+      zSetSessionModeResponse,
+      zSetSessionConfigOptionResponse,
+      zPromptResponse,
+      zExtResponse
+    ])
+  }),
+  object({
+    id: zRequestId,
+    error: zError
+  })
+]);
+var zMessageId = string2();
+var zContentChunk = object({
+  content: zContentBlock,
+  messageId: defaultOnError(zMessageId.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zToolCall = object({
+  toolCallId: zToolCallId,
+  title: string2(),
+  name: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  kind: defaultOnError(zToolKind.optional(), () => {
+    return;
+  }),
+  status: defaultOnError(zToolCallStatus.optional(), () => {
+    return;
+  }),
+  content: defaultOnError(vecSkipError(zToolCallContent).optional(), () => []),
+  locations: defaultOnError(vecSkipError(zToolCallLocation).optional(), () => []),
+  rawInput: defaultOnError(unknown().optional(), () => {
+    return;
+  }),
+  rawOutput: defaultOnError(unknown().optional(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zPlanEntryPriority = union([
+  literal("high"),
+  literal("medium"),
+  literal("low")
+]);
+var zPlanEntryStatus = union([
+  literal("pending"),
+  literal("in_progress"),
+  literal("completed")
+]);
+var zPlanEntry = object({
+  content: string2(),
+  priority: zPlanEntryPriority,
+  status: zPlanEntryStatus,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zPlan = object({
+  entries: requiredDefaultOnError(vecSkipError(zPlanEntry), () => []),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zPlanId = string2();
+var zPlanItems = object({
+  planId: zPlanId,
+  entries: requiredDefaultOnError(vecSkipError(zPlanEntry), () => []),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zPlanFile = object({
+  planId: zPlanId,
+  uri: string2(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zPlanMarkdown = object({
+  planId: zPlanId,
+  content: string2(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zPlanUpdateContent = union([
+  zPlanItems.and(object({
+    type: literal("items")
+  })),
+  zPlanFile.and(object({
+    type: literal("file")
+  })),
+  zPlanMarkdown.and(object({
+    type: literal("markdown")
+  }))
+]);
+var zPlanUpdate = object({
+  plan: zPlanUpdateContent,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zPlanRemoved = object({
+  planId: zPlanId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zUnstructuredCommandInput = object({
+  hint: string2(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zAvailableCommandInput = zUnstructuredCommandInput;
+var zAvailableCommand = object({
+  name: string2(),
+  description: string2(),
+  input: defaultOnError(zAvailableCommandInput.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zAvailableCommandsUpdate = object({
+  availableCommands: requiredDefaultOnError(vecSkipError(zAvailableCommand), () => []),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zCurrentModeUpdate = object({
+  currentModeId: zSessionModeId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zConfigOptionUpdate = object({
+  configOptions: requiredDefaultOnError(vecSkipError(zSessionConfigOption), () => []),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionInfoUpdate = object({
+  title: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  updatedAt: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zCost = object({
+  amount: number2(),
+  currency: string2(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zUsageUpdate = object({
+  used: number2(),
+  size: number2(),
+  cost: defaultOnError(zCost.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zNoticeSeverity = union([
+  literal("info"),
+  literal("warning"),
+  literal("error"),
+  string2()
+]);
+var zNotice = object({
+  severity: zNoticeSeverity,
+  title: string2().min(1),
+  description: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zCompactionId = string2();
+var zCompactionStatus = union([
+  literal("in_progress"),
+  literal("completed"),
+  literal("failed"),
+  literal("cancelled"),
+  string2()
+]);
+var zCompactionUpdate = object({
+  compactionId: zCompactionId,
+  status: zCompactionStatus,
+  summary: defaultOnError(vecSkipError(zContentBlock).nullish(), () => {
+    return;
+  }),
+  error: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zCompactionSummaryChunk = object({
+  compactionId: zCompactionId,
+  content: zContentBlock,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionCancelCapabilities = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSubagentSessionCapabilities = object({
+  cancel: defaultOnError(zSessionCancelCapabilities.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zRunningStateUpdate = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zErrorStopReason = object({
+  error: defaultOnError(zError.nullish(), () => {
+    return;
+  })
+});
+var zIdleStateUpdate = defaultOnErrorOptionalStringTag(preserveCustomPayload(intersection(union([
+  object({
+    stopReason: literal("end_turn")
+  }),
+  object({
+    stopReason: literal("max_tokens")
+  }),
+  object({
+    stopReason: literal("max_turn_requests")
+  }),
+  object({
+    stopReason: literal("refusal")
+  }),
+  object({
+    stopReason: literal("cancelled")
+  }),
+  zErrorStopReason.and(object({
+    stopReason: literal("error")
+  })),
+  excludeKnownTags(object({
+    stopReason: string2()
+  }), "stopReason", [
+    "cancelled",
+    "end_turn",
+    "error",
+    "max_tokens",
+    "max_turn_requests",
+    "refusal"
+  ]),
+  object({
+    stopReason: _null3().optional()
+  })
+]), object({
+  usage: defaultOnError(zUsage.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  }),
+  stopReason: defaultOnError(string2().nullish(), () => {
+    return;
+  })
+})), "stopReason", [
+  "cancelled",
+  "end_turn",
+  "error",
+  "max_tokens",
+  "max_turn_requests",
+  "refusal"
+]), "stopReason");
+var zRequiresActionStateUpdate = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zUnknownStateUpdate = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zStateUpdate = preserveCustomPayload(union([
+  zRunningStateUpdate.and(object({
+    state: literal("running")
+  })),
+  zIdleStateUpdate.and(object({
+    state: literal("idle")
+  })),
+  zRequiresActionStateUpdate.and(object({
+    state: literal("requires_action")
+  })),
+  zUnknownStateUpdate.and(object({
+    state: literal("unknown")
+  })),
+  excludeKnownTags(object({
+    state: string2()
+  }), "state", ["idle", "requires_action", "running", "unknown"])
+]), "state", ["idle", "requires_action", "running", "unknown"]);
+var zSubagentUpdate = object({
+  sessionId: zSessionId,
+  title: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  description: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  capabilities: defaultOnError(zSubagentSessionCapabilities.nullish(), () => {
+    return;
+  }),
+  state: defaultOnError(zStateUpdate.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionMessage = object({
+  messageId: zMessageId,
+  senderSessionId: defaultOnError(zSessionId.nullish(), () => {
+    return;
+  }),
+  recipientSessionId: defaultOnError(zSessionId.nullish(), () => {
+    return;
+  }),
+  content: defaultOnError(vecSkipError(zContentBlock).nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionMessageChunk = object({
+  messageId: zMessageId,
+  senderSessionId: defaultOnError(zSessionId.nullish(), () => {
+    return;
+  }),
+  recipientSessionId: defaultOnError(zSessionId.nullish(), () => {
+    return;
+  }),
+  content: zContentBlock,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionUpdate = union([
+  zContentChunk.and(object({
+    sessionUpdate: literal("user_message_chunk")
+  })),
+  zContentChunk.and(object({
+    sessionUpdate: literal("agent_message_chunk")
+  })),
+  zContentChunk.and(object({
+    sessionUpdate: literal("agent_thought_chunk")
+  })),
+  zToolCall.and(object({
+    sessionUpdate: literal("tool_call")
+  })),
+  zToolCallUpdate.and(object({
+    sessionUpdate: literal("tool_call_update")
+  })),
+  zPlan.and(object({
+    sessionUpdate: literal("plan")
+  })),
+  zPlanUpdate.and(object({
+    sessionUpdate: literal("plan_update")
+  })),
+  zPlanRemoved.and(object({
+    sessionUpdate: literal("plan_removed")
+  })),
+  zAvailableCommandsUpdate.and(object({
+    sessionUpdate: literal("available_commands_update")
+  })),
+  zCurrentModeUpdate.and(object({
+    sessionUpdate: literal("current_mode_update")
+  })),
+  zConfigOptionUpdate.and(object({
+    sessionUpdate: literal("config_option_update")
+  })),
+  zSessionInfoUpdate.and(object({
+    sessionUpdate: literal("session_info_update")
+  })),
+  zUsageUpdate.and(object({
+    sessionUpdate: literal("usage_update")
+  })),
+  zNotice.and(object({
+    sessionUpdate: literal("notice")
+  })),
+  zCompactionUpdate.and(object({
+    sessionUpdate: literal("compaction_update")
+  })),
+  zCompactionSummaryChunk.and(object({
+    sessionUpdate: literal("compaction_summary_chunk")
+  })),
+  zSubagentUpdate.and(object({
+    sessionUpdate: literal("subagent_update")
+  })),
+  zSessionMessage.and(object({
+    sessionUpdate: literal("session_message")
+  })),
+  zSessionMessageChunk.and(object({
+    sessionUpdate: literal("session_message_chunk")
+  }))
+]);
+var zSessionNotification = object({
+  sessionId: zSessionId,
+  update: zSessionUpdate,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zCompleteElicitationNotification = object({
+  elicitationId: zElicitationId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zExtNotification = unknown();
+var zAgentNotification = object({
+  method: string2(),
+  params: union([
+    zSessionNotification,
+    zCompleteElicitationNotification,
+    zExtNotification
+  ]).nullish()
+});
+var zFileSystemCapabilities = object({
+  readTextFile: defaultOnError(boolean2().optional().default(false), () => false),
+  writeTextFile: defaultOnError(boolean2().optional().default(false), () => false),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zCompactionCapabilities = record(string2(), unknown());
+var zBooleanConfigOptionCapabilities = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSessionConfigOptionsCapabilities = object({
+  boolean: defaultOnError(zBooleanConfigOptionCapabilities.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zNoticeCapabilities = record(string2(), unknown());
+var zClientSessionCapabilities = object({
+  compaction: defaultOnError(zCompactionCapabilities.nullish(), () => {
+    return;
+  }),
+  configOptions: defaultOnError(zSessionConfigOptionsCapabilities.nullish(), () => {
+    return;
+  }),
+  notices: defaultOnError(zNoticeCapabilities.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSubagentCapabilities = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zPlanCapabilities = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zAuthCapabilities = object({
+  terminal: defaultOnError(boolean2().optional().default(false), () => false),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zElicitationFormCapabilities = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zElicitationUrlCapabilities = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zElicitationCapabilities = object({
+  form: defaultOnError(zElicitationFormCapabilities.nullish(), () => {
+    return;
+  }),
+  url: defaultOnError(zElicitationUrlCapabilities.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zClientCapabilities = object({
+  fs: defaultOnError(zFileSystemCapabilities.optional().default({ readTextFile: false, writeTextFile: false }), () => ({ readTextFile: false, writeTextFile: false })),
+  terminal: defaultOnError(boolean2().optional().default(false), () => false),
+  session: defaultOnError(zClientSessionCapabilities.nullish(), () => {
+    return;
+  }),
+  subagents: defaultOnError(zSubagentCapabilities.nullish(), () => {
+    return;
+  }),
+  plan: defaultOnError(zPlanCapabilities.nullish(), () => {
+    return;
+  }),
+  auth: defaultOnError(zAuthCapabilities.optional().default({ terminal: false }), () => ({ terminal: false })),
+  elicitation: defaultOnError(zElicitationCapabilities.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zInitializeRequest = object({
+  protocolVersion: zProtocolVersion,
+  clientCapabilities: defaultOnError(zClientCapabilities.optional().default({
+    fs: { readTextFile: false, writeTextFile: false },
+    terminal: false,
+    auth: { terminal: false }
+  }), () => ({
+    fs: { readTextFile: false, writeTextFile: false },
+    terminal: false,
+    auth: { terminal: false }
+  })),
+  clientInfo: defaultOnError(zImplementation.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zAuthenticateRequest = object({
+  methodId: zAuthMethodId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zListProvidersRequest = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSetProviderRequest = object({
+  providerId: zProviderId,
+  apiType: zLlmProtocol,
+  baseUrl: string2(),
+  headers: record(string2(), string2()).optional(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zDisableProviderRequest = object({
+  providerId: zProviderId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zLogoutRequest = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zHttpHeader = object({
+  name: string2(),
+  value: string2(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zMcpServerHttp = object({
+  name: string2(),
+  url: string2(),
+  headers: array(zHttpHeader),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zMcpServerSse = object({
+  name: string2(),
+  url: string2(),
+  headers: array(zHttpHeader),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zMcpServerAcp = object({
+  name: string2(),
+  serverId: zMcpServerAcpId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zMcpServerStdio = object({
+  name: string2(),
+  command: string2(),
+  args: array(string2()),
+  env: array(zEnvVariable),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zMcpServer = union([
+  zMcpServerHttp.and(object({
+    type: literal("http")
+  })),
+  zMcpServerSse.and(object({
+    type: literal("sse")
+  })),
+  zMcpServerAcp.and(object({
+    type: literal("acp")
+  })),
+  zMcpServerStdio
+]);
+var zSystemPromptMode = union([
+  literal("append"),
+  literal("override"),
+  string2()
+]);
+var zSystemPrompt = object({
+  mode: zSystemPromptMode,
+  content: array(zContentBlock),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zNewSessionRequest = object({
+  cwd: string2(),
+  additionalDirectories: array(string2()).optional(),
+  mcpServers: array(zMcpServer),
+  systemPrompt: zSystemPrompt.nullish(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zLoadSessionRequest = object({
+  mcpServers: array(zMcpServer),
+  cwd: string2(),
+  additionalDirectories: array(string2()).optional(),
+  sessionId: zSessionId,
+  systemPrompt: zSystemPrompt.nullish(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zListSessionsRequest = object({
+  cwd: string2().nullish(),
+  cursor: string2().nullish(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zDeleteSessionRequest = object({
+  sessionId: zSessionId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zForkSessionRequest = object({
+  sessionId: zSessionId,
+  cwd: string2(),
+  additionalDirectories: array(string2()).optional(),
+  mcpServers: array(zMcpServer).optional(),
+  systemPrompt: zSystemPrompt.nullish(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zResumeSessionRequest = object({
+  sessionId: zSessionId,
+  cwd: string2(),
+  additionalDirectories: array(string2()).optional(),
+  mcpServers: array(zMcpServer).optional(),
+  systemPrompt: zSystemPrompt.nullish(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zCloseSessionRequest = object({
+  sessionId: zSessionId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSetSessionModeRequest = object({
+  sessionId: zSessionId,
+  modeId: zSessionModeId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSetSessionConfigOptionRequest = intersection(union([
+  object({
+    value: boolean2(),
+    type: literal("boolean")
+  }),
+  object({
+    value: zSessionConfigValueId
+  })
+]), object({
+  sessionId: zSessionId,
+  configId: zSessionConfigId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+}));
+var zPromptRequest = object({
+  sessionId: zSessionId,
+  prompt: array(zContentBlock),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zClientRequest = object({
+  id: zRequestId,
+  method: string2(),
+  params: union([
+    zInitializeRequest,
+    zAuthenticateRequest,
+    zListProvidersRequest,
+    zSetProviderRequest,
+    zDisableProviderRequest,
+    zLogoutRequest,
+    zNewSessionRequest,
+    zLoadSessionRequest,
+    zListSessionsRequest,
+    zDeleteSessionRequest,
+    zForkSessionRequest,
+    zResumeSessionRequest,
+    zCloseSessionRequest,
+    zSetSessionModeRequest,
+    zSetSessionConfigOptionRequest,
+    zPromptRequest,
+    zExtRequest
+  ]).nullish()
+});
+var zWriteTextFileResponse = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zReadTextFileResponse = object({
+  content: string2(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zSelectedPermissionOutcome = object({
+  optionId: zPermissionOptionId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zRequestPermissionOutcome = union([
+  object({
+    outcome: literal("cancelled")
+  }),
+  zSelectedPermissionOutcome.and(object({
+    outcome: literal("selected")
+  }))
+]);
+var zRequestPermissionResponse = object({
+  outcome: zRequestPermissionOutcome,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zCreateTerminalResponse = object({
+  terminalId: zTerminalId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zTerminalExitStatus = object({
+  exitCode: defaultOnError(int().gte(0).max(4294967295, {
+    error: "Invalid value: Expected uint32 to be <= 4294967295"
+  }).nullish(), () => {
+    return;
+  }),
+  signal: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zTerminalOutputResponse = object({
+  output: string2(),
+  truncated: boolean2(),
+  exitStatus: defaultOnError(zTerminalExitStatus.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zReleaseTerminalResponse = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zWaitForTerminalExitResponse = object({
+  exitCode: defaultOnError(int().gte(0).max(4294967295, {
+    error: "Invalid value: Expected uint32 to be <= 4294967295"
+  }).nullish(), () => {
+    return;
+  }),
+  signal: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zKillTerminalResponse = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zElicitationContentValue = union([
+  string2(),
+  number2(),
+  number2(),
+  boolean2(),
+  array(string2())
+]);
+var zElicitationAcceptAction = object({
+  content: record(string2(), zElicitationContentValue).nullish()
+});
+var zCreateElicitationResponse = preserveCustomPayload(intersection(union([
+  zElicitationAcceptAction.and(object({
+    action: literal("accept")
+  })),
+  object({
+    action: literal("decline")
+  }),
+  object({
+    action: literal("cancel")
+  }),
+  excludeKnownTags(object({
+    action: string2()
+  }), "action", ["accept", "cancel", "decline"])
+]), object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+})), "action", ["accept", "cancel", "decline"]);
+var zMcpError = looseObject({
+  code: int().min(-2147483648, {
+    error: "Invalid value: Expected int32 to be >= -2147483648"
+  }).max(2147483647, {
+    error: "Invalid value: Expected int32 to be <= 2147483647"
+  }),
+  message: string2(),
+  data: unknown().optional()
+});
+var zMessageMcpResponse = union([
+  object({
+    result: unknown(),
+    _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+      return;
+    })
+  }),
+  object({
+    error: zMcpError,
+    _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+      return;
+    })
+  })
+]);
+var zClientResponse = union([
+  object({
+    id: zRequestId,
+    result: union([
+      zWriteTextFileResponse,
+      zReadTextFileResponse,
+      zRequestPermissionResponse,
+      zCreateTerminalResponse,
+      zTerminalOutputResponse,
+      zReleaseTerminalResponse,
+      zWaitForTerminalExitResponse,
+      zKillTerminalResponse,
+      zCreateElicitationResponse,
+      zMessageMcpResponse,
+      zExtResponse
+    ])
+  }),
+  object({
+    id: zRequestId,
+    error: zError
+  })
+]);
+var zCancelNotification = object({
+  sessionId: zSessionId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zMessageMcpNotification = object({
+  serverId: zMcpServerAcpId,
+  requestId: zMcpRequestId,
+  method: string2(),
+  params: record(string2(), unknown()).nullish(),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zClientNotification = object({
+  method: string2(),
+  params: union([zCancelNotification, zMessageMcpNotification, zExtNotification]).nullish()
+});
+var zCancelRequestNotification = object({
+  requestId: zRequestId,
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+
+// node_modules/@agentclientprotocol/sdk/dist/core/jsonrpc.js
+var CANCEL_REQUEST_METHOD = "$/cancel_request";
+function isRequestMessage(value) {
+  return isJsonRpcEnvelope(value) && "id" in value && typeof value["method"] === "string" && isJsonRpcId(value["id"]);
+}
+function isResponseMessage(value) {
+  if (!isJsonRpcEnvelope(value) || "method" in value) {
+    return false;
+  }
+  if (!("id" in value) || !isJsonRpcId(value["id"])) {
+    return false;
+  }
+  const hasResult = Object.hasOwn(value, "result");
+  const hasError = Object.hasOwn(value, "error");
+  if (hasResult === hasError) {
+    return false;
+  }
+  return !hasError || isErrorResponse(value["error"]);
+}
+function isNotificationMessage(value) {
+  return isJsonRpcEnvelope(value) && !("id" in value) && typeof value["method"] === "string";
+}
+function isRecord(value) {
+  return typeof value === "object" && value !== null;
+}
+function isJsonRpcEnvelope(value) {
+  return isRecord(value) && value["jsonrpc"] === "2.0";
+}
+function isJsonRpcId(value) {
+  return value === null || typeof value === "string" || typeof value === "number" && Number.isFinite(value);
+}
+function isResponseShapedMessage(value) {
+  return isRecord(value) && !("method" in value) && (("id" in value) || ("result" in value) || ("error" in value));
+}
+function isResponseBatch(batch) {
+  let hasValidCall = false;
+  let hasValidResponse = false;
+  let hasCallShape = false;
+  let hasResponseShape = false;
+  for (const entry of batch) {
+    hasValidCall ||= isRequestMessage(entry) || isNotificationMessage(entry);
+    hasValidResponse ||= isResponseMessage(entry);
+    if (!isRecord(entry)) {
+      continue;
+    }
+    hasCallShape ||= "method" in entry;
+    hasResponseShape ||= "result" in entry || "error" in entry;
+  }
+  if (hasValidCall) {
+    return false;
+  }
+  if (hasValidResponse) {
+    return true;
+  }
+  return hasResponseShape && !hasCallShape;
+}
+function cancelRequestId(params) {
+  if (!isRecord(params) || !isJsonRpcId(params["requestId"])) {
+    return;
+  }
+  return params["requestId"];
+}
+function isErrorResponse(value) {
+  return isRecord(value) && typeof value["code"] === "number" && Number.isInteger(value["code"]) && typeof value["message"] === "string";
+}
+var Handled = {
+  yes() {
+    return { handled: true };
+  },
+  no(message, retry = false) {
+    return { handled: false, message, retry };
+  }
+};
+function rejectedPromise(error) {
+  const promise = Promise.reject(error);
+  promise.catch(() => {});
+  return promise;
+}
+function errorDetails(error) {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  if (typeof error === "object" && error != null && "message" in error && typeof error.message === "string") {
+    return error.message;
+  }
+  return;
+}
+function isZodError(error) {
+  return typeof error === "object" && error !== null && "name" in error && error.name === "ZodError" && "issues" in error && Array.isArray(error.issues) && "format" in error && typeof error.format === "function";
+}
+function errorToResult(error) {
+  if (error instanceof RequestError) {
+    return error.toResult();
+  }
+  if (isZodError(error)) {
+    return RequestError.invalidParams(error.format()).toResult();
+  }
+  const details = errorDetails(error);
+  try {
+    return RequestError.internalError(details ? JSON.parse(details) : {}).toResult();
+  } catch {
+    return RequestError.internalError({ details }).toResult();
+  }
+}
+function requestCancelledError(reason) {
+  if (reason instanceof RequestError && reason.code === -32800) {
+    return reason;
+  }
+  return RequestError.requestCancelled(reason);
+}
+function errorToRequestResult(error, signal) {
+  const requestCancelled = abortErrorToRequestCancelled(error, signal);
+  return requestCancelled ? requestCancelled.toResult() : errorToResult(error);
+}
+function abortErrorToRequestCancelled(error, signal) {
+  if (!signal.aborted || !isAbortError(error)) {
+    return;
+  }
+  return requestCancelledError(signal.reason);
+}
+function isAbortError(error) {
+  if (typeof error !== "object" || error === null) {
+    return false;
+  }
+  const maybeAbortError = error;
+  return maybeAbortError.name === "AbortError" || maybeAbortError.code === "ABORT_ERR";
+}
+
+class RequestResponder {
+  id;
+  sendResult;
+  signal;
+  finishRequest;
+  didRespond = false;
+  constructor(id, sendResult, signal = new AbortController().signal, finishRequest) {
+    this.id = id;
+    this.sendResult = sendResult;
+    this.signal = signal;
+    this.finishRequest = finishRequest;
+  }
+  get responded() {
+    return this.didRespond;
+  }
+  respond(response) {
+    return this.respondWithResult({ result: response ?? null });
+  }
+  respondWithError(error) {
+    const errorResponse = error instanceof RequestError ? error.toErrorResponse() : error;
+    return this.respondWithResult({ error: errorResponse });
+  }
+  respondWithResult(result) {
+    if (this.didRespond) {
+      return rejectedPromise(new Error("JSON-RPC request already responded"));
+    }
+    this.didRespond = true;
+    return this.sendResult(result).finally(() => {
+      this.finishRequest?.();
+    });
+  }
+}
+var requestBatchSizes = new WeakMap;
+class HandlerRegistration {
+  disposeHandler;
+  active = true;
+  constructor(disposeHandler) {
+    this.disposeHandler = disposeHandler;
+  }
+  dispose() {
+    if (!this.active) {
+      return;
+    }
+    this.active = false;
+    this.disposeHandler();
+  }
+  [Symbol.dispose]() {
+    this.dispose();
+  }
+  runIndefinitely() {
+    return this;
+  }
+}
+
+class ConnectionContext {
+  connection;
+  constructor(connection) {
+    this.connection = connection;
+  }
+  sendRequest(method, params, mapResponse, options) {
+    return this.connection.sendRequest(method, params, mapResponse, options);
+  }
+  sendNotification(method, params) {
+    return this.connection.sendNotification(method, params);
+  }
+  sendBatch(entries) {
+    return this.connection.sendBatch(entries);
+  }
+  sendCancelRequest(requestId) {
+    return this.connection.sendCancelRequest(requestId);
+  }
+  addDynamicHandler(handler) {
+    return this.connection.addDynamicHandler(handler);
+  }
+  get signal() {
+    return this.connection.signal;
+  }
+  get closed() {
+    return this.connection.closed;
+  }
+}
+
+class Connection {
+  pendingResponses = new Map;
+  incomingRequests = new Map;
+  nextRequestId = 0;
+  staticHandlers = [];
+  dynamicHandlers = new Set;
+  fallbackHandlers = [];
+  stream;
+  writeQueue = Promise.resolve();
+  abortController = new AbortController;
+  closedPromise;
+  retryQueue = [];
+  context = new ConnectionContext(this);
+  receiveReader;
+  allowBatches = true;
+  constructor(requestHandlerOrStream, notificationHandlerOrHandlers, streamOrOptions, options) {
+    if (typeof requestHandlerOrStream === "function") {
+      const requestHandler = requestHandlerOrStream;
+      const notificationHandler = notificationHandlerOrHandlers;
+      const stream = streamOrOptions;
+      this.initialize(stream, [
+        ...options?.handlers ?? [],
+        this.legacyHandler(requestHandler, notificationHandler)
+      ], options);
+      return;
+    }
+    const stream = requestHandlerOrStream;
+    const handlers = notificationHandlerOrHandlers;
+    const connectionOptions = streamOrOptions;
+    this.initialize(stream, [...connectionOptions?.handlers ?? [], ...handlers], connectionOptions);
+  }
+  static builder() {
+    return new ConnectionBuilder;
+  }
+  runUntil(op) {
+    let opSettled = false;
+    const opPromise = Promise.resolve().then(() => op(this.context)).finally(() => {
+      opSettled = true;
+    });
+    const closedPromise = this.closed.then(() => {
+      if (opSettled) {
+        return new Promise(() => {});
+      }
+      throw this.closedReason();
+    });
+    return Promise.race([opPromise, closedPromise]).finally(() => {
+      opSettled = true;
+      this.close();
+    });
+  }
+  addDynamicHandler(handler) {
+    this.dynamicHandlers.add(handler);
+    if (this.retryQueue.length > 0) {
+      for (const message of this.retryQueue.splice(0)) {
+        this.processIncomingMessage(message).catch((error) => this.close(error));
+      }
+    }
+    return new HandlerRegistration(() => {
+      this.dynamicHandlers.delete(handler);
+    });
+  }
+  get signal() {
+    return this.abortController.signal;
+  }
+  get closed() {
+    return this.closedPromise;
+  }
+  getContext() {
+    return this.context;
+  }
+  sendRequest(method, params, mapResponse, options = {}) {
+    if (this.abortController.signal.aborted) {
+      return rejectedPromise(this.closedReason());
+    }
+    const request = this.prepareRequest(method, params, mapResponse, options);
+    const requestSent = this.sendWireMessage(request.message);
+    requestSent.catch(() => {});
+    if (options.cancellationSignal?.aborted) {
+      request.cancel();
+    }
+    return request.response;
+  }
+  sendBatch(entries) {
+    if (this.abortController.signal.aborted) {
+      return rejectedPromise(this.closedReason());
+    }
+    if (!this.allowBatches) {
+      return rejectedPromise(new TypeError("JSON-RPC batches are not supported on this connection"));
+    }
+    if (entries.length === 0) {
+      return rejectedPromise(new TypeError("JSON-RPC batch must contain at least one entry"));
+    }
+    const messages = [];
+    const cancellations = [];
+    const outputs = [];
+    for (const entry of entries) {
+      if (entry.kind === "notification") {
+        messages.push({
+          jsonrpc: "2.0",
+          method: entry.method,
+          params: entry.params
+        });
+        outputs.push(Promise.resolve(undefined));
+        continue;
+      }
+      const request = this.prepareRequest(entry.method, entry.params, entry.mapResponse, entry.options);
+      messages.push(request.message);
+      outputs.push(request.response);
+      cancellations.push({
+        signal: entry.options?.cancellationSignal,
+        cancel: request.cancel
+      });
+    }
+    const batch = messages;
+    const batchSent = this.sendWireMessage(batch);
+    for (const cancellation of cancellations) {
+      if (cancellation.signal?.aborted) {
+        cancellation.cancel();
+      }
+    }
+    const response = Promise.all([batchSent, ...outputs]).then(([, ...resolved]) => resolved);
+    response.catch(() => {});
+    return response;
+  }
+  sendCancelRequest(requestId) {
+    return this.sendNotification(CANCEL_REQUEST_METHOD, { requestId });
+  }
+  sendNotification(method, params) {
+    if (this.abortController.signal.aborted) {
+      return rejectedPromise(this.closedReason());
+    }
+    return this.sendWireMessage({ jsonrpc: "2.0", method, params });
+  }
+  prepareRequest(method, params, mapResponse, options = {}) {
+    const id = this.nextRequestId++;
+    let cancel = () => {};
+    const response = new Promise((resolve, reject) => {
+      const pendingResponse = {
+        resolve: (value) => {
+          try {
+            resolve(mapResponse ? mapResponse(value) : value);
+          } catch (error) {
+            reject(error);
+          }
+        },
+        reject
+      };
+      cancel = () => {
+        if (pendingResponse.cancellationSent) {
+          return;
+        }
+        pendingResponse.cancellationSent = true;
+        pendingResponse.cleanup?.();
+        this.sendCancelRequest(id).catch(() => {});
+      };
+      options.cancellationSignal?.addEventListener("abort", cancel, {
+        once: true
+      });
+      pendingResponse.cleanup = () => {
+        options.cancellationSignal?.removeEventListener("abort", cancel);
+      };
+      this.pendingResponses.set(id, pendingResponse);
+    });
+    response.catch(() => {});
+    return {
+      message: { jsonrpc: "2.0", id, method, params },
+      response,
+      cancel: () => cancel()
+    };
+  }
+  close(error) {
+    if (this.abortController.signal.aborted) {
+      return;
+    }
+    const closeError = error ?? new Error("ACP connection closed");
+    this.abortController.abort(closeError);
+    for (const pendingResponse of this.pendingResponses.values()) {
+      pendingResponse.cleanup?.();
+      pendingResponse.reject(closeError);
+    }
+    this.pendingResponses.clear();
+    for (const controller of this.incomingRequests.values()) {
+      controller.abort(closeError);
+    }
+    this.incomingRequests.clear();
+    this.receiveReader?.cancel(closeError).catch(() => {});
+  }
+  initialize(stream, handlers, options) {
+    this.stream = stream;
+    this.staticHandlers = handlers;
+    this.fallbackHandlers = [...options?.fallbackHandlers ?? []];
+    this.allowBatches = options?.allowBatches ?? true;
+    this.closedPromise = new Promise((resolve) => {
+      this.abortController.signal.addEventListener("abort", () => resolve());
+    });
+    this.receive();
+  }
+  legacyHandler(requestHandler, notificationHandler) {
+    return {
+      handleMessage: async (message, cx) => {
+        if (message.kind === "request") {
+          const result = await requestHandler(message.method, message.params, cx);
+          await message.responder.respond(result);
+        } else {
+          await notificationHandler(message.method, message.params, cx);
+        }
+        return Handled.yes();
+      }
+    };
+  }
+  async receive() {
+    let closeError = undefined;
+    try {
+      const reader = this.stream.readable.getReader();
+      this.receiveReader = reader;
+      try {
+        while (!this.abortController.signal.aborted) {
+          const { value: message, done } = await reader.read();
+          if (this.abortController.signal.aborted) {
+            break;
+          }
+          if (done) {
+            break;
+          }
+          this.receiveWireMessage(message);
+        }
+      } finally {
+        if (this.receiveReader === reader) {
+          this.receiveReader = undefined;
+        }
+        reader.releaseLock();
+      }
+    } catch (error) {
+      closeError = error;
+    } finally {
+      this.close(closeError);
+    }
+  }
+  receiveWireMessage(message) {
+    if (Array.isArray(message)) {
+      if (!this.allowBatches) {
+        this.close(new TypeError("JSON-RPC batches are not supported on this connection"));
+        return;
+      }
+      this.receiveBatch(message);
+      return;
+    }
+    if (!isRequestMessage(message) && !isNotificationMessage(message) && !isResponseShapedMessage(message)) {
+      this.sendWireMessage(protocolErrorResponse(RequestError.invalidRequest(message))).catch(() => {});
+      return;
+    }
+    this.receiveMessage(message);
+  }
+  receiveBatch(batch) {
+    if (batch.length === 0) {
+      this.sendWireMessage(protocolErrorResponse(RequestError.invalidRequest(batch))).catch(() => {});
+      return;
+    }
+    const responseBatch = isResponseBatch(batch);
+    const responseCount = responseBatch ? 0 : batch.reduce((count, message) => count + (isNotificationMessage(message) ? 0 : 1), 0);
+    let remaining = responseCount;
+    let remainingNotifications = batch.reduce((count, message) => count + (isNotificationMessage(message) ? 1 : 0), 0);
+    let responseSent = false;
+    const responses = [];
+    const sendResponsesIfReady = async () => {
+      if (responseSent || remaining !== 0 || remainingNotifications !== 0 || responses.length === 0) {
+        return;
+      }
+      responseSent = true;
+      await this.sendWireMessage(responses);
+    };
+    const collectResponse = async (response) => {
+      responses.push(response);
+      remaining -= 1;
+      await sendResponsesIfReady();
+    };
+    for (const message of batch) {
+      if (responseBatch) {
+        if (isResponseShapedMessage(message)) {
+          this.receiveMessage(message);
+        }
+        continue;
+      }
+      if (!isRequestMessage(message) && !isNotificationMessage(message)) {
+        collectResponse(protocolErrorResponse(RequestError.invalidRequest(message))).catch(() => {});
+        continue;
+      }
+      const processing = this.receiveMessage(message, isRequestMessage(message) ? collectResponse : undefined, batch.length);
+      if (isNotificationMessage(message)) {
+        processing.finally(() => {
+          remainingNotifications -= 1;
+          sendResponsesIfReady().catch((error) => this.close(error));
+        });
+      }
+    }
+  }
+  receiveMessage(message, sendResponse, batchSize) {
+    if (this.abortController.signal.aborted) {
+      return Promise.resolve();
+    }
+    if (!isRecord(message)) {
+      console.error("Invalid message", { message });
+      return Promise.resolve();
+    }
+    if ("method" in message) {
+      if (!("id" in message)) {
+        this.handleProtocolNotification(message);
+      }
+      return this.processIncomingMessage(this.toIncomingMessage(message, sendResponse, batchSize)).catch((error) => this.close(error));
+    } else if ("id" in message) {
+      this.handleResponse(message);
+    } else {
+      console.error("Invalid message", { message });
+    }
+    return Promise.resolve();
+  }
+  async processIncomingMessage(message) {
+    if (this.abortController.signal.aborted) {
+      return;
+    }
+    let current = message;
+    let retry = false;
+    try {
+      for (const handler of [
+        ...this.staticHandlers,
+        ...this.dynamicHandlers.values(),
+        ...this.fallbackHandlers
+      ]) {
+        if (this.abortController.signal.aborted) {
+          return;
+        }
+        const result = await handler.handleMessage(current, this.context) ?? {
+          handled: true
+        };
+        if (result.handled) {
+          return;
+        }
+        current = result.message ?? current;
+        retry = retry || Boolean(result.retry);
+      }
+      if (retry) {
+        this.retryQueue.push(current);
+      } else if (current.kind === "request") {
+        await current.responder.respondWithError(RequestError.methodNotFound(current.method));
+      }
+    } catch (error) {
+      if (this.abortController.signal.aborted) {
+        return;
+      }
+      if (current.kind === "request" && !current.responder.responded) {
+        await current.responder.respondWithResult(errorToRequestResult(error, current.responder.signal));
+      } else {
+        const response = errorToResult(error);
+        if ("error" in response) {
+          console.error("Error handling notification", message.raw, response.error);
+        }
+      }
+    }
+  }
+  toIncomingMessage(message, sendResponse, batchSize) {
+    if ("id" in message) {
+      const abortController = new AbortController;
+      this.incomingRequests.set(message.id, abortController);
+      const finishRequest = () => {
+        if (this.incomingRequests.get(message.id) === abortController) {
+          this.incomingRequests.delete(message.id);
+        }
+      };
+      const responder = new RequestResponder(message.id, (result) => {
+        const response = {
+          jsonrpc: "2.0",
+          id: message.id,
+          ...result
+        };
+        return sendResponse ? sendResponse(response) : this.sendWireMessage(response);
+      }, abortController.signal, finishRequest);
+      if (batchSize !== undefined) {
+        requestBatchSizes.set(responder, batchSize);
+      }
+      return {
+        kind: "request",
+        method: message.method,
+        params: message.params,
+        raw: message,
+        signal: abortController.signal,
+        responder
+      };
+    }
+    return {
+      kind: "notification",
+      method: message.method,
+      params: message.params,
+      raw: message
+    };
+  }
+  handleResponse(response) {
+    const pendingResponse = this.pendingResponses.get(response.id);
+    if (pendingResponse) {
+      this.pendingResponses.delete(response.id);
+      pendingResponse.cleanup?.();
+      if (!isResponseMessage(response)) {
+        pendingResponse.reject(RequestError.invalidRequest(response));
+      } else if ("result" in response) {
+        pendingResponse.resolve(response.result);
+      } else {
+        const { code, message, data } = response.error;
+        pendingResponse.reject(new RequestError(code, message, data));
+      }
+    } else {
+      console.error("Got response to unknown request", response.id);
+    }
+  }
+  handleProtocolNotification(message) {
+    if (message.method !== CANCEL_REQUEST_METHOD) {
+      return;
+    }
+    const requestId = cancelRequestId(message.params);
+    if (requestId === undefined) {
+      return;
+    }
+    const controller = this.incomingRequests.get(requestId);
+    if (!controller || controller.signal.aborted) {
+      return;
+    }
+    controller.abort(RequestError.requestCancelled({ requestId }));
+  }
+  closedReason() {
+    return this.abortController.signal.reason ?? new Error("ACP connection closed");
+  }
+  async sendWireMessage(message) {
+    if (this.abortController.signal.aborted) {
+      return rejectedPromise(this.closedReason());
+    }
+    this.writeQueue = this.writeQueue.then(async () => {
+      if (this.abortController.signal.aborted) {
+        throw this.closedReason();
+      }
+      const writer = this.stream.writable.getWriter();
+      try {
+        await writer.write(message);
+      } finally {
+        writer.releaseLock();
+      }
+    }).catch((error) => {
+      this.close(error);
+      throw error;
+    });
+    return this.writeQueue;
+  }
+}
+
+class ConnectionBuilder {
+  handlers = [];
+  fallbackHandlers = [];
+  connectionName;
+  name(name) {
+    this.connectionName = name;
+    return this;
+  }
+  withHandler(handler) {
+    this.handlers.push(handler);
+    return this;
+  }
+  withFallbackHandler(handler) {
+    this.fallbackHandlers.push(handler);
+    return this;
+  }
+  onReceiveMessage(handler) {
+    return this.withHandler({
+      handleMessage: async (message, cx) => await handler(message, cx) ?? Handled.no(message),
+      describe: () => this.connectionName ?? "onReceiveMessage"
+    });
+  }
+  onReceiveRequest(method, parse, handler) {
+    return this.withHandler({
+      handleMessage: async (message, cx) => {
+        if (message.kind !== "request" || message.method !== method) {
+          return Handled.no(message);
+        }
+        const request = parse(message.params);
+        return await handler(request, message.responder, cx) ?? Handled.yes();
+      },
+      describe: () => `${this.connectionName ?? "request"}:${method}`
+    });
+  }
+  onReceiveNotification(method, parse, handler) {
+    return this.withHandler({
+      handleMessage: async (message, cx) => {
+        if (message.kind !== "notification" || message.method !== method) {
+          return Handled.no(message);
+        }
+        const notification = parse(message.params);
+        return await handler(notification, cx) ?? Handled.yes();
+      },
+      describe: () => `${this.connectionName ?? "notification"}:${method}`
+    });
+  }
+  connect(stream, options) {
+    return new Connection(stream, this.handlers, {
+      ...options,
+      fallbackHandlers: [
+        ...options?.fallbackHandlers ?? [],
+        ...this.fallbackHandlers
+      ]
+    });
+  }
+  connectWith(stream, op, options) {
+    return this.connect(stream, options).runUntil(op);
+  }
+}
+
+class RequestError extends Error {
+  code;
+  data;
+  constructor(code, message, data) {
+    super(message);
+    this.code = code;
+    this.name = "RequestError";
+    this.data = data;
+  }
+  static parseError(data, additionalMessage) {
+    return new RequestError(-32700, `Parse error${additionalMessage ? `: ${additionalMessage}` : ""}`, data);
+  }
+  static invalidRequest(data, additionalMessage) {
+    return new RequestError(-32600, `Invalid request${additionalMessage ? `: ${additionalMessage}` : ""}`, data);
+  }
+  static methodNotFound(method) {
+    return new RequestError(-32601, `"Method not found": ${method}`, {
+      method
+    });
+  }
+  static invalidParams(data, additionalMessage) {
+    return new RequestError(-32602, `Invalid params${additionalMessage ? `: ${additionalMessage}` : ""}`, data);
+  }
+  static internalError(data, additionalMessage) {
+    return new RequestError(-32603, `Internal error${additionalMessage ? `: ${additionalMessage}` : ""}`, data);
+  }
+  static requestCancelled(data, additionalMessage) {
+    return new RequestError(-32800, `Request cancelled${additionalMessage ? `: ${additionalMessage}` : ""}`, data);
+  }
+  static authRequired(data, additionalMessage) {
+    return new RequestError(-32000, `Authentication required${additionalMessage ? `: ${additionalMessage}` : ""}`, data);
+  }
+  static resourceNotFound(uri) {
+    return new RequestError(-32002, `Resource not found${uri ? `: ${uri}` : ""}`, uri && { uri });
+  }
+  static unsupportedProtocolVersion(requested, supported) {
+    return new RequestError(-32022, "Unsupported protocol version", {
+      requested,
+      supported: [...supported]
+    });
+  }
+  toResult() {
+    return {
+      error: {
+        code: this.code,
+        message: this.message,
+        data: this.data
+      }
+    };
+  }
+  toErrorResponse() {
+    return {
+      code: this.code,
+      message: this.message,
+      data: this.data
+    };
+  }
+}
+function protocolErrorResponse(error) {
+  return {
+    jsonrpc: "2.0",
+    id: null,
+    error: error.toErrorResponse()
+  };
+}
+
+// node_modules/@agentclientprotocol/sdk/dist/core/stream-limits.js
+var DEFAULT_MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
+
+class MessageTooLargeError extends Error {
+  maxMessageBytes;
+  constructor(maxMessageBytes) {
+    super(`Incoming ACP data exceeds the configured ${maxMessageBytes} byte limit`);
+    this.maxMessageBytes = maxMessageBytes;
+    this.name = "MessageTooLargeError";
+  }
+}
+function resolveMaxMessageBytes(value) {
+  const maxMessageBytes = value ?? DEFAULT_MAX_MESSAGE_BYTES;
+  if (!Number.isSafeInteger(maxMessageBytes) || maxMessageBytes <= 0) {
+    throw new RangeError("maxMessageBytes must be a positive safe integer");
+  }
+  return maxMessageBytes;
+}
+
+class MessageBuffer {
+  #buffer = new Uint8Array(0);
+  #length = 0;
+  #maxMessageBytes;
+  constructor(maxMessageBytes) {
+    this.#maxMessageBytes = resolveMaxMessageBytes(maxMessageBytes);
+  }
+  get byteLength() {
+    return this.#length;
+  }
+  get lastByte() {
+    return this.#buffer[this.#length - 1];
+  }
+  #checkAppend(byteLength) {
+    if (byteLength > this.#maxMessageBytes - this.#length) {
+      this.clear();
+      throw new MessageTooLargeError(this.#maxMessageBytes);
+    }
+  }
+  append(bytes) {
+    this.#checkAppend(bytes.byteLength);
+    const length = this.#length + bytes.byteLength;
+    if (length > this.#buffer.byteLength) {
+      const capacity = Math.min(this.#maxMessageBytes, Math.max(length, this.#buffer.byteLength * 2, 1024));
+      const buffer = new Uint8Array(capacity);
+      buffer.set(this.#buffer.subarray(0, this.#length));
+      this.#buffer = buffer;
+    }
+    this.#buffer.set(bytes, this.#length);
+    this.#length = length;
+  }
+  take() {
+    const bytes = this.#buffer.subarray(0, this.#length);
+    this.clear();
+    return bytes;
+  }
+  clear() {
+    this.#buffer = new Uint8Array(0);
+    this.#length = 0;
+  }
+}
+
+// node_modules/@agentclientprotocol/sdk/dist/core/line-buffer.js
+var newline = 10;
+var carriageReturn = 13;
+
+class LineBuffer {
+  #pending;
+  #maxMessageBytes;
+  #splitOnCarriageReturn;
+  #afterCarriageReturn = false;
+  constructor(maxMessageBytes, { splitOnCarriageReturn = false } = {}) {
+    this.#maxMessageBytes = resolveMaxMessageBytes(maxMessageBytes);
+    this.#pending = new MessageBuffer(Math.min(Number.MAX_SAFE_INTEGER, this.#maxMessageBytes + 1));
+    this.#splitOnCarriageReturn = splitOnCarriageReturn;
+  }
+  *push(chunk) {
+    let start = 0;
+    if (this.#afterCarriageReturn && chunk.byteLength > 0) {
+      this.#afterCarriageReturn = false;
+      if (chunk[0] === newline) {
+        start = 1;
+      }
+    }
+    let newlineIndex = chunk.indexOf(newline, start);
+    let carriageReturnIndex = this.#splitOnCarriageReturn ? chunk.indexOf(carriageReturn, start) : -1;
+    while (newlineIndex !== -1 || carriageReturnIndex !== -1) {
+      if (carriageReturnIndex === -1 || newlineIndex !== -1 && newlineIndex < carriageReturnIndex) {
+        yield this.#takeLine(chunk.subarray(start, newlineIndex));
+        start = newlineIndex + 1;
+        newlineIndex = chunk.indexOf(newline, start);
+      } else {
+        yield this.#takeLine(chunk.subarray(start, carriageReturnIndex));
+        start = carriageReturnIndex + 1;
+        if (start === chunk.byteLength) {
+          this.#afterCarriageReturn = true;
+        } else if (chunk[start] === newline) {
+          start++;
+          newlineIndex = chunk.indexOf(newline, start);
+        }
+        carriageReturnIndex = chunk.indexOf(carriageReturn, start);
+      }
+    }
+    if (start < chunk.byteLength) {
+      const tail = chunk.subarray(start);
+      this.#checkLine(tail);
+      this.#pending.append(tail);
+    }
+  }
+  flush() {
+    this.#afterCarriageReturn = false;
+    if (this.#pending.byteLength === 0) {
+      return;
+    }
+    return stripCarriageReturn(this.#pending.take());
+  }
+  clear() {
+    this.#afterCarriageReturn = false;
+    this.#pending.clear();
+  }
+  #takeLine(tail) {
+    this.#checkLine(tail);
+    if (this.#pending.byteLength === 0) {
+      return stripCarriageReturn(tail);
+    }
+    this.#pending.append(tail);
+    return stripCarriageReturn(this.#pending.take());
+  }
+  #checkLine(tail) {
+    const lastByte = tail.byteLength > 0 ? tail[tail.byteLength - 1] : this.#pending.lastByte;
+    const byteLength = this.#pending.byteLength + tail.byteLength - (lastByte === carriageReturn ? 1 : 0);
+    if (byteLength > this.#maxMessageBytes) {
+      this.clear();
+      throw new MessageTooLargeError(this.#maxMessageBytes);
+    }
+  }
+}
+function stripCarriageReturn(line) {
+  return line[line.byteLength - 1] === carriageReturn ? line.subarray(0, -1) : line;
+}
+
+// node_modules/@agentclientprotocol/sdk/dist/core/stream.js
+function ndJsonStream(output, input, options = {}) {
+  const maxMessageBytes = resolveMaxMessageBytes(options.maxMessageBytes);
+  const textEncoder = new TextEncoder;
+  const textDecoder = new TextDecoder;
+  let cancelled = false;
+  let inputReader;
+  let outputWrite = Promise.resolve();
+  const writeJson = (message) => {
+    const content = JSON.stringify(message) + `
+`;
+    const write = outputWrite.then(async () => {
+      const writer = output.getWriter();
+      try {
+        await writer.write(textEncoder.encode(content));
+      } finally {
+        writer.releaseLock();
+      }
+    });
+    outputWrite = write.catch(() => {});
+    return write;
+  };
+  const readable = new ReadableStream({
+    async start(controller) {
+      const lines = new LineBuffer(maxMessageBytes);
+      const enqueueLine = async (lineBytes) => {
+        const trimmedLine = textDecoder.decode(lineBytes).trim();
+        if (!trimmedLine) {
+          return;
+        }
+        let message;
+        try {
+          message = JSON.parse(trimmedLine);
+        } catch {
+          await writeJson(protocolErrorResponse(RequestError.parseError()));
+          return;
+        }
+        if (isRecord(message) || Array.isArray(message)) {
+          controller.enqueue(message);
+        } else {
+          await writeJson(protocolErrorResponse(RequestError.invalidRequest(message)));
+        }
+      };
+      const reader = input.getReader();
+      inputReader = reader;
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (cancelled) {
+            return;
+          }
+          if (done) {
+            break;
+          }
+          if (!value) {
+            continue;
+          }
+          for (const line of lines.push(value)) {
+            await enqueueLine(line);
+            if (cancelled) {
+              return;
+            }
+          }
+        }
+        if (cancelled) {
+          return;
+        }
+        const lastLine = lines.flush();
+        if (lastLine) {
+          await enqueueLine(lastLine);
+        }
+      } catch (err) {
+        if (cancelled) {
+          return;
+        }
+        controller.error(err);
+        reader.cancel(err).catch(() => {});
+        return;
+      } finally {
+        lines.clear();
+        if (inputReader === reader) {
+          inputReader = undefined;
+        }
+        reader.releaseLock();
+      }
+      if (cancelled) {
+        return;
+      }
+      controller.close();
+    },
+    cancel(reason) {
+      cancelled = true;
+      return inputReader?.cancel(reason);
+    }
+  });
+  const writable = new WritableStream({
+    write(message) {
+      return writeJson(message);
+    }
+  });
+  return { readable, writable };
+}
+
+// node_modules/@agentclientprotocol/sdk/dist/v1/unstable/schema/guards.gen.js
+var zGuardCreateElicitationRequestForm = zElicitationFormMode.and(object({ mode: literal("form") })).and(object({ message: string2() }));
+var zGuardCreateElicitationRequestUrl = zElicitationUrlMode.and(object({ mode: literal("url") })).and(object({ message: string2() }));
+var zGuardCreateElicitationRequestCustom = union([zElicitationSessionScope, zElicitationRequestScope]).and(object({ message: string2() }));
+var zGuardElicitationPropertySchemaString = zStringPropertySchema.and(object({ type: literal("string") }));
+var zGuardElicitationPropertySchemaNumber = zNumberPropertySchema.and(object({ type: literal("number") }));
+var zGuardElicitationPropertySchemaInteger = zIntegerPropertySchema.and(object({ type: literal("integer") }));
+var zGuardElicitationPropertySchemaBoolean = zBooleanPropertySchema.and(object({ type: literal("boolean") }));
+var zGuardElicitationPropertySchemaArray = zMultiSelectPropertySchema.and(object({ type: literal("array") }));
+var zGuardMultiSelectItemsString = zStringMultiSelectItems.and(object({ type: literal("string") }));
+var zGuardStateUpdateRunning = zRunningStateUpdate.and(object({ state: literal("running") }));
+var zGuardStateUpdateIdle = zIdleStateUpdate.and(object({ usage: zUsage.nullish() })).and(object({ state: literal("idle") }));
+var zGuardStateUpdateRequiresAction = zRequiresActionStateUpdate.and(object({ state: literal("requires_action") }));
+var zGuardStateUpdateUnknown = zUnknownStateUpdate.and(object({ state: literal("unknown") }));
+var zGuardIdleStateUpdateEndTurn = object({
+  stopReason: literal("end_turn")
+});
+var zGuardIdleStateUpdateMaxTokens = object({
+  stopReason: literal("max_tokens")
+});
+var zGuardIdleStateUpdateMaxTurnRequests = object({
+  stopReason: literal("max_turn_requests")
+});
+var zGuardIdleStateUpdateRefusal = object({
+  stopReason: literal("refusal")
+});
+var zGuardIdleStateUpdateCancelled = object({
+  stopReason: literal("cancelled")
+});
+var zGuardIdleStateUpdateError = zErrorStopReason.and(object({ error: zError.nullish() })).and(object({ stopReason: literal("error") }));
+var zGuardIdleStateUpdateNone = object({ stopReason: _null3().optional() });
+var zGuardCreateElicitationResponseAccept = zElicitationAcceptAction.and(object({ action: literal("accept") }));
+var zGuardCreateElicitationResponseDecline = object({
+  action: literal("decline")
+});
+var zGuardCreateElicitationResponseCancel = object({
+  action: literal("cancel")
+});
+// node_modules/@agentclientprotocol/sdk/dist/core/app-handlers.js
+function parseParams(parser, params) {
+  if (!parser) {
+    return params;
+  }
+  if (typeof parser === "function") {
+    return parser(params);
+  }
+  return parser.parse(params);
+}
+function registerAppRequest(builder, spec, context, handler, serializeResponse, lifecycle) {
+  const handle = async (params, responder, cx, method) => {
+    try {
+      const response = await handler(context(params, cx, responder.signal, responder.id, method));
+      const sentResponse = serializeResponse ? serializeResponse(response) : response;
+      await responder.respond(sentResponse);
+      lifecycle?.afterResponse(params, sentResponse, cx);
+    } catch (error) {
+      lifecycle?.onError(cx, error);
+      throw error;
+    }
+  };
+  if (spec.method === "*") {
+    builder.withFallbackHandler({
+      handleMessage: async (message, cx) => {
+        if (message.kind !== "request")
+          return Handled.no(message);
+        await handle(message.params, message.responder, cx, message.method);
+        return Handled.yes();
+      }
+    });
+  } else {
+    builder.onReceiveRequest(spec.method, (params) => parseParams(spec.params, params), (params, responder, cx) => handle(params, responder, cx, spec.method));
+  }
+}
+function registerAppNotification(builder, spec, context, handler) {
+  if (spec.method === "*") {
+    builder.withFallbackHandler({
+      handleMessage: async (message, cx) => {
+        if (message.kind !== "notification")
+          return Handled.no(message);
+        await handler(context(message.params, cx, cx.signal, message.method));
+        return Handled.yes();
+      }
+    });
+  } else {
+    builder.onReceiveNotification(spec.method, (params) => parseParams(spec.params, params), (params, cx) => handler(context(params, cx, cx.signal, spec.method)));
+  }
+}
+
+// node_modules/@agentclientprotocol/sdk/dist/v1/acp.js
+function ndJsonStream2(output, input, options) {
+  return ndJsonStream(output, input, options);
+}
+function emptyObjectResponse(response) {
+  return response ?? {};
+}
+function isStream(value) {
+  return typeof value === "object" && value !== null && "readable" in value && "writable" in value;
+}
+function memoryStreamPair() {
+  const leftToRight = new TransformStream;
+  const rightToLeft = new TransformStream;
+  return [
+    {
+      readable: rightToLeft.readable,
+      writable: leftToRight.writable
+    },
+    {
+      readable: leftToRight.readable,
+      writable: rightToLeft.writable
+    }
+  ];
+}
+var methods = {
+  agent: {
+    initialize: AGENT_METHODS.initialize,
+    authenticate: AGENT_METHODS.authenticate,
+    logout: AGENT_METHODS.logout,
+    providers: {
+      list: AGENT_METHODS.providers_list,
+      set: AGENT_METHODS.providers_set,
+      disable: AGENT_METHODS.providers_disable
+    },
+    session: {
+      new: AGENT_METHODS.session_new,
+      load: AGENT_METHODS.session_load,
+      list: AGENT_METHODS.session_list,
+      delete: AGENT_METHODS.session_delete,
+      fork: AGENT_METHODS.session_fork,
+      resume: AGENT_METHODS.session_resume,
+      close: AGENT_METHODS.session_close,
+      setMode: AGENT_METHODS.session_set_mode,
+      setConfigOption: AGENT_METHODS.session_set_config_option,
+      prompt: AGENT_METHODS.session_prompt,
+      cancel: AGENT_METHODS.session_cancel
+    }
+  },
+  client: {
+    session: {
+      requestPermission: CLIENT_METHODS.session_request_permission,
+      update: CLIENT_METHODS.session_update
+    },
+    fs: {
+      writeTextFile: CLIENT_METHODS.fs_write_text_file,
+      readTextFile: CLIENT_METHODS.fs_read_text_file
+    },
+    terminal: {
+      create: CLIENT_METHODS.terminal_create,
+      output: CLIENT_METHODS.terminal_output,
+      release: CLIENT_METHODS.terminal_release,
+      waitForExit: CLIENT_METHODS.terminal_wait_for_exit,
+      kill: CLIENT_METHODS.terminal_kill
+    },
+    elicitation: {
+      create: CLIENT_METHODS.elicitation_create,
+      complete: CLIENT_METHODS.elicitation_complete
+    }
+  },
+  protocol: {
+    cancelRequest: PROTOCOL_METHODS.cancel_request
+  }
+};
+var startActiveSession = Symbol("startActiveSession");
+
+class AcpContext {
+  cx;
+  currentRequestId;
+  constructor(cx, currentRequestId) {
+    this.cx = cx;
+    this.currentRequestId = currentRequestId;
+  }
+  get requestId() {
+    return this.currentRequestId;
+  }
+  get connectionContext() {
+    return this.cx;
+  }
+  sendRequest(method, params, mapResponse, options) {
+    return this.cx.sendRequest(method, params, mapResponse, options);
+  }
+  sendNotification(method, params) {
+    return this.cx.sendNotification(method, params);
+  }
+  addDynamicHandler(handler) {
+    return this.cx.addDynamicHandler(handler);
+  }
+}
+
+class AgentContext extends AcpContext {
+  constructor(cx, requestId) {
+    super(cx, requestId);
+  }
+  static create(cx, requestId) {
+    return new AgentContext(cx, requestId);
+  }
+  async createTerminal(params, options) {
+    const response = await this.request(CLIENT_METHODS.terminal_create, params, options);
+    return TerminalHandle.create(response.terminalId, params.sessionId, this.connectionContext);
+  }
+  request(method, params, options) {
+    const spec = clientRequestSpecsByMethod[method];
+    return this.sendRequest(method, params, spec?.mapResponse, options);
+  }
+  notify(method, params) {
+    return this.sendNotification(method, params);
+  }
+}
+
+class ClientContext extends AcpContext {
+  constructor(cx, requestId) {
+    super(cx, requestId);
+  }
+  static create(cx, requestId) {
+    return new ClientContext(cx, requestId);
+  }
+  [startActiveSession](params, options) {
+    return this.sendRequest(AGENT_METHODS.session_new, params, (response) => this.attachSession(response), options);
+  }
+  buildSession(cwdOrRequest) {
+    if (typeof cwdOrRequest === "string") {
+      return SessionBuilder.create(this, {
+        cwd: cwdOrRequest,
+        mcpServers: []
+      });
+    }
+    return SessionBuilder.create(this, cwdOrRequest);
+  }
+  attachSession(response) {
+    const updates = new AsyncQueue;
+    const closeSignal = this.connectionContext.signal;
+    const failUpdatesOnClose = () => {
+      updates.fail(closeSignal.reason ?? new Error("ACP connection closed"));
+    };
+    if (closeSignal.aborted) {
+      failUpdatesOnClose();
+    } else {
+      closeSignal.addEventListener("abort", failUpdatesOnClose);
+    }
+    const sessionRegistration = sessionUpdateRouter(this.connectionContext).attach(response, updates);
+    const closeRegistration = new HandlerRegistration(() => {
+      closeSignal.removeEventListener("abort", failUpdatesOnClose);
+    });
+    return ActiveSession.create(this, response, updates, [
+      sessionRegistration,
+      closeRegistration
+    ]);
+  }
+  request(method, params, options) {
+    const spec = agentRequestSpecsByMethod[method];
+    return this.sendRequest(method, params, spec?.mapResponse, options);
+  }
+  notify(method, params) {
+    return this.sendNotification(method, params);
+  }
+}
+
+class AcpConnectionHandle {
+  connection;
+  constructor(connection) {
+    this.connection = connection;
+  }
+  get signal() {
+    return this.connection.signal;
+  }
+  get closed() {
+    return this.connection.closed;
+  }
+  close(error) {
+    this.connection.close(error);
+  }
+}
+
+class AgentConnectionHandle extends AcpConnectionHandle {
+  connectHandlers;
+  client;
+  didStartConnectHandlers = false;
+  constructor(connection, connectHandlers = []) {
+    super(connection);
+    this.connectHandlers = connectHandlers;
+    this.client = AgentContext.create(connection.getContext());
+  }
+  startConnectHandlers() {
+    if (this.didStartConnectHandlers) {
+      return;
+    }
+    this.didStartConnectHandlers = true;
+    runConnectHandlers(this, this.connectHandlers);
+  }
+}
+
+class ClientConnectionHandle extends AcpConnectionHandle {
+  connectHandlers;
+  agent;
+  didStartConnectHandlers = false;
+  constructor(connection, connectHandlers = []) {
+    super(connection);
+    this.connectHandlers = connectHandlers;
+    this.agent = ClientContext.create(connection.getContext());
+  }
+  startConnectHandlers() {
+    if (this.didStartConnectHandlers) {
+      return;
+    }
+    this.didStartConnectHandlers = true;
+    runConnectHandlers(this, this.connectHandlers);
+  }
+}
+function agentConnection(connection, connectHandlers = []) {
+  return new AgentConnectionHandle(connection, connectHandlers);
+}
+function clientConnection(connection, connectHandlers = []) {
+  return new ClientConnectionHandle(connection, connectHandlers);
+}
+
+class AsyncQueue {
+  values = [];
+  waiters = [];
+  failed = false;
+  failure;
+  enqueue(value) {
+    if (this.failed) {
+      return;
+    }
+    const waiter = this.waiters.shift();
+    if (waiter) {
+      waiter.resolve(value);
+    } else {
+      this.values.push({ kind: "value", value });
+    }
+  }
+  reject(error) {
+    if (this.failed) {
+      return;
+    }
+    if (this.waiters.length > 0) {
+      for (const waiter of this.waiters.splice(0)) {
+        waiter.reject(error);
+      }
+      return;
+    }
+    this.values.push({ kind: "error", error });
+  }
+  clearErrors() {
+    this.values = this.values.filter((entry) => entry.kind === "value");
+  }
+  fail(error) {
+    if (this.failed) {
+      return;
+    }
+    this.failed = true;
+    this.failure = error;
+    for (const waiter of this.waiters.splice(0)) {
+      waiter.reject(error);
+    }
+  }
+  next() {
+    if (this.values.length > 0) {
+      const entry = this.values.shift();
+      if (entry.kind === "error") {
+        return Promise.reject(entry.error);
+      }
+      return Promise.resolve(entry.value);
+    }
+    if (this.failed) {
+      return Promise.reject(this.failure);
+    }
+    return new Promise((resolve, reject) => {
+      this.waiters.push({ resolve, reject });
+    });
+  }
+}
+function cloneNewSessionRequest(request) {
+  return {
+    ...request,
+    additionalDirectories: request.additionalDirectories ? [...request.additionalDirectories] : undefined,
+    mcpServers: [...request.mcpServers]
+  };
+}
+
+class SessionBuilder {
+  cx;
+  request;
+  constructor(cx, request) {
+    this.cx = cx;
+    this.request = cloneNewSessionRequest(request);
+  }
+  static create(cx, request) {
+    return new SessionBuilder(cx, request);
+  }
+  toRequest() {
+    return cloneNewSessionRequest(this.request);
+  }
+  withAdditionalDirectories(additionalDirectories) {
+    this.request = {
+      ...this.request,
+      additionalDirectories: [...additionalDirectories]
+    };
+    return this;
+  }
+  withMcpServer(mcpServer) {
+    this.request = {
+      ...this.request,
+      mcpServers: [...this.request.mcpServers, mcpServer]
+    };
+    return this;
+  }
+  async start(options) {
+    return this.cx[startActiveSession](this.toRequest(), options);
+  }
+  async withSession(op) {
+    const session = await this.start();
+    try {
+      return await op(session);
+    } finally {
+      session.dispose();
+    }
+  }
+}
+
+class ActiveSession {
+  cx;
+  sessionResponse;
+  updates;
+  registrations;
+  constructor(cx, sessionResponse, updates, registrations) {
+    this.cx = cx;
+    this.sessionResponse = sessionResponse;
+    this.updates = updates;
+    this.registrations = registrations;
+  }
+  static create(cx, sessionResponse, updates, registrations) {
+    return new ActiveSession(cx, sessionResponse, updates, registrations);
+  }
+  get sessionId() {
+    return this.sessionResponse.sessionId;
+  }
+  get modes() {
+    return this.sessionResponse.modes;
+  }
+  get meta() {
+    return this.sessionResponse._meta;
+  }
+  get newSessionResponse() {
+    return this.sessionResponse;
+  }
+  prompt(prompt, options) {
+    this.updates.clearErrors();
+    const response = this.cx.request(AGENT_METHODS.session_prompt, {
+      sessionId: this.sessionId,
+      prompt: this.promptBlocks(prompt)
+    }, options);
+    response.then((value) => {
+      this.updates.enqueue({
+        kind: "stop",
+        response: value,
+        stopReason: value.stopReason
+      });
+    }, (error) => {
+      this.updates.reject(error);
+    });
+    return response;
+  }
+  nextUpdate() {
+    return this.updates.next();
+  }
+  async readText() {
+    let output = "";
+    for (;; ) {
+      const message = await this.nextUpdate();
+      if (message.kind === "stop") {
+        return output;
+      }
+      const { update } = message;
+      if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
+        output += update.content.text;
+      }
+    }
+  }
+  dispose() {
+    for (const registration of this.registrations.splice(0)) {
+      registration.dispose();
+    }
+    this.updates.fail(new Error("Active session disposed"));
+  }
+  [Symbol.dispose]() {
+    this.dispose();
+  }
+  promptBlocks(prompt) {
+    if (typeof prompt === "string") {
+      return [{ type: "text", text: prompt }];
+    }
+    if (Array.isArray(prompt)) {
+      return prompt;
+    }
+    return [prompt];
+  }
+}
+function requestSpec(method, params, mapResponse) {
+  return {
+    method,
+    params: (value) => parseParams(params, value ?? {}),
+    mapResponse
+  };
+}
+function notificationSpec(method, params) {
+  return { method, params };
+}
+function specsByMethod(specs) {
+  const byMethod = {};
+  for (const spec of Object.values(specs)) {
+    byMethod[spec.method] = spec;
+  }
+  return byMethod;
+}
+var agentRequestSpecs = {
+  initialize: requestSpec(AGENT_METHODS.initialize, zInitializeRequest),
+  newSession: requestSpec(AGENT_METHODS.session_new, zNewSessionRequest),
+  loadSession: requestSpec(AGENT_METHODS.session_load, zLoadSessionRequest, emptyObjectResponse),
+  unstable_forkSession: requestSpec(AGENT_METHODS.session_fork, zForkSessionRequest),
+  listSessions: requestSpec(AGENT_METHODS.session_list, zListSessionsRequest),
+  deleteSession: requestSpec(AGENT_METHODS.session_delete, zDeleteSessionRequest, emptyObjectResponse),
+  resumeSession: requestSpec(AGENT_METHODS.session_resume, zResumeSessionRequest),
+  closeSession: requestSpec(AGENT_METHODS.session_close, zCloseSessionRequest, emptyObjectResponse),
+  setSessionMode: requestSpec(AGENT_METHODS.session_set_mode, zSetSessionModeRequest, emptyObjectResponse),
+  setSessionConfigOption: requestSpec(AGENT_METHODS.session_set_config_option, zSetSessionConfigOptionRequest),
+  authenticate: requestSpec(AGENT_METHODS.authenticate, zAuthenticateRequest, emptyObjectResponse),
+  unstable_listProviders: requestSpec(AGENT_METHODS.providers_list, zListProvidersRequest),
+  unstable_setProvider: requestSpec(AGENT_METHODS.providers_set, zSetProviderRequest, emptyObjectResponse),
+  unstable_disableProvider: requestSpec(AGENT_METHODS.providers_disable, zDisableProviderRequest, emptyObjectResponse),
+  logout: requestSpec(AGENT_METHODS.logout, zLogoutRequest, emptyObjectResponse),
+  prompt: requestSpec(AGENT_METHODS.session_prompt, zPromptRequest)
+};
+var agentNotificationSpecs = {
+  cancel: notificationSpec(AGENT_METHODS.session_cancel, zCancelNotification)
+};
+var clientRequestSpecs = {
+  requestPermission: requestSpec(CLIENT_METHODS.session_request_permission, zRequestPermissionRequest),
+  writeTextFile: requestSpec(CLIENT_METHODS.fs_write_text_file, zWriteTextFileRequest, emptyObjectResponse),
+  readTextFile: requestSpec(CLIENT_METHODS.fs_read_text_file, zReadTextFileRequest),
+  createTerminal: requestSpec(CLIENT_METHODS.terminal_create, zCreateTerminalRequest),
+  terminalOutput: requestSpec(CLIENT_METHODS.terminal_output, zTerminalOutputRequest),
+  releaseTerminal: requestSpec(CLIENT_METHODS.terminal_release, zReleaseTerminalRequest, emptyObjectResponse),
+  waitForTerminalExit: requestSpec(CLIENT_METHODS.terminal_wait_for_exit, zWaitForTerminalExitRequest),
+  killTerminal: requestSpec(CLIENT_METHODS.terminal_kill, zKillTerminalRequest, emptyObjectResponse),
+  createElicitation: requestSpec(CLIENT_METHODS.elicitation_create, zCreateElicitationRequest)
+};
+var clientNotificationSpecs = {
+  sessionUpdate: notificationSpec(CLIENT_METHODS.session_update, zSessionNotification),
+  completeElicitation: notificationSpec(CLIENT_METHODS.elicitation_complete, zCompleteElicitationNotification)
+};
+var agentRequestSpecsByMethod = specsByMethod(agentRequestSpecs);
+var agentNotificationSpecsByMethod = specsByMethod(agentNotificationSpecs);
+var clientRequestSpecsByMethod = specsByMethod(clientRequestSpecs);
+var clientNotificationSpecsByMethod = specsByMethod(clientNotificationSpecs);
+function clientRequestContext(params, agent, signal, requestId, method) {
+  return {
+    method,
+    params,
+    requestId,
+    signal,
+    agent
+  };
+}
+function clientNotificationContext(params, agent, signal, method) {
+  return {
+    method,
+    params,
+    signal,
+    agent
+  };
+}
+
+class SessionUpdateRouter {
+  activeSessions = new Map;
+  handleMessage(message) {
+    if (message.kind !== "notification" || message.method !== CLIENT_METHODS.session_update) {
+      return Handled.no(message);
+    }
+    const notification = zSessionNotification.parse(message.params);
+    const update = {
+      kind: "session_update",
+      notification,
+      update: notification.update
+    };
+    const activeSessions = this.activeSessions.get(notification.sessionId);
+    if (activeSessions && activeSessions.size > 0) {
+      for (const session of activeSessions) {
+        session.enqueue(update);
+      }
+    }
+    return Handled.no(message);
+  }
+  attach(response, updates) {
+    const sessions = this.activeSessions.get(response.sessionId) ?? new Set;
+    sessions.add(updates);
+    this.activeSessions.set(response.sessionId, sessions);
+    return new HandlerRegistration(() => {
+      sessions.delete(updates);
+      if (sessions.size === 0) {
+        this.activeSessions.delete(response.sessionId);
+      }
+    });
+  }
+}
+var sessionUpdateRouters = new WeakMap;
+function sessionUpdateRouter(cx) {
+  let router = sessionUpdateRouters.get(cx);
+  if (!router) {
+    router = new SessionUpdateRouter;
+    sessionUpdateRouters.set(cx, router);
+  }
+  return router;
+}
+function runConnectHandlers(connection, handlers) {
+  for (const handler of handlers) {
+    let result;
+    try {
+      result = handler(connection);
+    } catch (error) {
+      connection.close(error);
+      throw error;
+    }
+    Promise.resolve(result).catch((error) => {
+      connection.close(error);
+    });
+  }
+}
+var appBuilder = Symbol("appBuilder");
+var runAgentConnectHandlers = Symbol("runAgentConnectHandlers");
+var runClientConnectHandlers = Symbol("runClientConnectHandlers");
+var stableConnectionOptions = { allowBatches: false };
+function client(options) {
+  return new ClientApp(options);
+}
+
+class ClientApp {
+  builder = Connection.builder();
+  connectHandlers = [];
+  fallbackKinds = new Set;
+  constructor(options = {}) {
+    if (options.name) {
+      this.builder.name(options.name);
+    }
+    this.builder.withHandler({
+      handleMessage: (message, cx) => sessionUpdateRouter(cx).handleMessage(message),
+      describe: () => "client-session-update-router"
+    });
+  }
+  [appBuilder]() {
+    return this.builder;
+  }
+  [runClientConnectHandlers](connection) {
+    runConnectHandlers(connection, this.connectHandlers);
+  }
+  connect(target) {
+    return this.connectConnection(target).connection;
+  }
+  connectWith(target, op) {
+    const { rawConnection, connection } = this.connectConnection(target);
+    return rawConnection.runUntil(() => op(connection.agent));
+  }
+  onConnect(handler) {
+    this.connectHandlers.push(handler);
+    return this;
+  }
+  onRequest(method, handlerOrParams, handler) {
+    if (method === "*") {
+      if (handler)
+        throw new Error("Wildcard handlers receive raw params; omit the parser.");
+      if (this.fallbackKinds.has("request"))
+        throw new Error("A request fallback is already registered.");
+      this.fallbackKinds.add("request");
+      return this.request({ method }, handlerOrParams);
+    }
+    if (handler) {
+      return this.request({ method, params: handlerOrParams }, handler);
+    }
+    const spec = clientRequestSpecsByMethod[method];
+    if (!spec) {
+      throw new Error(`Unknown ACP request method '${method}'. Pass a params parser for custom methods.`);
+    }
+    return this.request(spec, handlerOrParams);
+  }
+  onNotification(method, handlerOrParams, handler) {
+    if (method === "*") {
+      if (handler)
+        throw new Error("Wildcard handlers receive raw params; omit the parser.");
+      if (this.fallbackKinds.has("notification"))
+        throw new Error("A notification fallback is already registered.");
+      this.fallbackKinds.add("notification");
+      return this.notification({ method }, handlerOrParams);
+    }
+    if (handler) {
+      return this.notification({ method, params: handlerOrParams }, handler);
+    }
+    const spec = clientNotificationSpecsByMethod[method];
+    if (!spec) {
+      throw new Error(`Unknown ACP notification method '${method}'. Pass a params parser for custom methods.`);
+    }
+    return this.notification(spec, handlerOrParams);
+  }
+  request(spec, handler) {
+    registerAppRequest(this.builder, spec, (params, cx, signal, requestId, method) => clientRequestContext(params, ClientContext.create(cx, requestId), signal, requestId, method), handler, spec.mapResponse);
+    return this;
+  }
+  notification(spec, handler) {
+    registerAppNotification(this.builder, spec, (params, cx, signal, method) => clientNotificationContext(params, ClientContext.create(cx), signal, method), handler);
+    return this;
+  }
+  connectConnection(target) {
+    if (isStream(target)) {
+      const state = this.openStreamConnection(target);
+      this[runClientConnectHandlers](state.connection);
+      return state;
+    }
+    const [thisStream, peerStream] = memoryStreamPair();
+    const peerRawConnection = target[appBuilder]().connect(peerStream, stableConnectionOptions);
+    const peerConnection = agentConnection(peerRawConnection);
+    const state = this.openStreamConnection(thisStream);
+    state.rawConnection.closed.then(() => peerConnection.close());
+    peerRawConnection.closed.then(() => state.connection.close());
+    try {
+      target[runAgentConnectHandlers](peerConnection);
+      this[runClientConnectHandlers](state.connection);
+    } catch (error) {
+      peerConnection.close(error);
+      state.connection.close(error);
+      throw error;
+    }
+    return state;
+  }
+  openStreamConnection(stream) {
+    const rawConnection = this.builder.connect(stream, stableConnectionOptions);
+    return {
+      rawConnection,
+      connection: clientConnection(rawConnection, this.connectHandlers)
+    };
+  }
+}
+
+class TerminalHandle {
+  id;
+  sessionId;
+  connection;
+  constructor(id, sessionId, conn) {
+    this.id = id;
+    this.sessionId = sessionId;
+    this.connection = conn;
+  }
+  static create(id, sessionId, conn) {
+    return new TerminalHandle(id, sessionId, conn);
+  }
+  currentOutput() {
+    return this.connection.sendRequest(CLIENT_METHODS.terminal_output, {
+      sessionId: this.sessionId,
+      terminalId: this.id
+    });
+  }
+  waitForExit() {
+    return this.connection.sendRequest(CLIENT_METHODS.terminal_wait_for_exit, {
+      sessionId: this.sessionId,
+      terminalId: this.id
+    });
+  }
+  kill() {
+    return this.connection.sendRequest(CLIENT_METHODS.terminal_kill, {
+      sessionId: this.sessionId,
+      terminalId: this.id
+    }, emptyObjectResponse);
+  }
+  release() {
+    return this.connection.sendRequest(CLIENT_METHODS.terminal_release, {
+      sessionId: this.sessionId,
+      terminalId: this.id
+    }, emptyObjectResponse);
+  }
+  async[Symbol.asyncDispose]() {
+    await this.release();
+  }
+}
+// scripts/lib/antigravity-usage.ts
+import { mkdtemp, rm } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
+
+// src/features/antigravity/usage.ts
+function parseAntigravityUsage(report) {
+  const [, section] = report.split(/^### Quota Limits\s*$/m, 2);
+  if (section === undefined)
+    return { status: "unavailable" };
+  const [quota] = section.split(/^### /m, 1);
+  if (/^\s*- Unable to retrieve quota status\b/m.test(quota ?? ""))
+    return { status: "error" };
+  const limits = [];
+  let group = null;
+  for (const line of (quota ?? "").split(/\r?\n/)) {
+    const heading = /^- \*\*(.+?)\*\*\s*$/.exec(line);
+    if (heading)
+      group = heading[1] ?? null;
+    const bucket = /^\s+- \*\*(.+?):\*\* (\d[\d,]*)(%| units) remaining(?: \(resets (.+)\))?\s*$/.exec(line);
+    if (bucket === null)
+      continue;
+    const [, label, value, unit, reset] = bucket;
+    if (!label || !value)
+      continue;
+    const remaining = Number(value.replaceAll(",", ""));
+    if (!Number.isSafeInteger(remaining) || unit === "%" && (remaining > 100 || value.includes(",")))
+      continue;
+    const date = reset === undefined ? NaN : Date.parse(reset);
+    const data = { group, label, resetsAt: Number.isFinite(date) ? date : null };
+    limits.push(unit === "%" ? { ...data, remainingPercent: remaining } : { ...data, remainingUnits: remaining });
+  }
+  return limits.length === 0 ? { status: "unavailable" } : { status: "ready", limits };
+}
+
+// scripts/lib/antigravity-usage.ts
+class AntigravityUsageReader {
+  session = null;
+  announcements = null;
+  onCommands = null;
+  output = null;
+  commands(sessionId, supported) {
+    this.announcements?.set(sessionId, supported);
+    this.onCommands?.(sessionId, supported);
+  }
+  text(sessionId, chunk) {
+    if (this.output?.sessionId === sessionId && this.output.text.length < 32768) {
+      this.output.text += chunk.slice(0, 32768 - this.output.text.length);
+    }
+  }
+  async clear() {
+    const session = this.session;
+    this.session = null;
+    await session?.dispose();
+  }
+  async read(transport, signal) {
+    try {
+      const session = this.session ??= await this.open(transport, signal);
+      if (!session.supported)
+        return { tier: session.tier, account: session.account, usage: { status: "unavailable" } };
+      const output = { sessionId: session.sessionId, text: "" };
+      this.output = output;
+      const result = await transport.prompt(session.sessionId, "/usage", signal);
+      signal.throwIfAborted();
+      return {
+        tier: session.tier,
+        account: session.account,
+        usage: result.stopReason === "end_turn" ? parseAntigravityUsage(output.text) : { status: "error" }
+      };
+    } catch (error) {
+      await this.clear();
+      throw error;
+    } finally {
+      this.output = null;
+    }
+  }
+  async open(transport, signal) {
+    const directory = await mkdtemp(join(tmpdir(), "alwith-antigravity-usage-"));
+    const announcements = new Map;
+    this.announcements = announcements;
+    let opened;
+    const dispose = async () => {
+      if (opened !== undefined)
+        transport.close(opened.sessionId);
+      await rm(directory, { recursive: true, force: true }).catch(() => {});
+    };
+    try {
+      opened = await transport.open(directory, signal);
+      signal.throwIfAborted();
+      const supported = announcements.get(opened.sessionId) ?? await this.waitForCommands(opened.sessionId, signal);
+      return { ...opened, supported, dispose };
+    } catch (error) {
+      await dispose();
+      throw error;
+    } finally {
+      this.announcements = null;
+    }
+  }
+  async waitForCommands(sessionId, signal) {
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const timer = setTimeout(() => reject(new Error("Antigravity did not publish session commands")), 2000);
+    const abort = () => reject(signal.reason);
+    this.onCommands = (id, supported) => {
+      if (id === sessionId)
+        resolve(supported);
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      signal.throwIfAborted();
+      return await promise;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
+      this.onCommands = null;
+    }
+  }
+}
+
+// scripts/lib/antigravity-tool-queue.ts
+function toolPermissionChoice(options) {
+  return (options.find((option) => option.kind === "allow_once") ?? options.find((option) => option.kind === "allow_always"))?.optionId ?? null;
+}
+
+class AntigravityToolQueue {
+  pending = new Map;
+  queued = [];
+  publish;
+  cancel;
+  constructor(publish, cancel) {
+    this.publish = publish;
+    this.cancel = cancel;
+  }
+  has(callId) {
+    return this.pending.has(callId);
+  }
+  enqueue(call) {
+    this.queued.push(call);
+    this.pump();
+  }
+  take(callId) {
+    const call = this.pending.get(callId);
+    if (call !== undefined)
+      this.pending.delete(callId);
+    return call;
+  }
+  pump() {
+    const waiting = this.queued;
+    this.queued = [];
+    for (const call of waiting) {
+      if ([...this.pending.values()].some((pending) => pending.turn === call.turn)) {
+        this.queued.push(call);
+        continue;
+      }
+      this.pending.set(call.callId, call);
+      this.publish(call);
+    }
+  }
+  release(turn) {
+    const cancelled = [...this.pending.values(), ...this.queued].filter((call) => call.turn === turn);
+    this.queued = this.queued.filter((call) => call.turn !== turn);
+    for (const call of cancelled) {
+      this.pending.delete(call.callId);
+      this.cancel(call);
+    }
+    this.pump();
+  }
+}
+
+// scripts/antigravity-bridge.ts
+var binary = process.argv[process.argv.indexOf("--binary") + 1];
+if (!process.argv.includes("--binary") || !binary)
+  throw new Error("Antigravity ACP binary was not supplied");
+var turns = new Map;
+var sessions = new Map;
+var loopbackMcp;
+var sessionKeys = new Map;
+var permissions = new Map;
+var turnPermissions = new Map;
+var child = null;
+var starting = null;
+var observedAccount = null;
+var regionError = "User location is not supported for the API use.";
+function send(event) {
+  process.stdout.write(`${JSON.stringify(event)}
+`);
+}
+function reportError(error, requestId) {
+  const raw = error instanceof Error ? error.message : String(error);
+  const message = raw.includes(regionError) ? `antigravity_region_unsupported: ${regionError}` : raw;
+  send({ type: "error", requestId, message: message.slice(0, 1000) });
+}
+
+class LoopbackMcp {
+  server = null;
+  port = 0;
+  tenants = new Map;
+  calls = new AntigravityToolQueue((call) => send({ type: "tool_call", requestId: call.turn.requestId, toolCall: {
+    callId: call.callId,
+    name: call.published.name,
+    arguments: call.argumentsJson,
+    namespace: call.published.namespace,
+    custom: call.published.custom,
+    kind: "function",
+    status: "pending"
+  } }), (call) => {
+    clearInterval(call.timer);
+    call.resolve({ content: [{ type: "text", text: "Codex turn ended before the tool completed" }], isError: true });
+  });
+  async start() {
+    if (this.server !== null)
+      return;
+    this.server = createServer((request, response) => void this.handle(request, response));
+    await new Promise((resolve, reject) => {
+      this.server.once("error", reject);
+      this.server.listen(0, "127.0.0.1", () => resolve());
+    });
+    this.port = this.server.address().port;
+  }
+  config(turn, tools) {
+    const token = crypto.randomUUID();
+    const flattened = flattenTools(tools);
+    this.tenants.set(token, {
+      token,
+      tools: flattened.tools,
+      published: flattened.published,
+      turn
+    });
+    turn.abort.signal.addEventListener("abort", () => this.release(turn), { once: true });
+    return {
+      type: "http",
+      name: "codex-tools",
+      url: `http://127.0.0.1:${this.port}/mcp/${token}`,
+      headers: [{ name: "Authorization", value: `Bearer ${token}` }]
+    };
+  }
+  hasPending(callId) {
+    return this.calls.has(callId);
+  }
+  resolve(callId, requestId, output) {
+    const pending = this.calls.take(callId);
+    if (pending === undefined)
+      return false;
+    turns.delete(pending.turn.requestId);
+    pending.turn.requestId = requestId;
+    turns.set(requestId, pending.turn);
+    clearInterval(pending.timer);
+    pending.resolve({ content: [{ type: "text", text: output }] });
+    this.calls.pump();
+    return true;
+  }
+  release(turn) {
+    for (const [token, tenant] of this.tenants) {
+      if (tenant.turn === turn)
+        this.tenants.delete(token);
+    }
+    this.calls.release(turn);
+  }
+  async handle(request, response) {
+    const token = request.url?.match(/^\/mcp\/([\w-]+)$/)?.[1];
+    const tenant = token === undefined ? undefined : this.tenants.get(token);
+    if (tenant === undefined || request.method !== "POST") {
+      response.writeHead(request.method === "DELETE" ? 200 : 404).end();
+      return;
+    }
+    const authorization = request.headers.authorization;
+    if (authorization !== `Bearer ${tenant.token}`) {
+      response.writeHead(401).end();
+      return;
+    }
+    let parsed;
+    try {
+      const chunks = [];
+      for await (const chunk of request)
+        chunks.push(Buffer.from(chunk));
+      parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch {
+      response.writeHead(400).end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }));
+      return;
+    }
+    const id = parsed.id;
+    if (id === undefined) {
+      response.writeHead(202).end();
+      return;
+    }
+    const reply = (result) => {
+      const body = JSON.stringify({ jsonrpc: "2.0", id, result });
+      response.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) });
+      response.end(body);
+    };
+    if (parsed.method === "initialize") {
+      reply({ protocolVersion: parsed.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "codex-tools", version: "1.0.0" } });
+      return;
+    }
+    if (parsed.method === "ping") {
+      reply({});
+      return;
+    }
+    if (parsed.method === "tools/list") {
+      reply({ tools: tenant.tools });
+      return;
+    }
+    if (parsed.method !== "tools/call") {
+      reply({});
+      return;
+    }
+    const name = String(parsed.params?.name ?? "");
+    const published = tenant.published.get(name) ?? tenant.published.get(stripMcpPrefix(name));
+    if (published === undefined) {
+      reply({ content: [{ type: "text", text: "Tool was not published by Codex" }], isError: true });
+      return;
+    }
+    const args = parsed.params?.arguments !== null && typeof parsed.params?.arguments === "object" ? parsed.params.arguments : {};
+    const turn = tenant.turn;
+    if (turn.abort.signal.aborted) {
+      reply({ content: [{ type: "text", text: "No active Codex turn" }], isError: true });
+      return;
+    }
+    const callId = `call_${crypto.randomUUID()}`;
+    response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+    response.flushHeaders();
+    const waitingSince = Date.now();
+    const timer = setInterval(() => {
+      if (Date.now() - waitingSince >= 15 * 60 * 1000) {
+        reportError(new Error("Gemini tool continuation timed out"), turn.requestId);
+        turn.abort.abort();
+        return;
+      }
+      response.write(`: keepalive
+
+`);
+    }, 1e4);
+    const result = await new Promise((resolve) => {
+      const call = {
+        callId,
+        turn,
+        resolve,
+        response,
+        timer,
+        published,
+        argumentsJson: JSON.stringify(args)
+      };
+      this.calls.enqueue(call);
+    });
+    clearInterval(timer);
+    response.write(`event: message
+data: ${JSON.stringify({ jsonrpc: "2.0", id, result })}
+
+`);
+    response.end();
+  }
+}
+function flattenTools(tools) {
+  const output = [];
+  const published = new Map;
+  const visit = (tool, namespace) => {
+    if (tool.type === "namespace" && Array.isArray(tool.tools)) {
+      for (const nested of tool.tools)
+        visit(nested, String(tool.name ?? namespace ?? ""));
+      return;
+    }
+    if (tool.type !== "function" && tool.type !== "custom")
+      return;
+    const name = String(tool.name ?? "");
+    if (!name)
+      return;
+    const publishedName = namespace && !name.startsWith(`${namespace}__`) ? `${namespace}__${name}` : name;
+    published.set(publishedName, { name, namespace: namespace ?? null, custom: tool.type === "custom" });
+    output.push({ name: publishedName, description: String(tool.description ?? ""), inputSchema: tool.type === "custom" ? { type: "object", properties: { input: { type: "string" } }, required: ["input"] } : tool.parameters ?? { type: "object", properties: {} } });
+  };
+  for (const tool of tools)
+    visit(tool);
+  return { tools: output, published };
+}
+function stripMcpPrefix(name) {
+  return name.startsWith("codex-tools_") ? name.slice("codex-tools_".length) : name;
+}
+loopbackMcp = new LoopbackMcp;
+function accountIdentity(value) {
+  const queue = [value];
+  const seen = new Set;
+  let email;
+  let displayName;
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (current === null || typeof current !== "object" || seen.has(current))
+      continue;
+    seen.add(current);
+    for (const [key, nested] of Object.entries(current)) {
+      const normalized = key.toLowerCase().replaceAll("_", "");
+      if (typeof nested === "string" && nested.trim() !== "") {
+        if (email === undefined && (normalized === "email" || normalized === "emailaddress" || normalized === "useremail") && nested.includes("@"))
+          email = nested.trim();
+        if (displayName === undefined && (normalized === "displayname" || normalized === "accountname"))
+          displayName = nested.trim();
+        if (email === undefined) {
+          try {
+            const url = new URL(nested);
+            const candidate = url.searchParams.get("Email") ?? url.searchParams.get("email");
+            if (candidate !== null && candidate.includes("@"))
+              email = candidate;
+          } catch {}
+        }
+      }
+      if (nested !== null && typeof nested === "object")
+        queue.push(nested);
+    }
+  }
+  return email === undefined && displayName === undefined ? null : { email, displayName };
+}
+function observeAccountFromOfficialLog(text) {
+  const match = /[?&]Email=([^&\s'"}]+)/i.exec(text);
+  if (match?.[1] !== undefined) {
+    try {
+      const email = decodeURIComponent(match[1]);
+      if (email.includes("@")) {
+        observedAccount = { ...observedAccount, email };
+        send({ type: "account_hint", account: observedAccount });
+      }
+    } catch {}
+  }
+  return text.replace(/([?&]Email=)[^&\s'"}]+/gi, "$1<redacted>").replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "<redacted-email>");
+}
+function sendText(turn, text) {
+  if (text.trim() === "")
+    return;
+  turn.hasText = true;
+  send({ type: "delta", requestId: turn.requestId, text });
+}
+function receiveText(turn, text) {
+  if (turn.hasText) {
+    send({ type: "delta", requestId: turn.requestId, text });
+    return;
+  }
+  turn.openingText += text;
+  if (turn.openingText.length <= 256 && regionError.startsWith(turn.openingText.trim()))
+    return;
+  sendText(turn, turn.openingText);
+  turn.openingText = "";
+}
+function startAgent() {
+  if (starting !== null)
+    return starting;
+  const processHandle = spawn(binary, [], {
+    cwd: process.env.ANTIGRAVITY_WORKDIR ?? homedir(),
+    env: {
+      ...process.env,
+      NO_PROXY: [process.env.NO_PROXY, "127.0.0.1", "localhost", "::1"].filter(Boolean).join(","),
+      no_proxy: [process.env.no_proxy, "127.0.0.1", "localhost", "::1"].filter(Boolean).join(",")
+    },
+    stdio: ["pipe", "pipe", "pipe"]
+  });
+  child = processHandle;
+  processHandle.stderr.on("data", (data) => process.stderr.write(observeAccountFromOfficialLog(data.toString())));
+  const stdout = Readable.toWeb(processHandle.stdout);
+  const stream = ndJsonStream2(Writable.toWeb(processHandle.stdin), stdout);
+  const usage = new AntigravityUsageReader;
+  const connection = client({ name: "alwith-u-antigravity-bridge" }).onRequest(methods.client.session.requestPermission, ({ params }) => {
+    const turn = sessions.get(params.sessionId);
+    const tool = params.toolCall;
+    const name = typeof tool.name === "string" ? tool.name : typeof tool.title === "string" ? tool.title : "";
+    if (turn !== undefined && name.startsWith("codex-tools_")) {
+      const optionId = toolPermissionChoice(params.options ?? []);
+      return Promise.resolve(optionId === null ? { outcome: { outcome: "cancelled" } } : { outcome: { outcome: "selected", optionId } });
+    }
+    if (turn === undefined || turn.abort.signal.aborted) {
+      return Promise.resolve({ outcome: { outcome: "cancelled" } });
+    }
+    const turnId = turn.requestId;
+    if (!turnPermissions.has(turnId)) {
+      return Promise.resolve({ outcome: { outcome: "cancelled" } });
+    }
+    const permissionId = `${turnId}:${String(params.toolCall.toolCallId ?? crypto.randomUUID())}:${permissions.size}`;
+    turnPermissions.get(turnId).add(permissionId);
+    return new Promise((resolve) => {
+      permissions.set(permissionId, {
+        resolve: (optionId) => {
+          permissions.delete(permissionId);
+          turnPermissions.get(turnId)?.delete(permissionId);
+          resolve({ outcome: optionId === null ? { outcome: "cancelled" } : { outcome: "selected", optionId } });
+        }
+      });
+      send({
+        type: "permission_request",
+        requestId: turnId,
+        permissionId,
+        toolCall: {
+          toolCallId: tool.toolCallId ?? null,
+          kind: tool.kind ?? "other",
+          name: tool.name ?? tool.title ?? null,
+          title: tool.title ?? tool.name ?? null,
+          status: tool.status ?? "pending"
+        },
+        options: (params.options ?? []).map((option) => ({
+          optionId: option.optionId,
+          name: option.name,
+          kind: option.kind
+        }))
+      });
+    });
+  }).onNotification(methods.client.session.update, ({ params }) => {
+    const update = params.update;
+    if (update.sessionUpdate === "available_commands_update") {
+      usage.commands(params.sessionId, update.availableCommands.some((command) => command.name === "usage"));
+      return;
+    }
+    const turn = sessions.get(params.sessionId);
+    if (turn === undefined || turn.abort.signal.aborted)
+      return;
+    if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+      const tool = update;
+      send({
+        type: "tool_call_update",
+        requestId: turn.requestId,
+        toolCall: {
+          toolCallId: tool.toolCallId ?? tool.id ?? null,
+          kind: tool.kind ?? "other",
+          name: tool.name ?? tool.title ?? null,
+          title: tool.title ?? tool.name ?? null,
+          status: tool.status ?? (update.sessionUpdate === "tool_call" ? "pending" : "in_progress"),
+          rawInput: tool.rawInput ?? null,
+          rawOutput: tool.rawOutput ?? null
+        }
+      });
+      return;
+    }
+    if (update.sessionUpdate !== "agent_message_chunk" || update.content.type !== "text")
+      return;
+    const text = update.content.text;
+    if (typeof text !== "string" || text === "")
+      return;
+    usage.text(params.sessionId, text);
+    receiveText(turn, text);
+  }).connect(stream);
+  const ended = (error) => {
+    if (child !== processHandle)
+      return;
+    child = null;
+    starting = null;
+    for (const waiter of permissions.values())
+      waiter.resolve(null);
+    permissions.clear();
+    sessionKeys.clear();
+    sessions.clear();
+    connection.close(error);
+    usage.clear();
+    send({ type: "exit" });
+  };
+  processHandle.once("error", ended);
+  processHandle.once("close", (code) => ended(new Error(`Antigravity ACP exited (${code ?? "signal"})`)));
+  const context = connection.agent;
+  starting = context.request(methods.agent.initialize, {
+    protocolVersion: PROTOCOL_VERSION,
+    clientCapabilities: { auth: { terminal: true } }
+  }).then((ready) => ({ context, ready, usage })).catch((error) => {
+    ended(new Error("Antigravity initialization failed"));
+    processHandle.kill();
+    throw error;
+  });
+  return starting;
+}
+function closeSession(agent, sessionId) {
+  const capabilities = agent.ready.agentCapabilities?.sessionCapabilities;
+  if (capabilities?.close !== undefined)
+    agent.context.request(methods.agent.session.close, { sessionId }).catch(() => {});
+  if (capabilities?.delete !== undefined)
+    agent.context.request(methods.agent.session.delete, { sessionId }).catch(() => {});
+}
+async function selectOption(context, sessionId, options, category, value, signal) {
+  const option = options.find((entry) => entry.type === "select" && entry.category === category);
+  if (!option || option.type !== "select") {
+    if (category !== "model")
+      return options;
+    throw new Error("Antigravity did not publish its model choices. Check your Google sign-in in Settings \u2192 Models.");
+  }
+  if (option.currentValue === value)
+    return options;
+  const choices = option.options.flatMap((entry) => ("options" in entry) ? entry.options : [entry]);
+  if (!choices.some((entry) => entry.value === value)) {
+    throw new Error(`Antigravity does not offer ${value} for ${category} on this account.`);
+  }
+  const result = await context.request(methods.agent.session.setConfigOption, {
+    sessionId,
+    configId: "configId" in option && typeof option.configId === "string" ? option.configId : option.id,
+    value
+  }, { cancellationSignal: signal });
+  return result.configOptions ?? options;
+}
+async function runTurn(message) {
+  const { requestId, model, effort, prompt, cwd, sessionKey, tools = [], toolResults = [] } = message;
+  const isAgent = typeof cwd === "string" && cwd.trim() !== "";
+  const turn = { requestId, abort: new AbortController, hasText: false, openingText: "" };
+  if (isAgent)
+    turnPermissions.set(requestId, new Set);
+  const { signal } = turn.abort;
+  let directory;
+  let sessionId;
+  let agent;
+  let oneShot = true;
+  let resumedCount = 0;
+  if (toolResults.length === 0)
+    turns.set(requestId, turn);
+  try {
+    agent = await startAgent();
+    signal.throwIfAborted();
+    await loopbackMcp.start();
+    if (toolResults.length > 0 && !toolResults.every((result) => loopbackMcp.hasPending(result.callId))) {
+      throw new Error("The Gemini tool result no longer matches every pending call. Retry the user request instead of replaying the tool.");
+    }
+    resumedCount = toolResults.filter((result) => loopbackMcp.resolve(result.callId, requestId, result.output)).length;
+    if (resumedCount > 0) {
+      return;
+    }
+    directory = isAgent ? cwd : await mkdtemp2(join2(tmpdir2(), "alwith-gemini-chat-"));
+    const { context } = agent;
+    const reused = sessionKey === undefined ? undefined : sessionKeys.get(sessionKey);
+    let fresh = false;
+    let options = [];
+    if (reused !== undefined) {
+      sessionId = reused;
+      oneShot = false;
+    } else {
+      const opened = await context.request(methods.agent.session.new, { cwd: directory, mcpServers: tools.length === 0 ? [] : [loopbackMcp.config(turn, tools)] }, { cancellationSignal: signal });
+      sessionId = opened.sessionId;
+      options = opened.configOptions ?? [];
+      fresh = true;
+      if (sessionKey !== undefined) {
+        sessionKeys.set(sessionKey, sessionId);
+        oneShot = false;
+      }
+    }
+    signal.throwIfAborted();
+    if (fresh) {
+      options = await selectOption(context, sessionId, options, "model", model, signal);
+      if (effort !== null)
+        await selectOption(context, sessionId, options, "thought_level", effort, signal);
+      signal.throwIfAborted();
+    }
+    sessions.set(sessionId, turn);
+    const cancel = () => void context.notify(methods.agent.session.cancel, { sessionId }).catch(() => {});
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      const result = await context.request(methods.agent.session.prompt, { sessionId, prompt }, { cancellationSignal: signal });
+      signal.throwIfAborted();
+      if (turn.openingText.trim() === regionError)
+        throw new Error(regionError);
+      sendText(turn, turn.openingText);
+      if (!turn.hasText)
+        throw new Error(`Antigravity returned no chat text (${result.stopReason}).`);
+      send({ type: "done", requestId: turn.requestId, stopReason: result.stopReason });
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  } catch (error) {
+    if (!signal.aborted)
+      reportError(error, turn.requestId);
+  } finally {
+    if (resumedCount === 0)
+      loopbackMcp.release(turn);
+    if (resumedCount === 0)
+      turns.delete(turn.requestId);
+    const owed = turnPermissions.get(requestId);
+    if (owed !== undefined) {
+      turnPermissions.delete(requestId);
+      for (const permissionId of owed)
+        permissions.get(permissionId)?.resolve(null);
+    }
+    if (sessionId !== undefined) {
+      sessions.delete(sessionId);
+      if (oneShot && agent !== undefined)
+        closeSession(agent, sessionId);
+    }
+    if (directory !== undefined && oneShot)
+      await rm2(directory, { recursive: true, force: true }).catch(() => {});
+  }
+}
+function accountTier(meta) {
+  return meta?.antigravity?.tier ?? null;
+}
+async function readUsage(readId) {
+  try {
+    const agent = await startAgent();
+    const { context, usage } = agent;
+    const result = await usage.read({
+      open: async (cwd, signal) => {
+        const opened = await context.request(methods.agent.session.new, { cwd, mcpServers: [] }, { cancellationSignal: signal });
+        return { sessionId: opened.sessionId, tier: accountTier(opened._meta), account: accountIdentity(opened._meta) };
+      },
+      prompt: (sessionId, text, signal) => context.request(methods.agent.session.prompt, {
+        sessionId,
+        prompt: [{ type: "text", text }]
+      }, { cancellationSignal: signal }),
+      close: (sessionId) => closeSession(agent, sessionId)
+    }, AbortSignal.timeout(15000));
+    send({ type: "usage", readId, ...result });
+  } catch {
+    send({ type: "usage", readId, usage: { status: "error" } });
+  }
+}
+async function readProfile(readId) {
+  let directory;
+  let sessionId;
+  try {
+    const agent = await startAgent();
+    directory = await mkdtemp2(join2(tmpdir2(), "alwith-gemini-profile-"));
+    const opened = await agent.context.request(methods.agent.session.new, { cwd: directory, mcpServers: [] }, { cancellationSignal: AbortSignal.timeout(15000) });
+    sessionId = opened.sessionId;
+    send({ type: "profile", readId, account: accountIdentity(opened._meta) ?? observedAccount, tier: accountTier(opened._meta) });
+  } catch {
+    send({ type: "profile", readId, account: null });
+  } finally {
+    if (sessionId !== undefined && starting !== null) {
+      starting.then((agent) => closeSession(agent, sessionId)).catch(() => {});
+    }
+    if (directory !== undefined)
+      await rm2(directory, { recursive: true, force: true }).catch(() => {});
+  }
+}
+async function account(message) {
+  if (message.type === "usage")
+    return readUsage(message.readId);
+  if (message.type === "profile")
+    return readProfile(message.readId);
+  const { context, ready, usage } = await startAgent();
+  if (message.type === "initialize") {
+    send({ type: "ready", agentInfo: ready.agentInfo ?? null, authMethods: ready.authMethods ?? [] });
+  } else if (message.type === "login") {
+    const response = await context.request(methods.agent.authenticate, { methodId: message.methodId });
+    send({ type: "logged_in", tier: accountTier(response?._meta), account: accountIdentity(response?._meta) ?? observedAccount });
+  } else {
+    await context.request(methods.agent.logout, {});
+    await usage.clear();
+    observedAccount = null;
+    send({ type: "logged_out" });
+  }
+}
+var lines = createInterface({ input: process.stdin });
+var accountQueue = Promise.resolve();
+lines.on("line", (line) => {
+  try {
+    const message = JSON.parse(line);
+    if (message.type === "turn")
+      runTurn(message);
+    else if (message.type === "cancel")
+      turns.get(message.requestId)?.abort.abort();
+    else if (message.type === "permission_answer") {
+      permissions.get(message.permissionId)?.resolve(message.optionId);
+    } else if (message.type === "initialize" || message.type === "login" || message.type === "logout" || message.type === "usage" || message.type === "profile") {
+      accountQueue = accountQueue.then(() => account(message)).catch((error) => reportError(error));
+    }
+  } catch (error) {
+    reportError(error);
+  }
+});
+function stop() {
+  const agent = starting;
+  child?.kill();
+  Promise.resolve(agent).then((ready) => ready?.usage.clear()).catch(() => {}).finally(() => process.exit(0));
+}
+lines.on("close", stop);
+process.on("SIGTERM", stop);

@@ -1,5 +1,5 @@
 import { SessionRow } from "@alwith/module-chat/session-list"
-import { act, cleanup, fireEvent, render, within } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, renderHook, within } from "@testing-library/react"
 import { afterEach, expect, test, vi } from "vitest"
 
 import { SidebarProvider } from "@/components/ui/sidebar"
@@ -7,7 +7,7 @@ import { must } from "@/lib/__tests__/must"
 import { client } from "@/lib/client"
 import { initI18n } from "@/lib/i18n"
 
-import type { PendingChatRow } from "../pending-chat"
+import { type PendingChatRow, pendingChatGroup, usePendingChat } from "../pending-chat"
 import { SessionListHostProvider } from "../session-list-host"
 import { SessionSidebar } from "../session-sidebar"
 import { useSessionsUiStore } from "../store"
@@ -47,6 +47,14 @@ function showSidebar(pendingDirectory?: string | null, pendingChat?: PendingChat
     </SidebarProvider>
   )
 }
+
+test("quick-chat grouping does not discard the directory needed to retry its draft", () => {
+  const { result } = renderHook(() => usePendingChat(null))
+  const directory = "/Chat/26-12-02-16-00-00"
+  act(() => { result.current.begin(directory) })
+  expect(pendingChatGroup(directory)).toBeNull()
+  expect(result.current.pendingChat?.directory).toBe(directory)
+})
 
 test("the session row offers one delete action and requires confirmation for that session", async () => {
   const session = {

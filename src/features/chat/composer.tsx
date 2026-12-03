@@ -24,6 +24,7 @@ import { observeVoiceTurn } from "@/core/voice-turn"
 import {
   ChatContextMenu,
   type ContextMenuTarget,
+  contextMenuMessageId,
   contextMenuText,
   selectionRectOf
 } from "@/features/chat/chat-context-menu"
@@ -46,6 +47,7 @@ import { OrchestrationControl } from "./composer/orchestration-control"
 import { predictionPreference } from "./composer/prediction-preference"
 import { QueuedPromptList } from "./composer/queued-prompt-list"
 import { TurnProgressBar } from "./turn-progress"
+import { subscribeRecalledDraft } from "./message-recall-draft"
 
 /** Nothing to hand a receipt to: the surface already owns the conversation it is typing into. */
 const noHandOff: NonNullable<ComposerProps["onHandOff"]> = () => {}
@@ -394,10 +396,12 @@ function ComposerFileDrop({ restoreRef }: { restoreRef: { current: ((content: ac
 function ChatComposerImpl({
   voiceResume,
   onSubmit,
+  recallBusy = false,
   ...props
 }: Omit<ComposerProps, "actions" | "children" | "attachmentPolicy" | "predictions" | "modelSelector"> & {
   modelSelector: ComposerProps["modelSelector"]
   voiceResume?: VoiceResume
+  recallBusy?: boolean
 }) {
   const predictions = useStore(predictionPreference, (state) => state.enabled)
   // A window/draft handoff is about to replace what is typed here. Lock only for those operations —
@@ -408,6 +412,10 @@ function ChatComposerImpl({
   // Registered by the in-composer bridge, which owns the attachment tray's `add` handle.
   const restoreAttachments = useRef<((content: acp.ContentBlock[]) => void) | null>(null)
   const sessionId = props.session.id
+  const [recallRevision, setRecallRevision] = useState(0)
+  useEffect(() => subscribeRecalledDraft((id) => {
+    if (id === sessionId) setRecallRevision((revision) => revision + 1)
+  }), [sessionId])
   const { t } = useTranslation()
   // An account-owned model that was revoked. This is a *notice*, not a lock: the composer, the
   // textarea and the ordinary model picker stay exactly as they are, and the reader fixes it by
@@ -501,7 +509,8 @@ function ChatComposerImpl({
       y: event.clientY,
       text: contextMenuText(target),
       editable: true,
-      selectionRect: selectionRectOf()
+      selectionRect: selectionRectOf(),
+      messageId: contextMenuMessageId(target)
     })
   }
   // Nothing here asks the engine about the model list. 四处选择器统一由 `model-options.ts` 从
@@ -538,6 +547,7 @@ function ChatComposerImpl({
         </p>
       )}
       <Composer
+        key={recallRevision}
         modelMenu={chatModelMenu}
         {...props}
         // The picker is whatever the surface passed, recovery or not: a model problem must not
@@ -545,7 +555,7 @@ function ChatComposerImpl({
         // spread above; nothing here overrides it.
         onSubmit={submit}
         onHandOff={handOff}
-        disabled={props.disabled === true || handoffBusy}
+        disabled={props.disabled === true || handoffBusy || recallBusy}
         inputHeader={
           props.inputHeader ?? (
             // Two stable rows inside the composer card: the running turn gets the first row, the

@@ -213,6 +213,31 @@ export function RunRecords() {
                         </pre>
                       </div>
                     )}
+                    {record.imagePaths !== undefined && record.imagePaths.length > 0 && (
+                      <p className="text-muted-foreground">
+                        {t("automation.runImageCount", { count: record.imagePaths.length })}
+                      </p>
+                    )}
+                    {record.alertDelivery !== undefined && (
+                      <div className="rounded border border-border/60 p-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-muted-foreground">{t("automation.runAlertDelivery")}</span>
+                          <span>
+                            {t(
+                              record.alertDelivery.status === "sent"
+                                ? "automation.deliverySent"
+                                : record.alertDelivery.status === "failed"
+                                  ? "automation.deliveryFailed"
+                                  : "automation.deliverySkipped"
+                            )}
+                          </span>
+                        </div>
+                        <p className="mt-1 break-words text-foreground">
+                          {record.alertDelivery.targetName}
+                          {record.alertDelivery.error ? ` · ${record.alertDelivery.error}` : ""}
+                        </p>
+                      </div>
+                    )}
                     {record.deliveries !== undefined && record.deliveries.length > 0 && (
                       <div>
                         <div className="mb-1 text-muted-foreground">{t("automation.runDeliveries")}</div>
@@ -231,9 +256,17 @@ export function RunRecords() {
                               />
                               <span className="min-w-0 flex-1 break-words text-foreground">
                                 {delivery.targetName}
-                                {delivery.error !== null && <> · {delivery.error === "model_error"
-                                  ? t("automation.deliveryModelError")
-                                  : delivery.error === "no_content" ? t("automation.runNoContent") : delivery.error}</>}
+                                {delivery.error !== null && (
+                                  <>
+                                    {" "}
+                                    ·{" "}
+                                    {delivery.error === "model_error"
+                                      ? t("automation.deliveryModelError")
+                                      : delivery.error === "no_content"
+                                        ? t("automation.runNoContent")
+                                        : delivery.error}
+                                  </>
+                                )}
                               </span>
                               <span className="shrink-0 text-muted-foreground">
                                 {t(

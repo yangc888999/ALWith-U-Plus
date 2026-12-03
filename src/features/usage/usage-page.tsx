@@ -12,7 +12,7 @@ export function UsagePage() {
   const [priceConfigOpen, setPriceConfigOpen] = useState(false)
   return (
     <div data-usage-page="" className="@container h-full min-h-0 overflow-y-auto">
-      <div className="w-full min-w-0 px-8 pt-8 pb-6">
+      <div className="w-full min-w-0 px-4 pt-8 pb-6 @min-[40rem]:px-6 @min-[64rem]:px-8">
         <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-2xl font-semibold">{t("settings.usage")}</h1>

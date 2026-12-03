@@ -9,6 +9,7 @@ mod dropped_file_url_tests;
 
 mod antigravity;
 mod auth;
+mod automation_prompt;
 mod autostart;
 mod bridge;
 mod bridge_payload;
@@ -394,6 +395,7 @@ pub fn bindings() -> tauri3_specta::Bindings {
                 named_store::store_delete,
                 named_store::store_clear,
                 named_store::store_reload,
+                automation_prompt::automation_prompt_write,
                 project_memory::project_memory_ensure,
                 project_memory::project_memory_append,
                 project_memory::project_memory_snapshot,
@@ -416,6 +418,8 @@ pub fn bindings() -> tauri3_specta::Bindings {
                 lark_cli::lark_cli_status,
                 lark_cli::lark_cli_targets,
                 lark_cli::lark_cli_send,
+                lark_cli::lark_cli_send_artifact,
+                lark_cli::lark_cli_alert_self,
                 lark_cli::lark_cli_install,
                 lark_cli::lark_cli_check_update,
                 lark_cli::lark_cli_update,
@@ -504,6 +508,7 @@ pub fn bindings() -> tauri3_specta::Bindings {
                 runtime::runtime_start,
                 runtime::runtime_send,
                 runtime::restart_runtime_engine,
+                runtime::runtime_diagnostics,
                 runtime::codex_version,
                 runtime::codex_bundled_models,
                 overload_commands::set_overload_mute,

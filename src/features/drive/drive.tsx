@@ -4,8 +4,9 @@ import { drive, driveTransport } from "./controller"
 
 export { drive } from "./controller"
 
-import { CONTRACT_VERSION, type FailedUpload, type RootInfo } from "@alwith/module-drive"
+import { CONTRACT_VERSION, type DriveController, type FailedUpload, type RootInfo } from "@alwith/module-drive"
 import {
+  type DriveControls,
   type DriveHost,
   DriveMassDeleteDialog,
   DrivePanel,
@@ -17,10 +18,11 @@ import {
 } from "@alwith/module-drive/react"
 import "@alwith/module-drive/styles.css"
 import { type CondenseScope, DriveCondense } from "@alwith/module-drive/content"
+import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
 import { containsPath } from "@alwith/module-fs"
 import { isTauri } from "@tauri-apps/api/core"
 import { confirm, open } from "@tauri-apps/plugin-dialog"
-import { CloudIcon, MessageSquareIcon } from "lucide-react"
+import { CloudIcon, MessageSquareIcon, XIcon } from "lucide-react"
 import { type ReactNode, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -35,7 +37,7 @@ import { useWorkspace } from "@/features/workspace/context"
 import { openExternal, revealInFileManager } from "@/lib/open"
 import { openSettingsWindow } from "@/lib/window-manager"
 
-import { driveControls, driveDialogClassName } from "./controls"
+import { driveControls, DriveDialog, driveDialogClassName } from "./controls"
 import { driveFileSystem, drivePathExists } from "./filesystem"
 import { DriveIntegrations } from "./integrations"
 import { saveDrivePins, useDrivePins } from "./pinned"
@@ -310,7 +312,7 @@ export function DriveSettings(): ReactNode {
 
 export function DriveStatus(): ReactNode {
   const visible = useDriveVisible()
-  const { i18n } = useTranslation()
+  const { t: uiText, i18n } = useTranslation()
   const locale = i18n.language.startsWith("zh") ? "zh-CN" : "en"
   const t = driveTranslator(locale)
   const { connected, snapshot, error: connectionError } = useDrive(drive)
@@ -359,6 +361,7 @@ export function DriveStatus(): ReactNode {
     snapshot.status === null || !failuresReady ? snapshot.status : { ...snapshot.status, failed: failures.length }
   const summary = summarize(summaryStatus, failuresReady ? failures : undefined)
   const summaryKey = connectionError || snapshot.error ? "drive.summary.error" : summary.key
+  const pendingDeleteCount = snapshot.pendingDeletes.reduce((count, batch) => count + batch.count, 0)
   return (
     <Popover>
       <PopoverTrigger
@@ -366,10 +369,28 @@ export function DriveStatus(): ReactNode {
           <Button variant="ghost" size="sm" className="pointer-events-auto h-6 text-xs" aria-label={t("title")}>
             <CloudIcon />
             {t(summaryKey, { count: summary.count })}
+            {pendingDeleteCount > 0 && (
+              <span className="truncate text-muted-foreground">
+                · {uiText("drive.pendingDeleteReview", { count: pendingDeleteCount })}
+              </span>
+            )}
           </Button>
         }
       />
-      <PopoverContent side="top" align="end" alignOffset={-8} className="w-80 p-0 text-xs">
+      <PopoverContent
+        side="top"
+        align="end"
+        alignOffset={-8}
+        aria-label={t("title")}
+        className="pointer-events-auto w-80 max-w-[calc(100vw-1rem)] p-0 text-xs [-webkit-app-region:no-drag] [&_.alwith-drive-status-header]:pe-8"
+      >
+        <PopoverPrimitive.Close
+          render={
+            <Button variant="ghost" size="icon-xs" className="absolute end-3 top-3 z-10" aria-label={uiText("actions.close")}>
+              <XIcon />
+            </Button>
+          }
+        />
         <DrivePanel
           controller={drive}
           mode="status"
@@ -413,12 +434,33 @@ export function DriveStatus(): ReactNode {
   )
 }
 
-export function DriveDeleteConfirmation(): ReactNode {
+export function DriveDeleteConfirmation({ controller = drive }: { controller?: DriveController }): ReactNode {
+  const hasPendingDeletes = useDriveSelector(controller, ({ snapshot }) => snapshot === null ? null : snapshot.pendingDeletes.length > 0)
+  return hasPendingDeletes === false ? null : <ActiveDeleteReview controller={controller} />
+}
+
+function ActiveDeleteReview({ controller }: { controller: DriveController }): ReactNode {
   const { i18n } = useTranslation()
+  const [dismissed, setDismissed] = useState(false)
+  const controls = useMemo<DriveControls>(
+    () => ({
+      ...driveControls,
+      Dialog: (props) => (
+        <DriveDialog
+          {...props}
+          onOpenChange={(open) => {
+            if (!open) setDismissed(true)
+          }}
+        />
+      )
+    }),
+    []
+  )
+  if (dismissed) return null
   return (
     <DriveMassDeleteDialog
-      controller={drive}
-      controls={driveControls}
+      controller={controller}
+      controls={controls}
       locale={i18n.language.startsWith("zh") ? "zh-CN" : "en"}
     />
   )

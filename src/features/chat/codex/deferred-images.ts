@@ -6,13 +6,30 @@ export const RECENT_IMAGE_TURNS = 3
 const IMAGE_PLACEHOLDER_MARKER = "#alwith-deferred-image="
 const TINY_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 
-let activeSessionId: string | null = null
-const deferredImages = new Map<string, { data: string; mimeType: string }>()
+// Base64 is retained only for the lightbox, so an unbounded count turns a long image-heavy chat
+// into a second in-memory transcript. Bound bytes as well as entries; an evicted item stays a
+// harmless thumbnail and can be loaded again from the persisted session when the chat is reopened.
+const MAX_DEFERRED_IMAGES = 96
+const MAX_DEFERRED_IMAGE_BYTES = 48 * 1024 * 1024
+const deferredImages = new Map<string, { data: string; mimeType: string; bytes: number }>()
+let deferredImageBytes = 0
 
-function ensureSession(sessionId: string): void {
-  if (activeSessionId === sessionId) return
-  activeSessionId = sessionId
-  deferredImages.clear()
+function rememberDeferredImage(key: string, image: { data: string; mimeType: string }): void {
+  // Refresh insertion order so the least-recently used image is evicted first. Unlike the old
+  // global clear-on-session-switch, switching back to a chat keeps its lightbox payloads.
+  const bytes = image.data.length
+  const previous = deferredImages.get(key)
+  if (previous) deferredImageBytes -= previous.bytes
+  deferredImages.delete(key)
+  deferredImages.set(key, { ...image, bytes })
+  deferredImageBytes += bytes
+  while (deferredImages.size > MAX_DEFERRED_IMAGES || deferredImageBytes > MAX_DEFERRED_IMAGE_BYTES) {
+    const oldest = deferredImages.keys().next().value
+    if (oldest === undefined) break
+    const removed = deferredImages.get(oldest)
+    if (removed) deferredImageBytes -= removed.bytes
+    deferredImages.delete(oldest)
+  }
 }
 function placeholderFor(sessionId: string, itemId: string, blockIndex: number): string {
   const key = encodeURIComponent(`${sessionId}:${itemId}:${blockIndex}`)
@@ -42,8 +59,6 @@ export function resolveDeferredImage(src: string): string {
  * copy and download paths.
  */
 export function deferHistoricalImages(items: Session["items"], sessionId: string): Session["items"] {
-  ensureSession(sessionId)
-
   const turnByItemId = new Map<string, number>()
   const totalTurns = items.reduce((count, item) => count + Number(item.kind === "user"), 0)
   let turn = 0
@@ -62,7 +77,7 @@ export function deferHistoricalImages(items: Session["items"], sessionId: string
       if (!isImage(block)) return block
       changed = true
       const placeholder = placeholderFor(sessionId, item.id, blockIndex)
-      deferredImages.set(`${sessionId}:${item.id}:${blockIndex}`, { data: block.data, mimeType: block.mimeType })
+      rememberDeferredImage(`${sessionId}:${item.id}:${blockIndex}`, { data: block.data, mimeType: block.mimeType })
       return { ...block, data: placeholder }
     })
     return changed ? { ...item, content } : item

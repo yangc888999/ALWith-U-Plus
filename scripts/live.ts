@@ -10,6 +10,7 @@ import {
   isFormElicitation,
   isStringProperty,
   isText,
+  textOf,
   type Session,
   WebSocketRuntimeClient
 } from "@alwith/api"
@@ -22,6 +23,7 @@ import {
 } from "@alwith/module-chat/async-question-card"
 
 import { CodexClient } from "../src/agent/client"
+import { messageRecallTarget } from "../src/agent/message-recall"
 import { nativeGroupModels, selectedModelId } from "../src/agent/native-models"
 import { codexTurnId, codexTurnStartedAt } from "@nyssance/codex-acp-v2/client"
 import { computerRuntimeEnv } from "../src/features/computer/runtime-config"
@@ -217,6 +219,81 @@ async function check(transport: "stdio" | "ws", probe?: ReturnType<typeof startM
   try {
     await client.connect()
     console.log(`agent: ${client.state.agent?.info.name} ${client.state.agent?.info.version}`)
+    if (probe && process.env.ALWITH_LIVE_FOCUS === "memory-local") {
+      const ids: string[] = []
+      const markers = new Map<string, string>()
+      try {
+        for (let index = 0; index < 6; index++) {
+          const id = await client.newSession(directory, { draft: false })
+          ids.push(id)
+          const model = await client.prepareAutomationModel(id, null, true)
+          const marker = `ROUTE_${crypto.randomUUID().slice(0, 8)}`
+          markers.set(id, marker)
+          const receipt = await client.promptAndWait(id, [{ type: "text", text: `Reply with exactly ${marker} and nothing else.` }], {}, model)
+          if (completedRun(client.session(id), receipt).summary.trim() !== marker) throw new Error("Memory probe did not complete its source turn")
+        }
+        const beforeRelease = await port.runStates()
+        const released = await client.trimSessionCache(1, () => new Set([ids[0]]), 0)
+        if (released.length !== 4 || Object.keys(client.state.sessions).length !== 2) throw new Error(`Unexpected cache retention: ${released.length} released`)
+        const afterRelease = await port.runStates()
+        for (const state of beforeRelease) {
+          if (ids.includes(state.sessionId) && state.state === "done" && !afterRelease.some((next) => next.sessionId === state.sessionId && next.state === "done"))
+            throw new Error("Cache cleanup cleared an unread completion state")
+        }
+        const saved = await client.listProjectSessions(directory)
+        if (!ids.every((id) => saved.some((row) => row.sessionId === id))) throw new Error("Cache cleanup removed a saved conversation")
+        for (const id of released) {
+          await client.open(id, directory, {})
+          await until(() => assistantText(client.session(id)).includes(markers.get(id)!), 10_000, "saved transcript after memory eviction")
+        }
+        console.log("memory cache: 6 loaded -> 2 frontend caches, 4 projections evicted; all 6 histories and unread states retained, every transcript replayed")
+      } finally {
+        for (const id of ids) await client.delete(id)
+      }
+      return
+    }
+    if (probe && process.env.ALWITH_LIVE_FOCUS === "recall-local") {
+      const id = await client.newSession(directory, { draft: false })
+      const model = await client.prepareAutomationModel(id, null, true)
+      const first = `ROUTE_${crypto.randomUUID().slice(0, 8)}`
+      const second = `ROUTE_${crypto.randomUUID().slice(0, 8)}`
+      const edited = `ROUTE_${crypto.randomUUID().slice(0, 8)}`
+      const send = async (marker: string) => {
+        const receipt = await client.promptAndWait(id, [{ type: "text", text: `Reply with exactly ${marker} and nothing else.` }], {}, model)
+        if (completedRun(client.session(id), receipt).summary.trim() !== marker) throw new Error("Recall probe response mismatch")
+      }
+      const recall = async () => {
+        const target = messageRecallTarget(client.session(id))
+        if (!target) throw new Error(`Recall probe has no native user-message boundary: ${JSON.stringify(client.session(id).items.map((item) => ({ id: item.id, kind: item.kind, meta: item._meta, echo: "echo" in item ? item.echo : null })))}`)
+        const result = await client.retractMessage(id, target.turnId)
+        if (!result.replayed) throw new Error("Recall succeeded but transcript replay failed")
+      }
+      try {
+        await send(first)
+        await send(second)
+        await recall()
+        if (!assistantText(client.session(id)).includes(first) || assistantText(client.session(id)).includes(second)) throw new Error("Recall removed the wrong history prefix")
+        await client.stopSession(id)
+        await client.open(id, directory, {})
+        if (client.session(id).items.some((item) => item.kind === "user" && textOf(item.content).includes(second))) throw new Error("Recalled user message returned after reopening")
+        await recall()
+        if (client.session(id).items.some((item) => item.kind === "user")) throw new Error("First-turn recall left a user message")
+        await send(edited)
+        const running = `ROUTE_${crypto.randomUUID().slice(0, 8)}`
+        const release = probe.hold(running)
+        try {
+          await client.prompt(id, [{ type: "text", text: `Reply with exactly ${running} and nothing else.` }])
+          await until(() => {
+            const target = messageRecallTarget(client.session(id))
+            return target !== null && textOf(target.message.content).includes(running)
+          }, 15_000, "running turn recall boundary")
+          await recall()
+          if (!assistantText(client.session(id)).includes(edited) || client.session(id).items.some((item) => item.kind === "user" && textOf(item.content).includes(running))) throw new Error("Running recall did not preserve the previous turn")
+        } finally { release() }
+        console.log("recall: completed turn, first turn and running turn reverted durably; prior history retained; edited message sent on the same thread")
+      } finally { await client.delete(id) }
+      return
+    }
     if (probe && process.env.ALWITH_LIVE_FOCUS === "automation-local") {
       const id = await client.newSession(directory, { draft: false })
       try {
@@ -637,7 +714,7 @@ async function verifyAsyncUserInput(client: CodexClient, directory: string): Pro
   }
 }
 
-const probe = ["models-local", "compact-local", "automation-local"].includes(process.env.ALWITH_LIVE_FOCUS ?? "") ? startModelProbe() : undefined
+const probe = ["models-local", "compact-local", "automation-local", "memory-local", "recall-local"].includes(process.env.ALWITH_LIVE_FOCUS ?? "") ? startModelProbe() : undefined
 try {
   for (const transport of ["stdio", "ws"] as const) await check(transport, probe)
 } finally {

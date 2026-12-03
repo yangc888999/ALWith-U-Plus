@@ -523,10 +523,12 @@
   line-height: 20px;
 }
 
-/* 评论栏 hidden by the header toggle: the drive module always renders either the collapsed rail or
-   the open drawer, and exposes no visibility prop — hiding both is the only way to actually close
-   the column. */
-html[data-comments-hidden="true"] [data-testid="comment-rail"],
+/* The Drive module always mounts a 32px rail or its drawer. Comments are collapsed by default and
+   are opened from the preview chrome, so the rail must never reserve layout space. */
+html [data-testid="comment-rail"] {
+  display: none !important;
+}
+/* The drawer itself is only present while the header icon says comments are open. */
 html[data-comments-hidden="true"] [data-testid="comment-drawer"] {
   display: none !important;
 }

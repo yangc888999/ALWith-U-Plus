@@ -197,8 +197,8 @@ function Stat({
           )
         )}
       </div>
-      <div className="mt-0.5 flex items-end gap-2">
-        <div className="truncate text-lg leading-6 font-semibold tabular-nums">{value}</div>
+      <div className="mt-0.5 flex flex-wrap items-end gap-x-2 gap-y-1">
+        <div data-usage-stat-value="" className="min-w-0 text-lg leading-6 font-semibold break-words tabular-nums [overflow-wrap:anywhere]">{value}</div>
         {spark !== undefined && (
           <Spark values={spark} className="mb-1 h-4 w-12 shrink-0 text-[var(--settings-accent)]" />
         )}
@@ -225,7 +225,7 @@ function Stat({
                   : percent(Math.abs(delta), locale)}
           </span>
         )}
-        {hint !== undefined && <span className="truncate text-muted-foreground">{hint}</span>}
+        {hint !== undefined && <span className="min-w-0 break-words text-muted-foreground">{hint}</span>}
       </div>
     </div>
   )
@@ -1164,10 +1164,7 @@ export function UsageSection({
             )}
           </div>
         ) : (
-          /* Default 3×3: nine stats, three columns, three rows at the settings window's default
-             width (see SETTINGS_DEFAULT_WIDTH). It never grows past three columns when the window
-             is dragged wider; only a deliberately narrowed window drops to two to stay legible. */
-          <div className="grid grid-cols-2 gap-x-4 gap-y-3 py-3 min-[860px]:grid-cols-3">
+          <div data-usage-stats="" className="grid grid-cols-1 gap-x-4 gap-y-3 py-3 @min-[22rem]/settings-card:grid-cols-2 @min-[38rem]/settings-card:grid-cols-3">
             <Stat
               label={t("usageReport.tokens")}
               value={formatTokens(view.totals.tokens, locale)}
@@ -1446,7 +1443,7 @@ export function UsageSection({
             title={t("usageReport.heatmap")}
             desc={t("usageReport.heatmapDesc")}
             action={
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 <Select
                   items={([3, 6, 12] as const).map((count) => ({
                     value: String(count),
@@ -1490,7 +1487,7 @@ export function UsageSection({
                   Cells keep a fixed 14px footprint: stretching them to fill the card made the sheet
                   read as a coarse colour board, and a 3-month range looked different from a 6-month
                   one. Fewer months centre instead of growing. */}
-              <div className="grid grid-cols-3 justify-start gap-x-4 gap-y-3 sm:grid-cols-6">
+              <div className="grid grid-cols-2 justify-start gap-x-4 gap-y-3 @min-[22rem]/settings-card:grid-cols-3 @min-[42rem]/settings-card:grid-cols-6">
                 {heat.blocks.map((block) => (
                   // Fluid block: the column decides its width, the cells follow. A fixed 99px block
                   // inside a 1/6 column overflowed the column on a narrow window and the months

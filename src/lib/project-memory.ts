@@ -25,24 +25,67 @@ export async function ensureProjectMemory(root: string | null | undefined): Prom
 
 /** One append at a time per project, so a burst of finished turns cannot interleave writes. */
 const appends = new Map<string, Promise<void>>()
+const compressionGates = new Map<string, Promise<void>>()
 
 /** Every writer goes through here: two independent paths appending to the same synced
  *  `memory.md` within milliseconds is what made Drive generate 冲突副本 copies. */
 export async function appendProjectMemory(root: string, block: string): Promise<void> {
   if (!isTauri() || !block.trim()) return
+  // Capture the gate at call time. An append already queued when compression begins must finish
+  // before that compression, not wait for a gate that is itself waiting for this append.
+  const gate = compressionGates.get(root)
   const previous = appends.get(root) ?? Promise.resolve()
+  // Keep the public operation rejecting when the native write fails so callers do not advance
+  // their durable watermark. The queue tail itself recovers from a failed predecessor, allowing
+  // a later completed turn to retry instead of permanently poisoning this project's writer lane.
   const next = previous
+    .catch(() => undefined)
     .then(async () => {
+      // A compression owns memory.md until the agent has written its summary. Appending during
+      // that window would be overwritten; wait for the gate instead of losing the turn.
+      if (gate !== undefined) await gate
       void info(`[project-memory] append root=${root} bytes=${block.length}`)
       try {
         await invoke("project_memory_append", { root, block })
       } catch (error) {
         void info(`[project-memory] append failed root=${root} error=${String(error)}`)
+        throw error
       }
     })
-    .catch(() => undefined)
   appends.set(root, next)
   await next
+}
+
+/**
+ * Serializes compression against every memory writer for this project.
+ *
+ * The returned release must be called only after the compression turn has settled, not when the
+ * prompt was merely accepted; the agent may still be rewriting `memory.md` at that point.
+ */
+export async function beginProjectMemoryCompression(root: string): Promise<() => void> {
+  const previousAppend = appends.get(root) ?? Promise.resolve()
+  const previousGate = compressionGates.get(root) ?? Promise.resolve()
+  let releaseGate!: () => void
+  const gate = new Promise<void>((resolve) => {
+    releaseGate = resolve
+  })
+  const tail = Promise.all([previousAppend, previousGate]).then(() => gate)
+  // `tail` is also published as a gate for future appends. Observe a predecessor failure here so
+  // a compression request that returns that error does not leave an unhandled rejection behind.
+  void tail.catch(() => undefined)
+  compressionGates.set(root, tail)
+  try {
+    await Promise.all([previousAppend, previousGate])
+  } catch (error) {
+    // Do not leave a permanently pending gate behind when an earlier append failed. Otherwise
+    // every later append would capture this abandoned compression and wait forever.
+    if (compressionGates.get(root) === tail) compressionGates.delete(root)
+    throw error
+  }
+  return () => {
+    releaseGate()
+    if (compressionGates.get(root) === tail) compressionGates.delete(root)
+  }
 }
 
 function textOf(content: unknown): string {
@@ -54,6 +97,24 @@ function textOf(content: unknown): string {
     if (value.type === "text" && typeof value.text === "string") parts.push(value.text)
   }
   return parts.join("\n").trim()
+}
+
+/** A small, non-binary reference to attachments so a text-only memory file does not forget them. */
+function attachmentLabel(content: unknown): string | null {
+  if (!Array.isArray(content)) return null
+  let images = 0
+  const files: string[] = []
+  for (const block of content) {
+    if (typeof block !== "object" || block === null) continue
+    const value = block as { type?: unknown; name?: unknown; resource?: { uri?: unknown } }
+    if (value.type === "image") images += 1
+    else if (value.type === "resource_link" && typeof value.name === "string" && value.name.trim())
+      files.push(value.name.trim())
+    else if (value.type === "resource" && typeof value.resource?.uri === "string")
+      files.push(value.resource.uri.split("/").at(-1) || "附件")
+  }
+  const labels = [...(images > 0 ? [`${images} 张图片`] : []), ...files]
+  return labels.length > 0 ? labels.join("、") : null
 }
 
 function clip(text: string): string {
@@ -102,21 +163,18 @@ export function buildTurnMemoryBlock(session: Session): string | null {
     }
   }
   const user = lastUser >= 0 ? textOf(messages[lastUser].content) : ""
+  const attachments = lastUser >= 0 ? attachmentLabel(messages[lastUser].content) : null
   const reply = lastUser >= 0 ? finalReply(messages, lastUser) : ""
-  if (user.length === 0 && reply.length === 0) return null
+  if (user.length === 0 && reply.length === 0 && attachments === null) return null
   // The entry title is the only structure a reader scans by; keep it bold (it lost the markers at
   // some point and every entry started to read as one grey paragraph).
-  const parts = [`**${stamp()}：${summarizeTitle(session, user)}**`]
-  if (user.length > 0) parts.push(`用户：${clip(user)}`)
+  // The marker starts the entry, so compression can later archive exactly the entries that are new
+  // since the last snapshot. It is also the idempotency key the native append checks.
+  const marker = `<!-- alwith-turn:${session.id}:${messages.at(-1)?.id ?? "unknown"} -->`
+  const parts = [`${marker}\n\n**${stamp()}：${summarizeTitle(session, user)}**`]
+  if (user.length > 0) parts.push(`用户：${clip(user)}${attachments === null ? "" : `（附件：${attachments}）`}`)
+  else if (attachments !== null) parts.push(`用户：[附件：${attachments}]`)
   if (reply.length > 0) parts.push(`助手：${clip(reply)}`)
-  // An HTML comment makes the append idempotent: both windows (and an interrupted relaunch) can
-  // hand the same turn to the writer, and the native side skips a block it already has instead of
-  // duplicating it — repeated writes to a synced project are what produced conflict copies.
-  const last = messages.at(-1)
-  // The turn id rides in an HTML comment: markdown renderers drop it, and in a source editor it is
-  // one dim line instead of a bare `alwith-turn:…` sitting in the prose (2026-11-08). The native
-  // side already reads both this and the older invisible-separator form.
-  parts.push(`<!-- alwith-turn:${session.id}:${last?.id ?? "unknown"} -->`)
   // Each turn is its own section: a horizontal rule between them is what the reader scans by.
   return parts.join("\n\n---\n\n")
 }
@@ -128,9 +186,12 @@ export async function recordTurnInProjectMemory(session: Session): Promise<void>
 }
 
 /**
- * Archives the current `memory.md` verbatim into `<root>/history.md` with a timestamp and
- * dividers, right before a memory compression. Unlike the best-effort writers above, a failure
- * propagates: compressing without a saved history would destroy the only copy of the old text.
+ * Archives uncompressed turns into `<root>/history.md` right before a memory compression.
+ *
+ * The first archive is an exact copy of `memory.md`. Later archives append only turn blocks whose
+ * marker is not already in `history.md`, verbatim; the compressed summary that replaced older turns
+ * is not copied again. Unlike the best-effort writers above, a failure propagates: compressing
+ * without a saved history would destroy the only copy of the old text.
  */
 export async function snapshotProjectMemory(root: string | null | undefined): Promise<void> {
   if (!isTauri() || !root) throw new Error("Compress memory requires a project directory")

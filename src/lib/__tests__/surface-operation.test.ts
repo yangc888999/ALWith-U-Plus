@@ -4,6 +4,52 @@ import { createSurfaceOperation } from "../surface-operation"
 
 const WATCHDOG_MS = 30_000
 
+test("returning to welcome abandons a handoff immediately without reporting a stall", async () => {
+  vi.useFakeTimers()
+  try {
+    const states: boolean[] = []
+    const stall = vi.fn()
+    const handoffs: boolean[] = []
+    const operation = createSurfaceOperation(
+      (busy) => states.push(busy),
+      stall,
+      (busy) => handoffs.push(busy)
+    )
+    let finish!: () => void
+    let lateWrite = false
+    const pending = operation.run(
+      async (signal) => {
+        await new Promise<void>((resolve) => {
+          finish = resolve
+        })
+        if (!signal.abandoned) lateWrite = true
+      },
+      { handoff: true }
+    )
+    operation.abandon()
+    expect(operation.busy).toBe(false)
+    expect(handoffs).toEqual([true, false])
+    let finishNext!: () => void
+    const next = operation.run(
+      () =>
+        new Promise<void>((resolve) => {
+          finishNext = resolve
+        })
+    )
+    finish()
+    await pending
+    expect(lateWrite).toBe(false)
+    expect(operation.busy).toBe(true)
+    finishNext()
+    await next
+    await vi.advanceTimersByTimeAsync(WATCHDOG_MS)
+    expect(stall).not.toHaveBeenCalled()
+    expect(states).toEqual([true, false, true, false])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 test("handoffs lock synchronously, reject overlap and unlock on failure", async () => {
   const changes: boolean[] = []
   const operation = createSurfaceOperation((value) => changes.push(value))

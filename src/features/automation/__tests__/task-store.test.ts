@@ -248,9 +248,26 @@ describe("任务 CRUD 与启停", () => {
     expect(restored.getTask("legacy")).toMatchObject({
       larkNotify: false,
       larkTargets: [],
-      larkMessageFormat: "markdown"
+      larkMessageFormat: "markdown",
+      larkDeliveryMode: "summary",
+      larkRequireImages: false,
+      larkAlertOnFailure: true
     })
     expect(restored.getTask("legacy")).not.toHaveProperty("larkEmptyResultNoticeToSelf")
+  })
+
+  test("template instructions and artifact delivery settings survive persistence", async () => {
+    const store = await fresh()
+    const fields = {
+      instruction: "Conclusions and screenshots only",
+      larkDeliveryMode: "artifact" as const,
+      larkRequireImages: true,
+      larkRequiredSections: "Conclusion\nAction",
+      larkAlertOnFailure: false
+    }
+    const created = store.createTask(draft(fields))
+    const restored = await reloaded()
+    expect(restored.getTask(created.id)).toMatchObject(fields)
   })
 
   test("no-content runs and per-target delivery receipts survive a reload", async () => {
@@ -775,7 +792,7 @@ describe("运行记录裁剪与运行中标记", () => {
       taskId: "task-1",
       taskName: "每日群消息汇总",
       prompt: "读取飞书群消息并生成日报",
-    promptFile: "",
+      promptFile: "",
       cwd: "/tmp/project",
       fullAccess: false,
       model: "",

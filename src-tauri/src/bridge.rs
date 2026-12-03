@@ -1200,16 +1200,19 @@ fn forward_routed(mut request: tiny_http::Request) -> Result<(), String> {
         return respond(request, status, "application/json", body.as_bytes());
     };
     parsed["model"] = Value::String(upstream_model.to_string());
-    if route.protocol == RouteProtocol::Antigravity {
-        log::info!("bridge: routed model={selection} gateway={gateway} upstream=local-google-acp");
-        return crate::antigravity::respond_to_turn(APP_HANDLE.get(), request, upstream_model, &parsed);
-    }
+    // Codex sends the callable catalog as an `additional_tools` input item on some turns. Every
+    // routed Responses provider, including Antigravity, must see the same top-level `tools` list;
+    // doing this after the Antigravity early return silently removed Gemini's MCP declarations.
     if parsed.get("tools").is_none()
         && let Some(input) = parsed.get_mut("input").and_then(Value::as_array_mut)
         && input.first().is_some_and(|item| item["type"] == "additional_tools" && item["tools"].is_array())
     {
         let mut declaration = input.remove(0);
         parsed["tools"] = declaration["tools"].take();
+    }
+    if route.protocol == RouteProtocol::Antigravity {
+        log::info!("bridge: routed model={selection} gateway={gateway} upstream=local-google-acp");
+        return crate::antigravity::respond_to_turn(APP_HANDLE.get(), request, upstream_model, &parsed);
     }
     let dropped = strip_web_search_tools(&mut parsed);
     if dropped > 0 {

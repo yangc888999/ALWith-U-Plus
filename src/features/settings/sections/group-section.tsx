@@ -180,7 +180,7 @@ export function GroupSection() {
         desc={t("groups.rolesDesc")}
         icon={<UsersIcon className="size-4" />}
         action={
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             <Button variant="outline" size="sm" disabled={importing} onClick={importBots}>
               <DownloadIcon className={cn("size-3.5", importing && "animate-pulse")} />
               {importing ? t("groups.importBotsRunning") : t("groups.importBots")}
@@ -215,8 +215,8 @@ export function GroupSection() {
         {roles.length === 0 ? (
           <SettingsNote>{t("groups.noRoles")}</SettingsNote>
         ) : (
-          <div className="grid grid-cols-1 items-start gap-2 sm:grid-cols-2 xl:grid-cols-3">
-            <p className="text-[11px] text-muted-foreground sm:col-span-2 xl:col-span-3">
+          <div className="grid grid-cols-1 items-start gap-2 @min-[44rem]/settings-card:grid-cols-2 @min-[64rem]/settings-card:grid-cols-3">
+            <p className="text-[11px] text-muted-foreground @min-[44rem]/settings-card:col-span-2 @min-[64rem]/settings-card:col-span-3">
               {t("groups.roleExpandHint")}
             </p>
             {roles.map((role) => (
@@ -480,7 +480,7 @@ function RoleEditor({
   const sectionClass = "text-[10px] font-medium uppercase tracking-[0.08em] text-muted-foreground/75"
   const titleId = useId()
   return (
-    <div className="space-y-4">
+    <div className="@container/role-editor space-y-4">
       <section>
         <h4 className={`${sectionClass} mb-2`}>{t("groups.roleSectionIdentity")}</h4>
         <label className="block min-w-0" htmlFor={titleId}>
@@ -497,7 +497,7 @@ function RoleEditor({
 
       <section>
         <h4 className={`${sectionClass} mb-2`}>{t("groups.roleSectionModel")}</h4>
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid gap-2 @min-[28rem]/role-editor:grid-cols-2">
           <div className="block min-w-0">
             <span className="mb-1 block text-[11px] text-muted-foreground">{t("groups.fieldModel")}</span>
             <ModelOptionsSelect

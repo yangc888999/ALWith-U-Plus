@@ -1,46 +1,53 @@
 import { expect, test, vi } from "vitest"
 
-import { deliverLarkResult } from "../lark-delivery"
+import { deliverAutomationResult, sendAutomationAlert } from "../lark-delivery"
 
 const larkTargets = [
   { id: "self", name: "Me", kind: "user" },
   { id: "group", name: "Team", kind: "chat" }
 ]
-const request = { taskName: "Daily", larkTargets, larkEmptyResultNoticeToSelf: true }
+const request = { runId: "run-1", taskName: "Daily", larkTargets, larkNotify: true, larkAlertOnFailure: true }
+const privateReceipt = { targetId: "ou_self", targetName: "Me", kind: "user", status: "sent" as const, error: null }
 
 test.each(["no_content", "success"] as const)(
   "%s without a body never sends, even for legacy tasks",
   async (status) => {
     const send = vi.fn()
     const result = { status, summary: " \n", error: null }
-    expect(await deliverLarkResult(request, result, "Failed", "Run failed", send)).toEqual(
-      larkTargets.map(({ id, name, kind }) => ({
-        targetId: id,
-        targetName: name,
-        kind,
-        status: "skipped",
-        error: "no_content"
-      }))
-    )
-    expect(await deliverLarkResult({ ...request, larkTargets: [] }, result, "Failed", "Run failed", send)).toEqual([])
+    const alert = vi.fn().mockResolvedValue(privateReceipt)
+    const delivery = await deliverAutomationResult(request, result, send, alert)
+    expect(delivery.deliveries).toHaveLength(2)
+    expect(delivery.deliveries?.every((receipt) => receipt.status === "skipped")).toBe(true)
+    expect(delivery.alertDelivery).toEqual(privateReceipt)
+    expect(alert).toHaveBeenCalledTimes(1)
     expect(send).not.toHaveBeenCalled()
   }
 )
 
-test.each([
-  { status: "success" as const, summary: " Today's report  ", error: null, suffix: "\n\nToday's report" },
-  { status: "failed" as const, summary: "", error: "Timed out", suffix: " · Failed\n\nTimed out" }
-])("$status still sends the report or failure to the configured recipients", async ({ suffix, ...result }) => {
-  const send = vi.fn().mockResolvedValue([])
-  await deliverLarkResult(request, result, "Failed", "Run failed", send)
+test("success sends only final text and image paths, with no status chatter", async () => {
+  const send = vi
+    .fn()
+    .mockResolvedValue(
+      larkTargets.map(({ id, name, kind }) => ({ targetId: id, targetName: name, kind, status: "sent", error: null }))
+    )
+  const alert = vi.fn()
+  await deliverAutomationResult(
+    request,
+    { status: "success", summary: " Today's report  ", error: null, imagePaths: ["chart.png"] },
+    send,
+    alert
+  )
   expect(send).toHaveBeenCalledTimes(1)
-  expect(send).toHaveBeenCalledWith(larkTargets, expect.stringContaining(suffix))
+  expect(send).toHaveBeenCalledWith(larkTargets, "Today's report", ["chart.png"])
+  expect(alert).not.toHaveBeenCalled()
 })
 
 test("a rejected model leaves local skipped receipts without calling either recipient", async () => {
   const send = vi.fn()
   const result = { status: "failed" as const, failureKind: "model" as const, summary: "", error: "Model unavailable" }
-  expect(await deliverLarkResult(request, result, "Failed", "Run failed", send)).toEqual(
+  expect(
+    (await deliverAutomationResult(request, result, send, vi.fn().mockResolvedValue(privateReceipt))).deliveries
+  ).toEqual(
     larkTargets.map(({ id, name, kind }) => ({
       targetId: id,
       targetName: name,
@@ -50,4 +57,71 @@ test("a rejected model leaves local skipped receipts without calling either reci
     }))
   )
   expect(send).not.toHaveBeenCalled()
+})
+
+test.each(["Timed out", "Permission denied", "Cancelled", "Image upload failed", "Missing template"])(
+  "all failures stay private: %s",
+  async (error) => {
+    const send = vi.fn()
+    const alert = vi.fn().mockResolvedValue(privateReceipt)
+    await deliverAutomationResult(request, { status: "failed", summary: "partial output", error }, send, alert)
+    expect(send).not.toHaveBeenCalled()
+    expect(alert).toHaveBeenCalledWith(expect.stringContaining(error))
+  }
+)
+
+test("an image upload failure never retries with a text-only group message", async () => {
+  const send = vi.fn().mockRejectedValue(new Error("Upload refused"))
+  const alert = vi.fn().mockResolvedValue(privateReceipt)
+  const result = await deliverAutomationResult(
+    request,
+    { status: "success", summary: "Final", error: null, imagePaths: ["chart.png"] },
+    send,
+    alert
+  )
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(alert).toHaveBeenCalledWith(expect.stringContaining("Upload refused"))
+  expect(result.deliveries?.every((receipt) => receipt.status === "failed")).toBe(true)
+})
+
+test("missing required images block otherwise successful text", async () => {
+  const send = vi.fn()
+  await deliverAutomationResult(
+    { ...request, larkDeliveryMode: "artifact", larkRequireImages: true },
+    { status: "success", summary: "Final", error: null },
+    send,
+    vi.fn().mockResolvedValue(privateReceipt)
+  )
+  expect(send).not.toHaveBeenCalled()
+})
+
+test("partial target delivery is not repeated and only failed receipts are privately reported", async () => {
+  const send = vi.fn().mockResolvedValue([
+    { ...privateReceipt, targetId: "self" },
+    { targetId: "group", targetName: "Team", kind: "chat", status: "failed", error: "Not a member" }
+  ])
+  const alert = vi.fn().mockResolvedValue(privateReceipt)
+  await deliverAutomationResult(request, { status: "success", summary: "Final", error: null }, send, alert)
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(alert).toHaveBeenCalledWith(expect.stringContaining("Team：Not a member"))
+})
+
+test("private alerts work with result delivery disabled, and alert failure never falls back to a group", async () => {
+  const send = vi.fn()
+  const alert = vi.fn().mockRejectedValue(new Error("Not signed in"))
+  const result = await deliverAutomationResult(
+    { ...request, larkNotify: false },
+    { status: "failed", summary: "", error: "Run failed" },
+    send,
+    alert
+  )
+  expect(result.deliveries).toEqual([])
+  expect(result.alertDelivery).toMatchObject({ kind: "user", status: "failed", error: "Not signed in" })
+  expect(send).not.toHaveBeenCalled()
+})
+
+test("private alerts respect the explicit off switch", async () => {
+  const alert = vi.fn()
+  expect(await sendAutomationAlert({ ...request, larkAlertOnFailure: false }, "Failure", alert)).toBeUndefined()
+  expect(alert).not.toHaveBeenCalled()
 })

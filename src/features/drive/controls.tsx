@@ -1,6 +1,6 @@
 import type { DriveControls } from "@alwith/module-drive/react"
 import { EllipsisIcon } from "lucide-react"
-import type { ReactNode } from "react"
+import type { ComponentProps, ReactNode } from "react"
 
 import { NumberInput } from "@/components/alwith-ui/number-input"
 import { Pane } from "@/components/alwith-ui/pane"
@@ -14,6 +14,26 @@ import { Switch } from "@/components/ui/switch"
 import "./dialog.css"
 
 export const driveDialogClassName = "alwith-drive-dialog max-h-[80vh] overflow-auto"
+
+export function DriveDialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  children
+}: ComponentProps<NonNullable<DriveControls["Dialog"]>>): ReactNode {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className={driveDialogClassName}>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          {description && <DialogDescription>{description}</DialogDescription>}
+        </DialogHeader>
+        {children}
+      </DialogContent>
+    </Dialog>
+  )
+}
 
 export const driveControls: DriveControls = {
   NavigationScroll: ({ className, children }) => (
@@ -74,15 +94,5 @@ export const driveControls: DriveControls = {
       </SelectContent>
     </Select>
   ),
-  Dialog: ({ open, onOpenChange, title, description, children }): ReactNode => (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={driveDialogClassName}>
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          {description && <DialogDescription>{description}</DialogDescription>}
-        </DialogHeader>
-        {children}
-      </DialogContent>
-    </Dialog>
-  )
+  Dialog: DriveDialog
 }

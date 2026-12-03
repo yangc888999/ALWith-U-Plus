@@ -157,6 +157,11 @@ export function AutomationSection({ onOpenExtensions }: { onOpenExtensions: () =
       taskName: task.name,
       prompt: task.prompt,
       promptFile: task.promptFile,
+      instruction: task.instruction,
+      larkDeliveryMode: task.larkDeliveryMode,
+      larkRequireImages: task.larkRequireImages,
+      larkRequiredSections: task.larkRequiredSections,
+      larkAlertOnFailure: task.larkAlertOnFailure,
       cwd: task.cwd,
       fullAccess: task.fullAccess,
       model: task.model,
@@ -174,7 +179,7 @@ export function AutomationSection({ onOpenExtensions }: { onOpenExtensions: () =
   }
 
   return (
-    <div className="space-y-4">
+    <div className="@container/automation space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-muted/20 px-3 py-2.5">
         <div className="min-w-0">
           <p className="text-xs font-medium">{t("automation.schedulerHint")}</p>
@@ -270,7 +275,7 @@ export function AutomationSection({ onOpenExtensions }: { onOpenExtensions: () =
               <p className="mt-1 text-xs text-muted-foreground/70">{t("automation.emptyHint")}</p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+            <div data-automation-task-grid="" className="grid grid-cols-1 gap-3 @min-[44rem]/automation:grid-cols-2">
               {visible.map((task) => (
                 <TaskCard
                   key={task.id}
@@ -335,7 +340,7 @@ function TaskCard({
   onToggle,
   onEdit,
   onRemove,
-  onRunNow,
+  onRunNow
 }: {
   task: ScheduledTask
   onToggle: (enabled: boolean) => void
@@ -374,9 +379,7 @@ function TaskCard({
 
       {/* 提示词摘要：两三行截断 */}
       <p className="mt-2 line-clamp-3 text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground">
-        {task.promptFile !== ""
-          ? t("automation.summaryPromptFile", { value: promptFileLabel })
-          : task.prompt}
+        {task.promptFile !== "" ? t("automation.summaryPromptFile", { value: promptFileLabel }) : task.prompt}
       </p>
 
       <div className="mt-3 flex items-end justify-between gap-2 border-t border-border/50 pt-2.5">

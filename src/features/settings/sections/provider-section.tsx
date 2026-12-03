@@ -38,8 +38,8 @@ import {
   SelectTrigger,
   SelectValue
 } from "@/components/alwith-ui/select"
-import { MimoLogo } from "@/components/icons/mimo-logo"
 import { GeminiLogo } from "@/components/icons/gemini-logo"
+import { MimoLogo } from "@/components/icons/mimo-logo"
 import { ProviderMark } from "@/components/provider-mark"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -465,7 +465,14 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
   }
 
   const activeBuiltIn = PROVIDERS.find((provider) => provider.id === activeId) ?? null
-  const activeCustom = snapshot?.customProviders.find((provider) => provider.id === activeId) ?? null
+  // Gemini is an app-managed local route. It is displayed by GeminiPlanDemoCard above and must
+  // never fall through to the editable custom-provider form: that form writes a config the local
+  // ACP bridge does not read, which used to produce a misleading "saved" toast.
+  const editableCustomProviders = useMemo(
+    () => snapshot?.customProviders.filter((provider) => provider.id !== "google-antigravity") ?? [],
+    [snapshot]
+  )
+  const activeCustom = editableCustomProviders.find((provider) => provider.id === activeId) ?? null
   // Account-issued providers (the company channel). They are not editable: the account owns the
   // gateway, the key and the model list, so they render as a state card instead of an editor.
   // Memoised because the fallback `[]` would otherwise be a new array on every render and keep
@@ -487,14 +494,23 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
     const resolvable =
       fromDefault !== null &&
       (PROVIDERS.some((provider) => provider.id === fromDefault) ||
-        snapshot.customProviders.some((provider) => provider.id === fromDefault) ||
+        editableCustomProviders.some((provider) => provider.id === fromDefault) ||
         managedProviders.some((provider) => provider.id === fromDefault))
     setActiveId(resolvable && fromDefault !== null ? fromDefault : (PROVIDERS[0]?.id ?? ""))
-  }, [snapshot, activeId, activeBuiltIn, activeCustom, activeManaged, managedProviders, setActiveId])
+  }, [
+    snapshot,
+    activeId,
+    activeBuiltIn,
+    activeCustom,
+    activeManaged,
+    managedProviders,
+    editableCustomProviders,
+    setActiveId
+  ])
 
   const configuredCount = snapshot
     ? PROVIDERS.filter((provider) => provider.native === true || keys[provider.id] !== undefined).length +
-      snapshot.customProviders.length
+      editableCustomProviders.length
     : 0
 
   return (
@@ -542,7 +558,7 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
               <ProviderTabs
                 activeId={activeId}
                 keys={keys}
-                customProviders={snapshot.customProviders}
+                customProviders={editableCustomProviders}
                 managedProviders={managedProviders}
                 onSelect={setActiveId}
                 onAdd={() => setActiveId("new")}
@@ -599,7 +615,7 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
                   />
                 </div>
               ))}
-              {snapshot.customProviders.map((provider) => (
+              {editableCustomProviders.map((provider) => (
                 <div key={provider.id} hidden={activeId !== provider.id} className="pb-3">
                   <CustomProviderEditor
                     provider={provider}
@@ -718,25 +734,27 @@ export function ProviderTabs({
           />
         )
       })}
-      {customProviders.map((provider) => {
-        return (
-          <ProviderTab
-            key={provider.id}
-            id={provider.id}
-            name={provider.name}
-            active={activeId === provider.id}
-            configured
-            icon={
-              provider.id === "google-antigravity" ? (
-                <GeminiLogo className="size-5 shrink-0" />
-              ) : (
-                <CustomProviderIcon baseUrl={provider.baseUrl} iconUrl={provider.icon ?? null} />
-              )
-            }
-            onClick={() => onSelect(provider.id)}
-          />
-        )
-      })}
+      {customProviders
+        .filter((provider) => provider.id !== "google-antigravity")
+        .map((provider) => {
+          return (
+            <ProviderTab
+              key={provider.id}
+              id={provider.id}
+              name={provider.name}
+              active={activeId === provider.id}
+              configured
+              icon={
+                provider.id === "google-antigravity" ? (
+                  <GeminiLogo className="size-5 shrink-0" />
+                ) : (
+                  <CustomProviderIcon baseUrl={provider.baseUrl} iconUrl={provider.icon ?? null} />
+                )
+              }
+              onClick={() => onSelect(provider.id)}
+            />
+          )
+        })}
       <Button
         type="button"
         variant="outline"
@@ -1604,7 +1622,7 @@ export function ProviderRow({
   }
 
   return (
-    <div className="space-y-5 rounded-xl border p-5">
+    <div className="@container/provider space-y-5 rounded-xl border p-5">
       <div className="flex flex-wrap items-center gap-3">
         <ProviderMark provider={provider} className="size-6 shrink-0" />
         <div className="min-w-0 flex-1">
@@ -2085,7 +2103,7 @@ export function ProviderRow({
           // Column labels match the row grid below. The api id sits under the name instead of
           // taking a column of its own: eight columns in a ~490px settings panel squeezed the name
           // down to "4…" and rendered 模型名称 vertically.
-          <div className="hidden items-center gap-2 px-3 text-xs font-medium text-muted-foreground sm:grid sm:grid-cols-[1.25rem_1rem_minmax(0,1fr)_3rem_5.5rem_2rem_2rem]">
+          <div className="hidden items-center gap-2 px-3 text-xs font-medium text-muted-foreground @min-[34rem]/provider:grid @min-[34rem]/provider:grid-cols-[1.25rem_1rem_minmax(0,1fr)_3rem_5.5rem_2rem_2rem]">
             {/* Empty cells, not `sr-only`: an absolutely positioned header cell is removed from
                 the grid flow and shifts every following label one column left. In bulk mode the
                 first column becomes the "select all shown" checkbox, sharing the drag column. */}
@@ -2138,7 +2156,7 @@ export function ProviderRow({
               >
                 {/* Collapsed: the name and the actions only. Editing fields open on demand, so a
                   provider with a dozen models stays readable instead of a wall of inputs. */}
-                <div className="grid items-center gap-2 px-3 py-2 sm:grid-cols-[1.25rem_1rem_minmax(0,1fr)_3rem_5.5rem_2rem_2rem]">
+                <div className="flex flex-wrap items-center gap-2 px-3 py-2 @min-[34rem]/provider:grid @min-[34rem]/provider:grid-cols-[1.25rem_1rem_minmax(0,1fr)_3rem_5.5rem_2rem_2rem]">
                   {/* The saved array is the order every picker reads; drag this handle to change it.
                     Pointer events, not HTML5 drag: WKWebView shows the drag image but never
                     delivers the drop, so the order never changed. */}
@@ -2179,7 +2197,7 @@ export function ProviderRow({
                     render={
                       <button
                         type="button"
-                        className="col-span-2 col-start-2 flex min-w-0 items-center gap-1.5 p-0 py-0.5 text-start"
+                        className="col-span-2 col-start-2 flex min-w-0 flex-1 basis-[calc(100%-2rem)] items-center gap-1.5 p-0 py-0.5 text-start @min-[34rem]/provider:basis-auto"
                       />
                     }
                   >
@@ -2242,7 +2260,7 @@ export function ProviderRow({
                     onValueChange={(value: string | null) => editDefaultEffort(row.key, value ?? "auto")}
                   >
                     <SelectTrigger
-                      className="h-8 w-full text-xs"
+                      className="h-8 w-32 min-w-0 text-xs @min-[34rem]/provider:w-full"
                       aria-label={t("provider.modelDefaultEffort")}
                       title={t("provider.modelDefaultEffortHint")}
                     >
@@ -2298,7 +2316,7 @@ export function ProviderRow({
                   </Button>
                 </div>
                 <CollapsibleContent className="space-y-3 border-t px-3 py-3">
-                  <div className="grid items-start gap-3 sm:grid-cols-2">
+                  <div className="grid items-start gap-3 @min-[34rem]/provider:grid-cols-2">
                     <label className="grid gap-1 text-xs">
                       <span className="text-muted-foreground">{t("provider.modelName")}</span>
                       <Input
@@ -2353,7 +2371,7 @@ export function ProviderRow({
                       </div>
                     </div>
                   ) : (
-                    <div className="grid items-start gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+                    <div className="grid items-start gap-3 @min-[34rem]/provider:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
                       <label className="grid gap-1 text-xs">
                         <span className="text-muted-foreground">{t("provider.modelContext")}</span>
                         <Input
@@ -2725,7 +2743,7 @@ export function CustomProviderEditor({
   }
 
   return (
-    <div className="space-y-5 rounded-xl border p-5">
+    <div className="@container/provider space-y-5 rounded-xl border p-5">
       <div className="flex items-center gap-3">
         <CustomProviderIcon baseUrl={provider?.baseUrl ?? null} iconUrl={provider?.icon ?? null} />
         <div className="min-w-0 flex-1">
@@ -2818,7 +2836,7 @@ export function CustomProviderEditor({
           // model edits in place and writes back to the JSON, so the two surfaces cannot drift.
           <div className="space-y-2">
             {previewModels.length > 0 && (
-              <div className="hidden items-center gap-2 px-3 text-xs font-medium text-muted-foreground sm:grid sm:grid-cols-[1.25rem_minmax(0,1fr)_3rem_5.5rem_2rem_2rem]">
+              <div className="hidden items-center gap-2 px-3 text-xs font-medium text-muted-foreground @min-[34rem]/provider:grid @min-[34rem]/provider:grid-cols-[1.25rem_minmax(0,1fr)_3rem_5.5rem_2rem_2rem]">
                 <span aria-hidden="true" />
                 <span>{t("provider.columnName")}</span>
                 <span className="text-center">{t("provider.columnEnabled")}</span>
@@ -2832,8 +2850,8 @@ export function CustomProviderEditor({
                 <div
                   key={model.api_id}
                   className={cn(
-                    "grid items-center gap-2 rounded-xl border px-3 py-2",
-                    "sm:grid-cols-[1.25rem_minmax(0,1fr)_3rem_5.5rem_2rem_2rem]",
+                    "flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2",
+                    "@min-[34rem]/provider:grid @min-[34rem]/provider:grid-cols-[1.25rem_minmax(0,1fr)_3rem_5.5rem_2rem_2rem]",
                     model.enabled === false && "opacity-60",
                     dragModelId === model.api_id && "opacity-70 ring-2 ring-primary/40"
                   )}
@@ -2861,7 +2879,7 @@ export function CustomProviderEditor({
                   >
                     <GripVerticalIcon className="size-3.5" aria-hidden="true" />
                   </span>
-                  <span className="flex min-w-0 flex-col">
+                  <span className="flex min-w-0 flex-1 basis-[calc(100%-2rem)] flex-col @min-[34rem]/provider:basis-auto">
                     <span className="min-w-0 truncate text-sm leading-4">{model.label}</span>
                     <span className="flex min-w-0 items-center gap-1.5 text-[10px] leading-3.5 text-muted-foreground">
                       <span className="min-w-0 truncate font-mono">{model.api_id}</span>
@@ -2886,7 +2904,7 @@ export function CustomProviderEditor({
                     }
                   >
                     <SelectTrigger
-                      className="h-8 w-full text-xs"
+                      className="h-8 w-32 min-w-0 text-xs @min-[34rem]/provider:w-full"
                       aria-label={t("provider.modelDefaultEffort")}
                       title={t("provider.modelDefaultEffortHint")}
                       disabled={(model.reasoningLevels ?? []).length === 0}

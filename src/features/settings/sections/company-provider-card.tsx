@@ -4,12 +4,14 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { useEnterpriseLogin } from "@/features/auth/use-enterprise-login"
 import { companyModelLabel, setCompanyModelDisplayName, useCompanyModelDisplayName } from "@/lib/company-display-name"
 import type { CustomProvider } from "@/lib/providers"
 import { openSettingsWindow } from "@/lib/window-manager"
 
 import { CompanyReasoningRow } from "./company-reasoning-row"
+import { SettingRow } from "./shared"
 
 /** The tab id the company provider uses while no account has issued one yet. */
 export const COMPANY_PROVIDER_TAB = "__company__"
@@ -68,7 +70,7 @@ export function CompanyProviderCard({ provider }: { provider: CustomProvider | n
       : "bg-muted-foreground/30"
 
   return (
-    <div className="space-y-4 rounded-xl border p-5" data-testid="company-provider-card">
+    <div className="space-y-5 px-1 py-2" data-testid="company-provider-card" data-surface="inline">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <p className="flex items-center gap-2 text-sm font-medium">
@@ -83,46 +85,42 @@ export function CompanyProviderCard({ provider }: { provider: CustomProvider | n
       </div>
 
       {needsLogin ? (
-        <>
-          <p className="text-xs leading-5 text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="min-w-0 flex-1 text-xs leading-5 text-muted-foreground">
             {expired ? t("provider.companyExpiredHint") : t("provider.companySignedOutHint")}
           </p>
           <Button variant="outline" onClick={() => void openSettingsWindow("account")}>
             {t(expired ? "provider.companyRelogin" : "provider.companyLogin")}
           </Button>
-        </>
+        </div>
       ) : (
         <>
           <p className="text-xs leading-5 text-muted-foreground">
             {login.error ? t("provider.companyUnknownHint") : t("provider.companyHint")}
           </p>
-          <div className="space-y-1.5">
-            <p className="text-xs font-medium text-muted-foreground">{t("provider.companyModels")}</p>
-            <ul className="space-y-1" data-testid="company-provider-models">
+          <SettingRow title={t("provider.companyModels")} desc={models.length === 0 ? t("provider.pending") : undefined}>
+            <ul className="flex max-w-md flex-wrap justify-end gap-1.5" data-testid="company-provider-models">
               {models.map((model) => (
                 <li
                   key={model.api_id}
-                  className="flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-lg bg-muted/40 px-2.5 py-1.5"
+                  className="inline-flex max-w-full items-baseline gap-x-1.5 rounded-md border border-border/60 bg-muted/35 px-2 py-1"
                 >
-                  <span className="text-[13px]">{model.label}</span>
-                  <span className="font-mono text-[11px] text-muted-foreground">{model.api_id}</span>
+                  <span className="truncate text-[13px]">{model.label}</span>
+                  <span className="max-w-40 truncate font-mono text-[11px] text-muted-foreground">{model.api_id}</span>
                   {typeof model.contextWindow === "number" && model.contextWindow > 0 && (
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="shrink-0 text-[11px] text-muted-foreground">
                       {t("provider.companyWindow", { tokens: Math.round(model.contextWindow / 1000) })}
                     </span>
                   )}
                 </li>
               ))}
             </ul>
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground" htmlFor="company-model-display-name">
-              {t("provider.companyDisplayName")}
-            </label>
-            <div className="flex items-center gap-2">
-              <input
+          </SettingRow>
+          <SettingRow title={t("provider.companyDisplayName")} aligned>
+            <div className="flex w-full items-center gap-2">
+              <Input
                 id="company-model-display-name"
-                className="h-9 min-w-0 flex-1 rounded-md border border-border bg-background px-3 text-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                className="min-w-0 flex-1"
                 value={pendingName}
                 placeholder={t("provider.companyName")}
                 onChange={(event) => setDraft(event.target.value)}
@@ -134,7 +132,7 @@ export function CompanyProviderCard({ provider }: { provider: CustomProvider | n
                 {t("provider.companyDisplayNameSave")}
               </Button>
             </div>
-          </div>
+          </SettingRow>
           <CompanyReasoningRow />
         </>
       )}

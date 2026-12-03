@@ -22,7 +22,7 @@ export function usePendingChat(selectedId: string | null) {
   const begin = useCallback((directory: string | null) => {
     const key = globalThis.crypto?.randomUUID?.() ?? `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`
     requestedKey.current = key
-    setPendingChat({ key, directory: pendingChatGroup(directory), status: "draft" })
+    setPendingChat({ key, directory, status: "draft" })
     return key
   }, [])
   const cancel = useCallback(() => {
@@ -39,7 +39,7 @@ export function usePendingChat(selectedId: string | null) {
   }, [visible, key, id])
   const onListed = key === undefined ? undefined : (sessionId: string, directory: string) =>
     setPendingChat((current) =>
-      current?.key === key ? { ...current, sessionId, directory: pendingChatGroup(directory), status: "connecting" } : current
+      current?.key === key ? { ...current, sessionId, directory, status: "connecting" } : current
     )
   return { pendingChat, setPendingChat, begin, cancel, requestedKey, onListed }
 }

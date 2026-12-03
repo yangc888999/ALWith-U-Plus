@@ -61,12 +61,15 @@ function collapseCommentColumn(root: ParentNode = document): boolean {
   return false
 }
 
-/** Persisted switch for the whole comment column. */
-const COMMENTS_HIDDEN_KEY = "alwith:comments-hidden"
-
-export function commentsHidden(): boolean {
-  return localStorage.getItem(COMMENTS_HIDDEN_KEY) === "1"
+/** Opens the Drive comment drawer from its normally hidden rail button. */
+function expandCommentColumn(root: ParentNode = document): boolean {
+  const rail = root.querySelector('[data-testid="comment-rail"]')
+  if (!(rail instanceof HTMLElement)) return false
+  rail.click()
+  return true
 }
+
+const COMMENTS_SEEN_PREFIX = "alwith:comments-seen:"
 
 /** Applies the column switch without changing the reader's saved preference. */
 export function applyCommentsVisibility(hidden: boolean): void {
@@ -76,12 +79,26 @@ export function applyCommentsVisibility(hidden: boolean): void {
   document.documentElement.dataset.commentsHidden = hidden ? "true" : "false"
 }
 
-export function setCommentsHidden(hidden: boolean): void {
-  localStorage.setItem(COMMENTS_HIDDEN_KEY, hidden ? "1" : "0")
-  applyCommentsVisibility(hidden)
+/** Number of comments this file had the last time its drawer was opened. */
+export function commentsSeen(path: string | null): number {
+  if (path === null) return 0
+  try {
+    return Math.max(0, Number(localStorage.getItem(`${COMMENTS_SEEN_PREFIX}${path}`)) || 0)
+  } catch {
+    return 0
+  }
 }
 
-/** Applies the stored switch on boot, before the first drive document renders. */
-export function applyStoredCommentsVisibility(): void {
-  applyCommentsVisibility(commentsHidden())
+export function markCommentsSeen(path: string | null, count: number): void {
+  if (path === null) return
+  try {
+    localStorage.setItem(`${COMMENTS_SEEN_PREFIX}${path}`, String(Math.max(0, Math.trunc(count))))
+  } catch {
+    // Read state is a convenience; a full storage quota must not break the preview.
+  }
+}
+
+export function openCommentsColumn(): void {
+  applyCommentsVisibility(false)
+  expandCommentColumn()
 }

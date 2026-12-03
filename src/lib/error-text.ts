@@ -493,6 +493,24 @@ const RULES: Rule[] = [
     key: "error.streamTimedOut"
   },
   {
+    // Antigravity returns this 400 as an executor failure; the bridge tags it so it survives the
+    // generic ACP stream error. Name the region limit instead of telling the reader to retry a
+    // connection that will fail identically from this location.
+    match: /antigravity_region_unsupported|User location is not supported for the API use/i,
+    key: "error.antigravityRegion"
+  },
+  { match: /antigravity_busy|Two Antigravity turns|Gemini 同时只能运行/i, key: "error.antigravityBusy" },
+  {
+    match: /antigravity_sign_in_required|Sign in to Google in Settings|设置 → 大模型 → Google Antigravity/i,
+    key: "error.antigravitySignIn"
+  },
+  { match: /antigravity_model_invalid|This Antigravity model is not available/i, key: "error.antigravityModelInvalid" },
+  { match: /antigravity_forbidden|Antigravity is only available/i, key: "error.antigravityForbidden" },
+  { match: /antigravity_unavailable|Antigravity is not available/i, key: "error.antigravityUnavailable" },
+  { match: /antigravity_input/i, key: "error.antigravityInput" },
+  { match: /antigravity_tool_protocol|invalid tool call/i, key: "error.antigravityToolProtocol" },
+  { match: /antigravity_error/i, key: "error.antigravityError" },
+  {
     match: /stream disconnected|unexpected end of stream|connection reset by peer|error decoding response body/i,
     key: "error.streamInterrupted"
   },

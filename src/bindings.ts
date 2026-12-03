@@ -20,26 +20,16 @@ export const commands = {
   storeClear: (args: { scope: StoreScope; store: string }): Promise<null> => __t3Invoke<null>("store_clear", args),
   storeReload: (args: { scope: StoreScope; store: string }): Promise<null> => __t3Invoke<null>("store_reload", args),
   /**
-   *  Creates `memory.md` when missing. Returns `true` when the file was created by this call.
-   */
-  projectMemoryEnsure: (args: { root: string }): Promise<boolean> => __t3Invoke<boolean>("project_memory_ensure", args),
-  /**
-   *  Appends a Markdown block to `memory.md`, creating the file (and header) when missing.
+   *  Saves the Markdown prompt edited directly in the task dialog.
    *
-   *  The same turn can reach this command twice — the main window and the floating chat both observe
-   *  the conversation, and a relaunch can replay one already recorded. A block that is already in the
-   *  file is skipped, so a synced project is not written twice in a row for the same turn.
+   *  The file stays the source of truth: every run reads it again. Validating the parent directory
+   *  and an existing file's resolved path keeps a symlink from escaping the selected workspace.
    */
+  automationPromptWrite: (args: { cwd: string; path: string; content: string }): Promise<null> =>
+    __t3Invoke<null>("automation_prompt_write", args),
+  projectMemoryEnsure: (args: { root: string }): Promise<boolean> => __t3Invoke<boolean>("project_memory_ensure", args),
   projectMemoryAppend: (args: { root: string; block: string }): Promise<null> =>
     __t3Invoke<null>("project_memory_append", args),
-  /**
-   *  Archives the current `memory.md` verbatim into `<root>/history.md` before a compression.
-   *
-   *  The first snapshot creates `history.md`; every later one appends a new block. Each block is
-   *  marked with the local timestamp the frontend supplies and separated by `---` dividers, so the
-   *  file keeps every pre-compression state in chronological order. The timestamp comes from the
-   *  frontend because the native side cannot cheaply format the user's local timezone.
-   */
   projectMemorySnapshot: (args: { root: string; timestamp: string }): Promise<null> =>
     __t3Invoke<null>("project_memory_snapshot", args),
   autostartStatus: (): Promise<AutostartStatus> => __t3Invoke<AutostartStatus>("autostart_status"),
@@ -113,6 +103,19 @@ export const commands = {
     __t3Invoke<LarkTarget[]>("lark_cli_targets", args),
   larkCliSend: (args: { targets: LarkTarget[]; text: string; identity: string; format: string }): Promise<string[]> =>
     __t3Invoke<string[]>("lark_cli_send", args),
+  larkCliSendArtifact: (args: {
+    targets: LarkTarget[]
+    text: string
+    identity: string
+    format: string
+    cwd: string
+    runId: string
+    images: string[]
+    deadlineAt: number | null
+  }): Promise<LarkDeliveryReceipt_Serialize[]> =>
+    __t3Invoke<LarkDeliveryReceipt_Serialize[]>("lark_cli_send_artifact", args),
+  larkCliAlertSelf: (args: { text: string; runId: string }): Promise<LarkDeliveryReceipt_Serialize> =>
+    __t3Invoke<LarkDeliveryReceipt_Serialize>("lark_cli_alert_self", args),
   larkCliInstall: (): Promise<InstallResult> => __t3Invoke<InstallResult>("lark_cli_install"),
   /**
    *  Registry-based check: no CLI self-updater and no GitHub release request at all.
@@ -372,14 +375,8 @@ export const commands = {
     __t3Invoke<null>("resize_chat_window", args),
   runtimeStart: (args: { connectionId: string }): Promise<null> => __t3Invoke<null>("runtime_start", args),
   runtimeSend: (args: { line: string; connectionId: string }): Promise<null> => __t3Invoke<null>("runtime_send", args),
-  /**
-   *  Restarts the Codex engine in place, without relaunching the app.
-   *
-   *  codex fixes its provider per process, so switching providers only takes effect after the
-   *  engine respawns. This closes the current engine (the webview then calls connect(), which
-   *  starts a fresh one), leaving the app window, settings and layout untouched.
-   */
   restartRuntimeEngine: (): Promise<null> => __t3Invoke<null>("restart_runtime_engine"),
+  runtimeDiagnostics: (): Promise<RuntimeDiagnostics> => __t3Invoke<RuntimeDiagnostics>("runtime_diagnostics"),
   /**
    *  Read the same bundled executable used by the Runtime, not the ACP adapter's package version.
    */
@@ -868,6 +865,7 @@ export type CommandErrors = {
   storeDelete: string
   storeClear: string
   storeReload: string
+  automationPromptWrite: string
   projectMemoryEnsure: string
   projectMemoryAppend: string
   projectMemorySnapshot: string
@@ -890,6 +888,8 @@ export type CommandErrors = {
   larkCliStatus: string
   larkCliTargets: string
   larkCliSend: string
+  larkCliSendArtifact: string
+  larkCliAlertSelf: string
   larkCliInstall: string
   larkCliCheckUpdate: string
   larkCliUpdate: string
@@ -978,6 +978,7 @@ export type CommandErrors = {
   runtimeStart: string
   runtimeSend: string
   restartRuntimeEngine: string
+  runtimeDiagnostics: string
   codexVersion: string
   codexBundledModels: string
   setOverloadMute: never
@@ -1895,6 +1896,26 @@ export type LarkCliStatus_Serialize = {
   hint: string
 }
 
+export type LarkDeliveryReceipt = LarkDeliveryReceipt_Serialize | LarkDeliveryReceipt_Deserialize
+
+export type LarkDeliveryReceipt_Deserialize = {
+  targetId: string
+  targetName: string
+  kind: string
+  status: LarkDeliveryStatus
+  error?: string | null
+}
+
+export type LarkDeliveryReceipt_Serialize = {
+  targetId: string
+  targetName: string
+  kind: string
+  status: LarkDeliveryStatus
+  error: string | null
+}
+
+export type LarkDeliveryStatus = "sent" | "failed" | "skipped"
+
 export type LarkTarget = {
   /**  `oc_…` for a group chat, `ou_…` for a direct message. */
   id: string
@@ -2370,6 +2391,14 @@ export type RouterMigration = {
   threads: number
   /**  Rollout files whose `session_meta` had to be rewritten to match. */
   rollouts: number
+}
+
+export type RuntimeDiagnostics = {
+  engineOnline: boolean
+  runtimeProcesses: number
+  runtimeRssBytes: number
+  codexProcesses: number
+  codexRssBytes: number
 }
 
 export type RuntimeExit = RuntimeExit_Serialize | RuntimeExit_Deserialize

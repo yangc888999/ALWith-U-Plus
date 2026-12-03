@@ -14,6 +14,7 @@ const remote = vi.hoisted(() => ({
   /** 每次 readRemoteState 依次取一个；取空返回 null（KV 还没有数据）。 */
   queue: [] as unknown[],
   writes: [] as unknown[],
+  blocked: null as Promise<void> | null,
   handler: null as ((value: unknown) => void) | null
 }))
 
@@ -24,6 +25,7 @@ vi.mock("../automation-remote-store", () => ({
   },
   writeRemoteState: async (state: unknown): Promise<void> => {
     remote.writes.push(state)
+    if (remote.blocked !== null) await remote.blocked
   },
   onRemoteStateChanged: (handler: (value: unknown) => void): (() => void) => {
     remote.handler = handler
@@ -41,6 +43,7 @@ async function tauriStore(): Promise<typeof import("../task-store")> {
   remote.readCalls = 0
   remote.queue = []
   remote.writes = []
+  remote.blocked = null
   remote.handler = null
   return import("../task-store")
 }
@@ -77,6 +80,22 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   localStorage.clear()
+})
+
+test("slow native persistence retains only the in-flight snapshot and the latest queued state", async () => {
+  const store = await tauriStore()
+  const gate = Promise.withResolvers<void>()
+  remote.blocked = gate.promise
+  const task = store.createTask(draft)
+  await vi.waitFor(() => expect(remote.writes).toHaveLength(1))
+  for (let index = 0; index < 80; index++) store.updateTask(task.id, { name: `latest-${index}` })
+  expect(remote.writes).toHaveLength(1)
+  expect(store.getTask(task.id)?.name).toBe("latest-79")
+  remote.blocked = null
+  gate.resolve()
+  await vi.waitFor(() => expect(remote.writes).toHaveLength(2))
+  const persisted = remote.writes.at(-1) as { tasks: Array<{ name: string }> }
+  expect(persisted.tasks[0].name).toBe("latest-79")
 })
 
 /**

@@ -341,6 +341,7 @@ export function ChatWindow({ preferences }: { preferences: Preferences }) {
           submittingDraftId === selectedId ? (
             <DraftChat
               owner="chat"
+              publishDraft={false}
               startSurface={preferences.defaultStartSurface}
               headerTarget={headerTarget}
               onNewChat={newChat}

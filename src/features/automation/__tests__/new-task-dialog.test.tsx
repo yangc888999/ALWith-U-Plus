@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import i18n from "i18next"
 import { beforeAll, beforeEach, expect, test, vi } from "vitest"
 
 import { initI18n } from "@/lib/i18n"
 
 const { openFolder, larkApi } = vi.hoisted(() => ({
   openFolder: vi.fn(),
-  larkApi: { status: vi.fn(), auth: vi.fn(), targets: vi.fn(), login: vi.fn(), complete: vi.fn() }
+  larkApi: { status: vi.fn(), auth: vi.fn(), targets: vi.fn(), login: vi.fn(), complete: vi.fn(), writePrompt: vi.fn() }
 }))
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
@@ -28,7 +29,9 @@ vi.mock("@/bindings", () => ({
       if (key === "larkCliAuthLogin") return (args: unknown) => larkApi.login(args)
       if (key === "larkCliAuthComplete") return (args: unknown) => larkApi.complete(args)
       if (key === "larkCliTargets") return () => larkApi.targets()
-      if (key === "readTextFile") return (args: { path: string }) => Promise.resolve(`# Prompt\n\nRead from ${args.path}`)
+      if (key === "readTextFile")
+        return (args: { path: string }) => Promise.resolve(`# Prompt\n\nRead from ${args.path}`)
+      if (key === "automationPromptWrite") return (args: unknown) => larkApi.writePrompt(args)
       return () => new Promise(() => {})
     }
   })
@@ -129,6 +132,7 @@ beforeEach(() => {
   larkApi.auth.mockReset().mockImplementation(() => new Promise(() => {}))
   larkApi.targets.mockReset().mockImplementation(() => new Promise(() => {}))
   larkApi.login.mockReset().mockImplementation(() => new Promise(() => {}))
+  larkApi.writePrompt.mockReset().mockResolvedValue(null)
   larkApi.complete.mockReset().mockImplementation(() => new Promise(() => {}))
 })
 
@@ -208,6 +212,248 @@ test("project folder and prompt file are picked through dialogs, not typed in", 
     promptFile: "/Users/flyme/Documents/YUP/部门/daily.md",
     model: "gateway:qwen:qwen-flash"
   })
+})
+
+test("a template file and editable task instructions are saved together", async () => {
+  const { onSubmit } = renderDialog()
+  await fillRequiredFields()
+  const instruction = screen.getByLabelText(i18n.t("automation.fieldInstruction"))
+  fireEvent.change(instruction, { target: { value: "  Report yesterday's GMV and include the final chart.  " } })
+  openFolder.mockResolvedValueOnce("/tmp/project/revised-template.md")
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Choose MD file" }))
+  })
+
+  expect(instruction).toHaveValue("  Report yesterday's GMV and include the final chart.  ")
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /confirm/i }))
+  })
+  expect(onSubmit).toHaveBeenCalledOnce()
+  expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+    promptFile: "/tmp/project/revised-template.md",
+    instruction: "Report yesterday's GMV and include the final chart."
+  })
+})
+
+test("editing the prompt preview auto-saves the selected Markdown file", async () => {
+  const task: ScheduledTask = {
+    ...DEFAULT_TASK_DRAFT,
+    id: "editable-prompt",
+    name: "Editable prompt",
+    cwd: "/tmp/project",
+    promptFile: "/tmp/project/template.md",
+    larkNotify: false,
+    nextRunAt: null,
+    monitorSessionId: null,
+    createdAt: 0,
+    updatedAt: 0
+  }
+  renderDialog(vi.fn(), task)
+  const editor = screen.getByLabelText(i18n.t("automation.fieldPromptFile"))
+  await waitFor(() => expect(editor).toHaveValue("# Prompt\n\nRead from /tmp/project/template.md"))
+  expect(editor).not.toHaveAttribute("readonly")
+  fireEvent.change(editor, { target: { value: "# Revised prompt\n" } })
+  await waitFor(() =>
+    expect(larkApi.writePrompt).toHaveBeenCalledWith({
+      cwd: "/tmp/project",
+      path: "/tmp/project/template.md",
+      content: "# Revised prompt\n"
+    })
+  )
+  expect(screen.getByText(i18n.t("automation.promptFileSaved"))).toBeTruthy()
+})
+
+test("submitting flushes a pending prompt edit before closing", async () => {
+  const task: ScheduledTask = {
+    ...DEFAULT_TASK_DRAFT,
+    id: "flush-prompt",
+    name: "Flush prompt",
+    cwd: "/tmp/project",
+    promptFile: "/tmp/project/template.md",
+    larkNotify: false,
+    nextRunAt: null,
+    monitorSessionId: null,
+    createdAt: 0,
+    updatedAt: 0
+  }
+  const { onSubmit } = renderDialog(vi.fn(), task)
+  const editor = screen.getByLabelText(i18n.t("automation.fieldPromptFile"))
+  await waitFor(() => expect(editor).toHaveValue("# Prompt\n\nRead from /tmp/project/template.md"))
+  fireEvent.change(editor, { target: { value: "# Flush before close\n" } })
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /confirm/i }))
+  })
+  expect(larkApi.writePrompt).toHaveBeenCalledWith({
+    cwd: "/tmp/project",
+    path: "/tmp/project/template.md",
+    content: "# Flush before close\n"
+  })
+  expect(onSubmit).toHaveBeenCalledOnce()
+})
+
+test("delivery content and message style explain that they are independent choices", async () => {
+  const task: ScheduledTask = {
+    ...DEFAULT_TASK_DRAFT,
+    id: "delivery-choice",
+    name: "Delivery choice",
+    larkNotify: true,
+    larkTargets: [{ id: "oc_reports", name: "Reports", kind: "chat" }],
+    nextRunAt: null,
+    monitorSessionId: null,
+    createdAt: 0,
+    updatedAt: 0
+  }
+  renderDialog(vi.fn(), task)
+  expect(screen.getByText(i18n.t("automation.deliveryChoiceIndependent"))).toBeTruthy()
+  expect(screen.getByLabelText(i18n.t("automation.larkDeliveryMode"))).toBeTruthy()
+  expect(screen.getByLabelText(i18n.t("automation.fieldLarkFormat"))).toBeTruthy()
+})
+
+test("new tasks require artifact images and save configurable required sections", async () => {
+  larkApi.status.mockResolvedValue(CLI_READY)
+  larkApi.auth.mockResolvedValue(SIGNED_IN)
+  const { onSubmit } = renderDialog()
+  await fillRequiredFields()
+  await screen.findByRole("button", { name: "Remove 测试同学" })
+
+  expect(screen.getByLabelText(i18n.t("automation.larkDeliveryMode"))).toHaveValue("artifact")
+  expect(screen.getByRole("switch", { name: i18n.t("automation.larkRequireImages") })).toHaveAttribute(
+    "aria-checked",
+    "true"
+  )
+  fireEvent.change(screen.getByLabelText(i18n.t("automation.larkRequiredSections")), {
+    target: { value: "  Conclusion\nNext actions  " }
+  })
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /confirm/i }))
+  })
+  expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+    larkDeliveryMode: "artifact",
+    larkRequireImages: true,
+    larkRequiredSections: "Conclusion\nNext actions",
+    larkAlertOnFailure: true
+  })
+})
+
+test("saved template instructions and delivery validation settings are restored", () => {
+  const task: ScheduledTask = {
+    ...DEFAULT_TASK_DRAFT,
+    id: "configured-task",
+    name: "Configured report",
+    cwd: "/tmp/project",
+    promptFile: "/tmp/project/template.md",
+    instruction: "Summarize the completed report.",
+    larkNotify: true,
+    larkTargets: [{ id: "oc_reports", name: "Reports", kind: "chat" }],
+    larkDeliveryMode: "artifact",
+    larkRequireImages: false,
+    larkRequiredSections: "Conclusion\nActions",
+    larkAlertOnFailure: false,
+    nextRunAt: null,
+    monitorSessionId: null,
+    createdAt: 0,
+    updatedAt: 0
+  }
+  renderDialog(vi.fn(), task)
+
+  expect(screen.getByLabelText(i18n.t("automation.fieldInstruction"))).toHaveValue(task.instruction)
+  expect(screen.getByLabelText(i18n.t("automation.larkDeliveryMode"))).toHaveValue("artifact")
+  expect(screen.getByRole("switch", { name: i18n.t("automation.larkRequireImages") })).toHaveAttribute(
+    "aria-checked",
+    "false"
+  )
+  expect(screen.getByLabelText(i18n.t("automation.larkRequiredSections"))).toHaveValue(task.larkRequiredSections)
+  expect(screen.getByRole("switch", { name: i18n.t("automation.larkAlertOnFailure") })).toHaveAttribute(
+    "aria-checked",
+    "false"
+  )
+})
+
+test("legacy tasks keep text-only delivery and do not inherit required-image checks", async () => {
+  const task: ScheduledTask = {
+    ...DEFAULT_TASK_DRAFT,
+    id: "legacy-task",
+    name: "Existing report",
+    cwd: "/tmp/project",
+    promptFile: "/tmp/project/prompt.md",
+    larkNotify: true,
+    larkTargets: [{ id: "oc_reports", name: "Reports", kind: "chat" }],
+    nextRunAt: null,
+    monitorSessionId: null,
+    createdAt: 0,
+    updatedAt: 0
+  }
+  delete task.instruction
+  delete task.larkDeliveryMode
+  delete task.larkRequireImages
+  delete task.larkRequiredSections
+  delete task.larkAlertOnFailure
+  const { onSubmit } = renderDialog(vi.fn(), task)
+
+  const mode = screen.getByLabelText(i18n.t("automation.larkDeliveryMode"))
+  expect(mode).toHaveValue("summary")
+  expect(screen.queryByRole("switch", { name: i18n.t("automation.larkRequireImages") })).toBeNull()
+  expect(screen.getByRole("switch", { name: i18n.t("automation.larkAlertOnFailure") })).toHaveAttribute(
+    "aria-checked",
+    "true"
+  )
+  fireEvent.change(mode, { target: { value: "artifact" } })
+  expect(screen.getByRole("switch", { name: i18n.t("automation.larkRequireImages") })).toHaveAttribute(
+    "aria-checked",
+    "false"
+  )
+  fireEvent.change(mode, { target: { value: "summary" } })
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /confirm/i }))
+  })
+  expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+    instruction: "",
+    larkDeliveryMode: "summary",
+    larkRequireImages: false,
+    larkRequiredSections: "",
+    larkAlertOnFailure: true
+  })
+})
+
+test("private failure alerts can remain enabled with result delivery switched off", async () => {
+  const { onSubmit } = renderDialog()
+  await fillRequiredFields()
+  const broadcast = screen.getByRole("switch", { name: "Bot broadcast" })
+  const alert = screen.getByRole("switch", { name: i18n.t("automation.larkAlertOnFailure") })
+
+  expect(broadcast).toHaveAttribute("aria-checked", "false")
+  expect(alert).toHaveAttribute("aria-checked", "true")
+  expect(screen.getByText(i18n.t("automation.larkAlertLoginRequired"))).toBeTruthy()
+  fireEvent.click(alert)
+  expect(alert).toHaveAttribute("aria-checked", "false")
+  fireEvent.click(alert)
+  expect(alert).toHaveAttribute("aria-checked", "true")
+  expect(screen.queryByLabelText(i18n.t("automation.larkDeliveryMode"))).toBeNull()
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /confirm/i }))
+  })
+  expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+    larkNotify: false,
+    larkTargets: [],
+    larkAlertOnFailure: true
+  })
+})
+
+test("private failure alerts display the signed-in user separately from result recipients", async () => {
+  larkApi.status.mockResolvedValue(CLI_READY)
+  larkApi.auth.mockResolvedValue(SIGNED_IN)
+  renderDialog()
+  await screen.findByRole("button", { name: "Remove 测试同学" })
+  fireEvent.click(screen.getByRole("switch", { name: "Bot broadcast" }))
+
+  expect(screen.getByText(i18n.t("automation.larkAlertSelf", { name: "测试同学" }))).toBeTruthy()
+  expect(screen.getByRole("switch", { name: i18n.t("automation.larkAlertOnFailure") })).toHaveAttribute(
+    "aria-checked",
+    "true"
+  )
+  expect(screen.queryByRole("button", { name: /add recipient/i })).toBeNull()
 })
 
 test("a task without a project folder opens the required-field reminder and cannot be submitted", async () => {
@@ -346,19 +592,15 @@ test("a new task pushes to Lark by default, addressed to the signed-in user", as
 
   // 默认开：不用点任何东西，收件人就是授权人本人。
   await waitFor(() =>
-    expect(screen.getByRole("switch", { name: "Bot broadcast" }).getAttribute("aria-checked")).toBe(
-      "true"
-    )
+    expect(screen.getByRole("switch", { name: "Bot broadcast" }).getAttribute("aria-checked")).toBe("true")
   )
   expect(screen.getByLabelText("Send as")).toBeTruthy()
-  expect(screen.getByLabelText("Message format")).toHaveValue("markdown")
+  expect(screen.getByLabelText(i18n.t("automation.fieldLarkFormat"))).toHaveValue("markdown")
   // 收件人是异步补进来的（读 CLI 登录态 → 自动填本人），提交前等 chip 出现，别在两次更新之间点。
   await waitFor(() => expect(screen.getByText("测试同学")).toBeTruthy())
-  expect(screen.getByRole("switch", { name: "Send to me as the agent" }).getAttribute("aria-checked")).toBe(
-    "true"
-  )
+  expect(screen.getByRole("switch", { name: "Send to me as the agent" }).getAttribute("aria-checked")).toBe("true")
 
-  fireEvent.change(screen.getByLabelText("Message format"), { target: { value: "text" } })
+  fireEvent.change(screen.getByLabelText(i18n.t("automation.fieldLarkFormat")), { target: { value: "text" } })
 
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: /confirm/i }))
@@ -369,6 +611,19 @@ test("a new task pushes to Lark by default, addressed to the signed-in user", as
     larkMessageFormat: "text",
     larkTargets: [{ id: "ou_self", name: "测试同学", kind: "user" }]
   })
+})
+
+test("the message format explains native rich-text capabilities and changes its hint for literal text", async () => {
+  larkApi.status.mockResolvedValue(CLI_READY)
+  larkApi.auth.mockResolvedValue(SIGNED_IN)
+  renderDialog()
+  const format = await screen.findByLabelText(i18n.t("automation.fieldLarkFormat"))
+  expect(format).toHaveValue("markdown")
+  expect(screen.getByRole("option", { name: "Feishu rich text (recommended)" })).toBeTruthy()
+  expect(screen.getByText(/Only changes rendering in Feishu.*tables and links/)).toBeTruthy()
+  fireEvent.change(format, { target: { value: "text" } })
+  expect(screen.getByText(/Markdown markers remain literal/)).toBeTruthy()
+  expect(screen.queryByText(/Only changes rendering in Feishu.*tables and links/)).toBeNull()
 })
 
 test("the self-delivery switch removes and restores the signed-in user", async () => {
@@ -425,9 +680,7 @@ test("switching to user identity starts the send_as_user authorization flow", as
   )
   fireEvent.click(screen.getByRole("switch", { name: "Use user identity" }))
 
-  await waitFor(() =>
-    expect(larkApi.login).toHaveBeenCalledWith({ scopes: ["im:message.send_as_user"] })
-  )
+  await waitFor(() => expect(larkApi.login).toHaveBeenCalledWith({ scopes: ["im:message.send_as_user"] }))
   await waitFor(() =>
     expect(screen.getByRole("switch", { name: "Use user identity" }).getAttribute("aria-checked")).toBe("true")
   )
@@ -479,9 +732,7 @@ test("new tasks no longer offer or persist a private empty-report notice", async
   const { onSubmit } = renderDialog()
   await fillRequiredFields()
   await waitFor(() =>
-    expect(screen.getByRole("switch", { name: "Bot broadcast" }).getAttribute("aria-checked")).toBe(
-      "true"
-    )
+    expect(screen.getByRole("switch", { name: "Bot broadcast" }).getAttribute("aria-checked")).toBe("true")
   )
   expect(screen.queryByRole("switch", { name: "Notify me privately when there is no report body" })).toBeNull()
   const confirm = screen.getByRole<HTMLButtonElement>("button", { name: /confirm/i })
@@ -530,9 +781,7 @@ test("the recipient list stays folded until 添加对象 is clicked, and each op
   renderDialog()
 
   await waitFor(() =>
-    expect(screen.getByRole("switch", { name: "Bot broadcast" }).getAttribute("aria-checked")).toBe(
-      "true"
-    )
+    expect(screen.getByRole("switch", { name: "Bot broadcast" }).getAttribute("aria-checked")).toBe("true")
   )
   // 折叠态：只有已选目标 + 添加对象这一个按钮，没有 tab / 搜索框，也还没去问 CLI 要群列表。
   expect(screen.queryByText("Chats")).toBeNull()

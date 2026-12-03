@@ -6,6 +6,7 @@ import { MENU_HIGHLIGHT, NavigationItemButton, NavigationStack } from "@alwith/m
 import { listen } from "@tauri-apps/api/event"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import {
+  ActivityIcon,
   CloudIcon,
   Code2Icon,
   ContrastIcon,
@@ -26,24 +27,30 @@ import { AuxWindowShell } from "@/components/alwith-ui/aux-window-shell"
 import { Pane } from "@/components/alwith-ui/pane"
 import { DriveSettings } from "@/features/drive/drive"
 import { useDriveVisible } from "@/features/drive/use-drive-visible"
-import { useDriveEnabledPreference } from "@/lib/drive-visible-preference"
 import { ExtensionSettingsContent, ExtensionSettingsNavigation } from "@/features/extensions/extension-outlets"
 import { ExtensionMount } from "@/features/extensions/extension-view"
 import { useExtensions } from "@/features/extensions/use-extensions"
 import { MobileSection } from "@/features/mobile/mobile-section"
 import { EditorSettingsSection } from "@/features/workspace/editor-settings-dialog"
-import { SETTINGS_CHANGE_TAB, SETTINGS_RESET_SCROLL, type SettingsNavigation, type SettingsSection } from "@/lib/window-manager"
+import { useDriveEnabledPreference } from "@/lib/drive-visible-preference"
+import {
+  SETTINGS_CHANGE_TAB,
+  SETTINGS_RESET_SCROLL,
+  type SettingsNavigation,
+  type SettingsSection
+} from "@/lib/window-manager"
 
+import { useAccentDataAttribute } from "./accent-store"
 import { AboutSection } from "./sections/about-section"
 import { AccountSection } from "./sections/account-section"
 import { AppearanceSection } from "./sections/appearance-section"
 import { ComputerSection } from "./sections/computer-section"
+import { DiagnosticsSection } from "./sections/diagnostics-section"
 import { GeneralSection } from "./sections/general-section"
 import { ProviderSection } from "./sections/provider-section"
 import { SettingsPageHeader } from "./sections/shared"
 import { TrackpadRow } from "./sections/trackpad-row"
 import { VoiceSection } from "./sections/voice-section"
-import { useAccentDataAttribute } from "./accent-store"
 import "./settings.css"
 
 const ICONS: Record<SettingsSection, typeof InfoIcon> = {
@@ -51,6 +58,7 @@ const ICONS: Record<SettingsSection, typeof InfoIcon> = {
   account: UserIcon,
   computer: MonitorIcon,
   drive: CloudIcon,
+  diagnostics: ActivityIcon,
   general: SlidersHorizontalIcon,
   trackpad: TouchpadIcon,
   editor: Code2Icon,
@@ -64,9 +72,12 @@ const ICONS: Record<SettingsSection, typeof InfoIcon> = {
  *  what can ALWith do, and what am I running. */
 const SECTION_GROUPS: Array<{ label: string; sections: SettingsSection[] }> = [
   { label: "settings.groupAccount", sections: ["account", "mobile"] },
-  { label: "settings.groupPreferences", sections: ["general", "appearance", "editor", "voice", "trackpad", "computer"] },
+  {
+    label: "settings.groupPreferences",
+    sections: ["general", "appearance", "editor", "voice", "trackpad", "computer"]
+  },
   { label: "settings.groupCapabilities", sections: ["provider", "drive"] },
-  { label: "settings.groupSystem", sections: ["about"] }
+  { label: "settings.groupSystem", sections: ["diagnostics", "about"] }
 ]
 
 const KNOWN_SECTIONS = SECTION_GROUPS.flatMap((group) => group.sections)
@@ -170,6 +181,8 @@ export function SettingsPage() {
             return <MobileSection />
           case "computer":
             return <ComputerSection />
+          case "diagnostics":
+            return <DiagnosticsSection />
           case "trackpad":
             return <TrackpadRow />
           case "general":
@@ -190,7 +203,8 @@ export function SettingsPage() {
     extensionSection === null
       ? undefined
       : host.views.find((view) => view.id === extensionSection && view.kind === "settingsPages")
-  const pageTitle = extensionSection === null ? t(`settings.${section}`) : (extensionView?.title ?? t("extensions.unavailable"))
+  const pageTitle =
+    extensionSection === null ? t(`settings.${section}`) : (extensionView?.title ?? t("extensions.unavailable"))
   // Extension pages ship their own copy; only the built-in sections have a written purpose line.
   const pageDesc = extensionSection === null ? t(`settings.${section}Desc`) : undefined
 

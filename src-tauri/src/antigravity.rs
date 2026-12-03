@@ -161,7 +161,7 @@ enum TurnEvent {
     /// A tool the official Agent started/completed. Forwarded to the host to render a tool card.
     ToolCall {
         #[serde(rename = "toolCall")]
-        _tool_call: Value,
+        tool_call: Value,
     },
     ToolCallUpdate {
         #[serde(rename = "toolCall")]
@@ -253,7 +253,10 @@ pub(crate) fn register_router_route() {
     crate::bridge::register_antigravity_route(gateway_id());
 }
 
-fn dispatch_event(pending: &Pending, value: Value) {
+fn dispatch_event(pending: &Pending, mut value: Value) {
+    if value["type"] == "tool_call" && value["toolCall"]["callId"].as_str().is_none() {
+        value["type"] = json!("tool_call_update");
+    }
     let Some(id) = value["requestId"].as_str().map(str::to_owned) else { return };
     let Ok(event) = serde_json::from_value::<TurnEvent>(value) else { return };
     let sender = {
@@ -261,8 +264,11 @@ fn dispatch_event(pending: &Pending, value: Value) {
         match event {
             TurnEvent::Delta { .. } => pending.get(&id).cloned(),
             TurnEvent::Done { .. } | TurnEvent::Error { .. } => pending.remove(&id),
-            // Tool events belong to native Agent turns; gateway turns are text-only.
-            TurnEvent::ToolCall { .. } | TurnEvent::ToolCallUpdate { .. } => None,
+            // A tool call is the terminal output of this Responses request. Remove only this
+            // request's receiver; the Bun bridge keeps the ACP prompt alive until the next
+            // function_call_output arrives. This is the router's single tool execution path.
+            TurnEvent::ToolCall { .. } => pending.remove(&id),
+            TurnEvent::ToolCallUpdate { .. } => pending.get(&id).cloned(),
         }
     };
     if let Some(sender) = sender {
@@ -270,7 +276,9 @@ fn dispatch_event(pending: &Pending, value: Value) {
     }
 }
 
-fn start_turn(app: &AppHandle, model: &str, effort: Option<&str>, prompt: Vec<Value>) -> Result<Turn, String> {
+fn start_turn(
+    app: &AppHandle, model: &str, effort: Option<&str>, prompt: Vec<Value>, tools: Vec<Value>, tool_results: Vec<Value>,
+) -> Result<Turn, String> {
     let state = app.state::<AntigravityBridge>();
     let mut guard = state.process.lock().map_err(|error| error.to_string())?;
     start_bridge(app, &mut guard)?;
@@ -278,7 +286,10 @@ fn start_turn(app: &AppHandle, model: &str, effort: Option<&str>, prompt: Vec<Va
     let id = uuid::Uuid::new_v4().to_string();
     let (sender, events) = mpsc::channel();
     process.pending.lock().unwrap().insert(id.clone(), sender);
-    let result = process.send(&json!({"type":"turn", "requestId":id, "model":model, "effort":effort, "prompt":prompt}));
+    let result = process.send(&json!({
+        "type":"turn", "requestId":id, "model":model, "effort":effort, "prompt":prompt,
+        "tools":tools, "toolResults":tool_results
+    }));
     if let Err(error) = result {
         process.pending.lock().unwrap().remove(&id);
         return Err(error);
@@ -507,6 +518,25 @@ mod tests {
         assert!(matches!(first_events.try_recv().unwrap(), TurnEvent::Done { .. }));
         assert!(!pending.lock().unwrap().contains_key("first"));
         assert!(pending.lock().unwrap().contains_key("second"));
+    }
+
+    #[test]
+    fn tool_activity_cannot_terminate_a_responses_request_or_execute_a_tool() {
+        let pending = Pending::default();
+        let (sender, events) = mpsc::channel();
+        pending.lock().unwrap().insert("run".into(), sender);
+        dispatch_event(
+            &pending,
+            json!({"type":"tool_call", "requestId":"run", "toolCall":{"toolCallId":"sdk-progress", "name":"codex-tools_exec"}}),
+        );
+        assert!(matches!(events.try_recv().unwrap(), TurnEvent::ToolCallUpdate { .. }));
+        assert!(pending.lock().unwrap().contains_key("run"));
+        dispatch_event(
+            &pending,
+            json!({"type":"tool_call", "requestId":"run", "toolCall":{"callId":"call-mcp", "name":"exec", "arguments":"{}"}}),
+        );
+        assert!(matches!(events.try_recv().unwrap(), TurnEvent::ToolCall { .. }));
+        assert!(!pending.lock().unwrap().contains_key("run"));
     }
 
     #[test]

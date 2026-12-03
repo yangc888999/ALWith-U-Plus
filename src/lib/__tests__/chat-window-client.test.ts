@@ -12,6 +12,97 @@ import { DesktopCodexClient } from "../desktop-client"
 const initialFiles = vi.hoisted(() => vi.fn())
 vi.mock("../initial-file-results", () => ({ initialFileResults: initialFiles }))
 
+test("floating recall forwards the explicit session and native turn to the owner", async () => {
+  const fake = createFakeAgent()
+  const owner = new CodexClient(() => Promise.resolve(new FakeHubPort(() => fake.app)), {
+    agentId: "codex", launch: { engine: "codex" }
+  })
+  const transport = eventBus()
+  const stop = await serveChatClient(owner, transport)
+  const remote = new RemoteChatClient(transport)
+  const recall = vi.spyOn(owner, "retractMessage").mockResolvedValue({ replayed: true })
+  try {
+    await owner.connect()
+    await remote.connect()
+    expect(await remote.retractMessage("explicit-session", "explicit-turn")).toEqual({ replayed: true })
+    expect(recall).toHaveBeenCalledExactlyOnceWith("explicit-session", "explicit-turn")
+  } finally {
+    remote.disconnect()
+    stop()
+    owner.disconnect()
+  }
+})
+
+test("floating state excludes other windows' full transcripts while retaining the shared session list", async () => {
+  const fake = createFakeAgent()
+  const owner = new CodexClient(() => Promise.resolve(new FakeHubPort(() => fake.app)), {
+    agentId: "codex",
+    launch: { engine: "codex" }
+  })
+  const transport = eventBus()
+  const stop = await serveChatClient(owner, transport)
+  const remote = new RemoteChatClient(transport)
+  try {
+    await owner.connect()
+    const mainIds: string[] = []
+    for (let index = 0; index < 12; index++) {
+      const id = await owner.newSession(`/tmp/main-heavy-${index}`)
+      mainIds.push(id)
+      await fake.pushUpdate(id, {
+        sessionUpdate: "agent_message",
+        messageId: `heavy-${index}`,
+        content: [{ type: "text", text: "main-only-history ".repeat(2048) }]
+      })
+    }
+    await remote.connect()
+    expect(Object.values(remote.state.sessions).every((session) => session.items.length === 0)).toBe(true)
+    expect(mainIds.every((id) => remote.state.sessionList.some((row) => row.sessionId === id))).toBe(true)
+    const floating = await remote.newSession("/tmp/floating-only")
+    expect(remote.session(floating).attached).toBe(true)
+    expect(JSON.stringify(remote.state.sessions)).not.toContain("main-only-history")
+    await owner.open(floating, "/tmp/floating-only", "main")
+    await vi.waitFor(() => expect(remote.state.sessionWindows[floating]).toBe("main"))
+    expect(remote.session(floating).items).toEqual([])
+    expect(owner.holds(floating)).toBe(true)
+  } finally {
+    remote.disconnect()
+    stop()
+    owner.disconnect()
+  }
+})
+
+test("unrelated streamed text does not emit floating-window state frames", async () => {
+  const fake = createFakeAgent()
+  const owner = new CodexClient(() => Promise.resolve(new FakeHubPort(() => fake.app)), {
+    agentId: "codex",
+    launch: { engine: "codex" }
+  })
+  const transport = eventBus()
+  const emit = vi.spyOn(transport, "emitTo")
+  const stop = await serveChatClient(owner, transport)
+  const remote = new RemoteChatClient(transport)
+  try {
+    await owner.connect()
+    const id = await owner.newSession("/tmp/main-stream")
+    await remote.connect()
+    const frames = () => emit.mock.calls.filter((call) => call[1] === "chat:client-state").length
+    const before = frames()
+    await fake.pushUpdate(id, {
+      sessionUpdate: "agent_message",
+      messageId: "large-main-answer",
+      content: [{ type: "text", text: "background-token ".repeat(4096) }]
+    })
+    await vi.waitFor(() => expect(owner.session(id).items.length).toBeGreaterThan(0))
+    await Promise.resolve()
+    expect(frames()).toBe(before)
+    expect(remote.session(id).items).toEqual([])
+  } finally {
+    remote.disconnect()
+    stop()
+    owner.disconnect()
+  }
+})
+
 test("floating file completion delegates both empty and typed queries to the main owner", async () => {
   const fake = createFakeAgent()
   const port = new FakeHubPort(() => fake.app)
@@ -69,7 +160,8 @@ function eventBus(): ChatEvents {
 test("a floating model pick is visible in both windows without changing the running turn", async () => {
   const fake = createFakeAgent()
   const owner = new CodexClient(() => Promise.resolve(new FakeHubPort(() => fake.app)), {
-    agentId: "codex", launch: { engine: "codex" }
+    agentId: "codex",
+    launch: { engine: "codex" }
   })
   const transport = eventBus()
   const stop = await serveChatClient(owner, transport)
@@ -325,7 +417,8 @@ test("floating rename and delete target only the explicit session and synchroniz
     expect(fake.deleted.has(mainId)).toBe(false)
     expect(owner.state.sessions[floatingId]).toBeUndefined()
     expect(remote.state.sessions[floatingId]).toBeUndefined()
-    expect(remote.session(mainId)).toEqual(owner.session(mainId))
+    expect(remote.session(mainId).items).toEqual([])
+    expect(remote.state.sessionList.some((session) => session.sessionId === mainId)).toBe(true)
     expect(port.started).toEqual(["codex"])
   } finally {
     remote.disconnect()

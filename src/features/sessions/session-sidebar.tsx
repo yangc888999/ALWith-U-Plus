@@ -862,6 +862,8 @@ function SidebarPanels({
                             trigger={header}
                             onSelect={onSelect}
                             onNewChat={() => onNewProjectChat(cwd)}
+                            showSessions={false}
+                            onExitProject={onNewChat}
                           />
                           {cwd === pendingGroup && pendingRow}
                         </>

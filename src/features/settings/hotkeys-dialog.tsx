@@ -49,7 +49,7 @@ export function HotkeysDialog({ open, onOpenChange }: { open: boolean; onOpenCha
         <DialogHeader>
           <DialogTitle>{t("shortcuts.title")}</DialogTitle>
         </DialogHeader>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid max-h-[70vh] grid-cols-1 gap-4 overflow-y-auto sm:grid-cols-2">
           {groups.map((group) => (
             <div key={group.title}>
               <div className="mb-2 text-xs font-semibold tracking-wider text-muted-foreground uppercase">

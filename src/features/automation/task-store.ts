@@ -203,11 +203,15 @@ function coerceTask(raw: unknown): ScheduledTask | null {
   return {
     id: value.id,
     folderLocked:
-      value.folderLocked === true ||
-      (typeof value.monitorSessionId === "string" && value.monitorSessionId !== ""),
+      value.folderLocked === true || (typeof value.monitorSessionId === "string" && value.monitorSessionId !== ""),
     name: value.name,
     prompt: typeof value.prompt === "string" ? value.prompt : "",
     promptFile: typeof value.promptFile === "string" ? value.promptFile : "",
+    instruction: typeof value.instruction === "string" ? value.instruction : "",
+    larkDeliveryMode: value.larkDeliveryMode === "artifact" ? "artifact" : "summary",
+    larkRequireImages: value.larkRequireImages === true,
+    larkRequiredSections: typeof value.larkRequiredSections === "string" ? value.larkRequiredSections : "",
+    larkAlertOnFailure: value.larkAlertOnFailure !== false,
     cwd: typeof value.cwd === "string" ? value.cwd : "",
     fullAccess: value.fullAccess === true,
     // Tasks saved before model selection existed simply follow the session default.
@@ -275,7 +279,26 @@ function coerceRun(raw: unknown): RunRecord | null {
     sessionId: typeof value.sessionId === "string" ? value.sessionId : null,
     error: typeof value.error === "string" ? value.error : null,
     needsAuth: value.needsAuth === true,
-    deliveries
+    deliveries,
+    imagePaths: Array.isArray(value.imagePaths)
+      ? value.imagePaths.filter((path): path is string => typeof path === "string")
+      : [],
+    alertDelivery: coerceAlertDelivery(value.alertDelivery)
+  }
+}
+
+function coerceAlertDelivery(raw: unknown): DeliveryReceipt | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined
+  const value = raw as Record<string, unknown>
+  if (value.kind !== "user" || typeof value.targetId !== "string" || typeof value.targetName !== "string")
+    return undefined
+  if (value.status !== "sent" && value.status !== "failed" && value.status !== "skipped") return undefined
+  return {
+    targetId: value.targetId,
+    targetName: value.targetName,
+    kind: "user",
+    status: value.status,
+    error: typeof value.error === "string" ? value.error : null
   }
 }
 
@@ -289,7 +312,7 @@ function parseState(raw: unknown): AutomationState {
       ? parsed.tasks.map(coerceTask).filter((t): t is ScheduledTask => t !== null)
       : []
     const runs = Array.isArray(parsed.runs) ? parsed.runs.map(coerceRun).filter((r): r is RunRecord => r !== null) : []
-    return { tasks, runs }
+    return { tasks, runs: capRuns(runs) }
   } catch {
     // 配额错误或旧版本写入的坏数据：当作空状态，不阻塞 UI。
     return emptyState()
@@ -308,14 +331,10 @@ function load(): AutomationState {
 let snapshot: AutomationState = load()
 const listeners = new Set<() => void>()
 
-/** 原生写入串行化：连续两次提交不能乱序落到 KV，否则最后一次可能被旧值覆盖。 */
-let remoteWrites: Promise<void> = Promise.resolve()
+let remoteWriteActive = false
+let queuedRemoteState: AutomationState | null = null
 
-/**
- * 已排队但尚未落地的本地写入数。`applyRemote` 用它判断「手里的远端快照是否已经过时」：
- * 只要还有本地写入在途，内存里的状态就比这次读更新，用远端整份替换只会把排期推进 / 运行
- * 记录回滚（见 applyRemote 的注释）。归零由每条写入自己的 finally 负责，串行链保证计数准确。
- */
+/** An in-flight or coalesced local write blocks stale remote snapshots until the writer drains. */
 let pendingWrites = 0
 
 /** 启动那次 KV 读取的 in-flight promise；见 whenHydrated() 的注释。null = 还没开始读。 */
@@ -328,16 +347,25 @@ function persist(): void {
   } catch {
     // 存储不可用或写满：内存副本仍服务本次会话。
   }
-  pendingWrites += 1
-  remoteWrites = remoteWrites
-    .then(async () => {
-      const module = await remote()
-      await module?.writeRemoteState(state)
-    })
-    .catch(() => undefined)
-    .finally(() => {
-      pendingWrites -= 1
-    })
+  queuedRemoteState = state
+  pendingWrites = 1
+  if (remoteWriteActive) return
+  remoteWriteActive = true
+  void (async () => {
+    try {
+      while (queuedRemoteState !== null) {
+        const latest = queuedRemoteState
+        queuedRemoteState = null
+        try {
+          const module = await remote()
+          await module?.writeRemoteState(latest)
+        } catch {}
+      }
+    } finally {
+      remoteWriteActive = false
+      pendingWrites = 0
+    }
+  })()
 }
 
 function commit(next: AutomationState): void {
@@ -543,9 +571,7 @@ export function setTaskMonitorSession(taskId: string, sessionId: string): void {
   commit({
     ...snapshot,
     tasks: snapshot.tasks.map((task) =>
-      task.id === taskId
-        ? { ...task, monitorSessionId: sessionId, folderLocked: true, updatedAt: Date.now() }
-        : task
+      task.id === taskId ? { ...task, monitorSessionId: sessionId, folderLocked: true, updatedAt: Date.now() } : task
     )
   })
 }
@@ -571,7 +597,7 @@ export function setTaskEnabled(id: string, enabled: boolean): void {
 export function markTaskFired(id: string, at: number = Date.now()): void {
   const existing = getTask(id)
   if (existing === undefined) return
-  const next = nextRunAt(existing, at)
+  const next = existing.repeat === "once" ? null : nextRunAt(existing, at)
   const enabled = existing.repeat === "once" ? false : existing.enabled
   commit({
     ...snapshot,
@@ -716,7 +742,9 @@ export function finishAutomationRun(result: AutomationRunResult): void {
                 summary: result.summary,
                 sessionId: result.sessionId,
                 error: result.error,
-                deliveries: result.deliveries
+                deliveries: result.deliveries,
+                alertDelivery: result.alertDelivery,
+                imagePaths: result.imagePaths
               }
             : run
         )
@@ -735,7 +763,9 @@ export function finishAutomationRun(result: AutomationRunResult): void {
     summary: result.summary,
     sessionId: result.sessionId,
     error: result.error,
-    deliveries: result.deliveries
+    deliveries: result.deliveries,
+    alertDelivery: result.alertDelivery,
+    imagePaths: result.imagePaths
   }
   commit({ ...snapshot, runs: capRuns([record, ...snapshot.runs]) })
 }

@@ -13,7 +13,7 @@ function WorkspaceExample({ width = 1200 }: { width?: number }): ReactNode {
   const [maximized, setMaximized] = useState(false)
   const [treeVisible, setTreeVisible] = useState(true)
   return (
-    <div className="flex h-[700px] flex-col bg-sidebar p-1 text-foreground" style={{ width }}>
+    <div className="flex h-[700px] flex-col bg-sidebar p-1 text-foreground" style={{ width, maxWidth: "100%" }}>
       <Button onClick={() => setVisible(true)}>Open preview</Button>
       <WorkspacePanels
         visible={visible}

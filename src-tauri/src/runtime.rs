@@ -16,6 +16,63 @@ use tauri3_specta::Event;
 const READY_TIMEOUT: Duration = Duration::from_secs(20);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 
+#[derive(Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeDiagnostics {
+    pub engine_online: bool,
+    pub runtime_processes: u32,
+    pub runtime_rss_bytes: u64,
+    pub codex_processes: u32,
+    pub codex_rss_bytes: u64,
+}
+
+#[cfg(unix)]
+fn process_metrics() -> (u32, u64, u32, u64) {
+    let Ok(output) = std::process::Command::new("ps").args(["-axo", "comm=,rss="]).output() else {
+        return (0, 0, 0, 0);
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut runtime = (0u32, 0u64);
+    let mut codex = (0u32, 0u64);
+    for line in text.lines() {
+        let Some((command, rss)) = line.rsplit_once(char::is_whitespace) else {
+            continue;
+        };
+        let Ok(rss_kib) = rss.trim().parse::<u64>() else { continue };
+        let command = command.trim();
+        if command.ends_with("alwith-runtime") {
+            runtime.0 = runtime.0.saturating_add(1);
+            runtime.1 = runtime.1.saturating_add(rss_kib.saturating_mul(1024));
+        } else if command.ends_with("/codex") || command == "codex" {
+            codex.0 = codex.0.saturating_add(1);
+            codex.1 = codex.1.saturating_add(rss_kib.saturating_mul(1024));
+        }
+    }
+    (runtime.0, runtime.1, codex.0, codex.1)
+}
+
+#[cfg(not(unix))]
+fn process_metrics() -> (u32, u64, u32, u64) {
+    (0, 0, 0, 0)
+}
+
+#[tauri3_specta::command]
+pub async fn runtime_diagnostics(state: State<'_, RuntimeState>) -> Result<RuntimeDiagnostics, String> {
+    let engine_online = state.current().is_ok();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (runtime_processes, runtime_rss_bytes, codex_processes, codex_rss_bytes) = process_metrics();
+        RuntimeDiagnostics {
+            engine_online,
+            runtime_processes,
+            runtime_rss_bytes,
+            codex_processes,
+            codex_rss_bytes,
+        }
+    })
+    .await
+    .map_err(|error| format!("runtime diagnostics task failed: {error}"))
+}
+
 #[derive(Default)]
 pub struct RuntimeState {
     connections: Mutex<HashMap<String, String>>,
@@ -94,14 +151,28 @@ impl RuntimeState {
 /// codex fixes its provider per process, so switching providers only takes effect after the
 /// engine respawns. This closes the current engine (the webview then calls connect(), which
 /// starts a fresh one), leaving the app window, settings and layout untouched.
+async fn teardown_engine(app: &AppHandle) {
+    crate::power::sync(app, false);
+    if let Err(error) = app.state::<alwith_computer::ComputerHost>().stop_current().await {
+        log::error!("Computer cleanup after Runtime exit failed: {error}");
+    }
+    app.state::<crate::computer::ComputerGateway>().gateway.stop_all();
+}
+
 #[tauri3_specta::command]
-pub async fn restart_runtime_engine(state: State<'_, RuntimeState>) -> Result<(), String> {
+pub async fn restart_runtime_engine(app: AppHandle, state: State<'_, RuntimeState>) -> Result<(), String> {
     let client = state.client.lock().unwrap().take();
     if let Some(client) = client {
         client.close(SHUTDOWN_GRACE).await;
     }
+    teardown_engine(&app).await;
+    crate::providers::repair_router_provider();
     state.shutdown_complete.store(false, Ordering::Release);
     log::info!("Runtime engine closed for a provider switch");
+    // The event loop intentionally ignores clients that this state no longer owns. A manual
+    // restart removes ownership before the close event arrives, so it must publish the same
+    // invalidation here or webviews keep a port for an engine that no longer exists.
+    let _ = RuntimeExit { code: None, signal: None }.emit(&app);
     // The webview reconnects next (its connect() owns the runtime identity); spawning another one
     // here replaced the window connection and every later request failed with that error.
     Ok(())
@@ -393,11 +464,7 @@ pub async fn runtime_start(
             for event in burst {
                 match event {
                     ClientEvent::Closed { reason } => {
-                        crate::power::sync(&app, false);
-                        if let Err(error) = app.state::<alwith_computer::ComputerHost>().stop_current().await {
-                            log::error!("Computer cleanup after Runtime exit failed: {error}");
-                        }
-                        app.state::<crate::computer::ComputerGateway>().gateway.stop_all();
+                        teardown_engine(&app).await;
                         if !lines.is_empty() {
                             let _ = RuntimeLines(std::mem::take(&mut lines)).emit(&app);
                         }

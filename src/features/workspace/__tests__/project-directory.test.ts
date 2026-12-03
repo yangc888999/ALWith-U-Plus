@@ -15,6 +15,8 @@ import { primeQuickChatRoot } from "@/lib/quick-chat"
 
 import {
   bindProjectDirectory,
+  clearProjectDirectory,
+  DRAFT_DIRECTORY_KEY,
   isGroupsRoot,
   projectDirectoryFor,
   resolveProjectDirectory,
@@ -24,6 +26,19 @@ import {
 
 const MEETING = "/Users/me/Documents/ALWith/groups/定价会"
 const GROUPS_ROOT = "/Users/me/Documents/ALWith/groups"
+
+test("welcome drops only the draft project binding and not existing conversation directories", () => {
+  bindProjectDirectory(DRAFT_DIRECTORY_KEY, "/projects/old-draft")
+  bindProjectDirectory("retained-history", "/projects/history")
+  const { result } = renderHook(() => useBoundProjectDirectory(DRAFT_DIRECTORY_KEY))
+  expect(result.current?.directory).toBe("/projects/old-draft")
+  act(() => clearProjectDirectory(DRAFT_DIRECTORY_KEY))
+  expect(result.current).toBeNull()
+  expect(resolveProjectDirectory({ sessionId: null, sessionCwd: null, lastDirectory: null }).directory).toBeNull()
+  expect(projectDirectoryFor("retained-history")?.directory).toBe("/projects/history")
+  act(() => clearProjectDirectory(DRAFT_DIRECTORY_KEY))
+  expect(result.current).toBeNull()
+})
 
 beforeEach(() => {
   // Bindings are module-level; each case uses its own key so no case inherits another's setup.
@@ -86,9 +101,11 @@ test("a quick-chat directory is temporary and never falls through to a stale pro
 test("a conversation's own quick-chat folder is locatable; the root never is", async () => {
   await primeQuickChatRoot()
   const own = "/Users/me/Documents/ALwith/Chat/2026-11-22 10-00-00"
-  expect(
-    resolveProjectDirectory({ sessionId: "chat-own", sessionCwd: own, lastDirectory: "/other/project" })
-  ).toEqual({ directory: own, groupId: null, reason: "temporary" })
+  expect(resolveProjectDirectory({ sessionId: "chat-own", sessionCwd: own, lastDirectory: "/other/project" })).toEqual({
+    directory: own,
+    groupId: null,
+    reason: "temporary"
+  })
   expect(shouldOpenFourColumns({ boundDirectory: null, sessionCwd: own, previewVisible: true })).toBe(false)
   expect(
     resolveProjectDirectory({
@@ -148,9 +165,9 @@ test("an invalid binding publishes a snapshot and a healed rebind replaces it", 
   expect(invalid?.directory).toBe(GROUPS_ROOT)
   expect(invalid?.invalid).toBe(true)
   // The reader must still see `invalid`, not a silently valid project.
-  expect(resolveProjectDirectory({ sessionId: "invalid-snapshot", sessionCwd: null, lastDirectory: "/projects/a" }).reason).toBe(
-    "invalid"
-  )
+  expect(
+    resolveProjectDirectory({ sessionId: "invalid-snapshot", sessionCwd: null, lastDirectory: "/projects/a" }).reason
+  ).toBe("invalid")
   act(() => bindProjectDirectory("invalid-snapshot", MEETING, "g1"))
   expect(result.current).not.toBe(invalid)
   expect(result.current?.invalid).toBeUndefined()
@@ -164,15 +181,11 @@ test("an invalid binding publishes a snapshot and a healed rebind replaces it", 
 // and even then the 显示预览栏 preference wins. `lastDirectory` is deliberately not an input here.
 describe("shouldOpenFourColumns", () => {
   test("a first launch with nothing bound stays two columns", () => {
-    expect(
-      shouldOpenFourColumns({ boundDirectory: null, sessionCwd: null, previewVisible: true })
-    ).toBe(false)
+    expect(shouldOpenFourColumns({ boundDirectory: null, sessionCwd: null, previewVisible: true })).toBe(false)
   })
 
   test("a plain chat session with no explicit directory stays two columns", () => {
-    expect(
-      shouldOpenFourColumns({ boundDirectory: null, sessionCwd: null, previewVisible: true })
-    ).toBe(false)
+    expect(shouldOpenFourColumns({ boundDirectory: null, sessionCwd: null, previewVisible: true })).toBe(false)
   })
 
   test("an explicitly picked project opens four only when the preview preference is on", () => {
@@ -182,9 +195,7 @@ describe("shouldOpenFourColumns", () => {
   })
 
   test("a session's own cwd counts as an explicit project", () => {
-    expect(
-      shouldOpenFourColumns({ boundDirectory: null, sessionCwd: MEETING, previewVisible: true })
-    ).toBe(true)
+    expect(shouldOpenFourColumns({ boundDirectory: null, sessionCwd: MEETING, previewVisible: true })).toBe(true)
   })
 
   test("temporary chats never open four; the quick-chat root and Groups root never do", async () => {
@@ -197,12 +208,10 @@ describe("shouldOpenFourColumns", () => {
         previewVisible: true
       })
     ).toBe(false)
-    expect(
-      shouldOpenFourColumns({ boundDirectory: QUICK_CHAT_ROOT, sessionCwd: null, previewVisible: true })
-    ).toBe(false)
-    expect(
-      shouldOpenFourColumns({ boundDirectory: null, sessionCwd: GROUPS_ROOT, previewVisible: true })
-    ).toBe(false)
+    expect(shouldOpenFourColumns({ boundDirectory: QUICK_CHAT_ROOT, sessionCwd: null, previewVisible: true })).toBe(
+      false
+    )
+    expect(shouldOpenFourColumns({ boundDirectory: null, sessionCwd: GROUPS_ROOT, previewVisible: true })).toBe(false)
   })
 
   test("an invalid directory opens the pane regardless, so the repair hint is reachable", () => {

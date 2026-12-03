@@ -61,7 +61,7 @@ function PreviewExample({ renderActions }: Pick<FileTreeProps, "renderActions">)
       {closed ? (
         <Button onClick={() => setClosed(false)}>Reopen preview</Button>
       ) : (
-        <div className="file-workspace-panel" style={{ height: 730, width: maximized ? "100%" : 748 }}>
+        <div className="file-workspace-panel" style={{ height: 730, width: maximized ? "100%" : 748, maxWidth: "100%" }}>
           <PreviewSurface
             treeVisible={treeVisible}
             onTreeVisibleChange={setTreeVisible}

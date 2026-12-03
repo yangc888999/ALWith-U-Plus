@@ -18,13 +18,13 @@ import { join, resolve } from "node:path"
 import { stageChromeBridge } from "@alwith/module-browser/stage"
 import { stageNative as stageNativeAuth } from "@alwith/native-auth/stage"
 import { stageNative as stageNativeComputer } from "@alwith/native-computer/stage"
+import { stageNative as stageNativeEnterprise } from "@alwith/native-enterprise/stage"
 import { stageNative as stageNativeExtension } from "@alwith/native-extension/stage"
 import { stageNative as stageNativeFs } from "@alwith/native-fs/stage"
 import { stageNative as stageNativeGamepad } from "@alwith/native-gamepad/stage"
 import { stageNative as stageNativeInstalledApps } from "@alwith/native-installed-apps/stage"
 import { stageNative as stageNativeMobile } from "@alwith/native-mobile/stage"
 import { stageNative as stageNativeVoice } from "@alwith/native-voice/stage"
-import { stageNative as stageNativeEnterprise } from "@alwith/native-enterprise/stage"
 import { stageRuntime } from "@alwith/runtime/stage"
 import { $ } from "bun"
 
@@ -198,6 +198,16 @@ const bootstrapBuild = await Bun.build({
 })
 if (!bootstrapBuild.success) throw new AggregateError(bootstrapBuild.logs, "Codex bootstrap bundling failed")
 await Bun.write(join(adapterDirectory, "codex-bootstrap.mjs"), bootstrapBuild.outputs[0])
+
+const antigravityBuild = await Bun.build({
+  entrypoints: [join(root, "scripts/antigravity-bridge.ts")],
+  target: "bun",
+  format: "esm"
+})
+if (!antigravityBuild.success) throw new AggregateError(antigravityBuild.logs, "Antigravity bridge bundling failed")
+const antigravityDirectory = join(root, "src-tauri/resources/antigravity")
+mkdirSync(antigravityDirectory, { recursive: true })
+await Bun.write(join(antigravityDirectory, "bridge.js"), antigravityBuild.outputs[0])
 
 // A small std-only proxy avoids bundling another copy of the Bun runtime.
 const launcherDestination = join(binaries, `alwith-codex-launcher-${triple}${target.exe}`)

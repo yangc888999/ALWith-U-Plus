@@ -79,10 +79,10 @@ export function HourActivityChart({
   const columnOf = new Map(heat.days.map((date, column) => [date, column]))
 
   return (
-    <div className="flex flex-col gap-5 py-2 sm:flex-row sm:items-start">
+    <div className="flex flex-col gap-5 py-2 @min-[34rem]/settings-card:flex-row @min-[34rem]/settings-card:items-start">
       {/* Radial clock: 24 rounded bars growing out of a quiet track ring. */}
       <div className="flex shrink-0 flex-col items-center gap-3">
-        <div className="relative" style={{ width: SIZE, height: SIZE }}>
+        <div className="relative aspect-square max-w-full" style={{ width: SIZE }}>
           <svg viewBox={`0 0 ${SIZE} ${SIZE}`} className="size-full" role="img" aria-label={t("usageReport.hourHeatmap")}>
             <circle
               cx={CENTER}

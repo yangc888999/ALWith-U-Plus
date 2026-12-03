@@ -1,11 +1,11 @@
 import type * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable"
+import { messageRecallTarget } from "./message-recall"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { toast } from "sonner"
 
 import { isEnterpriseModel } from "@/features/auth/enterprise-providers"
 import { CitationStreamFilter, withoutCitationMarkers } from "@/lib/citation-markers"
 import { companyModelConfig } from "@/lib/company-model-config"
-import { describeError } from "@/lib/error-text"
 import i18n from "@/lib/i18n"
 import { modelFastModeChoiceFor } from "@/lib/model-fast-mode"
 import { canonicalModelSelection, modelDisplayId, modelVendorId, sameModelIdentity } from "@/lib/model-identity"
@@ -46,6 +46,7 @@ import {
   isGroupedSelect,
   isSelectOption,
   isText,
+  type MessageItem,
   type RuntimeClient,
   type Session,
   type SessionRunState,
@@ -89,14 +90,16 @@ import {
   announceGroupSpeaker,
   clearGroupControl,
   groupControlFor,
+  groupDiscussionSnapshot,
   patchGroupDiscussion,
   setGroupPaused,
   subscribeGroupControl
 } from "@/lib/group-runtime"
-import { groupSessionKind, rememberGroupSessionRow, replaceGroupSessionRows } from "@/lib/group-sessions"
+import { groupSessionKind, groupSessionRows, rememberGroupSessionRow, replaceGroupSessionRows } from "@/lib/group-sessions"
 import { type PendingPlan, pendingPlanFor, setPendingPlan } from "@/lib/pending-plan"
 import {
   beginQueuedPrompt,
+  cancelQueuedPrompt,
   endQueuedPrompt,
   pauseQueuedPrompts,
   QueueCancelledError,
@@ -178,6 +181,8 @@ export type AppState = CodexClientState & {
   pendingEfforts: Record<string, { model: string; effort: string }>
   /** Window ownership survives switching the visible conversation; never persisted. */
   sessionWindows: Record<string, DraftOwner>
+  /** The conversation the floating window is rendering now; ownership may retain older chats. */
+  activeChatSession: string | null
   /** Only drafts created by this connection are eligible for automatic cleanup. */
   draftSessions: Record<string, DraftOwner>
 }
@@ -225,11 +230,29 @@ function stamp(): string {
 const STALE_RUN_STATE_MS = 60_000
 
 /**
- * A prompt normally enters ACP's running state almost immediately. If it remains idle beyond this
- * window, the upstream rejected or dropped it before ACP could publish that transition. Keeping
- * its prompt heartbeat then blocks model changes and queued messages behind a turn that never ran.
+ * A Runtime row can outlive a turn that the ACP session has already conclusively settled. Keep a
+ * short guard for store propagation, then release a parked model switch or queued message instead
+ * of making the reader wait the full running-turn stale window after an upstream 502/stream error.
  */
-const UNSTARTED_PROMPT_GRACE_MS = 10_000
+const STALE_IDLE_RUNTIME_STATE_MS = 10_000
+
+/**
+ * A prompt normally enters ACP's running state almost immediately. Past this point the reader gets
+ * an explicit "still connecting" notice, but the request is not cancelled: the bridge may still be
+ * retrying a connection that ACP has already accepted. Treating this as a failed start used to race
+ * the bridge's retry and was why one turn could look dead, then start answering after the UI had
+ * already freed or switched the session.
+ */
+const UNSTARTED_PROMPT_NOTICE_MS = 10_000
+
+/**
+ * A gateway can start its last permitted 60-second header wait just before its two-minute retry
+ * window closes; native ChatGPT uses a shorter two-attempt path. Keep the prompt heartbeat through
+ * the longest bounded recovery window so a model write never cuts across a request that is still
+ * legitimately being retried. The later watchdog is a genuine failure boundary, not a readiness
+ * guess.
+ */
+const UNSTARTED_PROMPT_TIMEOUT_MS = 190_000
 
 /** How often a parked model switch re-checks a settled conversation (see `parkModelSwitch`). */
 const PENDING_MODEL_RETRY_MS = 2_000
@@ -247,6 +270,10 @@ const PENDING_MODEL_MAX_ATTEMPTS = 5
 
 /** A live steer must answer quickly; a hung adapter request must not look like a sent message. */
 const STEER_TIMEOUT_MS = 15_000
+
+/** A timed-out steer that was handed to the queue: let its late result win before dispatching. */
+type PendingSteerDeliveryState = { status: "pending" | "delivered" | "failed"; confirmedUndelivered?: boolean }
+type PendingSteerDelivery = { baseline: number; graceUntil: number; delivery?: PendingSteerDeliveryState }
 
 /** First retry delay after a refused switch; doubles per attempt up to `PENDING_MODEL_RETRY_MS * 8`. */
 const PENDING_MODEL_BACKOFF_MS = 2_000
@@ -480,6 +507,80 @@ function workerInstruction(plan: PendingPlan): string {
 }
 
 export class CodexClient extends CodexAcpClient<AppState> {
+  private readonly retractingSessions = new Set<string>()
+  private readonly cacheTouchedAt = new Map<string, number>()
+  private readonly realtimeCachePins = new Map<string, number>()
+
+  async trimSessionCache(
+    limit = 6,
+    protectedIds: () => ReadonlySet<string> = () => new Set(),
+    idleMs = 5 * 60_000
+  ): Promise<string[]> {
+    if (this.state.connection !== "ready") return []
+    const now = Date.now()
+    const available = (id: string): boolean => {
+      const session = this.state.sessions[id]
+      const runtime = this.state.runStates[id]?.state
+      const group = groupDiscussionSnapshot(id)
+      return (
+        session !== undefined &&
+        session.state === "idle" &&
+        !session.restoring &&
+        !protectedIds().has(id) &&
+        !Object.values(this.slotTargets).includes(id) &&
+        this.state.draftSessions[id] === undefined &&
+        !this.isDraft(id) &&
+        runtime !== "running" &&
+        runtime !== "requires_action" &&
+        !this.promptInFlight.has(id) &&
+        !this.retractingSessions.has(id) &&
+        !this.queuedTurns.has(id) &&
+        queuedPromptCount(id) === 0 &&
+        !this.hasModelWrite(id) &&
+        !this.restoring.has(id) &&
+        !this.orchestrating.has(id) &&
+        !this.inRoleScope(id) &&
+        !groupControlFor(id).paused &&
+        group.phase !== "discussing" &&
+        group.phase !== "closing" &&
+        pendingPlanFor(id) === null &&
+        !this.lifecycle.operations.busy(id) &&
+        !this.realtimeCachePins.has(id) &&
+        !this.state.actions.some((action) => action.sessionId === id) &&
+        !Object.values(session.terminals).some((terminal) => terminal.exitStatus === null)
+      )
+    }
+    for (const id of Object.keys(this.state.sessions)) {
+      if (!this.cacheTouchedAt.has(id)) this.cacheTouchedAt.set(id, now)
+    }
+    const candidates = Object.keys(this.state.sessions)
+      .filter(available)
+      .sort((left, right) => (this.cacheTouchedAt.get(right) ?? now) - (this.cacheTouchedAt.get(left) ?? now))
+      .slice(Math.max(0, limit))
+      .reverse()
+    const released: string[] = []
+    for (const id of candidates) {
+      if (this.state.connection !== "ready") break
+      if (!available(id) || now - (this.cacheTouchedAt.get(id) ?? now) < idleMs) continue
+      this.dropSession(id)
+      released.push(id)
+    }
+    return released
+  }
+
+  override onRealtime(...[id, receive]: Parameters<CodexAcpClient<AppState>["onRealtime"]>): () => void {
+    const stop = super.onRealtime(id, receive)
+    this.realtimeCachePins.set(id, (this.realtimeCachePins.get(id) ?? 0) + 1)
+    let stopped = false
+    return () => {
+      if (stopped) return
+      stopped = true
+      stop()
+      const remaining = (this.realtimeCachePins.get(id) ?? 1) - 1
+      if (remaining > 0) this.realtimeCachePins.set(id, remaining)
+      else this.realtimeCachePins.delete(id)
+    }
+  }
   private readonly modelListeners = new Set<SessionModelListener>()
   private readonly confirmedModelListeners = new Set<(owner: DraftOwner, model: string) => void>()
   private savedModels: Record<DraftOwner, string | null> = {
@@ -495,6 +596,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
     chat: null
   }
   private slotVersions: Record<DraftOwner, number> = { main: 0, chat: 0 }
+  private draftReleases: Record<DraftOwner, number> = { main: 0, chat: 0 }
   private readonly draftDirectoryIntents = new Map<string, string | undefined>()
   private readonly draftOperations = new Map<DraftOwner, Promise<unknown>>()
   /** Attached session selections, retained for forks and event-stream repair only. */
@@ -583,7 +685,14 @@ export class CodexClient extends CodexAcpClient<AppState> {
     super(
       openPort,
       { info: { name: "alwith-u", version: "0.1.0" }, ...base },
-      { sessionWindows: {}, draftSessions: {}, accountModelRecovery: {}, pendingModels: {}, pendingEfforts: {} }
+      {
+        sessionWindows: {},
+        activeChatSession: null,
+        draftSessions: {},
+        accountModelRecovery: {},
+        pendingModels: {},
+        pendingEfforts: {}
+      }
     )
     this.resolveModelOption = resolveModel
     this.defaultEffortOption = defaultEffort
@@ -1000,13 +1109,8 @@ export class CodexClient extends CodexAcpClient<AppState> {
   }
 
   /**
-   * A freshly created draft is a real native session but the base client hides every id in
-   * `state.drafts` from `sessionList`, so "new chat" only showed up in the sidebar after the first
-   * message materialized it (or after a debounced full `session/list` rescan). Keep a draft row
-   * visible from creation: `createNativeSession` inserts it with `listSession`, and this guard
-   * stops a concurrent `readSessionList` from sweeping the just-inserted row before the engine
-   * reports it. The row is removed by the normal `delete()`/`unlistSession` path when a draft is
-   * discarded, and `onDraftMaterialized` takes over once it becomes a real chat.
+   * Retain an explicitly listed draft across concurrent history refreshes. A private welcome
+   * draft has no row to retain, even though it is a real native session.
    */
   protected override keepUnlisted(item: SessionSummary): boolean {
     return super.keepUnlisted(item) || this.state.draftSessions[item.sessionId] !== undefined
@@ -1064,8 +1168,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
   private async createNativeSession(
     cwd: string,
     model: string | null,
-    owner: DraftOwner | null,
-    onListed?: (id: string) => void
+    owner: DraftOwner | null
   ): Promise<string> {
     // No project chosen: the session must live in the quick-chat folder. An empty cwd made codex
     // fall back to process.cwd() (inside the app bundle), so the conversation was filed under a
@@ -1087,17 +1190,6 @@ export class CodexClient extends CodexAcpClient<AppState> {
       this.setApp((state) => ({
         draftSessions: { ...state.draftSessions, [id]: owner }
       }))
-      // Show the new chat in the sidebar and project list immediately. The base client omits
-      // drafts from `sessionList` until the first message; inserting here removes that wait.
-      // `keepUnlisted` protects the row until the engine's own `session/list` reports it.
-      onListed?.(id)
-      this.listSession({
-        sessionId: id,
-        cwd: this.projectPath(directory),
-        title: null,
-        updatedAt: new Date().toISOString(),
-        archived: false
-      })
     }
     this.noteModel(this.session(id))
     // The default effort lands before the caller confirms the selection, so it is persisted with
@@ -1254,6 +1346,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
 
   /** `open(id, cwd, owner)` shows a session in a slot; the options form is the base client's. */
   override async open(id: string, cwd: string, owner: DraftOwner | SessionRequestOptions = "main"): Promise<void> {
+    this.cacheTouchedAt.set(id, Date.now())
     if (typeof owner !== "string") return super.open(id, cwd, owner)
     this.bindSlot(owner, id)
     ++this.slotVersions[owner]
@@ -1312,6 +1405,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
     // Snapshot before replay: replay's noteModel seeds the live config into the same map, which
     // would otherwise overwrite the selection we are about to restore.
     const saved = this.sessionModels.get(id)
+    let recoveredModel: string | null = null
     this.openingOwners.set(id, owner)
     try {
       // Resume on the model the thread was recorded with. Codex replays the recorded history
@@ -1340,7 +1434,11 @@ export class CodexClient extends CodexAcpClient<AppState> {
           const text = error instanceof Error ? error.message : String(error)
           // Repair only on the two real replay signatures: it rewrites the rollout, so a generic
           // `invalid_request` from a gateway must not trigger it.
-          const providerMismatch = /internal error/i.test(text) || replayRefusal(text)
+          // A generic `Internal error` can be a gateway 500 or a local proxy failure. Rewriting the
+          // rollout for that class destroyed healthy reasoning history; only the Responses replay
+          // refusal is specific enough to self-repair.
+          const providerMismatch = replayRefusal(text)
+          const internalError = /internal error/i.test(text)
           // A chat that needs another provider makes the agent restart only its Codex process; a
           // request that happened to be in flight is refused while that runs. Transient — retry it.
           if (attempt === 0 && /restarted for a provider change while this request ran/i.test(text)) {
@@ -1364,18 +1462,40 @@ export class CodexClient extends CodexAcpClient<AppState> {
               // Repair is best effort; fall through to the retry below.
             }
           }
-          // If the saved provider/model is gone or differs from the current picker, retry without
-          // the historical hint. This lets Codex replay through the currently configured model
-          // instead of failing solely because the conversation was recorded elsewhere.
+          // If the saved provider/model is gone or differs from the current picker, retry with the
+          // explicitly selected model. A dev/profile-isolated instance can still show a model in
+          // the shared catalog while its provider credentials are absent (for example an old Qwen
+          // thread opened in the Gemini dev build). In that case the engine reports only
+          // `gateway qwen is not configured`; treating it as a generic replay refusal leaves the
+          // user unable to switch the existing thread. Never infer a replacement from the old
+          // thread: pending/slot/default selections are the reader's current choices, while the
+          // session's own model may still be the failing historical value (2026-12-01).
+          const missingProvider =
+            /(?:gateway\s+\S+\s+is\s+not\s+configured|provider\s+[^.\n]+\s+(?:is\s+)?(?:not configured|not found)|Configure (?:and save this provider|an API key) first)/i.test(
+              text
+            )
           if (
             !currentModelFallbackAttempted &&
-            (providerMismatch || /This chat uses|no longer configured|not found/i.test(text))
+            (providerMismatch || internalError || missingProvider || /This chat uses|no longer configured|not found/i.test(text))
           ) {
             currentModelFallbackAttempted = true
             try {
-              const current = this.holds(id) ? selectedModel(this.session(id).configOptions) : null
+              const current =
+                [
+                  this.state.pendingModels[id],
+                  this.holds(id) ? selectedModel(this.session(id).configOptions) : null,
+                  this.slotModels[owner],
+                  this.defaultModelOption?.() ?? null,
+                  this.savedModels[owner]
+                ].find((candidate) => candidate !== null && candidate !== undefined && candidate !== saved?.model) ??
+                null
               if (current !== null && current !== saved?.model) {
                 await this.replay(id, cwd, { meta: modelHint(current) })
+                // Do not restore the unavailable historical model after this replay lands. The
+                // successful resume has already published the chosen model through `noteModel`;
+                // retaining `saved.model` here would queue a Qwen write immediately after Gemini
+                // recovered the same thread (2026-12-01).
+                recoveredModel = current
                 break
               }
             } catch {
@@ -1416,7 +1536,11 @@ export class CodexClient extends CodexAcpClient<AppState> {
     // deadlocks the draft/replacement hand-off.
     if (this.holds(id)) {
       const pending = this.state.pendingModels[id]
-      if (pending === undefined) this.restoreSessionModel(this.session(id), saved)
+      if (pending === undefined)
+        this.restoreSessionModel(
+          this.session(id),
+          recoveredModel === null ? saved : saved === undefined ? undefined : { ...saved, model: recoveredModel }
+        )
       else {
         this.parkModelSwitch(id, pending)
         void this.applyParkedModel(id)
@@ -1487,6 +1611,10 @@ export class CodexClient extends CodexAcpClient<AppState> {
   private readonly pendingEffortWatchers = new Map<string, () => void>()
   private readonly pendingEffortApplies = new Map<string, Promise<boolean>>()
   private readonly stoppingSessions = new Set<string>()
+  /** The one ambiguous steer per queue that the reader explicitly confirmed as undelivered. */
+  private readonly uncertainSteerDeliveries = new Map<string, PendingSteerDeliveryState>()
+  /** The queued row owned by an ambiguous manual jump, if any. */
+  private readonly uncertainSteerEntries = new Map<string, string>()
   /** Consecutive refusals per conversation, and when the next attempt is allowed (see the cap above). */
   private readonly parkedAttempts = new Map<string, number>()
   private readonly parkedRetryAt = new Map<string, number>()
@@ -1538,11 +1666,11 @@ export class CodexClient extends CodexAcpClient<AppState> {
     }
   }
 
-  /** A request that never reached `running` is an orphan, not a turn that may hold the queue. */
+  /** A request that never reached `running` is an orphan only after the bridge recovery budget. */
   private unstartedPromptExpired(id: string): boolean {
     if (!this.promptInFlight.has(id) || this.state.sessions[id]?.state !== "idle") return false
     const started = this.promptStartedAt.get(id)
-    return started !== undefined && Date.now() - started >= UNSTARTED_PROMPT_GRACE_MS
+    return started !== undefined && Date.now() - started >= UNSTARTED_PROMPT_TIMEOUT_MS
   }
 
   /**
@@ -1625,7 +1753,14 @@ export class CodexClient extends CodexAcpClient<AppState> {
     // kept busy by `promptInFlight`; this clock only decides whether a leftover row has gone
     // quiet once its prompt has settled.
     const changed = this.runChanges.get(id)?.at ?? 0
-    return Date.now() - changed < STALE_RUN_STATE_MS
+    const session = this.state.sessions[id]
+    // A live ACP session needs the full stale window because long tool calls can legitimately be
+    // quiet. Once ACP has already reported idle and there is no unsettled prompt heartbeat, this
+    // is only a delayed Runtime row from a failed/settled turn; keeping it for a minute made the
+    // next model pick and prompt visibly queue after an upstream failure (2026-12-02).
+    const staleAfter =
+      session?.state === "idle" && !this.promptInFlight.has(id) ? STALE_IDLE_RUNTIME_STATE_MS : STALE_RUN_STATE_MS
+    return Date.now() - changed < staleAfter
   }
 
   protected override onUpdate(sessionId: string, update: acp.SessionUpdate): void {
@@ -1784,6 +1919,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
   }
 
   override setConfig(id: string, configId: string, value: string | boolean, owner: DraftOwner = "main"): Promise<void> {
+    if (this.retractingSessions.has(id)) return Promise.reject(new Error(i18n.t("chat.recallBusy")))
     const session = this.state.sessions[id]
     const effortId = session === undefined ? null : this.effortConfigId(session.configOptions)
     const isEffort = configId === "effort" || (effortId !== null && configId === effortId)
@@ -2100,15 +2236,51 @@ export class CodexClient extends CodexAcpClient<AppState> {
    * Internal model-switch recovery uses this narrower stop: it needs the turn to settle so the
    * next `setConfig` can land, but it must not tear down the conversation underneath itself.
    */
-  private async cancelTurn(id: string): Promise<void> {
-    pauseQueuedPrompts(id, "stop")
+  private async cancelTurn(id: string, failure?: string): Promise<void> {
+    pauseQueuedPrompts(id, failure === undefined ? "stop" : "turn-error")
     this.stoppedSessions.add(id)
     await super.cancel(id)
+    if (failure !== undefined) {
+      this.logInfo?.(`[stop] origin=system id=${id} reason=${failure.slice(0, 160)}`)
+      this.noteSystemStop(id, failure)
+    }
     // A choice parked behind this turn must not outlive it. Left alone, the "下一轮" badge sits on
     // the composer waiting for a turn the user just ended, and the picker keeps showing the old
     // model — which is exactly what a stop followed by a model pick looked like.
     if (this.state.pendingModels[id] !== undefined && !this.pendingModelApplies.has(id))
       void this.applyParkedModel(id, true)
+  }
+
+  /**
+   * A system-initiated stop is a failure, not the reader's Stop. The engine reports every
+   * `session/cancel` as `cancelled` and the fold clears `error`, so re-assert the real reason until
+   * the next turn starts; otherwise a watchdog timeout reads exactly like a user stop.
+   */
+  private noteSystemStop(id: string, message: string): void {
+    const failure = { stopReason: "error", error: { code: -32603, message }, meta: null }
+    let unsubscribe: (() => void) | null = null
+    const release = (): void => {
+      if (unsubscribe !== null) {
+        unsubscribe()
+        unsubscribe = null
+      }
+    }
+    const assert = (): void => {
+      if (!this.holds(id)) {
+        release()
+        return
+      }
+      const session = this.session(id)
+      if (session.state === "running") {
+        release()
+        return
+      }
+      if (!session.restoring && session.state === "idle" && session.error === null)
+        this.publishSession({ ...session, error: failure, lastStopReason: "error" })
+    }
+    unsubscribe = this.store.subscribe(assert)
+    assert()
+    setTimeout(release, 30_000)
   }
 
   /**
@@ -2121,25 +2293,134 @@ export class CodexClient extends CodexAcpClient<AppState> {
    * the Runtime to retire the session and all of its child work.
    */
   override async cancel(id: string): Promise<void> {
+    this.logInfo?.(`[stop] origin=user id=${id}`)
     pauseQueuedPrompts(id, "stop")
     // The last gesture was Stop: a model pick made after reopening lands immediately instead of
     // parking behind a turn that no longer exists. The next prompt clears this marker.
     this.stoppedSessions.add(id)
     this.stoppingSessions.add(id)
+    // Stop is authoritative UI state, not an error state. Publish it before the close so the
+    // composer/model picker leave the running state immediately, even if the engine is slow to
+    // acknowledge the cancellation.
+    this.markUserStopped(id)
     // A disconnect must not prevent the close attempt: the Runtime still owns the process and is
     // the only authority that can stop the task tree.
     try {
       await Promise.try(() => this.live().notify("session/cancel", { sessionId: id })).catch(() => {})
+      // Closing the ACP session kills its shell/MCP/computer-use task tree. A real close or
+      // native-cleanup failure must stay observable; only a failure of the automatic replay below
+      // is downgraded to the neutral stopped state.
       await this.stopSession(id)
       this.pendingModelWatchers.get(id)?.()
       this.pendingModelWatchers.delete(id)
     } finally {
       this.stoppingSessions.delete(id)
+      this.markUserStopped(id)
     }
     // Closing the ACP session is what stops its backend task tree, but it also detaches the chat.
     // Reopen the conversation that is still on screen so Stop lands as "ready for the next
     // message" instead of leaving the reader with a reconnect card.
     await this.reopenAfterStop(id)
+    this.markUserStopped(id)
+  }
+
+  async retractMessage(id: string, turnId: string, messageId?: string): Promise<{ replayed: boolean }> {
+    const session = this.session(id)
+    const target = messageRecallTarget(session, messageId)
+    const queueWasPaused = queuedPromptPaused(id)
+    let retracted = false
+    const group = groupDiscussionSnapshot(id)
+    if (groupSessionKind({ sessionId: id, cwd: session.cwd, title: session.title, updatedAt: session.updatedAt, archived: false }) !== "project" || orchestrationFor(id) !== null)
+      throw new Error(i18n.t("chat.recallManaged"))
+    if (
+      this.retractingSessions.has(id) || this.stoppingSessions.has(id) || this.hasModelWrite(id) ||
+      this.orchestrating.has(id) || this.inRoleScope(id) || group.phase === "discussing" ||
+      group.phase === "closing" || groupControlFor(id).paused || pendingPlanFor(id) !== null ||
+      this.lifecycle.operations.busy(id)
+    ) throw new Error(i18n.t("chat.recallBusy"))
+    if (target === null || target.turnId !== turnId) throw new Error(i18n.t("chat.recallUnavailable"))
+    this.retractingSessions.add(id)
+    pauseQueuedPrompts(id, "stop")
+    try {
+      if (this.sessionBusy(id)) await this.cancel(id)
+      if (!this.session(id).attached) await this.replay(id, session.cwd)
+      const current = messageRecallTarget(this.session(id), messageId)
+      if (current === null || current.turnId !== turnId) throw new Error(i18n.t("chat.recallUnavailable"))
+      const snapshot = this.session(id)
+      const selectedIndex = snapshot.items.findIndex((item) => item.id === current.message.id)
+      const laterUsers: MessageItem[] =
+        selectedIndex < 0
+          ? []
+          : snapshot.items
+              .slice(selectedIndex + 1)
+              .filter((item): item is MessageItem => item.kind === "user")
+      // Retracting an earlier unanswered message must not erase later unanswered messages that
+      // the reader already sent. The durable operation is keyed by this message's turn; the local
+      // fallback mirrors that exact item instead of truncating the whole transcript tail.
+      const remaining = snapshot.items.filter((item) => item.id !== current.message.id)
+      const response: unknown = await this.live().request("_codex/session_retract", { sessionId: id, turnId })
+      if (typeof response !== "object" || response === null || !("retracted" in response) || response.retracted !== true ||
+        !("turnId" in response) || response.turnId !== turnId) {
+        // The durable write can land while its response is lost. A replay is the authority: if the
+        // selected bubble is gone, the recall did succeed and the caller may restore its draft.
+        try {
+          await this.replay(id, session.cwd)
+          if (!this.session(id).items.some((item) => item.id === current.message.id)) return { replayed: true }
+        } catch {
+          // Fall through to the explicit unconfirmed error; nothing else can be trusted here.
+        }
+        throw new Error(i18n.t("chat.recallUnconfirmed"))
+      }
+      // usage/end markers are keyed by the user message id; the ACP turn id is a different key.
+      const removed = new Set([turnId, current.message.id])
+      const turnUsage = Object.fromEntries(Object.entries(snapshot.turnUsage).filter(([key]) => !removed.has(key)))
+      const turnEndedAt = Object.fromEntries(
+        Object.entries(snapshot.turnEndedAt).filter(([key]) => !removed.has(key))
+      )
+      retracted = true
+      const recalled = {
+        items: remaining, turnUsage, turnEndedAt, clock: 0, appliedThrough: 0,
+        error: null, lastStopReason: null, usage: null, lastTurnUsage: null, terminals: {}
+      }
+      try {
+        await this.stopSession(id)
+        this.publishSession({ ...this.session(id), ...recalled })
+        await this.replay(id, session.cwd)
+        if (laterUsers.length > 0) {
+          // The durable revert removes the selected turn and every later turn. The UI only permits
+          // this when those later turns contain user messages and no model output, so put those
+          // still-unanswered messages back into the queue in their original order.
+          this.retractingSessions.delete(id)
+          try {
+            for (const item of laterUsers) await this.prompt(id, item.content as acp.ContentBlock[])
+          } finally {
+            this.retractingSessions.add(id)
+          }
+        }
+        return { replayed: true }
+      } catch (error) {
+        this.logInfo?.(`[recall] history refresh failed id=${id} error=${String(error).slice(0, 240)}`)
+        if (this.holds(id)) this.publishSession({ ...this.session(id), ...recalled, attached: false, restoring: false, state: "idle" })
+        return { replayed: false }
+      }
+    } catch (error) {
+      if (!retracted && !queueWasPaused) await this.resumeQueuedPromptQueue(id, session.cwd).catch(() => undefined)
+      throw error
+    } finally {
+      this.retractingSessions.delete(id)
+    }
+  }
+
+  /**
+   * Stop owns the turn's ending: a cancelled turn is not an upstream failure. Keeping the error
+   * field clear is what lets the transcript render the package's neutral “Stopped” marker instead
+   * of a provider/replay error card. `lastStopReason` is also what makes an unfinished prompt count
+   * as user-interrupted after the replay.
+   */
+  private markUserStopped(id: string): void {
+    if (!this.holds(id)) return
+    const session = this.session(id)
+    this.publishSession({ ...session, state: "idle", restoring: false, error: null, lastStopReason: "cancelled" })
   }
 
   /** The slot currently showing this conversation, if any. */
@@ -2173,7 +2454,9 @@ export class CodexClient extends CodexAcpClient<AppState> {
         this.publishSession({ ...reopened, state: "idle", restoring: false })
     } catch (error) {
       this.logInfo?.(`[stop] auto-reopen failed id=${id} error=${String(error).slice(0, 240)}`)
-      toast.error(describeError(error))
+      // A user-initiated stop must never become an error dialog: the close already succeeded, and
+      // the next explicit send reopens the conversation through `reopenThenPrompt`.
+      this.markUserStopped(id)
     }
   }
 
@@ -2458,13 +2741,15 @@ export class CodexClient extends CodexAcpClient<AppState> {
   private async waitForIdleThenPrompt(
     id: string,
     prompt: acp.ContentBlock[],
-    options?: PromptOptions
+    options?: PromptOptions,
+    pendingSteer?: PendingSteerDelivery
   ): Promise<string> {
     let dispatchPrompt = prompt
     let dispatchOptions = options
     const images = prompt.filter(
       (block): block is Extract<acp.ContentBlock, { type: "image" }> => block.type === "image"
     )
+    let entryId: string | null = null
     const entry = beginQueuedPrompt(id, promptSummary(prompt), {
       body: promptText(prompt),
       image: images[0] === undefined ? null : `data:${images[0].mimeType};base64,${images[0].data}`,
@@ -2484,12 +2769,24 @@ export class CodexClient extends CodexAcpClient<AppState> {
         const runtimeRow = this.state.runStates[id]
         const stillRunning = runtimeRow === undefined || this.runtimeRunningFresh(id)
         if (busy === undefined || busy.state === "idle" || !stillRunning) return "queued"
+        const steer = this.steerActiveTurn(id, dispatchPrompt)
+        const delivery: PendingSteerDeliveryState = { status: "pending" }
+        void steer.then(
+          () => {
+            delivery.status = "delivered"
+          },
+          () => {
+            delivery.status = "failed"
+          }
+        )
         try {
-          await this.withTimeout(this.steerActiveTurn(id, dispatchPrompt), STEER_TIMEOUT_MS, "steerActiveTurn")
+          await this.withTimeout(steer, STEER_TIMEOUT_MS, "steerActiveTurn")
           return "sent"
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
           if (/超时|timed out/i.test(message)) {
+            this.uncertainSteerDeliveries.set(id, delivery)
+            if (entryId !== null) this.uncertainSteerEntries.set(id, entryId)
             if (!queuedPromptPaused(id)) {
               pauseQueuedPrompts(id, "steer-unknown")
               toast.warning(i18n.t("chat.steerUnknownPaused"))
@@ -2507,9 +2804,76 @@ export class CodexClient extends CodexAcpClient<AppState> {
         }
       }
     })
+    entryId = entry.id
+    if (pendingSteer?.delivery !== undefined) this.uncertainSteerDeliveries.set(id, pendingSteer.delivery)
+    let steerUncertaintyPaused = false
     for (;;) {
-      if (entry.removed) return `queue:${entry.id}:removed`
-      if (entry.cancelled) throw new QueueCancelledError()
+      if (entry.removed) {
+        if (this.uncertainSteerDeliveries.get(id) === pendingSteer?.delivery) this.uncertainSteerDeliveries.delete(id)
+        if (entryId !== null && this.uncertainSteerEntries.get(id) === entryId) this.uncertainSteerEntries.delete(id)
+        return `queue:${entry.id}:removed`
+      }
+      if (entry.cancelled) {
+        if (this.uncertainSteerDeliveries.get(id) === pendingSteer?.delivery) this.uncertainSteerDeliveries.delete(id)
+        if (entryId !== null && this.uncertainSteerEntries.get(id) === entryId) this.uncertainSteerEntries.delete(id)
+        throw new QueueCancelledError()
+      }
+      if (entryId !== null && this.uncertainSteerEntries.get(id) === entryId) {
+        const delivery = this.uncertainSteerDeliveries.get(id)
+        if (delivery?.status === "delivered") {
+          entry.removed = true
+          this.uncertainSteerDeliveries.delete(id)
+          this.uncertainSteerEntries.delete(id)
+          endQueuedPrompt(id, entry)
+          return `steer:${crypto.randomUUID()}`
+        }
+        if (delivery?.status === "failed" || delivery?.confirmedUndelivered) {
+          this.uncertainSteerDeliveries.delete(id)
+          this.uncertainSteerEntries.delete(id)
+        } else {
+          if (!queuedPromptPaused(id)) pauseQueuedPrompts(id, "steer-unknown")
+          await new Promise<void>((resolve) => setTimeout(resolve, 250))
+          continue
+        }
+      }
+      if (
+        pendingSteer !== undefined &&
+        pendingSteer.delivery !== undefined &&
+        this.steerAlreadyDelivered(id, pendingSteer, dispatchPrompt, dispatchOptions)
+      ) {
+        entry.removed = true
+        endQueuedPrompt(id, entry)
+        return `steer:${crypto.randomUUID()}`
+      }
+      const lateSteer = pendingSteer?.delivery
+      if (lateSteer?.status === "delivered") {
+        entry.removed = true
+        if (this.uncertainSteerDeliveries.get(id) === lateSteer) this.uncertainSteerDeliveries.delete(id)
+        endQueuedPrompt(id, entry)
+        return `steer:${crypto.randomUUID()}`
+      }
+      if (pendingSteer !== undefined && lateSteer?.status === "failed") {
+        pendingSteer.delivery = undefined
+        if (this.uncertainSteerDeliveries.get(id) === lateSteer) this.uncertainSteerDeliveries.delete(id)
+        if (steerUncertaintyPaused) {
+          resumeQueuedPrompts(id)
+          steerUncertaintyPaused = false
+        }
+      } else if (
+        pendingSteer !== undefined &&
+        lateSteer?.status === "pending" &&
+        Date.now() >= pendingSteer.graceUntil &&
+        !steerUncertaintyPaused &&
+        !lateSteer.confirmedUndelivered
+      ) {
+        // A timed-out request is ambiguous, not failed. Once the active turn settles, dispatching
+        // its queued copy could execute the same user message twice. Pause until the late request
+        // resolves; the reader can still delete the preserved row, but a generic Resume must not
+        // silently turn an unknown delivery into a second request.
+        pauseQueuedPrompts(id, "steer-unknown")
+        toast.warning(i18n.t("chat.steerUnknownPaused"))
+        steerUncertaintyPaused = true
+      }
       // A manual jump owns the entry until steering settles. Do not race it from the normal
       // head-of-queue dispatch below.
       if (entry.jumping) {
@@ -2554,18 +2918,32 @@ export class CodexClient extends CodexAcpClient<AppState> {
         await new Promise<void>((resolve) => setTimeout(resolve, 250))
         continue
       }
+      if (!session.attached) {
+        // Engine restarts and background stops detach the ACP session while leaving the transcript
+        // on screen. Dispatch into that state used to fail with “Open the session before sending”
+        // and pause the queue; reopen first, then let the same head dispatch.
+        try {
+          await this.open(id, session.cwd)
+        } catch {
+          this.pauseQueueAfterFailure(id)
+        }
+        await new Promise<void>((resolve) => setTimeout(resolve, 250))
+        continue
+      }
       // Same two clocks as a parked model switch: the ACP state alone can say idle a beat before
       // the Runtime does, and sending into that gap is what tore down the opening stream.
       if (
         session.state === "idle" &&
         (!this.runtimeRunningFresh(id) || this.unstartedPromptExpired(id)) &&
         (!this.promptInFlight.has(id) || this.unstartedPromptExpired(id)) &&
-        !this.queuedTurns.has(id)
+        !this.queuedTurns.has(id) &&
+        (pendingSteer === undefined || Date.now() >= pendingSteer.graceUntil)
       ) {
         // Keep the row visible until the engine confirms acceptance. Removing it first lost the
         // only copy of the text and images when a model switch or session reopen refused the
         // dispatch before the composer could take its draft back.
         this.queuedTurns.add(id)
+        if (this.uncertainSteerDeliveries.get(id) === pendingSteer?.delivery) this.uncertainSteerDeliveries.delete(id)
         setQueuedPromptDispatching(id, entry.id, true)
         try {
           const receipt = await this.sendPrompt(id, dispatchPrompt, dispatchOptions)
@@ -2598,9 +2976,14 @@ export class CodexClient extends CodexAcpClient<AppState> {
 
   /** Reopens a stopped session if needed, then lets its paused queue resume in order. */
   async resumeQueuedPromptQueue(id: string, cwd: string): Promise<void> {
+    if (this.retractingSessions.has(id)) throw new Error(i18n.t("chat.recallBusy"))
     const stopDeadline = Date.now() + 10_000
     while (this.stoppingSessions.has(id) && Date.now() < stopDeadline)
       await new Promise<void>((resolve) => setTimeout(resolve, 100))
+    if (queuedPromptPauseReason(id) === "steer-unknown") {
+      const delivery = this.uncertainSteerDeliveries.get(id)
+      if (delivery !== undefined) delivery.confirmedUndelivered = true
+    }
     const session = this.holds(id) ? this.session(id) : undefined
     if (session === undefined || !session.attached) await this.open(id, cwd)
     this.stoppedSessions.delete(id)
@@ -2616,15 +2999,16 @@ export class CodexClient extends CodexAcpClient<AppState> {
    * non-text prompts so file/voice-only sends are untouched.
    */
   override retrySession(id: string, turnId: string, trigger: "manual" | "automatic"): Promise<void> {
+    if (this.retractingSessions.has(id)) return Promise.reject(new Error(i18n.t("chat.recallBusy")))
     // Regression guard (2026-12-01): the error card's Retry can be pressed immediately after the
     // picker changed. Land the model write first, or the retried turn starts on the model that
     // just hit 429. Do not remove this wait.
-    const write = this.modelWrites.get(id)
-    if (write === undefined) return super.retrySession(id, turnId, trigger)
+    const flush = this.flushPendingModelSwitch(id)
+    if (flush === null) return super.retrySession(id, turnId, trigger)
     const key = `${id}:${turnId}`
     const existing = this.retryWaits.get(key)
     if (existing !== undefined) return existing
-    const pending = write.then(() => super.retrySession(id, turnId, trigger))
+    const pending = flush.then(() => super.retrySession(id, turnId, trigger))
     this.retryWaits.set(key, pending)
     const clear = () => {
       if (this.retryWaits.get(key) === pending) this.retryWaits.delete(key)
@@ -2633,6 +3017,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
     return pending
   }
   override prompt(id: string, prompt: acp.ContentBlock[], options?: PromptOptions): Promise<string> {
+    if (this.retractingSessions.has(id)) return Promise.reject(new Error(i18n.t("chat.recallBusy")))
     // A paused queue owns every subsequent message until an explicit resume, including in
     // immediate mode. Sending past it would silently reorder the reader's own queue.
     if (queuedPromptPaused(id)) return this.waitForIdleThenPrompt(id, prompt, options)
@@ -2707,10 +3092,31 @@ export class CodexClient extends CodexAcpClient<AppState> {
 
   /** Send into the running turn, or queue if the engine says this step is not steerable. */
   private async sendImmediate(id: string, prompt: acp.ContentBlock[], options?: PromptOptions): Promise<string> {
+    const baseline = this.holds(id) ? this.session(id).items.length : 0
+    const delivery: PendingSteerDeliveryState = { status: "pending" }
+    const steer = this.steerActiveTurn(id, prompt)
+    void steer.then(
+      () => {
+        delivery.status = "delivered"
+      },
+      () => {
+        delivery.status = "failed"
+      }
+    )
     try {
-      return await this.withTimeout(this.steerActiveTurn(id, prompt), STEER_TIMEOUT_MS, "steerActiveTurn")
+      return await this.withTimeout(steer, STEER_TIMEOUT_MS, "steerActiveTurn")
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
+      if (/超时|timed out/i.test(message)) {
+        toast.warning(i18n.t("chat.steerTimeoutQueued"))
+        return this.waitForIdleThenPrompt(id, prompt, options, {
+          baseline,
+          // A late steering echo can arrive just after the timeout. Keep the queued copy parked
+          // briefly so that echo wins; if it never arrives, the queue dispatches normally.
+          graceUntil: Date.now() + 1_500,
+          delivery
+        })
+      }
       // An adapter that predates the steering extension still accepts an ordinary prompt; it
       // queues it until the running turn settles instead of dropping the message.
       if (/method not found|unknown method|not supported|no active turn/i.test(message))
@@ -2719,6 +3125,31 @@ export class CodexClient extends CodexAcpClient<AppState> {
       toast.info(i18n.t("chat.steerQueuedFallback"))
       return this.waitForIdleThenPrompt(id, prompt, options)
     }
+  }
+
+  /** Whether the timed-out steer actually landed as a user message before the queue dispatched. */
+  private steerAlreadyDelivered(
+    id: string,
+    pending: PendingSteerDelivery,
+    prompt: acp.ContentBlock[],
+    options?: PromptOptions
+  ): boolean {
+    const session = this.holds(id) ? this.session(id) : undefined
+    if (session === undefined) return false
+    const fingerprint = (blocks: acp.ContentBlock[]): string => {
+      const text = promptText(blocks).trim()
+      const images = blocks
+        .filter((block): block is Extract<acp.ContentBlock, { type: "image" }> => block.type === "image")
+        .map((block) => `${block.mimeType}:${block.data}`)
+        .sort()
+      return `${text}\u0000${images.join("\u0000")}`
+    }
+    const expected = new Set([fingerprint(prompt)])
+    if (options?.display !== undefined) expected.add(fingerprint(options.display))
+    return session.items.slice(pending.baseline).some((item) => {
+      if (item.kind !== "user" || item.echo === "pending") return false
+      return expected.has(fingerprint(item.content))
+    })
   }
 
   /**
@@ -2753,6 +3184,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
    * next model the catalog still offers (same group first), and resend the same message once.
    */
   private async sendPrompt(id: string, prompt: acp.ContentBlock[], options?: PromptOptions): Promise<string> {
+    if (this.retractingSessions.has(id)) throw new Error(i18n.t("chat.recallBusy"))
     // A model parked during the previous turn lands before this one is dispatched, so the turn
     // goes to the gateway the user last picked instead of the one the agent still remembers.
     // Nothing pending must not even cost a microtask: the local user echo is published
@@ -3042,6 +3474,13 @@ export class CodexClient extends CodexAcpClient<AppState> {
         throw new ModelSelectionError(i18n.t("error.modelUnavailable", { model: expectedModel }), { cause })
       throw cause
     })
+    await this.waitForTurn(id, receipt)
+    return receipt
+  }
+
+  /** Sends an ordinary prompt and resolves after the turn settles, for maintenance turns. */
+  async promptUntilSettled(id: string, prompt: acp.ContentBlock[], options: PromptOptions): Promise<string> {
+    const receipt = await this.promptWithTimeout(id, prompt, options)
     await this.waitForTurn(id, receipt)
     return receipt
   }
@@ -3668,25 +4107,37 @@ export class CodexClient extends CodexAcpClient<AppState> {
     return choices.map((choice) => choice.value)
   }
 
-  /** Resolves once the turn started by `messageId` has settled (or the safety timer fires). */
+  /** Resolves once the turn started by `messageId` has settled. */
   private waitForTurn(id: string, messageId: string): Promise<void> {
     const ended = (): boolean => this.state.sessions[id]?.turnEndedAt[messageId] !== undefined
     if (ended()) return Promise.resolve()
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       let settled = false
       let stop = (): void => {}
       let timer: ReturnType<typeof setTimeout> | null = null
-      const finish = (): void => {
+      const finish = (error?: Error): void => {
         if (settled) return
         settled = true
         stop()
         if (timer !== null) clearTimeout(timer)
-        resolve()
+        if (error === undefined) resolve()
+        else reject(error)
       }
       stop = this.store.subscribe(() => {
-        if (ended()) finish()
+        if (ended()) {
+          finish()
+          return
+        }
+        // A lost Runtime connection clears its projection. Waiting for the 65-minute safety cap
+        // would keep callers such as memory compression locked even though this turn can no longer
+        // produce the terminal event we are waiting for.
+        if (this.state.sessions[id] === undefined || this.state.connection !== "ready")
+          finish(new Error(i18n.t("chat.promptSettleInterrupted")))
       })
-      timer = setTimeout(finish, 15 * 60 * 1000)
+      // `promptWithTimeout` owns the real 20-minute idle / 60-minute hard watchdogs. This timer is
+      // only a final guard for a terminal event that never arrives; it must not report success
+      // half-way through a silent turn, or automation/compaction would act before the agent stops.
+      timer = setTimeout(() => finish(new Error(i18n.t("chat.promptSettleTimedOut"))), 65 * 60_000)
     })
   }
 
@@ -3743,6 +4194,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
     prompt: acp.ContentBlock[],
     options: PromptOptions | undefined
   ): Promise<string> {
+    if (this.retractingSessions.has(id)) return Promise.reject(new Error(i18n.t("chat.recallBusy")))
     const IDLE_MS = 20 * 60_000
     const HARD_MS = 60 * 60_000
     const signature = (session: Session | undefined): string =>
@@ -3754,6 +4206,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
       let receiptId: string | null = null
       let idleTimer: ReturnType<typeof setTimeout> | null = null
       let hardTimer: ReturnType<typeof setTimeout> | null = null
+      let unstartedTimer: ReturnType<typeof setTimeout> | null = null
       let unsubscribe: (() => void) | null = null
       let last = signature(this.state.sessions[id])
       // A steered prompt has no `turnEndedAt` entry of its own; the turn's idle still ends it.
@@ -3765,16 +4218,23 @@ export class CodexClient extends CodexAcpClient<AppState> {
         this.endPrompt(id)
         if (idleTimer !== null) clearTimeout(idleTimer)
         if (hardTimer !== null) clearTimeout(hardTimer)
+        if (unstartedTimer !== null) clearTimeout(unstartedTimer)
         if (unsubscribe !== null) unsubscribe()
       }
       const fail = (message: string): void => {
         if (cleared) return
         clear()
         // Free the shared agent so the rest of the app recovers.
-        void this.cancelTurn(id).catch(() => {})
+        void this.cancelTurn(id, message).catch(() => {})
         if (!settled) {
           settled = true
           reject(new Error(message))
+        } else {
+          // ACP's receipt only means the agent accepted the transport request. When no running
+          // state follows, the message bubble otherwise remains on screen with no answer or
+          // feedback at all. Surface the failed start immediately instead of silently relying on
+          // a later queue/model action to reveal it.
+          toast.error(message)
         }
       }
       const armIdle = (): void => {
@@ -3785,9 +4245,33 @@ export class CodexClient extends CodexAcpClient<AppState> {
           IDLE_MS
         )
       }
+      const armUnstarted = (): void => {
+        if (unstartedTimer !== null) clearTimeout(unstartedTimer)
+        unstartedTimer = setTimeout(() => {
+          const session = this.state.sessions[id]
+          if (sawActive || session?.state !== "idle") return
+          // A prompt receipt is only ACP's transport acceptance. The bridge may be retrying its
+          // own upstream connection, so do not cancel or release this turn here: either action can
+          // make a delayed successful retry appear as an answer from the wrong model. Tell the
+          // reader what is happening, keep exactly one request in flight, then wait out the bridge's
+          // bounded header-recovery window before declaring it failed.
+          toast.info(i18n.t("chat.promptStarting"))
+          unstartedTimer = setTimeout(() => {
+            const pending = this.state.sessions[id]
+            if (!sawActive && pending?.state === "idle")
+              fail(i18n.t("chat.promptStartTimedOut"))
+          }, UNSTARTED_PROMPT_TIMEOUT_MS - UNSTARTED_PROMPT_NOTICE_MS)
+        }, UNSTARTED_PROMPT_NOTICE_MS)
+      }
       unsubscribe = this.store.subscribe(() => {
         const session = this.state.sessions[id]
-        if (session !== undefined && session.state !== "idle") sawActive = true
+        if (session !== undefined && session.state !== "idle") {
+          sawActive = true
+          if (unstartedTimer !== null) {
+            clearTimeout(unstartedTimer)
+            unstartedTimer = null
+          }
+        }
         // The precise protocol signal, keyed by the accepted message id (what `waitForTurn` uses).
         if (receiptId !== null && session?.turnEndedAt[receiptId] !== undefined) {
           clear()
@@ -3822,6 +4306,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
           // Release the caller on acceptance, but keep monitoring until the real terminal state.
           resolve(receipt)
           if (this.state.sessions[id]?.turnEndedAt[receipt] !== undefined) clear()
+          else armUnstarted()
         },
         (error) => {
           if (cleared) return
@@ -4005,12 +4490,43 @@ export class CodexClient extends CodexAcpClient<AppState> {
     cwd: string,
     model: string | null = null,
     nativeDefault = false,
-    onListed?: (id: string) => void
+    options: { list?: boolean; onListed?: (id: string) => void } = {}
   ): Promise<string> {
     const version = ++this.slotVersions[owner]
+    const release = this.draftReleases[owner]
+    const released = () => this.draftReleases[owner] !== release
+    const assertOwnership = () => {
+      if (released()) throw new Error("Draft preparation was cancelled")
+    }
+    const create = async (resolved: string | null) => {
+      assertOwnership()
+      const id = await this.createNativeSession(cwd, resolved, owner)
+      if (released()) {
+        if (this.state.draftSessions[id] === owner) this.retireDrafts([id])
+        assertOwnership()
+      }
+      return id
+    }
+    const publish = (id: string) => {
+      assertOwnership()
+      if (options.list === false) return
+      options.onListed?.(id)
+      if (this.state.sessionList.some((row) => row.sessionId === id) || groupSessionRows().some((row) => row.sessionId === id))
+        return
+      const session = this.session(id)
+      this.listSession({
+        sessionId: id,
+        cwd: this.projectPath(session.cwd),
+        title: session.title,
+        updatedAt: new Date().toISOString(),
+        archived: false
+      })
+    }
     return this.changeDraft([owner], async () => {
+      assertOwnership()
       const existing = Object.keys(this.state.draftSessions).find((id) => this.state.draftSessions[id] === owner)
       if (existing) await this.lifecycle.admission.pending(existing)
+      assertOwnership()
       // The caller's explicit pick wins; a brand-new draft prefers the configured default model
       // over the previous conversation's model, then the slot's saved selection. Without the
       // default here the inherited model silently overrode it and new chats opened on whatever
@@ -4022,6 +4538,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
           : (this.defaultModelOption?.() ?? this.savedModels[owner] ?? this.slotModels[owner]))
       // Only an inherited, unsent selection may move to the currently available default.
       const resolved = nativeDefault ? null : await this.resolveModel(inherited, model === null ? "draft" : "session")
+      assertOwnership()
       if (
         existing &&
         this.session(existing).cwd === cwd &&
@@ -4044,25 +4561,26 @@ export class CodexClient extends CodexAcpClient<AppState> {
             if (!/session not found/i.test(error instanceof Error ? error.message : String(error))) throw error
             await this.deleteEmptyDraft(existing).catch(() => {})
             this.replayFailures.delete(`${owner}:${existing}`)
-            const fresh = await this.createNativeSession(cwd, resolved, owner, onListed)
+            const fresh = await create(resolved)
             this.activateSlot(owner, fresh, version)
             if (model !== null || nativeDefault || (inherited !== null && inherited !== resolved))
               this.confirmModel(owner, this.session(fresh))
+            publish(fresh)
             return fresh
           }
         }
-        onListed?.(existing)
+        publish(existing)
         if (model !== null) this.confirmModel(owner, this.session(existing))
         return existing
       }
       // Inherit the confirmed model, including a change already requested by this surface. A
       // failed change must not silently create a draft on the old model. Prepare the replacement
       // before retiring the previous draft: failures preserve the user's input.
-      const id = await this.createNativeSession(cwd, resolved, owner, onListed)
+      const id = await create(resolved)
       try {
         // An unsent model change starts directly on the target provider. Resuming
         // the default-model thread creates a misleading model-change warning.
-        if (existing && this.session(existing).cwd === cwd) {
+        if (existing && this.state.draftSessions[existing] === owner && this.session(existing).cwd === cwd) {
           for (const option of this.session(existing).configOptions) {
             if (option.category === "model") continue
             const target = this.session(id).configOptions.find((entry) => entry.configId === option.configId)
@@ -4084,8 +4602,10 @@ export class CodexClient extends CodexAcpClient<AppState> {
         throw error
       }
       this.activateSlot(owner, id, version)
+      assertOwnership()
       if (model !== null || nativeDefault || (inherited !== null && inherited !== resolved))
         this.confirmModel(owner, this.session(id))
+      publish(id)
       return id
     })
   }
@@ -4107,20 +4627,29 @@ export class CodexClient extends CodexAcpClient<AppState> {
    * next draft prepare without reusing the old session; the empty remote thread is disposable.
    */
   releaseDraftSlot(owner: DraftOwner): string[] {
+    this.draftReleases[owner]++
+    this.slotVersions[owner]++
     const ids = Object.entries(this.state.draftSessions)
       .filter(([, current]) => current === owner)
       .map(([id]) => id)
-    if (ids.length === 0) return ids
+    if (ids.length > 0) this.retireDrafts(ids)
+    return ids
+  }
+
+  private retireDrafts(ids: string[]): void {
+    const retired = new Set(ids)
     this.setApp((state) => {
       const draftSessions = { ...state.draftSessions }
       for (const id of ids) delete draftSessions[id]
-      return { draftSessions }
+      return { draftSessions, sessionList: state.sessionList.filter((row) => !retired.has(row.sessionId)) }
     })
+    const groupRows = groupSessionRows()
+    const remainingGroupRows = groupRows.filter((row) => !retired.has(row.sessionId))
+    if (remainingGroupRows.length !== groupRows.length) replaceGroupSessionRows(remainingGroupRows)
     for (const id of ids)
       void this.delete(id).catch((error: unknown) => {
         this.logInfo?.(`[draft] background cleanup failed id=${id} error=${String(error)}`)
       })
-    return ids
   }
 
   transferDraft(id: string, owner: DraftOwner): Promise<void> {
@@ -4154,6 +4683,38 @@ export class CodexClient extends CodexAcpClient<AppState> {
 
   protected override onSessionDropped(id: string): void {
     super.onSessionDropped(id)
+    // A deleted chat must not leave queue waiters polling a session that can never reopen. Mark
+    // every captured row cancelled so its waiter exits, and discard any ambiguous steer receipt
+    // tied to the removed conversation instead of retaining it in the client forever.
+    cancelQueuedPrompt(id)
+    this.uncertainSteerDeliveries.delete(id)
+    this.uncertainSteerEntries.delete(id)
+    this.retryWaits.forEach((_pending, key) => {
+      if (key.startsWith(`${id}:`)) this.retryWaits.delete(key)
+    })
+    this.pendingModelWatchers.get(id)?.()
+    this.pendingModelWatchers.delete(id)
+    this.pendingEffortWatchers.get(id)?.()
+    this.pendingEffortWatchers.delete(id)
+    this.pendingModelPrevious.delete(id)
+    this.parkedAttempts.delete(id)
+    this.parkedRetryAt.delete(id)
+    this.stoppingSessions.delete(id)
+    this.stoppedSessions.delete(id)
+    this.queuedTurns.delete(id)
+    this.promptInFlight.delete(id)
+    this.promptStartedAt.delete(id)
+    this.runChanges.delete(id)
+    this.sessionClockChanges.delete(id)
+    this.restoring.delete(id)
+    this.orchestrating.delete(id)
+    this.roleScopes.delete(id)
+    this.orchestrationPhase.delete(id)
+    this.openingOwners.delete(id)
+    this.configOwners.forEach((_owner, key) => {
+      if (key.startsWith(`${id}:`)) this.configOwners.delete(key)
+    })
+    this.cacheTouchedAt.delete(id)
     this.draftDirectoryIntents.delete(id)
     this.gatewayModels.delete(id)
     this.steerSegments.delete(id)
@@ -4227,6 +4788,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
 
   protected override onSessionChanged(session: Session): void {
     super.onSessionChanged(session)
+    this.cacheTouchedAt.set(session.id, Date.now())
     // A pending revocation no longer re-parks the session read-only. Doing that here is what made
     // the single flag in `recoverReplay` sticky: every later session update re-applied the lock, so
     // the composer could never recover even after the engine was healthy again. `accountModelRecovery`
@@ -4275,7 +4837,8 @@ export class CodexClient extends CodexAcpClient<AppState> {
     }
     this.slotTargets[owner] = id
     this.setApp((state) => ({
-      sessionWindows: { ...state.sessionWindows, [id]: owner }
+      sessionWindows: { ...state.sessionWindows, [id]: owner },
+      activeChatSession: this.slotTargets.chat
     }))
   }
 

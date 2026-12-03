@@ -1,6 +1,6 @@
 import { CONTRACT_VERSION } from "@alwith/module-drive"
 import type { DriveRequest, DriveResponse, Snapshot } from "@alwith/module-drive"
-import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react"
 import i18n from "i18next"
 import { initReactI18next } from "react-i18next"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
@@ -210,6 +210,20 @@ test("startup errors stay in the status bar and do not open a notification", asy
   expect(screen.getByRole("button", { name: "YUP Drive" })).toHaveTextContent("Sync error")
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
   expect(mock.error).not.toHaveBeenCalled()
+})
+
+test("the sync status close button dismisses the panel without changing sync", async () => {
+  await drive.attach()
+  render(<DriveStatus />)
+  const trigger = screen.getByRole("button", { name: "YUP Drive" })
+  fireEvent.click(trigger)
+  const panel = await screen.findByRole("dialog", { name: "YUP Drive" })
+  mock.request.mockClear()
+  fireEvent.click(within(panel).getByRole("button", { name: "actions.close" }))
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "YUP Drive" })).not.toBeInTheDocument())
+  expect(mock.request).not.toHaveBeenCalled()
+  fireEvent.click(trigger)
+  expect(await screen.findByRole("dialog", { name: "YUP Drive" })).toBeVisible()
 })
 
 test("failed transfer list refresh is logged without a toast", async () => {

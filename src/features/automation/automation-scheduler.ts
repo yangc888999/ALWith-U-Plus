@@ -14,7 +14,7 @@ import {
   startAutomationSync,
   sweepStaleSchedules
 } from "./task-store"
-import type { AutomationRunRequest, AutomationRunResult, OnRunTask } from "./types"
+import type { AutomationRunRequest, AutomationRunResult, OnRunTask, ScheduledTask } from "./types"
 
 const TICK_MS = 30_000
 const KICKOFF_MS = 5_000
@@ -66,22 +66,28 @@ export function executeAutomationRun(run: OnRunTask, request: AutomationRunReque
  */
 function withSerialTimeout(
   promise: Promise<AutomationRunResult>,
-  request: AutomationRunRequest
+  request: AutomationRunRequest,
+  onTimeout?: (result: AutomationRunResult) => void | Promise<void>
 ): Promise<AutomationRunResult> {
   return new Promise<AutomationRunResult>((resolve, reject) => {
-    const timer = window.setTimeout(
-      () =>
-        resolve({
-          runId: request.runId,
-          taskId: request.taskId,
-          status: "failed",
-          summary: "",
-          sessionId: null,
-          error: `定时任务运行超过 ${Math.round(SERIAL_TASK_TIMEOUT_MS / 60000)} 分钟未结束，已解除队列阻塞（引擎可能仍在执行，请到主窗口确认最终结果）`,
-          finishedAt: Date.now()
-        }),
-      SERIAL_TASK_TIMEOUT_MS
-    )
+    const timer = window.setTimeout(() => {
+      const result: AutomationRunResult = {
+        runId: request.runId,
+        taskId: request.taskId,
+        status: "failed",
+        summary: "",
+        sessionId: null,
+        error: `定时任务运行超过 ${Math.round(SERIAL_TASK_TIMEOUT_MS / 60000)} 分钟未结束，已解除队列阻塞（引擎可能仍在执行，请到主窗口确认最终结果）`,
+        finishedAt: Date.now()
+      }
+      void (async () => {
+        try {
+          await onTimeout?.(result)
+        } finally {
+          resolve(result)
+        }
+      })()
+    }, SERIAL_TASK_TIMEOUT_MS)
     promise.then(
       (result) => {
         window.clearTimeout(timer)
@@ -98,9 +104,19 @@ function withSerialTimeout(
 /** Re-checked at dequeue time: a task deleted, disabled or edited while queued must not start. */
 export type RunStillValid = (request: AutomationRunRequest) => boolean
 
+export function queuedTaskStillRunnable(
+  request: Pick<AutomationRunRequest, "taskFiredAt">,
+  task: ScheduledTask | undefined
+): boolean {
+  if (request.taskFiredAt === undefined) return true
+  if (task === undefined || task.updatedAt > request.taskFiredAt) return false
+  return task.enabled || (task.repeat === "once" && task.nextRunAt === null && task.updatedAt === request.taskFiredAt)
+}
+
 export function serialAutomationExecutor(
   run: AutomationExecutor,
-  stillValid: RunStillValid = () => true
+  stillValid: RunStillValid = () => true,
+  onTimeout?: (result: AutomationRunResult, request: AutomationRunRequest) => void | Promise<void>
 ): AutomationExecutor {
   let tail: Promise<void> = Promise.resolve()
   return (request) => {
@@ -120,7 +136,14 @@ export function serialAutomationExecutor(
         }
         return Promise.resolve(skipped)
       }
-      return withSerialTimeout(run(request), request)
+      // The same deadline reaches the native Lark boundary. A run that completed after its queue
+      // slot expired may still keep its local artifact, but it must never start a group delivery.
+      const deliveryDeadlineAt = Date.now() + SERIAL_TASK_TIMEOUT_MS
+      return withSerialTimeout(
+        run({ ...request, deliveryDeadlineAt }),
+        request,
+        (result) => onTimeout?.(result, request)
+      )
     })
     tail = result.then(
       () => undefined,
@@ -176,6 +199,11 @@ export function startAutomationScheduler(execute: AutomationExecutor, canRun: ()
           taskName: task.name,
           prompt: task.prompt,
           promptFile: task.promptFile,
+          instruction: task.instruction,
+          larkDeliveryMode: task.larkDeliveryMode,
+          larkRequireImages: task.larkRequireImages,
+          larkRequiredSections: task.larkRequiredSections,
+          larkAlertOnFailure: task.larkAlertOnFailure,
           cwd: task.cwd,
           fullAccess: task.fullAccess,
           model: task.model,

@@ -93,6 +93,11 @@ export function bindProjectDirectory(key: string, directory: string, groupId: st
   for (const listener of listeners) listener()
 }
 
+export function clearProjectDirectory(key: string): void {
+  if (!bindings.delete(bindingKey(key))) return
+  for (const listener of listeners) listener()
+}
+
 /** The valid binding for a key, or `null` when there is none or the attempt was invalid. */
 export function projectDirectoryFor(key: string): Readonly<ProjectDirectoryBinding> | null {
   const record = bindingFor(key)

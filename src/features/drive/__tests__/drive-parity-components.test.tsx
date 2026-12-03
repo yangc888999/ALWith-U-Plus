@@ -12,9 +12,13 @@ import {
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { expect, test, vi } from "vitest"
 
+import { initI18n } from "@/lib/i18n"
 import { mockOf } from "@/test/mock-of"
 
 import { driveControls } from "../controls"
+import { DriveDeleteConfirmation } from "../drive"
+
+await initI18n("en")
 
 const job = (status: Job["status"]): Job => ({
   id: 7,
@@ -213,6 +217,48 @@ test("mass-delete dismiss restores only the head batch and confirmation sends on
   render(<DriveMassDeleteDialog {...confirmed} controls={controls} />)
   fireEvent.click(screen.getByRole("button", { name: "Delete from cloud" }))
   await waitFor(() => expect(confirmed.requests).toEqual([{ type: "confirmDeletes", projectId: 2 }]))
+})
+
+test("closing the app's mass-delete review dismisses the queue without issuing a file operation", async () => {
+  const first = { projectId: 1, drivePath: "Example Project", count: 94 }
+  const second = { projectId: 2, drivePath: "Second Project", count: 12 }
+  const f = fixture({ pendingDeletes: [first, second] })
+  const continueWork = vi.fn()
+  render(
+    <>
+      <button type="button" onClick={continueWork}>Continue working</button>
+      <DriveDeleteConfirmation controller={f.controller} />
+    </>
+  )
+  expect(screen.getByRole("dialog")).toHaveAccessibleName("Delete 94 files from the cloud too?")
+  fireEvent.click(screen.getByRole("button", { name: "Close" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+  fireEvent.click(screen.getByRole("button", { name: "Continue working" }))
+  expect(continueWork).toHaveBeenCalledOnce()
+  await act(async () => f.update({ pendingDeletes: [{ ...first, count: 95 }, second] }))
+  await act(async () => f.update({ pendingDeletes: [second] }))
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+  expect(f.requests).toEqual([])
+  expect(f.controller.getSnapshot().snapshot?.pendingDeletes).toEqual([second])
+  await act(async () => f.update({ pendingDeletes: [] }))
+  await act(async () => f.update({ pendingDeletes: [second] }))
+  expect(screen.getByRole("dialog")).toHaveAccessibleName("Delete 12 files from the cloud too?")
+})
+
+test.each([
+  ["Cancel and restore", "cancelDeletes"],
+  ["Delete from cloud", "confirmDeletes"]
+] as const)("%s is explicit, and close stays available while it is in flight", async (label, type) => {
+  const pending = Promise.withResolvers<DriveResponse>()
+  const f = fixture({ pendingDeletes: [{ projectId: 1, drivePath: "Example Project", count: 94 }] }, () => pending.promise)
+  render(<DriveDeleteConfirmation controller={f.controller} />)
+  fireEvent.click(screen.getByRole("button", { name: label }))
+  await waitFor(() => expect(f.requests).toEqual([{ type, projectId: 1 }]))
+  expect(screen.getByRole("button", { name: label })).toBeDisabled()
+  fireEvent.click(screen.getByRole("button", { name: "Close" }))
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+  await act(async () => pending.resolve({ type: "done" }))
+  expect(f.requests).toEqual([{ type, projectId: 1 }])
 })
 
 test("settings use the injected shadcn switch and propagate its checked value", async () => {

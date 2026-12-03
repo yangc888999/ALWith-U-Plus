@@ -36,13 +36,18 @@ export function createSurfaceOperation(
   onHandoffBusy: (busy: boolean) => void = () => {}
 ): {
   readonly busy: boolean
+  abandon: () => void
   run: <T>(operation: (signal: SurfaceOperationSignal) => Promise<T>, options?: SurfaceOperationOptions) => Promise<T>
 } {
   let busy = false
   let generation = 0
+  let abandon: (() => void) | null = null
   return {
     get busy() {
       return busy
+    },
+    abandon() {
+      abandon?.()
     },
     async run<T>(
       operation: (signal: SurfaceOperationSignal) => Promise<T>,
@@ -71,12 +76,21 @@ export function createSurfaceOperation(
         release()
         onStall()
       }, WATCHDOG_MS)
+      abandon = () => {
+        if (generation !== mine) return
+        clearTimeout(watchdog)
+        generation++
+        busy = false
+        abandon = null
+        release()
+      }
       try {
         return await operation(signal)
       } finally {
         clearTimeout(watchdog)
         if (generation === mine) {
           busy = false
+          abandon = null
           release()
         }
       }

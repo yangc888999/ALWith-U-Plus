@@ -6,10 +6,34 @@ import { client } from "@/lib/client"
 import { initI18n } from "@/lib/i18n"
 
 import { Composer } from "./timeline-host"
+import { recalledMessageDraft, restoreRecalledDraft } from "../message-recall-draft"
 
 vi.mock("@tauri-apps/plugin-log", () => ({ info: async () => {} }))
 
 await initI18n("en")
+
+test("a recalled draft appears in the actual composer without sending", () => {
+  const original = client.state
+  const id = "composer-recall"
+  const session = { ...createSession(id, "/tmp/recall"), attached: true }
+  const submit = vi.fn()
+  client.store.setState({ sessions: { ...original.sessions, [id]: session } })
+  const view = render(<Composer session={session} onSubmit={submit} />)
+  try {
+    const recalled = recalledMessageDraft({
+      id: "message", kind: "user", at: 1, echo: null, replayed: false, _meta: null,
+      content: [{ type: "text", text: "Edit this recalled request" }]
+    })
+    act(() => restoreRecalledDraft(id, recalled))
+    expect(screen.getByRole("textbox")).toHaveValue("Edit this recalled request")
+    expect(submit).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Edited request" } })
+    expect(screen.getByRole("textbox")).toHaveValue("Edited request")
+  } finally {
+    view.unmount()
+    act(() => client.store.setState(original, true))
+  }
+})
 
 test("a streaming commit does not move an earlier caret to the end", () => {
   const original = client.state

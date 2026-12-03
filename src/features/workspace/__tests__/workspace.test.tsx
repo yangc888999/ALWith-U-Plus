@@ -88,6 +88,7 @@ beforeEach(async () => {
   // @tanstack/react-virtual 3.14.21 measures the scroll element with clientHeight / clientWidth.
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600)
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+    if (this.classList.contains("file-workspace-preview-surface")) return 800
     return this.classList.contains("file-workspace-layout") ? 1000 : 280
   })
   native.nativeMode = false
@@ -257,7 +258,9 @@ test("the workspace toggle owns the chat header while comments and edit move to 
   fireEvent.doubleClick(await screen.findByRole("treeitem", { name: /report.html/ }))
   // The host shortcut only appears when the Drive surface reports at least one comment.
   const previewSurface = required(document.querySelector<HTMLElement>(".file-workspace-editor"))
-  const commentRail = document.createElement("div")
+  const commentRail = document.createElement("button")
+  const openCommentRail = vi.fn()
+  commentRail.addEventListener("click", openCommentRail)
   commentRail.dataset.testid = "comment-rail"
   commentRail.innerHTML = "<span>1</span>"
   previewSurface.appendChild(commentRail)
@@ -265,9 +268,20 @@ test("the workspace toggle owns the chat header while comments and edit move to 
   expect(toggle.closest(".file-workspace-editor")).not.toBeNull()
   expect(toggle.closest("[data-main-chat-header]")).toBeNull()
   expect(toggle.closest(".file-workspace-tree")).toBeNull()
-  expect(toggle).toHaveAttribute("aria-pressed", "true")
+  const badge = required(toggle.querySelector<HTMLElement>("[data-comment-count]"))
+  expect(badge).toHaveTextContent("1")
+  expect(badge).toHaveAttribute("data-comment-unread", "true")
+  expect(toggle).toHaveAttribute("aria-pressed", "false")
+  const treeToggle = screen.getByTestId("tree-toggle")
+  expect(toggle.compareDocumentPosition(treeToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   const edit = screen.getByRole("button", { name: "Edit" })
   expect(edit.closest(".workspace-preview-actions")).not.toBeNull()
+  fireEvent.click(toggle)
+  expect(openCommentRail).toHaveBeenCalledOnce()
+  expect(toggle).toHaveAttribute("aria-pressed", "true")
+  expect(document.documentElement.dataset.commentsHidden).toBe("false")
+  await waitFor(() => expect(badge).toHaveAttribute("data-comment-unread", "false"))
+  expect(localStorage.getItem("alwith:comments-seen:/a/report.html")).toBe("1")
   fireEvent.click(toggle)
   expect(toggle).toHaveAttribute("aria-pressed", "false")
   expect(document.documentElement.dataset.commentsHidden).toBe("true")
@@ -394,6 +408,24 @@ test("remount restores pinned files, active file and expanded folders without dr
     "false"
   )
 })
+
+test("a new project chat starts on one blank tab instead of inheriting earlier preview tabs", async () => {
+  const view = render(<Surface cwd="/a" defaultOpen draft />)
+  fireEvent.click(await screen.findByRole("treeitem", { name: /one.txt/ }))
+  await screen.findByRole("tab", { name: "one.txt" })
+  view.rerender(<Surface cwd="/a" defaultOpen draft freshRequest={{ directory: "/a", generation: 1 }} />)
+  await waitFor(() => expect(screen.queryByRole("tab", { name: "one.txt" })).toBeNull())
+  expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true")
+})
+
+test("a conversation without a tab record starts blank instead of adopting the project preview", async () => {
+  const view = render(<Surface cwd="/a" defaultOpen />)
+  fireEvent.click(await screen.findByRole("treeitem", { name: /one.txt/ }))
+  await screen.findByRole("tab", { name: "one.txt" })
+  view.rerender(<Surface cwd="/a" defaultOpen sessionId="fresh-session" />)
+  await waitFor(() => expect(screen.queryByRole("tab", { name: "one.txt" })).toBeNull())
+  expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true")
+})
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
@@ -425,6 +457,7 @@ function Surface({
   chatRevealRequest = 0,
   defaultOpen = false,
   columnsRequest = 0,
+  freshRequest = null,
   reason = "project",
   guidance = null,
   invalidDirectory = null,
@@ -437,6 +470,7 @@ function Surface({
   chatRevealRequest?: number
   defaultOpen?: boolean
   columnsRequest?: number
+  freshRequest?: { directory: string; generation: number } | null
   reason?: ProjectDirectoryReason
   guidance?: string | null
   invalidDirectory?: string | null
@@ -456,6 +490,7 @@ function Surface({
         chatRevealRequest={chatRevealRequest}
         defaultOpen={defaultOpen}
         columnsRequest={columnsRequest}
+        freshRequest={freshRequest}
         reason={reason}
         guidance={guidance}
         invalidDirectory={invalidDirectory}

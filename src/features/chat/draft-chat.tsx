@@ -85,6 +85,8 @@ export function DraftChat({
   onCwdChange,
   onCwdResolved = onCwdChange,
   onListed,
+  publishDraft = true,
+  retryRequest = 0,
   onCreated,
   onPrepareFailed,
   collectionId,
@@ -108,6 +110,8 @@ export function DraftChat({
   onCwdChange: (cwd: string) => void
   onCwdResolved?: (cwd: string) => void
   onListed?: (sessionId: string, directory: string) => void
+  publishDraft?: boolean
+  retryRequest?: number
   /** Bind the precreated session to this surface without materializing a history entry. */
   onCreated: (sessionId: string) => void
   onPrepareFailed?: () => void
@@ -182,8 +186,8 @@ export function DraftChat({
     inheritedEffort.current = inherited?.effort ?? null
     return inherited?.model ?? null
   })
-  const callbacks = useRef({ onCwdResolved, onListed, onCreated, onPrepareFailed })
-  callbacks.current = { onCwdResolved, onListed, onCreated, onPrepareFailed }
+  const callbacks = useRef({ onCwdResolved, onListed, onCreated, onPrepareFailed, publishDraft })
+  callbacks.current = { onCwdResolved, onListed, onCreated, onPrepareFailed, publishDraft }
   const currentId = useRef(id)
   currentId.current = id
   const mounted = useRef(false)
@@ -234,8 +238,9 @@ export function DraftChat({
     // a 1-3 second reconnect storm that no page ever asked for (2026-11-18). The connection banner
     // and the error card (both explicit) own reconnection; preparation only re-runs on real input.
     void attempt
+    void retryRequest
     let active = true
-    const notifyListed = callbacks.current.onListed
+    const { onListed: notifyListed, publishDraft } = callbacks.current
     setPreparing(true)
     setError(null)
     const pending = (async (): Promise<string | null> => {
@@ -251,11 +256,12 @@ export function DraftChat({
       // prompt has materialized its session. Keep that conversation selected.
       if (current !== null && client.state.sessions[current]?.cwd === directory && !client.state.draftSessions[current])
         return current
-      const next = notifyListed === undefined
-        ? await client.prepareDraft(owner, directory, model)
-        : await client.prepareDraft(owner, directory, model, false, (id) => {
-            if (active) notifyListed(id, directory)
-          })
+      const next = await client.prepareDraft(owner, directory, model, false, {
+        list: publishDraft,
+        onListed: (id) => {
+          if (active) notifyListed?.(id, directory)
+        }
+      })
       const previous = currentId.current
       if (previous !== next) {
         const input = drafts.get(previous ?? DRAFT_SESSION_ID)
@@ -311,7 +317,7 @@ export function DraftChat({
     return () => {
       active = false
     }
-  }, [owner, cwd, providerRevision, attempt, model])
+  }, [owner, cwd, providerRevision, attempt, model, retryRequest])
 
   // An engine that is already ready disproves a startup-class error: whatever it described is no
   // longer true, and leaving the card up only sends the reader to press a 「重试」 that has nothing

@@ -93,6 +93,19 @@ test("project popover shows the full count, expands beyond five chats and routes
   }
 })
 
+test("the sidebar project menu hides conversations and keeps only project actions", async () => {
+  client.store.setState({ sessionList: sessionRows() })
+  const view = render(
+    <ProjectSessionPopover cwd="/tmp/project" showSessions={false} onSelect={() => {}} onNewChat={() => {}} />
+  )
+  await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "project" }))))
+  expect(view.queryByRole("button", { name: /^Chat / })).toBeNull()
+  expect(view.queryByText("Show more")).toBeNull()
+  expect(view.getByRole("button", { name: "Open project folder" })).toBeDefined()
+  expect(view.getByRole("button", { name: "New chat" })).toBeDefined()
+  expect(view.getByRole("button", { name: "Delete project" })).toBeDefined()
+})
+
 test("loading and failure expose shared list state, and retry refreshes the shared cache", async () => {
   client.store.setState({ connection: "ready", sessionListLoaded: false, sessionListLoading: true })
   const list = vi.spyOn(client, "listSessions").mockResolvedValue()
@@ -159,6 +172,50 @@ test("project actions open the directory itself and delegate new chat to the hos
   } finally {
     list.mockRestore()
     open.mockRestore()
+  }
+})
+
+test("deleting a project leaves through the host instead of opening another chat in it", async () => {
+  client.store.setState({ sessionList: sessionRows() })
+  const remove = vi.spyOn(client, "delete").mockResolvedValue()
+  const newChat = vi.fn()
+  const exitProject = vi.fn()
+  try {
+    const view = render(
+      <ProjectSessionPopover
+        cwd="/tmp/project"
+        onSelect={() => {}}
+        onNewChat={newChat}
+        onExitProject={exitProject}
+      />
+    )
+    await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "project" }))))
+    await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Delete project" }))))
+    expect(view.getByText("Removes this project's 7 chat(s) from the list. Files on disk are kept.")).toBeDefined()
+    await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Delete" }))))
+    expect(exitProject).toHaveBeenCalledTimes(1)
+    expect(newChat).not.toHaveBeenCalled()
+    expect(new Set(remove.mock.calls.map(([sessionId]) => sessionId))).toEqual(
+      new Set(sessionRows().map((row) => row.sessionId))
+    )
+  } finally {
+    remove.mockRestore()
+  }
+})
+
+test("deleting a project never recreates it through the new-chat callback", async () => {
+  client.store.setState({ sessionList: sessionRows() })
+  const remove = vi.spyOn(client, "delete").mockResolvedValue()
+  const newChat = vi.fn()
+  try {
+    const view = render(<ProjectSessionPopover cwd="/tmp/project" onSelect={() => {}} onNewChat={newChat} />)
+    await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "project" }))))
+    await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Delete project" }))))
+    await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Delete" }))))
+    expect(newChat).not.toHaveBeenCalled()
+    expect(remove).toHaveBeenCalledTimes(7)
+  } finally {
+    remove.mockRestore()
   }
 })
 

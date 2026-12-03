@@ -1,9 +1,10 @@
 import { Allotment, type AllotmentHandle, LayoutPriority } from "allotment"
-import { FolderTree } from "lucide-react"
+import { FolderTree, XIcon } from "lucide-react"
 import { type ReactNode, type RefObject, useCallback, useContext, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
+import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import "allotment/dist/style.css"
 import { WorkspacePreviewActionsContext } from "./context"
@@ -19,7 +20,8 @@ export function PreviewSurface({
   treeVisible,
   onTreeVisibleChange,
   onShowProjectTree,
-  editorRef
+  editorRef,
+  comments
 }: {
   tree: ReactNode
   editor: (controls: { leading: ReactNode; trailing: ReactNode }) => ReactNode
@@ -33,9 +35,10 @@ export function PreviewSurface({
   onShowProjectTree?: () => void
   /** The editor pane owns the preview's local overlay coordinate space. */
   editorRef?: RefObject<HTMLDivElement | null>
+  /** Comment affordance, placed immediately before the tree toggle. */
+  comments?: ReactNode
 }): ReactNode {
-  const { t } = useTranslation()
-  const treeLabel = t(treeVisible ? "workspace.hideTree" : "workspace.showTree")
+  const { t, i18n } = useTranslation()
   const { treeRatio, previewRatio } = useWorkspaceLayout()
   // Stable slot for the WYSIWYG mode buttons; a new object from the provider must not re-attach
   // the ref on every render (that would loop on the state update it triggers).
@@ -47,6 +50,14 @@ export function PreviewSurface({
   const root = useRef<HTMLDivElement | null>(null)
   const allotment = useRef<AllotmentHandle | null>(null)
   const [containerWidth, setContainerWidth] = useState(0)
+  const [treeDrawerOpen, setTreeDrawerOpen] = useState(false)
+  const compact = containerWidth > 0 && containerWidth < 560
+  const dockedTree = treeVisible && !compact
+  const treeExpanded = compact ? treeDrawerOpen : treeVisible
+  const treeLabel = t(treeExpanded ? "workspace.hideTree" : "workspace.showTree")
+  useEffect(() => {
+    if (!compact) setTreeDrawerOpen(false)
+  }, [compact])
   const appliedTreePx = useRef(0)
   // The tree and the preview content split this container, so resolve the tree's share of the
   // pair against the live preview width and keep it proportional when the window resizes.
@@ -71,10 +82,14 @@ export function PreviewSurface({
   // Settings edits (and resizes) must reach the already-mounted split view; `preferredSize` is
   // mount-only. Only resize when the resolved pixel width actually changed.
   useEffect(() => {
+    if (compact) {
+      appliedTreePx.current = 0
+      return
+    }
     if (appliedTreePx.current === treePx || containerWidth <= 0) return
     appliedTreePx.current = treePx
     allotment.current?.resize([containerWidth - treePx, treePx])
-  }, [treePx, containerWidth])
+  }, [treePx, containerWidth, compact])
   useEffect(() => {
     const editor = editorRef?.current
     if (editor === undefined || editor === null) return
@@ -109,11 +124,16 @@ export function PreviewSurface({
     }
   }, [attachPreviewActions, editorRef, t])
   return (
-    <div ref={root} className="file-workspace-preview-surface h-full min-h-0 w-full">
+    <div
+      ref={root}
+      className="file-workspace-preview-surface h-full min-h-0 w-full min-w-0"
+      data-tree-mode={compact ? "drawer" : "docked"}
+    >
       <Allotment
         ref={allotment}
         proportionalLayout={false}
         onDragEnd={(sizes) => {
+          if (compact || !dockedTree) return
           const width = sizes[1]
           const total = sizes[0] + sizes[1]
           // Persist the file tree share the user settled on; `0` means the pane is collapsed.
@@ -132,11 +152,11 @@ export function PreviewSurface({
           }
         }}
         onVisibleChange={(index, visible) => {
-          if (index === 1) onTreeVisibleChange(visible)
+          if (index === 1 && !compact) onTreeVisibleChange(visible)
         }}
       >
         <Allotment.Pane minSize={0} priority={LayoutPriority.High}>
-          <div ref={editorRef} className="file-workspace-editor" data-tree-hidden={!treeVisible}>
+          <div ref={editorRef} className="file-workspace-editor" data-tree-hidden={!dockedTree}>
             {editor({
               leading: null,
               // The file-tree affordance belongs to the preview chrome's far edge, rather than
@@ -144,6 +164,7 @@ export function PreviewSurface({
               // the tree is visible or collapsed and cannot cover title-bar controls.
               trailing: (
                 <>
+                  {comments}
                   <Tooltip>
                     <TooltipTrigger
                       render={
@@ -152,10 +173,13 @@ export function PreviewSurface({
                           size="icon-sm"
                           className="workspace-preview-tree-toggle"
                           data-testid="tree-toggle"
-                          aria-expanded={treeVisible}
+                          aria-expanded={treeExpanded}
                           aria-label={treeLabel}
                           onClick={() => {
-                            if (!treeVisible && onShowProjectTree !== undefined) onShowProjectTree()
+                            if (compact) {
+                              if (tree === null) onShowProjectTree?.()
+                              setTreeDrawerOpen((open) => !open)
+                            } else if (!treeVisible && onShowProjectTree !== undefined) onShowProjectTree()
                             else onTreeVisibleChange(!treeVisible)
                           }}
                         >
@@ -170,17 +194,35 @@ export function PreviewSurface({
             })}
           </div>
         </Allotment.Pane>
-        <Allotment.Pane minSize={treeMinWidth} preferredSize={treePx} snap visible={treeVisible}>
+        <Allotment.Pane minSize={compact ? 0 : treeMinWidth} preferredSize={treePx} snap visible={dockedTree}>
           <div
             className="file-workspace-tree"
-            data-collapsed={!treeVisible}
-            inert={!treeVisible}
-            aria-hidden={!treeVisible}
+            data-collapsed={!dockedTree}
+            inert={!dockedTree}
+            aria-hidden={!dockedTree}
           >
-            {tree}
+            {!compact && tree}
           </div>
         </Allotment.Pane>
       </Allotment>
+      {compact && (
+        <Sheet open={treeDrawerOpen} onOpenChange={setTreeDrawerOpen}>
+          <SheetContent
+            side={i18n.dir() === "rtl" ? "left" : "right"}
+            showCloseButton={false}
+            aria-describedby={undefined}
+            className="w-[min(20rem,85vw)]! gap-0 p-0"
+          >
+            <SheetHeader className="flex-row items-center justify-between">
+              <SheetTitle>{t("workspace.files")}</SheetTitle>
+              <SheetClose render={<Button variant="ghost" size="icon-sm" aria-label={t("actions.close")} />}>
+                <XIcon className="size-4" />
+              </SheetClose>
+            </SheetHeader>
+            <div className="file-workspace-tree min-h-0 flex-1">{tree}</div>
+          </SheetContent>
+        </Sheet>
+      )}
     </div>
   )
 }

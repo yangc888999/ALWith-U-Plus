@@ -7,6 +7,81 @@ import { patchAdapter } from "../adapter-patch"
 
 const original = readFileSync(new URL("../../../node_modules/@nyssance/codex-acp-v2/dist/index.js", import.meta.url), "utf8")
 const source = patchAdapter(original)
+const retractSession = method("  async retractSession(params) {", "  async alwithRequest(", {
+  RequestError: {
+    invalidParams: (_data: unknown, message: string) => new Error(message),
+    invalidRequest: (_data: unknown, message: string) => new Error(message)
+  }
+}).retractSession
+
+function retractFixture() {
+  const session = { modelUpdate: null }
+  const calls: unknown[] = []
+  const server = {
+    threadTurnsList: async () => ({ data: [{ id: "latest" }] }),
+    threadItemsList: async () => ({ data: [{ item: { type: "userMessage" } }], nextCursor: null as string | null }),
+    sendRequest: async (request: unknown) => { calls.push(request); return {} }
+  }
+  const owner = {
+    sessions: new Map([["thread", session]]), activePrompts: new Set<string>(),
+    assertSessionWritable() {}, getSessionState: () => session, sessionIsClosing: () => false,
+    isSessionBusy: () => false, codexAcpClient: { appServerClient: server },
+    alwith: { predictions: { cancel() {} } }
+  }
+  return { owner, server, calls }
+}
+
+test("recall uses the native durable revert operation with a stable turn boundary", async () => {
+  expect(source).toContain('createUserMessageChunk(block, messageId, startedTurn ? { codex: { turnId: startedTurn.turnId } } : undefined)')
+  const { owner, calls } = retractFixture()
+  expect(await retractSession.call(owner, { sessionId: "thread", turnId: "latest" })).toEqual({ retracted: true, turnId: "latest" })
+  expect(calls).toEqual([{ method: "thread/revert", params: { threadId: "thread", beforeTurnId: "latest" } }])
+})
+
+test("recall rejects stale, busy and readonly turns without a write", async () => {
+  for (const condition of ["stale", "busy", "readonly", "changed"]) {
+    const { owner, server, calls } = retractFixture()
+    if (condition === "busy") owner.activePrompts.add("thread")
+    if (condition === "readonly") owner.assertSessionWritable = () => { throw new Error("readonly") }
+    if (condition === "stale") server.threadTurnsList = async () => ({ data: [{ id: "newer" }] })
+    if (condition === "changed") server.threadItemsList = async () => {
+      server.threadTurnsList = async () => ({ data: [{ id: "newer" }] })
+      return { data: [{ item: { type: "userMessage" } }], nextCursor: null }
+    }
+    await expect(retractSession.call(owner, { sessionId: "thread", turnId: "latest" })).rejects.toThrow()
+    expect(calls).toEqual([])
+  }
+})
+
+test("recall permits multiple user messages because the client restores later unanswered turns", async () => {
+  const { owner, server, calls } = retractFixture()
+  server.threadItemsList = async () => ({
+    data: [{ item: { type: "userMessage" } }, { item: { type: "userMessage" } }],
+    nextCursor: null
+  })
+  expect(await retractSession.call(owner, { sessionId: "thread", turnId: "latest" })).toEqual({
+    retracted: true,
+    turnId: "latest"
+  })
+  expect(calls).toEqual([{ method: "thread/revert", params: { threadId: "thread", beforeTurnId: "latest" } }])
+})
+
+test("recall scans later history pages and never retries a failed native write", async () => {
+  const { owner, server, calls } = retractFixture()
+  let page = 0
+  server.threadItemsList = async () => ({ data: [{ item: { type: "userMessage" } }], nextCursor: page++ === 0 ? "next" : null })
+  expect(await retractSession.call(owner, { sessionId: "thread", turnId: "latest" })).toEqual({
+    retracted: true,
+    turnId: "latest"
+  })
+  expect(calls).toHaveLength(1)
+  calls.length = 0
+  server.threadItemsList = async () => ({ data: [{ item: { type: "userMessage" } }], nextCursor: null })
+  let attempts = 0
+  server.sendRequest = async () => { attempts += 1; throw new Error("lost response") }
+  await expect(retractSession.call(owner, { sessionId: "thread", turnId: "latest" })).rejects.toThrow("lost response")
+  expect(attempts).toBe(1)
+})
 function method(start: string, end: string, dependencies: Record<string, unknown> = {}) {
   const from = source.indexOf(start)
   const to = source.indexOf(end, from + start.length)
@@ -28,6 +103,12 @@ function catalog() {
     models: [{ id: "DS4.1", name: "Internal" }], catalogEntries: new Map()
   })
   return routing
+}
+function addGemini(routing: any) {
+  routing.gateways.set("google-antigravity", {
+    ...routing.gateway("custom-enterprise"), id: "google-antigravity", name: "Gemini", runtimeId: "alwith",
+    baseUrl: "http://127.0.0.1:12345/alwith", models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }]
+  })
 }
 const requestErrors = {
   invalidParams: (_data: unknown, message: string) => new Error(message),
@@ -172,10 +253,12 @@ test("staging applies all pinned fixes and refuses mismatched adapter sources", 
 
 test("a queued prompt waits for an in-flight model change", () => {
   expect(source).toContain("sessionState.modelUpdate = pending")
-  expect(source).toContain("await sessionState.modelUpdate.catch(() => {});")
+  expect(source).toContain("await sessionState.modelUpdate;")
+  expect(source).not.toContain("await sessionState.modelUpdate.catch(() => {});")
   expect(source).toContain("async applyModelChangeInPlace(sessionState, value) {")
   expect(source).toContain("[route-invariant]")
   expect(source).toContain("sessionState.lastAppliedModel")
+  expect(source).toContain('Model selection has not completed; retry after it is applied')
 })
 
 test("the model-change wrapper publishes and clears its in-flight barrier", async () => {
@@ -185,8 +268,31 @@ test("the model-change wrapper publishes and clears its in-flight barrier", asyn
   const agent = { applyModelChangeInPlace: () => new Promise<void>((resolve) => { release = resolve }) }
   const applying = applyModelChange.call(agent, sessionState, "gateway:qwen:deepseek-v4.1-flash-1017")
   expect(sessionState.modelUpdate).toBeInstanceOf(Promise)
+  await Promise.resolve()
   release()
   await applying
+  expect(sessionState.modelUpdate).toBeNull()
+})
+
+test("back-to-back model changes are rebound in picker order", async () => {
+  const { applyModelChange } = method("  async applyModelChange(sessionState, value) {", "  async applyModelChangeInPlace(")
+  const sessionState: any = {}
+  const calls: string[] = []
+  let releaseFirst = () => {}
+  const agent = {
+    applyModelChangeInPlace: (_session: unknown, value: string) => {
+      calls.push(value)
+      if (value === "first") return new Promise<void>((resolve) => { releaseFirst = resolve })
+      return Promise.resolve()
+    }
+  }
+  const first = applyModelChange.call(agent, sessionState, "first")
+  const second = applyModelChange.call(agent, sessionState, "second")
+  await Promise.resolve()
+  expect(calls).toEqual(["first"])
+  releaseFirst()
+  await Promise.all([first, second])
+  expect(calls).toEqual(["first", "second"])
   expect(sessionState.modelUpdate).toBeNull()
 })
 
@@ -360,6 +466,40 @@ test("native alwith to enterprise applies enterprise overrides to the same sessi
   expect(fixture.calls.restarts).toBe(0)
 })
 
+test("an existing native chat switches to Gemini through the shared router", async () => {
+  const fixture = rebindFixture("gpt-6.1", "openai")
+  addGemini(fixture.routing)
+
+  await fixture.switch("gateway:google-antigravity:gemini-4-neon")
+
+  expect(fixture.calls.resumes).toHaveLength(1)
+  expect(fixture.calls.resumes[0]).toMatchObject({
+    threadId: "same-thread",
+    modelProvider: "alwith",
+    model: "google-antigravity/gemini-4-neon"
+  })
+  expect(fixture.calls.configs).toEqual(["google-antigravity"])
+  expect(fixture.calls.restarts).toBe(0)
+  expect(fixture.calls.closed).toBe(0)
+})
+
+test("an existing Gemini chat switches back to a native model on the same thread", async () => {
+  const fixture = rebindFixture("gateway:google-antigravity:gemini-4-neon")
+  addGemini(fixture.routing)
+
+  await fixture.switch("gpt-6.1")
+
+  expect(fixture.calls.resumes).toHaveLength(1)
+  expect(fixture.calls.resumes[0]).toMatchObject({
+    threadId: "same-thread",
+    modelProvider: "alwith",
+    model: "gpt-6.1"
+  })
+  expect(fixture.calls.configs).toEqual([null])
+  expect(fixture.calls.restarts).toBe(0)
+  expect(fixture.calls.closed).toBe(0)
+})
+
 test("an idle native thread switches even before its first turn without resuming or closing it", async () => {
   for (const provider of ["alwith", "openai"]) {
     const fixture = rebindFixture("native-first", provider)
@@ -392,6 +532,51 @@ test("reopening a shared thread restores only its recorded logical route", async
   for (const [model, gatewayId] of [["gateway:other-enterprise:DS4.1", "other-enterprise"], ["DS4.1", null]] as const) {
     const fixture = rebindFixture(model)
     expect(await fixture.client.sessionRoute({ sessionId: "same-thread" })).toMatchObject({ gatewayId, modelProvider: "alwith" })
+  }
+})
+
+test("an existing Gemini thread restores its routed model instead of falling back to the default", async () => {
+  const routing = catalog()
+  addGemini(routing)
+  const client: any = {
+    providerCatalog: routing,
+    codexClient: {
+      threadRead: async () => ({ thread: { model: "google-antigravity/gemini-4-neon", modelProvider: "alwith" } })
+    }
+  }
+  expect(await sessionRoute.call(client, { sessionId: "existing-gemini" })).toEqual({
+    gatewayId: "google-antigravity",
+    model: "google-antigravity/gemini-4-neon",
+    modelProvider: "alwith"
+  })
+})
+
+test("a legacy Gemini provider alias carries the router bearer for tool continuations", () => {
+  const routing = catalog()
+  addGemini(routing)
+  const config = routing.threadConfig("google-antigravity")
+  expect(config.model_providers.alwith.experimental_bearer_token).toBe("in-memory-only")
+  expect(config.model_providers["google-antigravity"]).toMatchObject({
+    base_url: "http://127.0.0.1:12345/alwith",
+    experimental_bearer_token: "in-memory-only"
+  })
+})
+
+test("the shared router entry recovers its bearer from the runtime environment", () => {
+  const routing = catalog()
+  routing.gateways.set("google-antigravity", {
+    ...routing.gateway("custom-enterprise"), bearerToken: null, id: "google-antigravity", name: "Gemini",
+    runtimeId: "alwith", models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }]
+  })
+  const previous = process.env.ALWITH_U_ROUTER_TOKEN
+  process.env.ALWITH_U_ROUTER_TOKEN = "alwith-router"
+  try {
+    const config = routing.threadConfig("google-antigravity")
+    expect(config.model_providers.alwith.experimental_bearer_token).toBe("alwith-router")
+    expect(config.model_providers["google-antigravity"].experimental_bearer_token).toBe("alwith-router")
+  } finally {
+    if (previous === undefined) delete process.env.ALWITH_U_ROUTER_TOKEN
+    else process.env.ALWITH_U_ROUTER_TOKEN = previous
   }
 })
 
@@ -566,6 +751,7 @@ test("registered restart hook resumes legacy enterprise using a process-only ali
     expect(result.modelProvider).toBe("custom-enterprise")
     expect(resumed.model).toBe("custom-enterprise/DS4.1")
     expect(resumed.config.model_providers["custom-enterprise"].base_url).toBe("http://127.0.0.1:12345/alwith")
+    expect(resumed.config.model_providers["custom-enterprise"].experimental_bearer_token).toBe("in-memory-only")
     const args = agent.codexProcessState.appServerStartupArgs.join(" ")
     expect(args).toContain("model_providers.custom-enterprise=")
     expect(args).toContain('model_provider="custom-enterprise"')
@@ -644,6 +830,22 @@ test("a shared-router thread recovers a unique bare gateway model", async () => 
   }
   expect(await sessionRoute.call(client, { sessionId: "legacy-deepseek" })).toEqual({
     gatewayId: "deepseek", model: "deepseek/deepseek-flash", modelProvider: "alwith"
+  })
+})
+
+test("a native thread never recovers a bare slug from a third-party gateway", async () => {
+  const routing = catalog()
+  routing.gateways.set("deepseek", {
+    ...routing.gateway("custom-enterprise"), id: "deepseek", name: "DeepSeek", runtimeId: "alwith",
+    models: [{ id: "gpt-5", name: "Same name" }]
+  })
+  const client: any = {
+    providerCatalog: routing,
+    codexClient: { threadRead: async () => ({ thread: { model: "gpt-5", modelProvider: routing.nativeModelProvider() } }) }
+  }
+  expect(await sessionRoute.call(client, { sessionId: "native-same-name" })).toMatchObject({
+    gatewayId: null,
+    modelProvider: routing.nativeModelProvider()
   })
 })
 

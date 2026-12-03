@@ -28,7 +28,7 @@ const catalog = [
 
 const configureModels = fn()
 
-function ModelMenuPreview({ delay = 0 }: { delay?: number }): ReactElement {
+function ModelMenuPreview({ delay = 0, fullEffortLadder = false }: { delay?: number; fullEffortLadder?: boolean }): ReactElement {
   const [selected, setSelected] = useState("GPT-6.1-Sol")
   const [effort, setEffort] = useState("medium")
   const [fast, setFast] = useState(false)
@@ -59,11 +59,19 @@ function ModelMenuPreview({ delay = 0 }: { delay?: number }): ReactElement {
         effortConfig={{
           name: "Effort",
           value: effort,
-          levels: [
-            { value: "low", name: "Low" },
-            { value: "medium", name: "Medium" },
-            { value: "high", name: "Extra High" }
-          ],
+          levels: fullEffortLadder
+            ? [
+                { value: "low", name: "Low" },
+                { value: "medium", name: "Medium" },
+                { value: "high", name: "High" },
+                { value: "xhigh", name: "Extra High" },
+                { value: "max", name: "Max" }
+              ]
+            : [
+                { value: "low", name: "Low" },
+                { value: "medium", name: "Medium" },
+                { value: "high", name: "Extra High" }
+              ],
           onChange: async (value) => {
             if (delay) await new Promise<void>((resolve) => setTimeout(resolve, delay))
             setEffort(value)
@@ -115,6 +123,34 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const Overview: Story = {}
+
+export const EffortSignal: Story = {
+  args: { fullEffortLadder: true },
+  globals: { theme: "dark" },
+  play: async ({ canvas, userEvent }) => {
+    const trigger = canvas.getByTestId("model-trigger")
+    const bars = Array.from(trigger.querySelectorAll('span[aria-hidden="true"][title] > span'))
+    const expectLit = async (count: number) => {
+      await waitFor(() => {
+        const colors = bars.map((bar) => getComputedStyle(bar).backgroundColor)
+        expect(colors.slice(0, count).every((color) => color === colors[0])).toBe(true)
+        expect(colors.slice(count).every((color) => color !== colors[0])).toBe(true)
+      })
+    }
+    await expect(bars.map((bar) => bar.getBoundingClientRect().height)).toEqual([3, 5, 7, 9, 11])
+    await expectLit(2)
+    await userEvent.click(trigger)
+    const slider = await within(document.body).findByRole("slider", { name: "Effort" })
+    slider.focus()
+    await userEvent.keyboard("{End}")
+    await expect(slider).toHaveAttribute("aria-valuetext", "Max")
+    await expectLit(5)
+    await userEvent.keyboard("{ArrowLeft}{ArrowLeft}")
+    await expect(slider).toHaveAttribute("aria-valuetext", "High")
+    await expectLit(3)
+    await userEvent.keyboard("{Escape}")
+  }
+}
 
 export const DelayedEffort: Story = {
   args: { delay: 500 },

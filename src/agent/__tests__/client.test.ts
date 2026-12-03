@@ -1,5 +1,13 @@
 import { RequestError } from "@agentclientprotocol/sdk/experimental/v2/unstable"
-import { type BooleanOption, isSelectOption, type SelectOption, type Session, textOf } from "@alwith/api"
+import {
+  applyUpdate,
+  type BooleanOption,
+  isSelectOption,
+  type MessageItem,
+  type SelectOption,
+  type Session,
+  textOf
+} from "@alwith/api"
 import { toast } from "sonner"
 import { afterEach, expect, test, vi } from "vitest"
 
@@ -103,6 +111,7 @@ async function make(
     resolveModel?: ClientOptions["resolveModel"]
     defaultEffort?: ClientOptions["defaultEffort"]
     defaultFastMode?: ClientOptions["defaultFastMode"]
+    defaultModel?: ClientOptions["defaultModel"]
   }
 ) {
   const fake = createFakeAgent()
@@ -114,7 +123,8 @@ async function make(
     projectPaths,
     resolveModel: options?.resolveModel,
     defaultEffort: options?.defaultEffort,
-    defaultFastMode: options?.defaultFastMode
+    defaultFastMode: options?.defaultFastMode,
+    defaultModel: options?.defaultModel
   })
   clients.push(client)
   await client.connect()
@@ -231,6 +241,91 @@ test("opening historical conversations does not replace their model with another
   client.setModelSelections({ main: "other-main-model", chat: "other-floating-model" })
   await client.open("h1", "/tmp/one")
   expect(fake.modelHints.get("h1")).toBeNull()
+})
+
+test("a missing historical provider retries the same thread on the reader's selected gateway", async () => {
+  const storage = stubModelStorage()
+  const gemini: SelectOption = {
+    configId: "model",
+    category: "model",
+    name: "Model",
+    type: "select",
+    currentValue: "gateway:google-antigravity:gemini-4-neon",
+    options: [
+      {
+        groupId: "google-antigravity",
+        name: "Gemini",
+        options: [{ value: "gateway:google-antigravity:gemini-4-neon", name: "Gemini 4 Neon" }]
+      }
+    ]
+  }
+  localStorage.setItem(
+    "alwith:session-models",
+    JSON.stringify({ h1: { model: "gateway:qwen:qwen4-max-preview", effort: null } })
+  )
+  const attempts: Array<string | null> = []
+  try {
+    const { client, fake } = await make((agent) => {
+      agent.resumeResponse.current = () => {
+        const model = agent.modelHints.get("h1") ?? null
+        attempts.push(model)
+        if (model === "gateway:qwen:qwen4-max-preview")
+          return Promise.reject(new Error("router: gateway qwen is not configured"))
+        return Promise.resolve({ configOptions: [gemini] }) as never
+      }
+    })
+    // The picker already shows the reader's explicit Gemini choice. The failed historical Qwen
+    // restore must use that choice for a second resume, not create another conversation or guess
+    // an unrelated native model.
+    client.setModelSelections({ main: "gateway:google-antigravity:gemini-4-neon", chat: null })
+
+    await client.open("h1", "/tmp/one")
+
+    expect(attempts).toEqual(["gateway:qwen:qwen4-max-preview", "gateway:google-antigravity:gemini-4-neon"])
+    expect(fake.modelHints.get("h1")).toBe("gateway:google-antigravity:gemini-4-neon")
+    expect(client.session("h1").attached).toBe(true)
+    expect(fake.deleted).not.toContain("h1")
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    expect(fake.configChanges).not.toContain("gateway:qwen:qwen4-max-preview")
+    expect(storage.get("alwith:session-models")).toContain("gateway:google-antigravity:gemini-4-neon")
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+test("a missing historical provider can use the settings default when the slot still names it", async () => {
+  stubModelStorage()
+  const selected = "gateway:google-antigravity:gemini-4-neon"
+  localStorage.setItem(
+    "alwith:session-models",
+    JSON.stringify({ h1: { model: "gateway:qwen:qwen4-max-preview", effort: null } })
+  )
+  const attempts: Array<string | null> = []
+  try {
+    const { client } = await make(
+      (agent) => {
+        agent.resumeResponse.current = () => {
+          const model = agent.modelHints.get("h1") ?? null
+          attempts.push(model)
+          if (model === "gateway:qwen:qwen4-max-preview")
+            return Promise.reject(new Error("router: gateway qwen is not configured"))
+          return Promise.resolve({}) as never
+        }
+      },
+      undefined,
+      { defaultModel: () => selected }
+    )
+    // The old conversation's slot cache was itself written while Qwen was still available, so it
+    // cannot be the fallback. The settings default is the reader's current intent and must win.
+    client.setModelSelections({ main: "gateway:qwen:qwen4-max-preview", chat: null })
+
+    await client.open("h1", "/tmp/one")
+
+    expect(attempts).toEqual(["gateway:qwen:qwen4-max-preview", selected])
+    expect(client.session("h1").attached).toBe(true)
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 test.each(["new", "resume", "fork"] as const)(
@@ -676,7 +771,36 @@ test("retry waits for an in-flight model write", async () => {
   expect(duplicate).toBe(retry)
   await new Promise((resolve) => setTimeout(resolve, 20))
   expect(received).toHaveLength(0)
+  ;(client as unknown as { modelWrites: Map<string, Promise<void>> }).modelWrites.delete(id)
   release()
+  await retry
+  expect(received).toHaveLength(1)
+  await client.close(id)
+})
+
+test("retry waits for a parked model switch before resending", async () => {
+  const received: unknown[] = []
+  const { client } = await make((fake) => {
+    fake.app.onRequest(
+      "_codex/session_retry",
+      (value) => value as { sessionId: string; turnId: string; trigger: string },
+      async ({ params }) => {
+        received.push(params)
+        return {}
+      }
+    )
+  })
+  const id = await client.newSession("/tmp/retry-parked-model")
+  const gate = Promise.withResolvers<void>()
+  const internals = client as unknown as { waitForModelSwitch: (sessionId: string) => Promise<void> }
+  const wait = vi.spyOn(internals, "waitForModelSwitch").mockReturnValue(gate.promise)
+  client.store.setState({ pendingModels: { [id]: "deepseek-flash" } })
+  const retry = client.retrySession(id, "failed-native", "manual")
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(wait).toHaveBeenCalledWith(id)
+  expect(received).toHaveLength(0)
+  client.store.setState({ pendingModels: {} })
+  gate.resolve()
   await retry
   expect(received).toHaveLength(1)
   await client.close(id)
@@ -1280,6 +1404,119 @@ test("consecutive interjections keep every answer after its own question", async
   expect(items.filter((item) => item.kind === "assistant")).toHaveLength(3)
 })
 
+async function makeRecallClient(
+  reply?: () => Promise<Record<string, unknown>>,
+  latestContent: MessageItem["content"] = [{ type: "text", text: "latest" }]
+) {
+  const calls: Array<{ sessionId: string; turnId: string }> = []
+  const context = await make((fake) => {
+    fake.app.onRequest("_codex/session_retract", (value: unknown) => value as { sessionId: string; turnId: string }, async ({ params }) => {
+      calls.push(params)
+      const response = await (reply?.() ?? Promise.resolve({ retracted: true, turnId: params.turnId }))
+      if (response.retracted === true) fake.replayUpdates.splice(1)
+      return response
+    })
+  })
+  const id = await context.client.newSession("/tmp/recall-test")
+  const updates: Array<[string, MessageItem["content"]]> = [
+    ["older", [{ type: "text" as const, text: "older" }]],
+    ["latest", latestContent]
+  ]
+  for (const [turnId, content] of updates) {
+    const update = {
+      sessionUpdate: "user_message" as const, messageId: turnId,
+      content, _meta: { codex: { turnId } }
+    }
+    context.fake.replayUpdates.push(update)
+    await context.fake.pushUpdate(id, update)
+  }
+  return { ...context, id, calls }
+}
+
+test("recall confirms durable history mutation before replacing the local transcript", async () => {
+  const { client, id, calls } = await makeRecallClient()
+  expect(await client.retractMessage(id, "latest")).toEqual({ replayed: true })
+  expect(calls).toEqual([{ sessionId: id, turnId: "latest" }])
+  expect(client.session(id).items.some((item) => item.id === "latest")).toBe(false)
+  expect(client.session(id).items.some((item) => item.id === "older")).toBe(true)
+})
+
+test("recall can target an earlier message when the model has not replied yet", async () => {
+  const { client, fake, id, calls } = await makeRecallClient()
+  await client.retractMessage(id, "older", "older")
+  expect(calls).toEqual([{ sessionId: id, turnId: "older" }])
+  expect(fake.cancels).toHaveLength(0)
+  // The native revert removes every later turn; the still-unanswered one is queued again verbatim.
+  expect(fake.prompts).toContain("latest")
+})
+
+test("recall re-queues a later image message with its image block intact", async () => {
+  const image = { type: "image" as const, data: "aGVsbG8=", mimeType: "image/png" }
+  const { client, id } = await makeRecallClient(undefined, [image])
+  const resend = vi.spyOn(client, "prompt").mockResolvedValue("resent")
+  try {
+    await client.retractMessage(id, "older", "older")
+    expect(resend).toHaveBeenCalledWith(id, [image])
+  } finally {
+    resend.mockRestore()
+  }
+})
+
+test("recall refuses managed conversations and leaves their runs untouched", async () => {
+  const { client, fake, id, calls } = await makeRecallClient()
+  await fake.pushUpdate(id, { sessionUpdate: "session_info_update", title: "# Scheduled report" })
+  await expect(client.retractMessage(id, "latest")).rejects.toThrow()
+  await fake.pushUpdate(id, { sessionUpdate: "session_info_update", title: "Ordinary conversation" })
+  setOrchestration(id, { planner: { model: "gpt-5", effort: null }, worker: { model: "gpt-5", effort: null } })
+  try { await expect(client.retractMessage(id, "latest")).rejects.toThrow() }
+  finally { setOrchestration(id, null) }
+  expect(calls).toEqual([])
+  expect(fake.cancels).toEqual([])
+})
+
+test("recall pauses but does not delete waiting messages", async () => {
+  const { client, id } = await makeRecallClient()
+  beginQueuedPrompt(id, "Keep this queued message")
+  try {
+    await client.retractMessage(id, "latest")
+    expect(queuedPromptItems(id)).toMatchObject([{ text: "Keep this queued message", paused: true }])
+  } finally { clearQueuedPrompts(id) }
+})
+
+test("rejected or unconfirmed recall keeps the original local message", async () => {
+  for (const reply of [async () => { throw new Error("refused") }, async () => ({})]) {
+    const { client, id, calls } = await makeRecallClient(reply)
+    await expect(client.retractMessage(id, "latest")).rejects.toThrow()
+    expect(calls).toHaveLength(1)
+    expect(client.session(id).items.some((item) => item.id === "latest")).toBe(true)
+  }
+})
+
+test("a confirmed recall remains successful when subsequent replay fails", async () => {
+  const { client, fake, id } = await makeRecallClient()
+  fake.resumeResponse.current = () => Promise.reject(new Error("replay unavailable"))
+  expect(await client.retractMessage(id, "latest")).toEqual({ replayed: false })
+  expect(client.session(id)).toMatchObject({ attached: false, restoring: false, state: "idle" })
+  expect(client.session(id).items.some((item) => item.id === "latest")).toBe(false)
+  expect(client.session(id).items.some((item) => item.id === "older")).toBe(true)
+})
+
+test("recall blocks duplicate recalls, sends and model writes only for its own session", async () => {
+  let release!: (value: Record<string, unknown>) => void
+  const reply = new Promise<Record<string, unknown>>((resolve) => { release = resolve })
+  const { client, id, calls } = await makeRecallClient(() => reply)
+  const other = await client.newSession("/tmp/recall-other")
+  const pending = client.retractMessage(id, "latest")
+  await until(() => calls.length === 1)
+  await expect(client.retractMessage(id, "latest")).rejects.toThrow()
+  await expect(client.prompt(id, [{ type: "text", text: "too soon" }])).rejects.toThrow()
+  await expect(client.setConfig(id, "model", "gpt-5")).rejects.toThrow()
+  await client.prompt(other, [{ type: "text", text: "unrelated session" }])
+  release({ retracted: true, turnId: "latest" })
+  expect(await pending).toEqual({ replayed: true })
+  expect(calls).toHaveLength(1)
+})
+
 test("the user's stop closes the ACP session and reopens the active chat for the next turn", async () => {
   const { client, fake, port } = await make()
   fake.promptHoldIdle.current = () => true
@@ -1299,8 +1536,61 @@ test("the user's stop closes the ACP session and reopens the active chat for the
   // Closing is what stops the task tree; the active conversation is then reattached so the
   // composer can take another message without the reader first clicking the sidebar row.
   expect(client.state.sessions[id]).toMatchObject({ attached: true, state: "idle" })
+  expect(client.session(id)).toMatchObject({ lastStopReason: "cancelled", error: null })
   expect(client.session(id).items.some((item) => item.kind === "user")).toBe(true)
   request.mockRestore()
+})
+
+test("a user stop is marked as cancelled and never surfaces a replay error", async () => {
+  const { client, fake } = await make((agent) => {
+    agent.resumeResponse.current = () => Promise.reject(new Error("replay refused after stop"))
+  })
+  const id = await client.newSession("/tmp/stop-no-error")
+  await client.prompt(id, [{ type: "text", text: "long task" }])
+  const errorToast = vi.mocked(toast.error)
+  errorToast.mockClear()
+
+  await client.cancel(id)
+
+  expect(client.session(id)).toMatchObject({ state: "idle", lastStopReason: "cancelled", error: null })
+  expect(errorToast).not.toHaveBeenCalled()
+  expect(fake.cancels).toContain(id)
+})
+
+test("a system stop reports the failure reason instead of a neutral user stop", async () => {
+  const { client, fake } = await make()
+  const id = await client.newSession("/tmp/system-stop")
+  const internals = client as unknown as { cancelTurn: (id: string, failure?: string) => Promise<void> }
+  beginQueuedPrompt(id, "preserve me")
+  await internals.cancelTurn(id, "已 20 分钟没有任何输出，按超时停止本次请求。")
+  await fake.pushUpdate(id, { sessionUpdate: "state_update", state: "idle", stopReason: "cancelled" })
+  await vi.waitFor(() =>
+    expect(client.session(id).error?.error?.message).toBe("已 20 分钟没有任何输出，按超时停止本次请求。")
+  )
+  expect(client.session(id).lastStopReason).toBe("error")
+  expect(queuedPromptItems(id)).toMatchObject([{ paused: true, pauseReason: "turn-error" }])
+  clearQueuedPrompts(id)
+})
+
+test("a system stop error clears when the next turn starts", async () => {
+  const { client, fake } = await make()
+  const id = await client.newSession("/tmp/system-stop-clear")
+  const internals = client as unknown as { cancelTurn: (id: string, failure?: string) => Promise<void> }
+  await internals.cancelTurn(id, "请求超时，已自动取消。")
+  await vi.waitFor(() => expect(client.session(id).error).not.toBeNull())
+  await fake.pushUpdate(id, { sessionUpdate: "state_update", state: "running" })
+  await vi.waitFor(() => expect(client.session(id).error).toBeNull())
+})
+
+test("a model-switch stop without a failure stays a neutral user stop", async () => {
+  const { client, fake } = await make()
+  const id = await client.newSession("/tmp/neutral-switch-stop")
+  const internals = client as unknown as { cancelTurn: (id: string, failure?: string) => Promise<void> }
+  await internals.cancelTurn(id)
+  await fake.pushUpdate(id, { sessionUpdate: "state_update", state: "idle", stopReason: "cancelled" })
+  await vi.waitFor(() => expect(client.session(id).state).toBe("idle"))
+  expect(client.session(id).error).toBeNull()
+  expect(client.session(id).lastStopReason).toBe("cancelled")
 })
 
 test("a stop settles a replay that still reports the closed turn as running", async () => {
@@ -2239,6 +2529,11 @@ test("an idle session releases an orphaned prompt heartbeat instead of queueing 
   internals.promptStartedAt.set(id, Date.now() - 11_000)
 
   expect(client.session(id).state).toBe("idle")
+  // Ten seconds is only a notice: the bridge can still be inside its bounded native-header retry
+  // window. Releasing the heartbeat here used to let a model switch cancel a delayed valid start.
+  expect(internals.unstartedPromptExpired(id)).toBe(false)
+  expect(internals.sessionBusy(id)).toBe(true)
+  internals.promptStartedAt.set(id, Date.now() - 191_000)
   expect(internals.unstartedPromptExpired(id)).toBe(true)
   expect(internals.sessionBusy(id)).toBe(false)
   internals.promptInFlight.delete(id)
@@ -3043,10 +3338,35 @@ test("a slot can start a new draft without waiting for the old empty draft delet
   const released = client.releaseDraftSlot("main")
   expect(released).toEqual([first])
   expect(client.state.draftSessions[first]).toBeUndefined()
+  expect(client.state.sessionList.some((row) => row.sessionId === first)).toBe(false)
   // The slot is immediately free to prepare its successor.
   const next = await client.prepareDraft("main", "/tmp/fast-next-draft")
   expect(next).not.toBe(first)
   await until(() => fake.deleted.has(first))
+})
+
+test("a released slot discards a draft whose native creation finishes late without listing it", async () => {
+  const { client, fake } = await make()
+  const started = Promise.withResolvers<void>()
+  const finishCreation = Promise.withResolvers<void>()
+  fake.newSessionDelay.current = (cwd) => {
+    if (cwd !== "/tmp/retired") return Promise.resolve()
+    started.resolve()
+    return finishCreation.promise
+  }
+  const onListed = vi.fn()
+  const retired = client.prepareDraft("main", "/tmp/retired", null, false, { onListed })
+  const outcome = expect(retired).rejects.toThrow("Draft preparation was cancelled")
+  await started.promise
+  client.releaseDraftSlot("main")
+  const current = client.prepareDraft("main", "/tmp/current")
+  finishCreation.resolve()
+  await outcome
+  const id = await current
+  expect(onListed).not.toHaveBeenCalled()
+  await until(() => fake.deleted.size === 1)
+  expect(client.state.sessionList.map((row) => row.sessionId)).toEqual([id])
+  expect(client.state.draftSessions).toEqual({ [id]: "main" })
 })
 
 test("draft replacement preserves the old session on failure and transfers ownership", async () => {
@@ -4434,6 +4754,41 @@ test("a turn that died without an idle update stops counting as busy once its cl
   }
 })
 
+test("an idle ACP session releases a stale Runtime running row promptly", async () => {
+  const { client } = await make()
+  const id = await client.newSession("/tmp/idle-runtime-leftover")
+  const started = Date.now()
+  client.applyRunStates([
+    {
+      sessionId: id,
+      state: "running",
+      reusableDraft: false,
+      owner: "stdio",
+      cwd: "/tmp/idle-runtime-leftover",
+      title: "Idle runtime leftover",
+      since: started,
+      lastActivityAt: started,
+      version: 1,
+      interruption: null,
+      tasks: [],
+      listeningPorts: [],
+      executionId: null,
+      executionRole: null
+    }
+  ])
+  const probe = client as unknown as { sessionBusy: (sessionId: string) => boolean }
+  expect(client.session(id).state).toBe("idle")
+  expect(probe.sessionBusy(id)).toBe(true)
+
+  const clock = vi.spyOn(Date, "now")
+  clock.mockReturnValue(started + 10_001)
+  try {
+    expect(probe.sessionBusy(id)).toBe(false)
+  } finally {
+    clock.mockRestore()
+  }
+})
+
 test("a live turn stays busy even when neither clock moves", async () => {
   const { client, fake } = await make()
   const id = await client.newSession("/tmp/long-tool-turn")
@@ -4799,6 +5154,46 @@ test("a timed-out jump pauses the queue instead of silently retrying a possibly 
   }
 })
 
+test("a late successful jump removes its queued copy instead of sending it twice", async () => {
+  const { client } = await make()
+  const id = await client.newSession("/tmp/queue-jump-late-success")
+  const internals = client as unknown as {
+    holds: (sessionId: string) => boolean
+    session: (sessionId: string) => Session
+    steerActiveTurn: (sessionId: string, prompt: unknown[]) => Promise<string>
+  }
+  vi.spyOn(internals, "holds").mockReturnValue(true)
+  const real = client.session(id)
+  vi.spyOn(internals, "session").mockImplementation(() => ({ ...real, state: "running" }) as Session)
+  let finishSteer!: (value: string) => void
+  vi.spyOn(internals, "steerActiveTurn").mockReturnValue(
+    new Promise((resolve) => {
+      finishSteer = resolve
+    })
+  )
+
+  setQueueSendMode("queued")
+  try {
+    const pending = client.prompt(id, [{ type: "text", text: "late success" }])
+    await vi.waitFor(() => expect(queuedPromptCount(id)).toBe(1))
+    const row = queuedPromptItems(id)[0]
+    if (row === undefined) throw new Error("expected a queued row")
+
+    vi.useFakeTimers()
+    const jumped = jumpQueuedPrompt(id, row.id)
+    await vi.advanceTimersByTimeAsync(15_001)
+    await expect(jumped).resolves.toBe("queued")
+    expect(queuedPromptItems(id)).toMatchObject([{ id: row.id, paused: true, pauseReason: "steer-unknown" }])
+    finishSteer("steer:late")
+    await vi.advanceTimersByTimeAsync(300)
+    await expect(pending).resolves.toMatch(/^steer:/)
+    expect(queuedPromptCount(id)).toBe(0)
+  } finally {
+    vi.useRealTimers()
+    setQueueSendMode("immediate")
+  }
+})
+
 test("queued messages dispatch one at a time in row order", async () => {
   const { client } = await make()
   const id = await client.newSession("/tmp/queue-order")
@@ -5006,6 +5401,36 @@ test("deleting a waiting row resolves its submit without dispatching or restorin
   }
 })
 
+test("dropping a chat cancels queued waiters and clears an ambiguous steer receipt", async () => {
+  const { client } = await make()
+  const id = await client.newSession("/tmp/queue-session-drop")
+  const internals = client as unknown as {
+    holds: (sessionId: string) => boolean
+    session: (sessionId: string) => Session
+    sendPrompt: (sessionId: string, prompt: unknown[]) => Promise<string>
+    onSessionDropped: (sessionId: string) => void
+    uncertainSteerDeliveries: Map<string, unknown>
+  }
+  vi.spyOn(internals, "holds").mockReturnValue(true)
+  const real = client.session(id)
+  vi.spyOn(internals, "session").mockImplementation(() => ({ ...real, state: "running" }) as Session)
+  const send = vi.spyOn(internals, "sendPrompt")
+  internals.uncertainSteerDeliveries.set(id, { status: "pending" })
+
+  setQueueSendMode("queued")
+  try {
+    const pending = client.prompt(id, [{ type: "text", text: "do not retain" }])
+    await vi.waitFor(() => expect(queuedPromptCount(id)).toBe(1))
+    internals.onSessionDropped(id)
+    await expect(pending).rejects.toBeInstanceOf(QueueCancelledError)
+    expect(queuedPromptCount(id)).toBe(0)
+    expect(internals.uncertainSteerDeliveries.has(id)).toBe(false)
+    expect(send).not.toHaveBeenCalled()
+  } finally {
+    setQueueSendMode("immediate")
+  }
+})
+
 test("immediate send mode inserts a supplement while the first turn is still running", async () => {
   const { client, fake } = await make()
   const id = await client.newSession("/tmp/immediate-steer")
@@ -5099,6 +5524,213 @@ test("a non-steerable refusal hands the supplement to the queue instead of dropp
   const prompt = [{ type: "text" as const, text: "supplement" }]
   await expect(internals.sendImmediate("session", prompt)).resolves.toBe("queued-receipt")
   expect(queued).toHaveBeenCalledWith("session", prompt, undefined)
+})
+
+test("a timed-out immediate steer falls back to the queue instead of failing the send", async () => {
+  const { client } = await make()
+  const internals = client as unknown as {
+    steerActiveTurn: (id: string, prompt: unknown[]) => Promise<string>
+    waitForIdleThenPrompt: (
+      id: string,
+      prompt: unknown[],
+      options?: unknown,
+      pendingSteer?: {
+        baseline: number
+        graceUntil: number
+        delivery?: { status: "pending" | "delivered" | "failed"; confirmedUndelivered?: boolean }
+      }
+    ) => Promise<string>
+    sendImmediate: (id: string, prompt: unknown[], options?: unknown) => Promise<string>
+  }
+  vi.spyOn(internals, "steerActiveTurn").mockRejectedValueOnce(new Error("steerActiveTurn 超时（15000ms）"))
+  const queued = vi.spyOn(internals, "waitForIdleThenPrompt").mockResolvedValue("queued-receipt")
+  const prompt = [{ type: "text" as const, text: "排队这条" }]
+  await expect(internals.sendImmediate("session", prompt)).resolves.toBe("queued-receipt")
+  expect(queued).toHaveBeenCalledWith(
+    "session",
+    prompt,
+    undefined,
+    expect.objectContaining({ baseline: 0, graceUntil: expect.any(Number) })
+  )
+  expect(toast.warning).toHaveBeenCalledOnce()
+})
+
+test("a queued steer fallback yields to a late echo instead of dispatching twice", async () => {
+  const { client } = await make()
+  const id = await client.newSession("/tmp/steer-late-echo")
+  const baseline = client.session(id).items.length
+  const prompt = [{ type: "text" as const, text: "late supplement" }]
+  const session = applyUpdate(client.session(id), {
+    sessionUpdate: "user_message",
+    messageId: "late-echo",
+    content: prompt
+  })
+  const internals = client as unknown as {
+    holds: (sessionId: string) => boolean
+    session: (sessionId: string) => Session
+    sendPrompt: (sessionId: string, prompt: unknown[]) => Promise<string>
+    waitForIdleThenPrompt: (
+      id: string,
+      prompt: unknown[],
+      options?: unknown,
+      pendingSteer?: {
+        baseline: number
+        graceUntil: number
+        delivery?: { status: "pending" | "delivered" | "failed"; confirmedUndelivered?: boolean }
+      }
+    ) => Promise<string>
+  }
+  vi.spyOn(internals, "holds").mockReturnValue(true)
+  vi.spyOn(internals, "session").mockReturnValue({ ...session, state: "running" })
+  const send = vi.spyOn(internals, "sendPrompt").mockResolvedValue("should-not-send")
+  const receipt = await internals.waitForIdleThenPrompt(id, prompt, undefined, {
+    baseline,
+    graceUntil: 0,
+    delivery: { status: "pending" }
+  })
+  expect(receipt).toMatch(/^steer:/)
+  expect(send).not.toHaveBeenCalled()
+  expect(queuedPromptCount(id)).toBe(0)
+})
+
+test("steer echo matching is exact for short text and image bytes", async () => {
+  const { client } = await make()
+  const id = await client.newSession("/tmp/steer-exact-echo")
+  const internals = client as unknown as {
+    holds: (sessionId: string) => boolean
+    session: (sessionId: string) => Session
+    steerAlreadyDelivered: (
+      id: string,
+      pending: { baseline: number; graceUntil: number },
+      prompt: unknown[],
+      options?: unknown
+    ) => boolean
+  }
+  vi.spyOn(internals, "holds").mockReturnValue(true)
+  const image = { type: "image" as const, data: "b3RoZXI=", mimeType: "image/png" }
+  const session = applyUpdate(client.session(id), {
+    sessionUpdate: "user_message",
+    messageId: "echo",
+    content: [{ type: "text", text: "10" }, image]
+  })
+  vi.spyOn(internals, "session").mockReturnValue(session)
+  expect(
+    internals.steerAlreadyDelivered(id, { baseline: 0, graceUntil: 0 }, [{ type: "text", text: "1" }], undefined)
+  ).toBe(false)
+  expect(
+    internals.steerAlreadyDelivered(
+      id,
+      { baseline: 0, graceUntil: 0 },
+      [{ type: "image", data: "ZGlmZmVyZW50", mimeType: "image/png" }],
+      undefined
+    )
+  ).toBe(false)
+  expect(
+    internals.steerAlreadyDelivered(
+      id,
+      { baseline: 0, graceUntil: 0 },
+      [{ type: "text", text: "10" }, image],
+      undefined
+    )
+  ).toBe(true)
+})
+
+test("a late steering receipt wins over its queued fallback without a duplicate dispatch", async () => {
+  const { client } = await make()
+  const id = await client.newSession("/tmp/steer-late-receipt")
+  const internals = client as unknown as {
+    holds: (sessionId: string) => boolean
+    session: (sessionId: string) => Session
+    sendPrompt: (sessionId: string, prompt: unknown[]) => Promise<string>
+    waitForIdleThenPrompt: (
+      id: string,
+      prompt: unknown[],
+      options?: unknown,
+      pendingSteer?: { baseline: number; graceUntil: number; delivery?: { status: "pending" | "delivered" | "failed" } }
+    ) => Promise<string>
+  }
+  vi.spyOn(internals, "holds").mockReturnValue(true)
+  const real = client.session(id)
+  vi.spyOn(internals, "session").mockReturnValue({ ...real, state: "idle" } as Session)
+  const send = vi.spyOn(internals, "sendPrompt").mockResolvedValue("must-not-send")
+
+  await expect(
+    internals.waitForIdleThenPrompt(
+      id,
+      [{ type: "text", text: "late but delivered" }],
+      undefined,
+      { baseline: 0, graceUntil: 0, delivery: { status: "delivered" } }
+    )
+  ).resolves.toMatch(/^steer:/)
+  expect(send).not.toHaveBeenCalled()
+  expect(queuedPromptCount(id)).toBe(0)
+})
+
+test("an unresolved timed-out steer pauses its queued fallback until it settles", async () => {
+  const { client } = await make()
+  const id = await client.newSession("/tmp/steer-uncertain")
+  const internals = client as unknown as {
+    holds: (sessionId: string) => boolean
+    session: (sessionId: string) => Session
+    sendPrompt: (sessionId: string, prompt: unknown[]) => Promise<string>
+    waitForIdleThenPrompt: (
+      id: string,
+      prompt: unknown[],
+      options?: unknown,
+      pendingSteer?: { baseline: number; graceUntil: number; delivery?: { status: "pending" | "delivered" | "failed" } }
+    ) => Promise<string>
+  }
+  vi.spyOn(internals, "holds").mockReturnValue(true)
+  const real = client.session(id)
+  vi.spyOn(internals, "session").mockReturnValue({ ...real, state: "idle" } as Session)
+  const send = vi.spyOn(internals, "sendPrompt").mockResolvedValue("sent-after-refusal")
+  const delivery: { status: "pending" | "delivered" | "failed" } = { status: "pending" }
+
+  const pending = internals.waitForIdleThenPrompt(
+    id,
+    [{ type: "text", text: "must not duplicate" }],
+    undefined,
+    { baseline: 0, graceUntil: 0, delivery }
+  )
+  await vi.waitFor(() => expect(queuedPromptItems(id)[0]?.pauseReason).toBe("steer-unknown"))
+  expect(send).not.toHaveBeenCalled()
+
+  delivery.status = "failed"
+  await expect(pending).resolves.toBe("sent-after-refusal")
+  expect(send).toHaveBeenCalledOnce()
+})
+
+test("confirming an unknown steer is scoped to that queued message and permits one deliberate send", async () => {
+  const { client } = await make()
+  const id = await client.newSession("/tmp/steer-confirm-undelivered")
+  const internals = client as unknown as {
+    holds: (sessionId: string) => boolean
+    session: (sessionId: string) => Session
+    sendPrompt: (sessionId: string, prompt: unknown[]) => Promise<string>
+    waitForIdleThenPrompt: (
+      id: string,
+      prompt: unknown[],
+      options?: unknown,
+      pendingSteer?: { baseline: number; graceUntil: number; delivery?: { status: "pending" | "delivered" | "failed"; confirmedUndelivered?: boolean } }
+    ) => Promise<string>
+  }
+  vi.spyOn(internals, "holds").mockReturnValue(true)
+  const real = client.session(id)
+  vi.spyOn(internals, "session").mockReturnValue({ ...real, state: "idle", attached: true } as Session)
+  const send = vi.spyOn(internals, "sendPrompt").mockResolvedValue("confirmed-send")
+  const delivery: { status: "pending" | "delivered" | "failed"; confirmedUndelivered?: boolean } = { status: "pending" }
+
+  const pending = internals.waitForIdleThenPrompt(
+    id,
+    [{ type: "text", text: "reader confirmed this one" }],
+    undefined,
+    { baseline: 0, graceUntil: 0, delivery }
+  )
+  await vi.waitFor(() => expect(queuedPromptItems(id)[0]?.pauseReason).toBe("steer-unknown"))
+  await client.resumeQueuedPromptQueue(id, "/tmp/steer-confirm-undelivered")
+  await expect(pending).resolves.toBe("confirmed-send")
+  expect(delivery.confirmedUndelivered).toBe(true)
+  expect(send).toHaveBeenCalledOnce()
 })
 
 test("cancelling a queued message rejects without sending and clears the chip", async () => {

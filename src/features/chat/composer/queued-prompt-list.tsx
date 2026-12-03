@@ -143,7 +143,7 @@ export function QueuedPromptList({ session, embedded = false }: { session: Sessi
                 className="rounded-md bg-foreground/8 px-1.5 py-1 font-medium text-foreground/85 hover:bg-foreground/12 disabled:opacity-50"
                 onClick={() => void resumeQueue()}
               >
-                {t("chat.queueResume")}
+                {t(pausedItem.pauseReason === "steer-unknown" ? "chat.queueResumeUncertain" : "chat.queueResume")}
               </button>
               <button
                 type="button"

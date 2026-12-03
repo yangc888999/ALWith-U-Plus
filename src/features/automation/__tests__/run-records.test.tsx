@@ -60,6 +60,37 @@ test("a finished run shows one summary line and hides the detail until it is ope
   expect(screen.getByText("Result")).toBeTruthy()
 })
 
+test("private alerts and generated images have separate receipts from group delivery", () => {
+  const run = request()
+  startAutomationRun(run)
+  finishAutomationRun({
+    runId: run.runId,
+    taskId: run.taskId,
+    status: "failed",
+    summary: "",
+    sessionId: null,
+    error: "Validation failed",
+    finishedAt: Date.now(),
+    imagePaths: [".alwith/automation/run-1/chart.png"],
+    deliveries: [
+      { targetId: "oc_group", targetName: "Test group", kind: "chat", status: "skipped", error: "Validation failed" }
+    ],
+    alertDelivery: {
+      targetId: "ou_self",
+      targetName: "Signed-in user",
+      kind: "user",
+      status: "failed",
+      error: "Private chat unavailable"
+    }
+  })
+  render(<RunRecords />)
+  fireEvent.click(screen.getByText("Validation failed").closest("button")!)
+  expect(screen.getByText("Private failure alert")).toBeTruthy()
+  expect(screen.getByText(/Signed-in user · Private chat unavailable/)).toBeTruthy()
+  expect(screen.getByText("Images from this run: 1")).toBeTruthy()
+  expect(screen.getByText(/Test group/)).toBeTruthy()
+})
+
 test("a running task is a single status line, with no result block", () => {
   startAutomationRun(request({ runId: "run-live", taskId: "task-live", taskName: "跑到一半" }))
 

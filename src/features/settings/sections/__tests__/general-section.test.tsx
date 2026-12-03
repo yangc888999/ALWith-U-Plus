@@ -54,11 +54,11 @@ beforeEach(() => {
   mocks.primeQuickChatRoot.mockReset().mockResolvedValue(undefined)
 })
 
-test("performance mode persists and reflects the saved setting", async () => {
+test("high performance mode persists and reflects the saved setting", async () => {
   const settings = settingsFixture()
   render(<GeneralSection />)
 
-  const mode = screen.getByRole("switch", { name: "Performance mode" })
+  const mode = screen.getByRole("switch", { name: "High performance mode" })
   expect(mode).toHaveAttribute("aria-checked", "false")
   fireEvent.click(mode)
 

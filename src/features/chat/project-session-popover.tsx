@@ -39,6 +39,14 @@ type ProjectActions = {
   onSelectPending?: () => void
   onSelect: (sessionRow: SessionSummary) => void
   onNewChat: (cwd: string | null) => void
+  /** The sidebar project menu is an actions menu; recent conversations already live in the list. */
+  showSessions?: boolean
+  /**
+   * Leave the project before its conversations are deleted. This must not create another chat in
+   * the same directory: a fresh project draft would immediately recreate the group that was just
+   * removed, which made "删除项目" look like a no-op in the sidebar.
+   */
+  onExitProject?: () => void
 }
 
 type DirectoryState =
@@ -96,6 +104,8 @@ function ProjectPopover({
   onSelectPending,
   onSelect,
   onNewChat,
+  showSessions = true,
+  onExitProject,
   trigger
 }: ProjectActions & {
   directory: DirectoryState
@@ -228,6 +238,8 @@ function ProjectPopover({
                 if (sessionRow.sessionId !== currentSessionId) onSelect(sessionRow)
               })}
               onNewChat={() => leave(() => onNewChat(cwd))}
+              showSessions={showSessions}
+              onExitProject={() => leave(() => onExitProject?.())}
               onOpened={() => setOpen(false)}
               onCollectionOpenChange={setCollectionOpen}
             />
@@ -252,6 +264,8 @@ function ProjectContents({
   directory,
   onSelect,
   onNewChat,
+  showSessions,
+  onExitProject,
   onOpened,
   expanded,
   onExpand,
@@ -295,8 +309,10 @@ function ProjectContents({
     const rows = result?.status === "ready" ? result.sessionRows : []
     setDeleting(true)
     try {
-      // Switch to a fresh draft first so removing the open session cannot blank the chat view.
-      onNewChat()
+      // Leave the project first when the host has a neutral surface. Never fall back to
+      // `onNewChat`: that callback creates a draft in this same directory and would keep the
+      // project group alive after every recorded session is gone (the reported no-op).
+      onExitProject?.()
       for (const row of rows) await client.delete(row.sessionId)
     } catch (error) {
       toast.error(describeError(error))
@@ -307,89 +323,93 @@ function ProjectContents({
   }
   return (
     <>
-      <Pane
-        className="flex max-h-70 flex-auto flex-col pe-0"
-        viewportClassName="h-auto min-h-0 pe-0"
-        viewportRef={listRef}
-        viewportProps={{ tabIndex: -1 }}
-      >
-        {localRow && <PendingChatButton row={localRow} onSelect={onSelectPending} />}
-        {(result === undefined || result.status === "loading") && (
-          <p role="status" className="px-3 py-2 text-sm text-muted-foreground">
-            {t("chat.project.loading")}
-          </p>
-        )}
-        {result?.status === "failed" && (
-          <div className="px-3 py-2">
-            <p role="alert" className="text-sm text-muted-foreground">
-              {result.error}
-            </p>
-            <Button variant="ghost" size="sm" onClick={retry}>
-              {t("actions.retry")}
-            </Button>
-          </div>
-        )}
-        {result?.status === "ready" && localRow === null && sessionRows.length === 0 && (
-          <p className="px-3 py-2 text-sm text-muted-foreground">{t("sidebar.noResults")}</p>
-        )}
-        {result?.status === "ready" &&
-          (expanded ? sessionRows : sessionRows.slice(0, 5)).map((sessionRow) => (
-            <div
-              key={sessionRow.sessionId}
-              className={cn(
-                TRAILING_GROUP,
-                ROW_HIGHLIGHT,
-                "flex h-8 w-full items-center gap-2 rounded-none px-3 focus-within:bg-foreground/8"
-              )}
-            >
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 min-w-0 flex-1 justify-start gap-2 rounded-sm border-0 p-0 font-normal hover:bg-transparent dark:hover:bg-transparent"
-                data-hover-background="none"
-                aria-label={sessionRow.title ?? t("sidebar.untitled")}
-                onClick={() => onSelect(sessionRow)}
-              >
-                <MessageSquareIcon />
-                <OverflowMarquee className="flex-1 text-start">
-                  {sessionRow.title ?? t("sidebar.untitled")}
-                </OverflowMarquee>
-              </Button>
-              <TrailingSwap
-                content={
-                  sessionRow.updatedAt !== null ? (
-                    <span className="text-xs text-muted-foreground">
-                      {relativeTime(sessionRow.updatedAt, i18n.language)}
-                    </span>
-                  ) : undefined
-                }
-                actions={
-                  <CollectionPicker
-                    sessionId={sessionRow.sessionId}
-                    favorite
-                    className="size-6 [&_svg]:size-3.5"
-                    onOpenChange={onCollectionOpenChange}
+      {showSessions && (
+        <>
+          <Pane
+            className="flex max-h-70 flex-auto flex-col pe-0"
+            viewportClassName="h-auto min-h-0 pe-0"
+            viewportRef={listRef}
+            viewportProps={{ tabIndex: -1 }}
+          >
+            {localRow && <PendingChatButton row={localRow} onSelect={onSelectPending} />}
+            {(result === undefined || result.status === "loading") && (
+              <p role="status" className="px-3 py-2 text-sm text-muted-foreground">
+                {t("chat.project.loading")}
+              </p>
+            )}
+            {result?.status === "failed" && (
+              <div className="px-3 py-2">
+                <p role="alert" className="text-sm text-muted-foreground">
+                  {result.error}
+                </p>
+                <Button variant="ghost" size="sm" onClick={retry}>
+                  {t("actions.retry")}
+                </Button>
+              </div>
+            )}
+            {result?.status === "ready" && localRow === null && sessionRows.length === 0 && (
+              <p className="px-3 py-2 text-sm text-muted-foreground">{t("sidebar.noResults")}</p>
+            )}
+            {result?.status === "ready" &&
+              (expanded ? sessionRows : sessionRows.slice(0, 5)).map((sessionRow) => (
+                <div
+                  key={sessionRow.sessionId}
+                  className={cn(
+                    TRAILING_GROUP,
+                    ROW_HIGHLIGHT,
+                    "flex h-8 w-full items-center gap-2 rounded-none px-3 focus-within:bg-foreground/8"
+                  )}
+                >
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 min-w-0 flex-1 justify-start gap-2 rounded-sm border-0 p-0 font-normal hover:bg-transparent dark:hover:bg-transparent"
+                    data-hover-background="none"
+                    aria-label={sessionRow.title ?? t("sidebar.untitled")}
+                    onClick={() => onSelect(sessionRow)}
+                  >
+                    <MessageSquareIcon />
+                    <OverflowMarquee className="flex-1 text-start">
+                      {sessionRow.title ?? t("sidebar.untitled")}
+                    </OverflowMarquee>
+                  </Button>
+                  <TrailingSwap
+                    content={
+                      sessionRow.updatedAt !== null ? (
+                        <span className="text-xs text-muted-foreground">
+                          {relativeTime(sessionRow.updatedAt, i18n.language)}
+                        </span>
+                      ) : undefined
+                    }
+                    actions={
+                      <CollectionPicker
+                        sessionId={sessionRow.sessionId}
+                        favorite
+                        className="size-6 [&_svg]:size-3.5"
+                        onOpenChange={onCollectionOpenChange}
+                      />
+                    }
                   />
-                }
-              />
-            </div>
-          ))}
-      </Pane>
-      {result?.status === "ready" && !expanded && sessionRows.length > 5 && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-8 justify-start rounded-none border-0 ps-9 pe-3 font-normal text-muted-foreground"
-          onClick={(event) => {
-            onExpand(event.clientX, event.clientY)
-            if (listRef.current === null) throw new Error("Project session list is not mounted")
-            listRef.current.focus()
-          }}
-        >
-          {t("actions.showMore")}
-        </Button>
+                </div>
+              ))}
+          </Pane>
+          {result?.status === "ready" && !expanded && sessionRows.length > 5 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 justify-start rounded-none border-0 ps-9 pe-3 font-normal text-muted-foreground"
+              onClick={(event) => {
+                onExpand(event.clientX, event.clientY)
+                if (listRef.current === null) throw new Error("Project session list is not mounted")
+                listRef.current.focus()
+              }}
+            >
+              {t("actions.showMore")}
+            </Button>
+          )}
+          <Separator />
+        </>
       )}
-      <Separator />
       {directory.status === "ready" && <ProjectPathAction cwd={directory.cwd} onOpened={onOpened} />}
       {directory.status === "loading" && (
         <p role="status" className="px-3 py-2 text-sm text-muted-foreground">

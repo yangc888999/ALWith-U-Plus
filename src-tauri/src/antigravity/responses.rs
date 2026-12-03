@@ -33,10 +33,16 @@ impl Drop for TurnSlot {
 }
 
 fn request_prompt(body: &Value) -> Result<Vec<Value>, &'static str> {
+    // Regression guard: Gemini runs inside the shared Codex router. It must receive the same
+    // system/tool instructions as every other routed model; the old text-only sentence here
+    // silently disabled the MCP loop and made tool support depend on which model was selected.
     let mut prompt = vec![json!({"type":"text", "text":concat!(
         "You are answering in an existing conversation. The labeled messages below are its history. ",
-        "Reply to the latest user message directly. Use the supplied context; do not run tools or access files."
+        "Reply to the latest user message directly. Use the supplied context."
     )})];
+    if let Some(instructions) = body["instructions"].as_str().filter(|text| !text.trim().is_empty()) {
+        prompt.push(json!({"type":"text", "text":format!("System instructions:\n{instructions}")}));
+    }
     let input = &body["input"];
     if let Some(text) = input.as_str().filter(|text| !text.trim().is_empty()) {
         prompt.push(json!({"type":"text", "text":text}));
@@ -93,6 +99,72 @@ fn request_prompt(body: &Value) -> Result<Vec<Value>, &'static str> {
         }
     }
     Ok(prompt)
+}
+
+fn tool_results(body: &Value) -> Vec<Value> {
+    // The Router replays whole Codex history. Only the contiguous tool outputs at the *end* of a
+    // request belong to the currently suspended MCP call; forwarding every historical output
+    // would make a later user message look like a stale tool continuation.
+    let Some(input) = body["input"].as_array() else { return Vec::new() };
+    input
+        .iter()
+        .rev()
+        .take_while(|item| matches!(item["type"].as_str(), Some("function_call_output" | "custom_tool_call_output")))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .filter_map(|item| {
+            let call_id = item["call_id"].as_str()?.to_owned();
+            let output = match &item["output"] {
+                Value::String(text) => text.clone(),
+                value if !value.is_null() => serde_json::to_string(value).ok()?,
+                _ => String::new(),
+            };
+            Some(json!({"callId":call_id, "output":output}))
+        })
+        .collect()
+}
+
+fn tool_definitions(body: &Value) -> Vec<Value> {
+    body["tools"].as_array().cloned().unwrap_or_default()
+}
+
+fn tool_call_fields(tool_call: &Value) -> Option<(String, String, String, Option<String>, bool)> {
+    let call_id = tool_call.get("callId").or_else(|| tool_call.get("toolCallId")).and_then(Value::as_str)?.to_owned();
+    let name = tool_call.get("name").and_then(Value::as_str)?.to_owned();
+    let arguments = tool_call
+        .get("arguments")
+        .or_else(|| tool_call.get("rawInput"))
+        .map(|value| match value {
+            Value::String(text) => text.clone(),
+            value => serde_json::to_string(value).unwrap_or_else(|_| "{}".into()),
+        })
+        .unwrap_or_else(|| "{}".into());
+    let namespace = tool_call["namespace"].as_str().map(str::to_owned);
+    Some((call_id, name, arguments, namespace, tool_call["custom"].as_bool() == Some(true)))
+}
+
+fn tool_response(id: &str, call_id: &str, name: &str, arguments: &str, namespace: Option<&str>, custom: bool) -> Value {
+    let output = if custom {
+        let input = serde_json::from_str::<Value>(arguments)
+            .ok()
+            .and_then(|value| value["input"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| arguments.to_owned());
+        json!({"id":format!("ctc_{call_id}"), "type":"custom_tool_call", "status":"completed",
+            "call_id":call_id, "name":name, "input":input})
+    } else {
+        json!({"id":format!("fc_{call_id}"), "type":"function_call", "status":"completed",
+            "call_id":call_id, "name":name, "arguments":arguments})
+    };
+    let mut response = json!({
+        "id":id, "object":"response", "status":"completed", "error":Value::Null,
+        "output":[output],
+        "model":Value::Null, "usage":Value::Null
+    });
+    if let Some(namespace) = namespace {
+        response["output"][0]["namespace"] = json!(namespace);
+    }
+    response
 }
 
 fn reply_json(request: Request, status: u16, value: &Value) -> Result<(), String> {
@@ -163,8 +235,22 @@ fn stream_events(mut writer: impl Write, mut next: impl FnMut() -> Option<TurnEv
                 Some(json!({"choices":[{"delta":{},"finish_reason":finish_reason(&stop_reason)}]}))
             }
             Some(TurnEvent::Error { message }) => Some(json!({"error":{"code":"antigravity_error","message":message}})),
-            // Gateway turns never request tools; skip any stray tool event without finishing.
-            Some(TurnEvent::ToolCall { .. } | TurnEvent::ToolCallUpdate { .. }) | None => None,
+            Some(TurnEvent::ToolCall { tool_call }) => {
+                let (call_id, name, arguments, namespace, custom) = tool_call_fields(&tool_call)
+                    .ok_or_else(|| io::Error::other("Antigravity returned an invalid tool call."))?;
+                // Feed the already-tested Chat Completions -> Responses translator a synthetic
+                // tool delta. This preserves Codex's strict response.created/item lifecycle for
+                // streaming callers without introducing a second wire protocol.
+                if custom {
+                    let input = serde_json::from_str::<Value>(&arguments)
+                        .ok()
+                        .and_then(|value| value["input"].as_str().map(str::to_owned))
+                        .unwrap_or(arguments);
+                    return stream_custom_tool_call(&mut writer, &call_id, &name, namespace.as_deref(), &input);
+                }
+                return stream_function_tool_call(&mut writer, &call_id, &name, namespace.as_deref(), &arguments);
+            }
+            Some(TurnEvent::ToolCallUpdate { .. }) | None => None,
         };
         let mut frame = payload.map_or_else(
             || b": antigravity\n\n".to_vec(),
@@ -184,6 +270,87 @@ fn stream_events(mut writer: impl Write, mut next: impl FnMut() -> Option<TurnEv
             return writer.flush();
         }
     }
+}
+
+fn write_chunk(writer: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    write!(writer, "{:x}\r\n", bytes.len())?;
+    writer.write_all(bytes)?;
+    writer.write_all(b"\r\n")?;
+    writer.flush()
+}
+
+fn stream_custom_tool_call(
+    writer: &mut impl Write, call_id: &str, name: &str, namespace: Option<&str>, input: &str,
+) -> io::Result<()> {
+    let response_id = "antigravity_tool";
+    let item_id = format!("ctc_{call_id}");
+    let mut item = json!({"id":item_id,"type":"custom_tool_call","status":"completed","call_id":call_id,"name":name,"input":input});
+    if let Some(namespace) = namespace {
+        item["namespace"] = json!(namespace);
+    }
+    let frames = [
+        (
+            "response.created",
+            json!({"response":{"id":response_id,"object":"response","status":"in_progress","output":[],"error":Value::Null}}),
+        ),
+        ("response.output_item.added", json!({"output_index":0,"item":item})),
+        ("response.custom_tool_call_input.delta", json!({"item_id":item_id,"output_index":0,"delta":input})),
+        ("response.custom_tool_call_input.done", json!({"item_id":item_id,"output_index":0,"input":input})),
+        ("response.output_item.done", json!({"output_index":0,"item":item})),
+        (
+            "response.completed",
+            json!({"response":{"id":response_id,"object":"response","status":"completed","output":[item],"error":Value::Null}}),
+        ),
+    ];
+    let mut wire = Vec::new();
+    for (sequence, (kind, mut body)) in frames.into_iter().enumerate() {
+        body["type"] = json!(kind);
+        body["sequence_number"] = json!(sequence);
+        wire.extend_from_slice(format!("event: {kind}\ndata: {body}\n\n").as_bytes());
+    }
+    write_chunk(writer, &wire)?;
+    writer.write_all(b"0\r\n\r\n")?;
+    writer.flush()
+}
+
+fn stream_function_tool_call(
+    writer: &mut impl Write, call_id: &str, name: &str, namespace: Option<&str>, arguments: &str,
+) -> io::Result<()> {
+    let response_id = "antigravity_tool";
+    let item_id = format!("fc_{call_id}");
+    let mut item = json!({"id":item_id,"type":"function_call","status":"completed","call_id":call_id,"name":name,"arguments":arguments});
+    if let Some(namespace) = namespace {
+        item["namespace"] = json!(namespace);
+    }
+    let frames = [
+        (
+            "response.created",
+            json!({"response":{"id":response_id,"object":"response","status":"in_progress","output":[],"error":Value::Null}}),
+        ),
+        (
+            "response.output_item.added",
+            json!({"output_index":0,"item":{"id":item_id,"type":"function_call","status":"in_progress","call_id":call_id,"name":name,"arguments":""}}),
+        ),
+        ("response.function_call_arguments.delta", json!({"item_id":item_id,"output_index":0,"delta":arguments})),
+        ("response.function_call_arguments.done", json!({"item_id":item_id,"output_index":0,"arguments":arguments})),
+        ("response.output_item.done", json!({"output_index":0,"item":item})),
+        (
+            "response.completed",
+            json!({"response":{"id":response_id,"object":"response","status":"completed","output":[item],"error":Value::Null}}),
+        ),
+    ];
+    let mut wire = Vec::new();
+    for (sequence, (kind, mut body)) in frames.into_iter().enumerate() {
+        body["type"] = json!(kind);
+        body["sequence_number"] = json!(sequence);
+        wire.extend_from_slice(format!("event: {kind}\ndata: {body}\n\n").as_bytes());
+    }
+    write_chunk(writer, &wire)?;
+    writer.write_all(b"0\r\n\r\n")?;
+    writer.flush()
 }
 
 pub(crate) fn respond_to_turn(
@@ -222,7 +389,7 @@ pub(crate) fn respond_to_turn(
             request,
             429,
             "antigravity_busy",
-            "Two Antigravity turns are already running. Wait for one to finish, then retry.",
+            "Gemini 同时只能运行 2 轮，请等一轮结束后重试。",
         );
     };
     if !super::signed_in() {
@@ -230,7 +397,7 @@ pub(crate) fn respond_to_turn(
             request,
             400,
             "antigravity_sign_in_required",
-            "请先在「设置 → 大模型 → Google Antigravity」连接 Google 账号，再重试。 Sign in to Google in Settings → Models → Google Antigravity, then retry.",
+            "请先在「设置 → 大模型 → Gemini」连接 Google 账号，再重试。",
         );
     }
     let prompt = match request_prompt(body) {
@@ -240,7 +407,7 @@ pub(crate) fn respond_to_turn(
     let effort = body.pointer("/reasoning/effort").and_then(Value::as_str).filter(|effort| {
         catalog()["efforts"].as_array().is_some_and(|efforts| efforts.iter().any(|level| level == *effort))
     });
-    let turn = match start_turn(app, model, effort, prompt) {
+    let turn = match start_turn(app, model, effort, prompt, tool_definitions(body), tool_results(body)) {
         Ok(turn) => turn,
         Err(error) => return error_reply(request, 400, "antigravity_unavailable", &error),
     };
@@ -257,7 +424,22 @@ pub(crate) fn respond_to_turn(
                 return reply_json(request, 200, &chat_to_responses(&value));
             }
             Some(TurnEvent::Error { message }) => return error_reply(request, 400, "antigravity_error", &message),
-            Some(TurnEvent::ToolCall { .. } | TurnEvent::ToolCallUpdate { .. }) | None => {}
+            Some(TurnEvent::ToolCall { tool_call }) => {
+                let Some((call_id, name, arguments, namespace, custom)) = tool_call_fields(&tool_call) else {
+                    return error_reply(
+                        request,
+                        502,
+                        "antigravity_tool_protocol",
+                        "Antigravity returned an invalid tool call.",
+                    );
+                };
+                return reply_json(
+                    request,
+                    200,
+                    &tool_response(&stream.turn.id, &call_id, &name, &arguments, namespace.as_deref(), custom),
+                );
+            }
+            Some(TurnEvent::ToolCallUpdate { .. }) | None => {}
         }
     }
 }
@@ -267,7 +449,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn replays_visible_history_without_sending_codex_instructions_or_tool_outputs() {
+    fn replays_visible_history_and_router_instructions_without_tool_outputs() {
         let prompt = request_prompt(&json!({"instructions":"Codex internal instructions","input":[
             {"role":"developer","content":"not conversation history"},
             {"role":"user","content":[{"type":"input_text","text":"The project is Orchid."}]},
@@ -279,7 +461,8 @@ mod tests {
         assert!(wire.contains("The project is Orchid."));
         assert!(wire.contains("I will remember Orchid."));
         assert!(wire.contains("What is its name?"));
-        assert!(!wire.contains("internal instructions"));
+        assert!(wire.contains("System instructions"));
+        assert!(wire.contains("Codex internal instructions"));
         assert!(!wire.contains("not conversation history"));
         assert!(!wire.contains("private tool output"));
         assert_eq!(prompt.last().unwrap(), &json!({"type":"image","mimeType":"image/png","data":"AQID"}));
@@ -289,6 +472,45 @@ mod tests {
     fn refuses_unforwardable_attachments_without_fetching_the_url() {
         let body = json!({"input":[{"role":"user","content":[{"type":"input_image","image_url":"https://example.invalid/image"}]}]});
         assert!(request_prompt(&body).is_err());
+    }
+
+    #[test]
+    fn preserves_tool_outputs_for_the_pending_mcp_call() {
+        let results = tool_results(&json!({"input":[
+            {"type":"function_call_output","call_id":"historic","output":"old"},
+            {"type":"message","role":"user","content":"new question"},
+            {"type":"function_call_output","call_id":"call_function","output":"ok"},
+            {"type":"custom_tool_call_output","call_id":"call_custom","output":[{"type":"input_text","text":"patch applied"}]},
+        ]}));
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0]["callId"], "call_function");
+        assert_eq!(results[0]["output"], "ok");
+        assert_eq!(results[1]["callId"], "call_custom");
+        assert!(results[1]["output"].as_str().unwrap().contains("patch applied"));
+    }
+
+    #[test]
+    fn returns_custom_and_namespaced_calls_in_the_responses_shape() {
+        let custom = tool_response("resp", "call_patch", "apply_patch", r#"{"input":"*** Begin Patch"}"#, None, true);
+        assert_eq!(custom["output"][0]["type"], "custom_tool_call");
+        assert_eq!(custom["output"][0]["input"], "*** Begin Patch");
+        let namespaced =
+            tool_response("resp", "call_space", "_find_pages", "{}", Some("mcp__codex_apps__chatgpt_space"), false);
+        assert_eq!(namespaced["output"][0]["type"], "function_call");
+        assert_eq!(namespaced["output"][0]["namespace"], "mcp__codex_apps__chatgpt_space");
+    }
+
+    #[test]
+    fn streams_namespaced_function_calls_with_a_complete_responses_lifecycle() {
+        let mut wire = Vec::new();
+        stream_function_tool_call(&mut wire, "call_space", "_find_pages", Some("mcp__codex_apps__chatgpt_space"), "{}")
+            .unwrap();
+        let wire = String::from_utf8(wire).unwrap();
+        assert!(wire.contains("response.created"));
+        assert!(wire.contains("response.function_call_arguments.done"));
+        assert!(wire.contains("mcp__codex_apps__chatgpt_space"));
+        assert!(wire.contains("response.completed"));
+        assert!(wire.ends_with("0\r\n\r\n"));
     }
 
     #[test]

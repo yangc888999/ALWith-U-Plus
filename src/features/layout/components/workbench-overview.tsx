@@ -14,7 +14,7 @@ export function WorkbenchOverview({ onOpen }: { onOpen: (page: WorkbenchFeatureI
   const records = groups.get("records")
   return (
     <div data-workbench-overview="" className="@container h-full min-h-0 overflow-y-auto">
-      <div className="mx-auto w-full max-w-[880px] px-4 pt-8 pb-10 sm:px-6 lg:px-8">
+      <div className="mx-auto w-full max-w-[880px] px-4 pt-8 pb-10 @min-[40rem]:px-6 @min-[64rem]:px-8">
         <header className="mb-6 flex items-start gap-3">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
             <LayoutGridIcon className="size-[18px]" aria-hidden="true" />

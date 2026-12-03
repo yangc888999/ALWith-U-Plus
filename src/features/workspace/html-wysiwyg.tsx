@@ -748,7 +748,7 @@ function HtmlToolbar({
                 "The local draft was kept. Compare it with the current file before choosing what to keep."}
             </DialogDescription>
           </DialogHeader>
-          <div className="grid max-h-[55vh] min-h-0 grid-cols-2 gap-3">
+          <div className="grid max-h-[55vh] min-h-0 grid-cols-1 gap-3 overflow-y-auto sm:grid-cols-2">
             <section className="flex min-h-0 flex-col gap-1.5">
               <h3 className="text-sm font-medium">{labels.htmlLocalDraft ?? "Local draft"}</h3>
               <pre className="min-h-0 flex-1 overflow-auto rounded-md border bg-muted p-3 text-xs whitespace-pre-wrap">

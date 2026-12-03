@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process"
 import { mkdtemp, rm } from "node:fs/promises"
+import { createServer, type Server as HttpServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
@@ -8,8 +9,10 @@ import { Readable, Writable } from "node:stream"
 import * as acp from "@agentclientprotocol/sdk/unstable"
 
 import { AntigravityUsageReader, type AccountIdentity } from "./lib/antigravity-usage"
+import { AntigravityToolQueue, toolPermissionChoice } from "./lib/antigravity-tool-queue"
 
 type Agent = { context: acp.ClientContext; ready: acp.InitializeResponse; usage: AntigravityUsageReader }
+type ToolDefinition = Record<string, unknown>
 type Turn = { requestId: string; abort: AbortController; hasText: boolean; openingText: string }
 type Message =
   | { type: "initialize" | "logout" }
@@ -22,6 +25,10 @@ type Message =
       model: string
       effort: string | null
       prompt: acp.ContentBlock[]
+      /** Responses tool declarations forwarded by the shared Router. */
+      tools?: ToolDefinition[]
+      /** Results from Codex for a suspended MCP call; resumes the existing ACP prompt. */
+      toolResults?: Array<{ callId: string; output: string }>
       /** Real project directory for an Agent turn. Absent keeps the legacy text-only temp dir. */
       cwd?: string
       /** Stable key to reuse one ACP session across turns. Absent keeps one-shot sessions. */
@@ -37,6 +44,7 @@ if (!process.argv.includes("--binary") || !binary) throw new Error("Antigravity 
 
 const turns = new Map<string, Turn>()
 const sessions = new Map<string, Turn>()
+let loopbackMcp: LoopbackMcp
 /** Stable caller key -> ACP session id, so an Agent conversation survives across turns. */
 const sessionKeys = new Map<string, string>()
 /**
@@ -61,8 +69,199 @@ function send(event: unknown): void {
 }
 
 function reportError(error: unknown, requestId?: string): void {
-  send({ type: "error", requestId, message: (error instanceof Error ? error.message : String(error)).slice(0, 1000) })
+  const raw = error instanceof Error ? error.message : String(error)
+  // The harness reports its region refusal as a nested executor error. Preserve a stable marker
+  // so the Responses layer and the UI can name the real cause instead of "stream disconnected".
+  const message = raw.includes(regionError) ? `antigravity_region_unsupported: ${regionError}` : raw
+  send({ type: "error", requestId, message: message.slice(0, 1000) })
 }
+
+type PendingMcpCall = {
+  callId: string
+  turn: Turn
+  resolve: (result: unknown) => void
+  response: ServerResponse
+  timer: ReturnType<typeof setInterval>
+  published: PublishedTool
+  argumentsJson: string
+}
+type PublishedTool = { name: string; namespace: string | null; custom: boolean }
+type McpTenant = { token: string; tools: ToolDefinition[]; published: Map<string, PublishedTool>; turn: Turn }
+
+/**
+ * A loopback Streamable HTTP MCP server. Gemini is only allowed to see these declarations; the
+ * actual call stays suspended until Codex returns function_call_output through the shared Router.
+ * Keeping this in the Bun bridge prevents a second frontend/native tool executor from appearing.
+ */
+class LoopbackMcp {
+  private server: HttpServer | null = null
+  private port = 0
+  private tenants = new Map<string, McpTenant>()
+  private calls = new AntigravityToolQueue<Turn, PendingMcpCall>(
+    (call) => send({ type: "tool_call", requestId: call.turn.requestId, toolCall: {
+      callId: call.callId, name: call.published.name, arguments: call.argumentsJson,
+      namespace: call.published.namespace, custom: call.published.custom, kind: "function", status: "pending"
+    } }),
+    (call) => {
+      clearInterval(call.timer)
+      call.resolve({ content: [{ type: "text", text: "Codex turn ended before the tool completed" }], isError: true })
+    }
+  )
+
+  async start(): Promise<void> {
+    if (this.server !== null) return
+    this.server = createServer((request, response) => void this.handle(request, response))
+    await new Promise<void>((resolve, reject) => {
+      this.server!.once("error", reject)
+      this.server!.listen(0, "127.0.0.1", () => resolve())
+    })
+    this.port = (this.server.address() as { port: number }).port
+  }
+
+  config(turn: Turn, tools: ToolDefinition[]): acp.McpServer {
+    const token = crypto.randomUUID()
+    const flattened = flattenTools(tools)
+    this.tenants.set(token, {
+      token,
+      tools: flattened.tools,
+      published: flattened.published,
+      turn
+    })
+    turn.abort.signal.addEventListener("abort", () => this.release(turn), { once: true })
+    return {
+      type: "http",
+      name: "codex-tools",
+      url: `http://127.0.0.1:${this.port}/mcp/${token}`,
+      headers: [{ name: "Authorization", value: `Bearer ${token}` }]
+    }
+  }
+
+  hasPending(callId: string): boolean {
+    return this.calls.has(callId)
+  }
+
+  resolve(callId: string, requestId: string, output: string): boolean {
+    const pending = this.calls.take(callId)
+    if (pending === undefined) return false
+    // The ACP prompt is still owned by the first request, but every later event must target the
+    // new Responses HTTP request that carries function_call_output. Move the same turn object;
+    // never create a second Agent session or a second tool executor for a continuation.
+    turns.delete(pending.turn.requestId)
+    pending.turn.requestId = requestId
+    turns.set(requestId, pending.turn)
+    clearInterval(pending.timer)
+    pending.resolve({ content: [{ type: "text", text: output }] })
+    this.calls.pump()
+    return true
+  }
+
+  release(turn: Turn): void {
+    for (const [token, tenant] of this.tenants) {
+      if (tenant.turn === turn) this.tenants.delete(token)
+    }
+    this.calls.release(turn)
+  }
+
+  private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const token = request.url?.match(/^\/mcp\/([\w-]+)$/)?.[1]
+    const tenant = token === undefined ? undefined : this.tenants.get(token)
+    if (tenant === undefined || request.method !== "POST") {
+      response.writeHead(request.method === "DELETE" ? 200 : 404).end()
+      return
+    }
+    const authorization = request.headers.authorization
+    if (authorization !== `Bearer ${tenant.token}`) {
+      response.writeHead(401).end()
+      return
+    }
+    let parsed: Record<string, any>
+    try {
+      const chunks: Buffer[] = []
+      for await (const chunk of request) chunks.push(Buffer.from(chunk))
+      parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, any>
+    } catch {
+      response.writeHead(400).end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }))
+      return
+    }
+    const id = parsed.id
+    if (id === undefined) {
+      response.writeHead(202).end()
+      return
+    }
+    const reply = (result: unknown): void => {
+      const body = JSON.stringify({ jsonrpc: "2.0", id, result })
+      response.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) })
+      response.end(body)
+    }
+    if (parsed.method === "initialize") {
+      reply({ protocolVersion: parsed.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "codex-tools", version: "1.0.0" } })
+      return
+    }
+    if (parsed.method === "ping") { reply({}); return }
+    if (parsed.method === "tools/list") { reply({ tools: tenant.tools }); return }
+    if (parsed.method !== "tools/call") { reply({}); return }
+    const name = String(parsed.params?.name ?? "")
+    const published = tenant.published.get(name) ?? tenant.published.get(stripMcpPrefix(name))
+    if (published === undefined) {
+      reply({ content: [{ type: "text", text: "Tool was not published by Codex" }], isError: true })
+      return
+    }
+    const args = parsed.params?.arguments !== null && typeof parsed.params?.arguments === "object" ? parsed.params.arguments : {}
+    const turn = tenant.turn
+    if (turn.abort.signal.aborted) {
+      reply({ content: [{ type: "text", text: "No active Codex turn" }], isError: true })
+      return
+    }
+    const callId = `call_${crypto.randomUUID()}`
+    response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" })
+    response.flushHeaders()
+    const waitingSince = Date.now()
+    const timer = setInterval(() => {
+      if (Date.now() - waitingSince >= 15 * 60 * 1000) {
+        reportError(new Error("Gemini tool continuation timed out"), turn.requestId)
+        turn.abort.abort()
+        return
+      }
+      response.write(": keepalive\n\n")
+    }, 10_000)
+    const result = await new Promise<unknown>((resolve) => {
+      const call: PendingMcpCall = {
+        callId, turn, resolve, response, timer,
+        published,
+        argumentsJson: JSON.stringify(args)
+      }
+      this.calls.enqueue(call)
+    })
+    clearInterval(timer)
+    response.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id, result })}\n\n`)
+    response.end()
+  }
+}
+
+function flattenTools(tools: ToolDefinition[]): { tools: ToolDefinition[]; published: Map<string, PublishedTool> } {
+  const output: ToolDefinition[] = []
+  const published = new Map<string, PublishedTool>()
+  const visit = (tool: ToolDefinition, namespace?: string): void => {
+    if (tool.type === "namespace" && Array.isArray(tool.tools)) {
+      for (const nested of tool.tools as ToolDefinition[]) visit(nested, String(tool.name ?? namespace ?? ""))
+      return
+    }
+    if (tool.type !== "function" && tool.type !== "custom") return
+    const name = String(tool.name ?? "")
+    if (!name) return
+    const publishedName = namespace && !name.startsWith(`${namespace}__`) ? `${namespace}__${name}` : name
+    published.set(publishedName, { name, namespace: namespace ?? null, custom: tool.type === "custom" })
+    output.push({ name: publishedName, description: String(tool.description ?? ""), inputSchema: tool.type === "custom" ? { type: "object", properties: { input: { type: "string" } }, required: ["input"] } : (tool.parameters ?? { type: "object", properties: {} }) })
+  }
+  for (const tool of tools) visit(tool)
+  return { tools: output, published }
+}
+
+function stripMcpPrefix(name: string): string {
+  return name.startsWith("codex-tools_") ? name.slice("codex-tools_".length) : name
+}
+
+loopbackMcp = new LoopbackMcp()
 
 /** Extract only public identity fields from ACP metadata; never inspect token-shaped fields. */
 function accountIdentity(value: unknown): AccountIdentity | null {
@@ -157,6 +356,15 @@ function startAgent(): Promise<Agent> {
     .client({ name: "alwith-u-antigravity-bridge" })
     .onRequest(acp.methods.client.session.requestPermission, ({ params }) => {
       const turn = sessions.get(params.sessionId)
+      const tool = params.toolCall as unknown as Record<string, unknown>
+      const name = typeof tool.name === "string" ? tool.name : typeof tool.title === "string" ? tool.title : ""
+      // Gemini may only invoke the loopback MCP tools published from Codex. Codex receives the
+      // resulting function_call and remains the sole approval/execution authority; native ACP
+      // file/terminal requests stay cancelled so they can never bypass the shared Router.
+      if (turn !== undefined && name.startsWith("codex-tools_")) {
+        const optionId = toolPermissionChoice(params.options ?? [])
+        return Promise.resolve(optionId === null ? { outcome: { outcome: "cancelled" } } : { outcome: { outcome: "selected", optionId } })
+      }
       // Legacy text-only turns have no Agent surface and no user to ask: keep cancelling them.
       // Only Agent turns register a permission channel the host can answer.
       if (turn === undefined || turn.abort.signal.aborted) {
@@ -177,7 +385,6 @@ function startAgent(): Promise<Agent> {
             resolve({ outcome: optionId === null ? { outcome: "cancelled" } : { outcome: "selected", optionId } })
           }
         })
-        const tool = params.toolCall as unknown as Record<string, unknown>
         send({
           type: "permission_request",
           requestId: turnId,
@@ -213,7 +420,7 @@ function startAgent(): Promise<Agent> {
       if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
         const tool = update as unknown as Record<string, unknown>
         send({
-          type: update.sessionUpdate,
+          type: "tool_call_update",
           requestId: turn.requestId,
           toolCall: {
             toolCallId: tool.toolCallId ?? tool.id ?? null,
@@ -308,13 +515,12 @@ async function selectOption(
 }
 
 async function runTurn(message: Extract<Message, { type: "turn" }>): Promise<void> {
-  const { requestId, model, effort, prompt, cwd, sessionKey } = message
+  const { requestId, model, effort, prompt, cwd, sessionKey, tools = [], toolResults = [] } = message
   // Unification guard (2026-12-01): only the shared `alwith` Router may send the text-only `turn`
   // (no cwd/sessionKey). The cwd/sessionKey branch is legacy host plumbing for the removed native
   // Agent command; do not expose it as a second model-call entry.
   const isAgent = typeof cwd === "string" && cwd.trim() !== ""
   const turn: Turn = { requestId, abort: new AbortController(), hasText: false, openingText: "" }
-  turns.set(requestId, turn)
   // Register the permission channel before any prompt: the ACP agent may ask while the turn runs.
   if (isAgent) turnPermissions.set(requestId, new Set())
   const { signal } = turn.abort
@@ -322,9 +528,24 @@ async function runTurn(message: Extract<Message, { type: "turn" }>): Promise<voi
   let sessionId: string | undefined
   let agent: Agent | undefined
   let oneShot = true
+  let resumedCount = 0
+  if (toolResults.length === 0) turns.set(requestId, turn)
   try {
     agent = await startAgent()
     signal.throwIfAborted()
+    await loopbackMcp.start()
+    // A function_call_output is a continuation, not a new Gemini prompt. Resolve every matching
+    // hanging MCP request first; a fresh session below is only correct for an actual user turn.
+    if (toolResults.length > 0 && !toolResults.every((result) => loopbackMcp.hasPending(result.callId))) {
+      // A continuation without all of its suspended MCP calls must never be replayed as a fresh
+      // prompt: that could make Gemini issue a mutating tool a second time after a retry/restart.
+      throw new Error("The Gemini tool result no longer matches every pending call. Retry the user request instead of replaying the tool.")
+    }
+    resumedCount = toolResults.filter((result) => loopbackMcp.resolve(result.callId, requestId, result.output)).length
+    if (resumedCount > 0) {
+      // The outstanding ACP prompt owns completion and will emit its own done/error event.
+      return
+    }
     directory = isAgent ? cwd! : await mkdtemp(join(tmpdir(), "alwith-gemini-chat-"))
     const { context } = agent
     const reused = sessionKey === undefined ? undefined : sessionKeys.get(sessionKey)
@@ -338,7 +559,7 @@ async function runTurn(message: Extract<Message, { type: "turn" }>): Promise<voi
     } else {
       const opened = await context.request(
         acp.methods.agent.session.new,
-        { cwd: directory, mcpServers: [] },
+        { cwd: directory, mcpServers: tools.length === 0 ? [] : [loopbackMcp.config(turn, tools)] },
         { cancellationSignal: signal }
       )
       sessionId = opened.sessionId
@@ -365,20 +586,20 @@ async function runTurn(message: Extract<Message, { type: "turn" }>): Promise<voi
         { cancellationSignal: signal }
       )
       signal.throwIfAborted()
-      if (turn.openingText.trim() === regionError)
-        throw new Error(
-          "Google Antigravity 当前地区不支持 API 调用。 Google does not support Antigravity API access from the current location."
-        )
+      if (turn.openingText.trim() === regionError) throw new Error(regionError)
       sendText(turn, turn.openingText)
       if (!turn.hasText) throw new Error(`Antigravity returned no chat text (${result.stopReason}).`)
-      send({ type: "done", requestId, stopReason: result.stopReason })
+      // A tool continuation retargets the same ACP turn to the new Responses request id.
+      // Using the original id here strands the resumed request waiting forever for `done`.
+      send({ type: "done", requestId: turn.requestId, stopReason: result.stopReason })
     } finally {
       signal.removeEventListener("abort", cancel)
     }
   } catch (error) {
-    if (!signal.aborted) reportError(error, requestId)
+    if (!signal.aborted) reportError(error, turn.requestId)
   } finally {
-    turns.delete(requestId)
+    if (resumedCount === 0) loopbackMcp.release(turn)
+    if (resumedCount === 0) turns.delete(turn.requestId)
     // Release every permission this turn is still waiting on, so the ACP child never blocks on a
     // dialog nobody will answer.
     const owed = turnPermissions.get(requestId)

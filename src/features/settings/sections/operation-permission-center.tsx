@@ -191,8 +191,9 @@ export function OperationPermissionCenter() {
 
   const load = useCallback((): void => {
     if (!isTauri() || !isMac()) return
-    void commands
-      .permissionsCenterStatus()
+    const statusCommand = commands.permissionsCenterStatus
+    if (typeof statusCommand !== "function") return
+    void Promise.resolve(statusCommand())
       .then(setStatuses)
       .catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)))
   }, [])

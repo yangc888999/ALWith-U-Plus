@@ -55,6 +55,7 @@ import { ExtensionMount } from "@/features/extensions/extension-view"
 import { setActivePreview } from "@/lib/active-preview"
 import { describeError } from "@/lib/error-text"
 import { openExternal } from "@/lib/open"
+import { cn } from "@/lib/utils"
 
 import { createWatchRelay } from "./watch-relay"
 import "@alwith/module-file-tree/styles.css"
@@ -87,14 +88,18 @@ import {
   useState,
   useSyncExternalStore
 } from "react"
-import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import { Button } from "@/components/alwith-ui/button"
 import { useTheme } from "@/components/theme-provider"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { ChatContextMenu, type ContextMenuTarget, selectionRectOf } from "@/features/chat/chat-context-menu"
+import {
+  ChatContextMenu,
+  type ContextMenuTarget,
+  contextMenuMessageId,
+  selectionRectOf
+} from "@/features/chat/chat-context-menu"
 import { ChatDirectoryContext } from "@/features/chat/file-actions"
 import { CanvasContext } from "@/features/layout/lib/canvas-context"
 import { isChatOwnDirectory, isTemporaryChatDir } from "@/lib/quick-chat"
@@ -124,9 +129,9 @@ import { OnlineBiNativeView } from "./online-bi-embed"
 import { usePreviewExtension } from "./preview-extension"
 import {
   applyCommentsVisibility,
-  applyStoredCommentsVisibility,
-  commentsHidden,
-  setCommentsHidden
+  commentsSeen,
+  markCommentsSeen,
+  openCommentsColumn
 } from "./preview-resources"
 import { PreviewSurface } from "./preview-surface"
 import { createResilientWriteFileSystem } from "./resilient-write-fs"
@@ -369,6 +374,7 @@ export function FileWorkspace({
   chatRevealRequest = 0,
   defaultOpen = false,
   columnsRequest = 0,
+  freshRequest = null,
   busy = false,
   reason = "project",
   guidance = null,
@@ -386,6 +392,8 @@ export function FileWorkspace({
   defaultOpen?: boolean
   /** Bumped when the reader explicitly starts a chat in a project: open all four columns again. */
   columnsRequest?: number
+  /** A new conversation in this project: start the preview on one blank tab. */
+  freshRequest?: { directory: string; generation: number } | null
   /**
    * An agent turn is running. File-watch reloads are held while this is true and replayed once it
    * turns false, so an AI editing a document does not make the preview flicker under the reader.
@@ -548,12 +556,14 @@ export function FileWorkspace({
   // can be tried without a rebuild, and the stored token is carried over when the pasted URL has
   // none of its own.
   const [biDraft, setBiDraft] = useState("")
-  // 评论栏 is the drive module's own column; this switch hides it for good instead of collapsing it.
-  const [commentsOff, setCommentsOff] = useState(() => commentsHidden())
-  const [commentsAvailable, setCommentsAvailable] = useState<boolean | null>(null)
+  // Comments stay collapsed until the header icon asks for them. The module's always-on rail would
+  // otherwise reserve a vertical strip in every HTML/Document preview.
+  const [commentsOpen, setCommentsOpen] = useState(false)
+  const [commentsCount, setCommentsCount] = useState<number | null>(null)
+  const [commentsSeenCount, setCommentsSeenCount] = useState(0)
   const [reportAnnotationCount, setReportAnnotationCount] = useState(0)
   useEffect(() => {
-    applyStoredCommentsVisibility()
+    applyCommentsVisibility(true)
   }, [])
   // The file tree remembers being closed: a project visit must not reopen a column the reader
   // collapsed on purpose. The toggle in the tree header (and its shortcut) is the way back.
@@ -747,16 +757,38 @@ export function FileWorkspace({
   )
   const activeDocument = editorSnapshot?.documents.find((document) => document.id === tabSnapshot?.activeId)
   const activePath = activeDocument?.path ?? null
+  const resetWorkspaceTabs = useCallback(async (target: Workspace): Promise<boolean> => {
+    const documents = target.editor.getSnapshot().documents
+    if (documents.length > 0 && !(await target.editor.requestCloseMany(documents.map((document) => document.id))))
+      return false
+    const tabs = target.tabs.getSnapshot()
+    if (tabs.tabs.length !== 1 || tabs.tabs[0]?.kind !== "new" || target.editor.getSnapshot().documents.length !== 0)
+      target.tabs.openNewTab()
+    return true
+  }, [])
   const markdownPreview = /\.(md|markdown|mdown|mdx)(\.yupcloud)?$/i.test(activePath ?? "")
   // Comment annotations only make sense on an HTML preview. The toggle therefore mounts in the
   // preview's own top-right chrome and is keyed off the active document, not the window title bar.
   const htmlPreview = /\.(html?|xhtml)$/i.test(activePath ?? "")
   // Drive mounts its comment column for every document it hosts. Keep it closed for Markdown and
   // for HTML that has not exposed any comments, without overwriting the reader's saved switch.
-  const commentsColumnVisible = htmlPreview && !commentsOff && commentsAvailable !== false
+  const commentTotal = Math.max(reportAnnotationCount, commentsCount ?? 0)
+  const commentUnread = commentTotal > commentsSeenCount
+  const commentsColumnVisible = htmlPreview && commentsOpen && commentTotal > 0
   useLayoutEffect(() => {
     applyCommentsVisibility(!commentsColumnVisible)
   }, [commentsColumnVisible])
+  useEffect(() => {
+    setCommentsSeenCount(commentsSeen(activePath))
+    setCommentsCount(null)
+    setCommentsOpen(false)
+    applyCommentsVisibility(true)
+  }, [activePath])
+  useEffect(() => {
+    if (!commentsOpen || commentTotal === 0 || !commentUnread) return
+    setCommentsSeenCount(commentTotal)
+    markCommentsSeen(activePath, commentTotal)
+  }, [activePath, commentTotal, commentUnread, commentsOpen])
   // Publish the previewed document so the chat can scope the user's next message to it. Only an
   // actually visible preview counts: a closed pane (or an empty editor) must not carry context.
   useEffect(() => {
@@ -794,9 +826,17 @@ export function FileWorkspace({
     void sessionStore
       .load(target.root, sessionId)
       .then(async (saved) => {
-        // No record yet: this conversation has never opened a file, so it keeps showing whatever
-        // the project has on screen. The first edit records it, and the two diverge from there.
-        if (saved === null) return
+        // A conversation with no record has never opened a file. It starts like a new chat instead
+        // of inheriting whichever tabs happen to belong to the project's last active conversation.
+        if (saved === null) {
+          restoring.current = true
+          try {
+            if (await resetWorkspaceTabs(target)) target.persistState()
+          } finally {
+            restoring.current = false
+          }
+          return
+        }
         restoring.current = true
         // Only a completed restore may re-file the record. Abandoning it (the reader cancelled the
         // unsaved-changes prompt) leaves the previous conversation's tabs on screen, and filing
@@ -843,7 +883,7 @@ export function FileWorkspace({
         restoring.current = false
         report(error)
       })
-  }, [sessionId, workspace, sessionStore])
+  }, [sessionId, workspace, sessionStore, resetWorkspaceTabs])
 
   const [previewMenu, setPreviewMenu] = useState<ContextMenuTarget | null>(null)
   // Text selected inside the previewed HTML frame (forwarded by the bridge): the frame's own
@@ -875,14 +915,14 @@ export function FileWorkspace({
   // adds another button to the HTML chrome. Observe the amount, not just the rail's presence.
   useEffect(() => {
     if (!visible || previewExtension !== null || !htmlPreview) {
-      setCommentsAvailable(false)
+      setCommentsCount(null)
       return
     }
     let timer = 0
     const countIn = (root: ParentNode): number => {
-      const scope =
-        root.querySelector<HTMLElement>('[data-testid="comment-rail"], [data-testid="comment-drawer"]') ??
-        null
+      const drawer = root.querySelector<HTMLElement>('[data-testid="comment-drawer"]')
+      if (drawer !== null) return drawer.querySelectorAll('[data-testid="comment-thread"]').length
+      const scope = root.querySelector<HTMLElement>('[data-testid="comment-rail"]') ?? null
       if (scope === null) return 0
       for (const span of scope.querySelectorAll("span")) {
         const text = span.textContent?.trim() ?? ""
@@ -893,7 +933,16 @@ export function FileWorkspace({
     const check = (): void => {
       window.clearTimeout(timer)
       timer = window.setTimeout(() => {
-        setCommentsAvailable(countIn(previewEditorRef.current ?? document) > 0)
+        const scope = previewEditorRef.current ?? document
+        const drawer = scope.querySelector('[data-testid="comment-drawer"]')
+        if (drawer !== null) {
+          const count = drawer.querySelectorAll('[data-testid="comment-thread"]').length
+          if (count > commentsSeen(activePath)) {
+            setCommentsSeenCount(count)
+            markCommentsSeen(activePath, count)
+          }
+        }
+        setCommentsCount(countIn(scope))
       }, 120)
     }
     const observer = new MutationObserver(check)
@@ -995,7 +1044,7 @@ export function FileWorkspace({
           typeof data.count === "number" && Number.isFinite(data.count) ? Math.max(0, Math.trunc(data.count)) : 0
         setReportAnnotationCount(count)
         frame.contentWindow?.postMessage(
-          { source: "alwith-preview-host", type: "comments-visibility", visible: !commentsOff },
+          { source: "alwith-preview-host", type: "comments-visibility", visible: commentsOpen },
           "*"
         )
         return
@@ -1003,8 +1052,8 @@ export function FileWorkspace({
       if (data.type === "annotations-hidden") {
         if (!visible || previewExtension !== null || activePath === null || !/\.(html?|xhtml)$/i.test(activePath))
           return
-        setCommentsOff(true)
-        setCommentsHidden(true)
+        setCommentsOpen(false)
+        applyCommentsVisibility(true)
         setFrameAnnotationsVisible(false)
         return
       }
@@ -1082,7 +1131,7 @@ export function FileWorkspace({
       window.removeEventListener("message", handler)
       setPreviewSelection(null)
     }
-  }, [activePath, visible, previewExtension, commentsOff, setFrameAnnotationsVisible])
+  }, [activePath, visible, previewExtension, commentsOpen, setFrameAnnotationsVisible])
   // Previews rendered in this document (Markdown, PDF, images, spreadsheets, Word) are not frames,
   // so their right-click never reaches the bridge above. Scope the menu to the preview surface
   // by excluding the parts that own functional menus: the editor canvas, the tab strip and text
@@ -1110,7 +1159,8 @@ export function FileWorkspace({
       y: event.clientY,
       text: selection,
       editable: false,
-      selectionRect: selectionRectOf()
+      selectionRect: selectionRectOf(),
+      messageId: contextMenuMessageId(target)
     })
   }
   const activeCollaborationOwner = useCollaborationOwner(activeDocument?.path)
@@ -1734,6 +1784,23 @@ export function FileWorkspace({
   const displayedWorkspace = useRef(workspace)
   displayedWorkspace.current = workspace
   const previousCwd = useRef<string | null | undefined>(undefined)
+  const handledFreshRequest = useRef(0)
+  useEffect(() => {
+    if (freshRequest === null || freshRequest.generation === handledFreshRequest.current) return
+    if (!draft || cwd === null || isTemporaryChatDir(cwd)) return
+    if (normalizePath(cwd) !== normalizePath(freshRequest.directory)) return
+    handledFreshRequest.current = freshRequest.generation
+    const generation = ++requestGeneration.current
+    void ensure(cwd)
+      .then(async (target) => {
+        if (generation !== requestGeneration.current || currentCwd.current !== cwd) return
+        if (!(await resetWorkspaceTabs(target))) return
+        target.persistState()
+        setWorkspace(target)
+        setVisible(true)
+      })
+      .catch(report)
+  }, [cwd, draft, ensure, freshRequest, resetWorkspaceTabs])
   useEffect(() => {
     if (previousCwd.current === cwd) return
     requestGeneration.current++
@@ -2033,30 +2100,48 @@ export function FileWorkspace({
   // 点评 belongs to the HTML preview itself. Show the host shortcut only when the report already
   // contains annotations or the Drive surface reports comments; an empty rail is never exposed.
   const previewComments: ReactNode =
-    visible && previewExtension === null && htmlPreview && (reportAnnotationCount > 0 || commentsAvailable === true) ? (
+    visible && previewExtension === null && htmlPreview && commentTotal > 0 ? (
       <Tooltip>
         <TooltipTrigger
           render={
             <Button
               variant="ghost"
               size="icon-sm"
-              className="workspace-preview-comments-toggle"
+              className="workspace-preview-comments-toggle relative"
               data-testid="header-comments-toggle"
-              aria-label={t(commentsOff ? "workspace.showComments" : "workspace.hideComments")}
-              aria-pressed={!commentsOff}
+              aria-label={t(commentsOpen ? "workspace.hideComments" : "workspace.showComments")}
+              aria-pressed={commentsOpen}
+              aria-expanded={commentsOpen}
               onClick={() => {
-                const next = !commentsOff
-                setCommentsOff(next)
-                setCommentsHidden(next)
-                setFrameAnnotationsVisible(!next, !next)
+                const next = !commentsOpen
+                setCommentsOpen(next)
+                if (next) {
+                  openCommentsColumn()
+                  setFrameAnnotationsVisible(true, true)
+                } else {
+                  applyCommentsVisibility(true)
+                  setFrameAnnotationsVisible(false, false)
+                }
               }}
             >
               <MessageSquare />
+              <span
+                data-comment-count={commentTotal}
+                data-comment-unread={commentUnread ? "true" : "false"}
+                className={cn(
+                  "absolute -end-1 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[9px] leading-none font-semibold tabular-nums",
+                  commentUnread
+                    ? "bg-destructive text-destructive-foreground"
+                    : "bg-muted text-muted-foreground"
+                )}
+              >
+                {commentTotal > 99 ? "99+" : commentTotal}
+              </span>
             </Button>
           }
         />
         <TooltipContent side="bottom">
-          {t(commentsOff ? "workspace.showComments" : "workspace.hideComments")}
+          {t(commentsOpen ? "workspace.hideComments" : "workspace.showComments")}
         </TooltipContent>
       </Tooltip>
     ) : null
@@ -2070,9 +2155,6 @@ export function FileWorkspace({
           }}
         >
           <ChatContextMenu target={previewMenu} onClose={() => setPreviewMenu(null)} onAddToChat={addSelectionToChat} />
-          {previewActionsTarget !== null &&
-            previewComments !== null &&
-            createPortal(previewComments, previewActionsTarget)}
           {/* HTML frames and in-document previews both quote into the conversation's composer. */}
           <SelectionMenu
             containerRef={noSelectionRoot}
@@ -2102,6 +2184,7 @@ export function FileWorkspace({
                   onTreeVisibleChange={setTreeVisible}
                   onShowProjectTree={showProjectTree}
                   editorRef={previewEditorRef}
+                  comments={previewComments}
                   tree={
                     hasWorkspace ? (
                       <>

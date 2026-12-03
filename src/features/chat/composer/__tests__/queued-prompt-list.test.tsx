@@ -21,6 +21,7 @@ afterEach(() => {
   cancelQueuedPrompt("list-session")
   cancelQueuedPrompt("list-attachments")
   cancelQueuedPrompt("list-paused")
+  cancelQueuedPrompt("list-steer-unknown")
   cancelQueuedPrompt("list-jumping")
   cancelQueuedPrompt("list-dispatching")
   vi.restoreAllMocks()
@@ -110,6 +111,21 @@ test("a paused queue exposes resume and a two-step clear while disabling jump", 
   expect(view.getByRole("button", { name: "Confirm clear" })).toBeDefined()
   fireEvent.click(view.getByRole("button", { name: "Confirm clear" }))
   expect(queuedPromptCount("list-paused")).toBe(0)
+})
+
+test("an uncertain timed-out steer keeps only the safe clear action", () => {
+  const uncertainSession = { id: "list-steer-unknown", cwd: "/tmp/project" } as unknown as Session
+  const view = render(<QueuedPromptList session={uncertainSession} />)
+  act(() => {
+    beginQueuedPrompt("list-steer-unknown", "do not duplicate")
+    pauseQueuedPrompts("list-steer-unknown", "steer-unknown")
+  })
+
+  expect(
+    view.getByText("The jump request timed out and its result is still unknown. To avoid a duplicate request, the queue waits for a final result; clear it if it is no longer needed.")
+  ).toBeDefined()
+  expect(view.getByRole("button", { name: "Confirm not delivered and send" })).toBeDefined()
+  expect(view.getByRole("button", { name: "Clear queue" })).toBeDefined()
 })
 
 test("editing, deleting and dragging are disabled while a row is jumping", async () => {
