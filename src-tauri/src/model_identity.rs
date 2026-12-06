@@ -49,6 +49,13 @@ impl ModelIdentity {
         if value.is_empty() {
             return Self::Invalid(value.to_string());
         }
+        if let Some(rest) = value.strip_prefix("native:") {
+            let model = percent_decode(rest);
+            if model.is_empty() {
+                return Self::Invalid(value.to_string());
+            }
+            return Self::Native { model };
+        }
         if let Some(rest) = value.strip_prefix("gateway:") {
             let Some((gateway, model)) = rest.split_once(':') else {
                 return Self::Invalid(value.to_string());
@@ -105,6 +112,7 @@ mod tests {
             }
         );
         assert_eq!(ModelIdentity::parse("gpt-6.2-sol"), ModelIdentity::Native { model: "gpt-6.2-sol".into() });
+        assert_eq!(ModelIdentity::parse("native:gpt-6.2-sol"), ModelIdentity::Native { model: "gpt-6.2-sol".into() });
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process"
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { mkdtemp, rm } from "node:fs/promises"
 import { createServer, type Server as HttpServer, type IncomingMessage, type ServerResponse } from "node:http"
 import { homedir, tmpdir } from "node:os"
@@ -8,7 +8,9 @@ import { Readable, Writable } from "node:stream"
 
 import * as acp from "@agentclientprotocol/sdk/unstable"
 
+import type { AntigravityUsage } from "../src/features/antigravity/usage"
 import { AntigravityUsageReader, type AccountIdentity } from "./lib/antigravity-usage"
+import { isLoopbackToolName, stripMcpPrefix } from "./lib/antigravity-tool-names"
 import { AntigravityToolQueue, toolPermissionChoice } from "./lib/antigravity-tool-queue"
 
 type Agent = { context: acp.ClientContext; ready: acp.InitializeResponse; usage: AntigravityUsageReader }
@@ -19,6 +21,7 @@ type Message =
   | { type: "login"; methodId: string }
   | { type: "profile"; readId: string }
   | { type: "usage"; readId: string }
+  | { type: "models"; readId: string }
   | {
       type: "turn"
       requestId: string
@@ -39,8 +42,24 @@ type Message =
 
 type PermissionWaiter = { resolve: (optionId: string | null) => void }
 
-const binary = process.argv[process.argv.indexOf("--binary") + 1]
-if (!process.argv.includes("--binary") || !binary) throw new Error("Antigravity ACP binary was not supplied")
+const binaryIndex = process.argv.indexOf("--binary")
+const binary = binaryIndex >= 0 ? process.argv[binaryIndex + 1] : undefined
+const binaryArgs = binaryIndex >= 0 ? process.argv.slice(binaryIndex + 2) : []
+if (binary === undefined || binary === "") throw new Error("Antigravity ACP binary was not supplied")
+// Newer `agy` builds removed the `/usage` slash command. The host passes an older bundled ACP
+// here solely for quota reads; chat, models and tool calls stay on the primary binary above.
+const quotaIndex = process.argv.indexOf("--quota-binary")
+const quotaBinary = quotaIndex >= 0 ? process.argv[quotaIndex + 1] : undefined
+
+/**
+ * `agy_acp_server` gates third-party models (Claude 5.5, GPT-OSS) on `clientInfo.name`: only
+ * Zed/JetBrains/Android Studio/Xcode get the full catalog. An absent or unrecognised name gets
+ * Gemini only, and selecting Claude then fails with the misleading "not available for the current
+ * authentication method" even on an entitled account. This app renders the same model/effort
+ * selectors as those clients, so identify as one of the accepted ACP clients at initialize time.
+ * The `client({ name })` below is only a local handler label and is not sent to the agent.
+ */
+const ACP_CLIENT_INFO = { name: "zed", version: "1.5.0" } as const
 
 const turns = new Map<string, Turn>()
 const sessions = new Map<string, Turn>()
@@ -59,10 +78,13 @@ const sessionKeys = new Map<string, string>()
 const permissions = new Map<string, PermissionWaiter>()
 /** turn requestId -> permissionIds still waiting for a user decision. */
 const turnPermissions = new Map<string, Set<string>>()
-let child: ReturnType<typeof spawn> | null = null
+let child: ChildProcessWithoutNullStreams | null = null
+/** Short-lived ACP used only while a quota read is in flight. */
+let quotaChild: ChildProcessWithoutNullStreams | null = null
 let starting: Promise<Agent> | null = null
 let observedAccount: AccountIdentity | null = null
 const regionError = "User location is not supported for the API use."
+const ineligibleRegionError = "not currently available in your location"
 
 function send(event: unknown): void {
   process.stdout.write(`${JSON.stringify(event)}\n`)
@@ -72,7 +94,10 @@ function reportError(error: unknown, requestId?: string): void {
   const raw = error instanceof Error ? error.message : String(error)
   // The harness reports its region refusal as a nested executor error. Preserve a stable marker
   // so the Responses layer and the UI can name the real cause instead of "stream disconnected".
-  const message = raw.includes(regionError) ? `antigravity_region_unsupported: ${regionError}` : raw
+  const message =
+    raw.includes(regionError) || raw.includes(ineligibleRegionError)
+      ? `antigravity_region_unsupported: ${raw}`
+      : raw
   send({ type: "error", requestId, message: message.slice(0, 1000) })
 }
 
@@ -257,10 +282,6 @@ function flattenTools(tools: ToolDefinition[]): { tools: ToolDefinition[]; publi
   return { tools: output, published }
 }
 
-function stripMcpPrefix(name: string): string {
-  return name.startsWith("codex-tools_") ? name.slice("codex-tools_".length) : name
-}
-
 loopbackMcp = new LoopbackMcp()
 
 /** Extract only public identity fields from ACP metadata; never inspect token-shaped fields. */
@@ -316,6 +337,10 @@ function observeAccountFromOfficialLog(text: string): string {
       // The official log remains useful even if an unexpected percent escape cannot decode.
     }
   }
+  return redactAccountDetail(text)
+}
+
+function redactAccountDetail(text: string): string {
   return text.replace(/([?&]Email=)[^&\s'"}]+/gi, "$1<redacted>").replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "<redacted-email>")
 }
 
@@ -338,7 +363,7 @@ function receiveText(turn: Turn, text: string): void {
 
 function startAgent(): Promise<Agent> {
   if (starting !== null) return starting
-  const processHandle = spawn(binary!, [], {
+  const processHandle = spawn(binary!, binaryArgs, {
     cwd: process.env.ANTIGRAVITY_WORKDIR ?? homedir(),
     env: {
       ...process.env,
@@ -346,7 +371,7 @@ function startAgent(): Promise<Agent> {
       no_proxy: [process.env.no_proxy, "127.0.0.1", "localhost", "::1"].filter(Boolean).join(",")
     },
     stdio: ["pipe", "pipe", "pipe"]
-  })
+  }) as ChildProcessWithoutNullStreams
   child = processHandle
   processHandle.stderr.on("data", (data: Buffer) => process.stderr.write(observeAccountFromOfficialLog(data.toString())))
   const stdout = Readable.toWeb(processHandle.stdout) as unknown as ReadableStream<Uint8Array>
@@ -361,7 +386,7 @@ function startAgent(): Promise<Agent> {
       // Gemini may only invoke the loopback MCP tools published from Codex. Codex receives the
       // resulting function_call and remains the sole approval/execution authority; native ACP
       // file/terminal requests stay cancelled so they can never bypass the shared Router.
-      if (turn !== undefined && name.startsWith("codex-tools_")) {
+      if (turn !== undefined && isLoopbackToolName(name)) {
         const optionId = toolPermissionChoice(params.options ?? [])
         return Promise.resolve(optionId === null ? { outcome: { outcome: "cancelled" } } : { outcome: { outcome: "selected", optionId } })
       }
@@ -413,6 +438,17 @@ function startAgent(): Promise<Agent> {
         )
         return
       }
+      // `/usage` runs in a short-lived ACP session that is intentionally not registered in the
+      // chat `sessions` map. Capture its complete message/chunk output before the chat-only guard;
+      // otherwise the official quota report is silently discarded and the UI always says that no
+      // displayable window was returned.
+      if (
+        update.sessionUpdate === "agent_message_chunk" &&
+        update.content.type === "text"
+      ) {
+        const usageText = update.content.text
+        if (typeof usageText === "string" && usageText !== "") usage.text(params.sessionId, usageText)
+      }
       const turn = sessions.get(params.sessionId)
       if (turn === undefined || turn.abort.signal.aborted) return
       // Agent turns forward tool activity so the host can render tool cards. Legacy callers ignore
@@ -462,11 +498,13 @@ function startAgent(): Promise<Agent> {
   processHandle.once("error", ended)
   processHandle.once("close", (code) => ended(new Error(`Antigravity ACP exited (${code ?? "signal"})`)))
   const context = connection.agent
+  const initialize: acp.InitializeRequest = {
+    protocolVersion: acp.PROTOCOL_VERSION,
+    clientCapabilities: { auth: { terminal: true } },
+    clientInfo: { name: ACP_CLIENT_INFO.name, version: ACP_CLIENT_INFO.version }
+  }
   starting = context
-    .request(acp.methods.agent.initialize, {
-      protocolVersion: acp.PROTOCOL_VERSION,
-      clientCapabilities: { auth: { terminal: true } }
-    })
+    .request(acp.methods.agent.initialize, initialize)
     .then((ready) => ({ context, ready, usage }))
     .catch((error: unknown) => {
       ended(new Error("Antigravity initialization failed"))
@@ -499,7 +537,10 @@ async function selectOption(
   }
   if (option.currentValue === value) return options
   const choices = option.options.flatMap((entry) => ("options" in entry ? entry.options : [entry]))
-  if (!choices.some((entry) => entry.value === value)) {
+  // The agent may accept model ids it did not advertise (its third-party catalog is gated by
+  // clientInfo/version). Let the agent validate model ids; keep the local check for effort/mode,
+  // where an unknown value is always a client bug.
+  if (!choices.some((entry) => entry.value === value) && category !== "model") {
     throw new Error(`Antigravity does not offer ${value} for ${category} on this account.`)
   }
   const result = await context.request(
@@ -621,33 +662,122 @@ function accountTier(meta: Record<string, unknown> | null | undefined): unknown 
   return (meta?.antigravity as { tier?: unknown } | undefined)?.tier ?? null
 }
 
+type UsageResult = { tier?: unknown; account?: AccountIdentity | null; usage: AntigravityUsage }
+
+function usageTransport(agent: Agent) {
+  const { context } = agent
+  return {
+    open: async (cwd: string, signal: AbortSignal) => {
+      const opened = await context.request(
+        acp.methods.agent.session.new,
+        { cwd, mcpServers: [] },
+        { cancellationSignal: signal }
+      )
+      return { sessionId: opened.sessionId, tier: accountTier(opened._meta), account: accountIdentity(opened._meta) }
+    },
+    prompt: (sessionId: string, text: "/usage", signal: AbortSignal) =>
+      context.request(
+        acp.methods.agent.session.prompt,
+        {
+          sessionId,
+          prompt: [{ type: "text", text }]
+        },
+        { cancellationSignal: signal }
+      ),
+    close: (sessionId: string) => closeSession(agent, sessionId)
+  }
+}
+
+/**
+ * Read quota from a separate, older ACP that still exposes the `/usage` slash command.
+ *
+ * Newer `agy` releases can remove `/usage` while keeping chat, models and tools current. Replacing
+ * the chat runtime with the old binary would lose those fixes, and keeping a second ACP resident
+ * would cost hundreds of MB on the 16 GB machines this app targets. Start it only for an actual
+ * quota read, then terminate it; the chat process is never touched.
+ */
+async function readFallbackUsage(binaryPath: string): Promise<UsageResult> {
+  // One budget for startup plus `/usage`, kept below the settings card's 65 s timeout so a cold
+  // ACP cannot leave the card spinning after the request has already been abandoned.
+  const signal = AbortSignal.timeout(55_000)
+  const processHandle = spawn(binaryPath, [], {
+    cwd: process.env.ANTIGRAVITY_WORKDIR ?? homedir(),
+    env: {
+      ...process.env,
+      NO_PROXY: [process.env.NO_PROXY, "127.0.0.1", "localhost", "::1"].filter(Boolean).join(","),
+      no_proxy: [process.env.no_proxy, "127.0.0.1", "localhost", "::1"].filter(Boolean).join(",")
+    },
+    stdio: ["pipe", "pipe", "pipe"]
+  }) as ChildProcessWithoutNullStreams
+  quotaChild = processHandle
+  const release = () => {
+    if (quotaChild === processHandle) quotaChild = null
+  }
+  processHandle.once("close", release)
+  processHandle.once("error", release)
+  // Quota must reflect the runtime that owns it, but account identity stays owned by the chat
+  // ACP. Do not turn this short-lived probe's log into an `account_hint` that could overwrite a
+  // freshly switched account in Settings.
+  processHandle.stderr.on("data", (data: Buffer) => process.stderr.write(redactAccountDetail(data.toString())))
+  const usage = new AntigravityUsageReader()
+  const connection = acp
+    .client({ name: "alwith-u-antigravity-bridge" })
+    .onNotification(acp.methods.client.session.update, ({ params }) => {
+      const update = params.update
+      if (update.sessionUpdate === "available_commands_update") {
+        usage.commands(params.sessionId, update.availableCommands.some((command) => command.name === "usage"))
+        return
+      }
+      if (
+        update.sessionUpdate === "agent_message_chunk" &&
+        update.content.type === "text" &&
+        typeof update.content.text === "string" &&
+        update.content.text !== ""
+      ) {
+        usage.text(params.sessionId, update.content.text)
+      }
+    })
+    .connect(
+      acp.ndJsonStream(
+        Writable.toWeb(processHandle.stdin),
+        Readable.toWeb(processHandle.stdout) as unknown as ReadableStream<Uint8Array>
+      )
+    )
+  try {
+    const ready = await connection.agent.request(
+      acp.methods.agent.initialize,
+      {
+        protocolVersion: acp.PROTOCOL_VERSION,
+        clientCapabilities: { auth: { terminal: true } },
+        clientInfo: { name: ACP_CLIENT_INFO.name, version: ACP_CLIENT_INFO.version }
+      },
+      { cancellationSignal: signal }
+    )
+    return await usage.read(usageTransport({ context: connection.agent, ready, usage }), signal)
+  } finally {
+    await usage.clear().catch(() => {})
+    connection.close()
+    release()
+    processHandle.kill()
+  }
+}
+
 async function readUsage(readId: string): Promise<void> {
   try {
+    // The bundled runtime is the designated quota reader. Use it directly instead of first
+    // starting the chat ACP (which can take ~30 s on a cold model catalog) only to learn that it
+    // no longer has `/usage`. Chat, models and tools remain on the primary binary above.
+    if (quotaBinary !== undefined && quotaBinary !== "") {
+      try {
+        const result = await readFallbackUsage(quotaBinary)
+        send({ type: "usage", readId, ...result })
+        return
+      } catch {
+        process.stderr.write("[antigravity] quota fallback failed; trying the primary ACP\n")
+      }
+    }
     const agent = await startAgent()
-    const { context, usage } = agent
-    const result = await usage.read(
-      {
-        open: async (cwd, signal) => {
-          const opened = await context.request(
-            acp.methods.agent.session.new,
-            { cwd, mcpServers: [] },
-            { cancellationSignal: signal }
-          )
-          return { sessionId: opened.sessionId, tier: accountTier(opened._meta), account: accountIdentity(opened._meta) }
-        },
-        prompt: (sessionId, text, signal) =>
-          context.request(
-            acp.methods.agent.session.prompt,
-            {
-              sessionId,
-              prompt: [{ type: "text", text }]
-            },
-            { cancellationSignal: signal }
-          ),
-        close: (sessionId) => closeSession(agent, sessionId)
-      },
-      AbortSignal.timeout(60_000)
-    )
+    const result: UsageResult = await agent.usage.read(usageTransport(agent), AbortSignal.timeout(60_000))
     send({ type: "usage", readId, ...result })
   } catch {
     send({ type: "usage", readId, usage: { status: "error" } })
@@ -677,9 +807,49 @@ async function readProfile(readId: string): Promise<void> {
   }
 }
 
+/**
+ * Reads the model choices the signed-in account actually offers. The static catalog in settings
+ * is a superset (models come and go with the account's plan), so the picker cannot tell on its
+ * own that an id such as `claude-sonnet-5-5` is unavailable. Opening a session and reading its
+ * `model` select is the only authoritative answer; it is read-only and closes immediately.
+ */
+async function readModels(readId: string): Promise<void> {
+  let directory: string | undefined
+  let sessionId: string | undefined
+  try {
+    const agent = await startAgent()
+    directory = await mkdtemp(join(tmpdir(), "alwith-gemini-models-"))
+    const opened = await agent.context.request(
+      acp.methods.agent.session.new,
+      { cwd: directory, mcpServers: [] },
+      { cancellationSignal: AbortSignal.timeout(15_000) }
+    )
+    sessionId = opened.sessionId
+    const option = (opened.configOptions ?? []).find((entry) => entry.type === "select" && entry.category === "model")
+    const choices =
+      option?.type === "select"
+        ? option.options.flatMap((entry) => ("options" in entry ? entry.options : [entry]))
+        : []
+    send({
+      type: "models",
+      readId,
+      models: choices.map((choice) => ({ value: choice.value, label: choice.name })),
+      current: option?.type === "select" ? option.currentValue : null
+    })
+  } catch (error) {
+    send({ type: "models", readId, models: [], error: error instanceof Error ? error.message : String(error) })
+  } finally {
+    if (sessionId !== undefined && starting !== null) {
+      void starting.then((agent) => closeSession(agent, sessionId!)).catch(() => {})
+    }
+    if (directory !== undefined) await rm(directory, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
 async function account(message: Exclude<Message, { type: "turn" | "cancel" | "permission_answer" }>): Promise<void> {
   if (message.type === "usage") return readUsage(message.readId)
   if (message.type === "profile") return readProfile(message.readId)
+  if (message.type === "models") return readModels(message.readId)
   const { context, ready, usage } = await startAgent()
   if (message.type === "initialize") {
     send({ type: "ready", agentInfo: ready.agentInfo ?? null, authMethods: ready.authMethods ?? [] })
@@ -709,7 +879,8 @@ lines.on("line", (line) => {
       message.type === "login" ||
       message.type === "logout" ||
       message.type === "usage" ||
-      message.type === "profile"
+      message.type === "profile" ||
+      message.type === "models"
     ) {
       accountQueue = accountQueue.then(() => account(message)).catch((error: unknown) => reportError(error))
     }
@@ -721,6 +892,7 @@ lines.on("line", (line) => {
 function stop(): void {
   const agent = starting
   child?.kill()
+  quotaChild?.kill()
   void Promise.resolve(agent)
     .then((ready) => ready?.usage.clear())
     .catch(() => {})

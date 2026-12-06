@@ -205,7 +205,9 @@ test("the engine's capacity and sign-in sentences are said in Chinese", async ()
   expect(capacity).not.toMatch(/at capacity|different model/i)
 
   const auth = describeError(new Error("Authentication required"))
+  expect(auth).toContain("Antigravity")
   expect(auth).toContain("重新登录")
+  expect(auth).not.toContain("ChatGPT")
   expect(auth).not.toMatch(/Authentication required/i)
 
   const refresh = describeError(
@@ -247,7 +249,7 @@ test("the same failures keep their English wording when the UI is in English", a
     "This model is at capacity right now. Pick another model in the selector below and send again."
   )
   expect(describeError(new Error("Authentication required"))).toBe(
-    "Your ChatGPT sign-in has expired. Sign in again from the account menu, then continue."
+    "Your Google / Antigravity sign-in has expired. Sign in again from Settings → Membership → Antigravity, then continue."
   )
 })
 
@@ -396,6 +398,19 @@ test("a Gemini region refusal names the region limit instead of a stream retry",
   expect(message).toContain("当前地区不支持")
   expect(message).toContain("Antigravity")
   expect(message).not.toContain("连接中断")
+})
+
+test("an Antigravity account eligibility refusal names the region limit", async () => {
+  await chinese()
+  const message = describeError(
+    new Error(
+      "antigravity_region_unsupported: Eligibility check failed: Your current account is not eligible for Antigravity, because it is not currently available in your location."
+    )
+  )
+  expect(message).toContain("当前地区不支持")
+  expect(message).toContain("Antigravity")
+  expect(message).not.toContain("Authentication")
+  expect(message).not.toContain("ChatGPT")
 })
 
 test("a localized message with interpolation is not formatted a second time", async () => {

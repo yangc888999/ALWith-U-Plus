@@ -8,7 +8,16 @@ import { CitationStreamFilter, withoutCitationMarkers } from "@/lib/citation-mar
 import { companyModelConfig } from "@/lib/company-model-config"
 import i18n from "@/lib/i18n"
 import { modelFastModeChoiceFor } from "@/lib/model-fast-mode"
-import { canonicalModelSelection, modelDisplayId, modelVendorId, sameModelIdentity } from "@/lib/model-identity"
+import {
+  canonicalModelSelection,
+  decodeWireModelSelection,
+  modelDisplayId,
+  modelSelectionId,
+  modelVendorId,
+  sameModelIdentity
+} from "@/lib/model-identity"
+import { isProviderQuotaError, markProviderQuotaBlocked, providerQuotaBlocked } from "@/lib/provider-quota-blocks"
+import { getProviderSnapshot, providerGroups } from "@/lib/providers"
 
 /** The per-model overrides mirrored by the settings window (`alwith:native-model-overrides`). */
 function readNativeEffortOverrides(): Array<{
@@ -235,6 +244,13 @@ const STALE_RUN_STATE_MS = 60_000
  * of making the reader wait the full running-turn stale window after an upstream 502/stream error.
  */
 const STALE_IDLE_RUNTIME_STATE_MS = 10_000
+
+/**
+ * A Runtime `idle` event is authoritative, but may arrive just ahead of the final ACP update.
+ * Give that update a brief opportunity to land before correcting a session UI that remains stuck
+ * in `running`; this avoids both a permanent Stop button and an unsafe silence-based timeout.
+ */
+const RUNTIME_IDLE_SETTLE_MS = 750
 
 /**
  * A prompt normally enters ACP's running state almost immediately. Past this point the reader gets
@@ -506,7 +522,32 @@ function workerInstruction(plan: PendingPlan): string {
   return `【分工模式·执行】请按下面的计划直接执行并交付结果。\n\n计划：\n${body}\n\n用户原始请求：\n${plan.request}`
 }
 
+function normalizeSessionConfigOptions(options: acp.SessionConfigOption[]): acp.SessionConfigOption[] {
+  return options.map((option) => {
+    if (option.category !== "model" || !isSelectOption(option)) return option
+    const currentValue =
+      typeof option.currentValue === "string" ? decodeWireModelSelection(option.currentValue) : option.currentValue
+    const decodeChoice = <Choice extends { value: string }>(choice: Choice): Choice => ({
+      ...choice,
+      value: decodeWireModelSelection(choice.value)
+    })
+    if (isGroupedSelect(option.options)) {
+      return {
+        ...option,
+        currentValue,
+        options: option.options.map((group) => ({ ...group, options: group.options.map(decodeChoice) }))
+      }
+    }
+    return { ...option, currentValue, options: option.options.map(decodeChoice) }
+  })
+}
+
 export class CodexClient extends CodexAcpClient<AppState> {
+  protected override publishSession(session: Session): void {
+    session.configOptions = normalizeSessionConfigOptions(session.configOptions)
+    super.publishSession(session)
+  }
+
   private readonly retractingSessions = new Set<string>()
   private readonly cacheTouchedAt = new Map<string, number>()
   private readonly realtimeCachePins = new Map<string, number>()
@@ -597,6 +638,8 @@ export class CodexClient extends CodexAcpClient<AppState> {
   }
   private slotVersions: Record<DraftOwner, number> = { main: 0, chat: 0 }
   private draftReleases: Record<DraftOwner, number> = { main: 0, chat: 0 }
+  /** Session/model pairs already asked to restore, so a store tick cannot retry forever. */
+  private readonly appliedSessionModels = new Set<string>()
   private readonly draftDirectoryIntents = new Map<string, string | undefined>()
   private readonly draftOperations = new Map<DraftOwner, Promise<unknown>>()
   /** Attached session selections, retained for forks and event-stream repair only. */
@@ -1119,6 +1162,29 @@ export class CodexClient extends CodexAcpClient<AppState> {
   protected override listSession(summary: SessionSummary): void {
     if (this.divertSessionRow(summary)) return
     super.listSession(summary)
+  }
+
+  /**
+   * Read the native `session/list` instead of the removed `_codex/session_list` extension.
+   * The Claude-era adapter exposes the standard ACP method and pages it; fold every page into the
+   * one full list the base client expects (the sidebar then splits groups/automations locally).
+   */
+  protected override async fetchSessionList(): Promise<acp.SessionInfo[]> {
+    const sessions: acp.SessionInfo[] = []
+    const seen = new Set<string>()
+    let cursor: string | null = null
+    for (;;) {
+      const response = (await this.live().request("session/list", cursor === null ? {} : { cursor })) as {
+        sessions: acp.SessionInfo[]
+        nextCursor?: string | null
+      }
+      sessions.push(...response.sessions)
+      const next = response.nextCursor ?? null
+      if (next === null) return sessions
+      if (seen.has(next)) throw new Error("session/list repeated a cursor")
+      seen.add(next)
+      cursor = next
+    }
   }
 
   override listSessions(options?: ListSessionsOptions): Promise<void> {
@@ -1650,6 +1716,8 @@ export class CodexClient extends CodexAcpClient<AppState> {
   private readonly runChanges = new Map<string, { signature: string; at: number }>()
   /** The last time a session's own `clock` moved (see `sessionClockFresh`). */
   private readonly sessionClockChanges = new Map<string, { clock: number; at: number }>()
+  /** Brief grace timers for an explicit Runtime idle state whose ACP terminal update was lost. */
+  private readonly runtimeIdleSettlers = new Map<string, ReturnType<typeof setTimeout>>()
 
   private beginPrompt(id: string): void {
     const active = this.promptInFlight.get(id) ?? 0
@@ -1764,7 +1832,16 @@ export class CodexClient extends CodexAcpClient<AppState> {
   }
 
   protected override onUpdate(sessionId: string, update: acp.SessionUpdate): void {
-    super.onUpdate(sessionId, this.segmentSteerUpdate(sessionId, this.sanitizeCitationUpdate(sessionId, update)))
+    const normalized =
+      update.sessionUpdate === "config_option_update"
+        ? ({
+            ...update,
+            configOptions: normalizeSessionConfigOptions(
+              (update as { configOptions?: acp.SessionConfigOption[] }).configOptions ?? []
+            )
+          } as acp.SessionUpdate)
+        : update
+    super.onUpdate(sessionId, this.segmentSteerUpdate(sessionId, this.sanitizeCitationUpdate(sessionId, normalized)))
   }
 
   /** Citation tokens are display metadata, never part of the stored answer/copy/export text. */
@@ -1891,9 +1968,53 @@ export class CodexClient extends CodexAcpClient<AppState> {
       this.runChanges.set(run.sessionId, { signature, at: born })
     }
     super.applyRunStates(sessions, source)
+    for (const run of sessions) this.reconcileExplicitRuntimeIdle(run)
     // A turn settling is the moment a parked effort becomes writable. Pending model switches
     // handle their own follow-up; this covers the effort-only case.
     for (const id of Object.keys(this.state.pendingEfforts)) void this.applyPendingEffort(id)
+  }
+
+  /**
+   * Reconcile only a positive Runtime `idle` state — never infer completion from a quiet model.
+   *
+   * The Runtime owns process execution. If it has conclusively reported idle but the ACP terminal
+   * event was lost during a provider restart, leaving the old session at `running` traps the
+   * composer on Stop and makes every model pick look blocked. A newer non-idle row cancels this
+   * correction before it runs.
+   */
+  private reconcileExplicitRuntimeIdle(run: SessionRunState): void {
+    const existing = this.runtimeIdleSettlers.get(run.sessionId)
+    if (run.state !== "idle") {
+      if (existing !== undefined) {
+        clearTimeout(existing)
+        this.runtimeIdleSettlers.delete(run.sessionId)
+      }
+      return
+    }
+    if (existing !== undefined) return
+    const timer = setTimeout(() => {
+      this.runtimeIdleSettlers.delete(run.sessionId)
+      const runtime = this.state.runStates[run.sessionId]
+      const session = this.state.sessions[run.sessionId]
+      if (
+        runtime?.state !== "idle" ||
+        session === undefined ||
+        session.state === "idle" ||
+        session.restoring ||
+        this.promptInFlight.has(run.sessionId)
+      )
+        return
+      // No prompt is still awaiting a receipt or terminal update, so Runtime's idle state can
+      // safely repair the lost ACP state without cancelling or relabelling a live request.
+      this.publishSession({
+        ...session,
+        state: "idle",
+        restoring: false
+      })
+      void this.applyParkedModel(run.sessionId)
+      void this.applyPendingEffort(run.sessionId)
+    }, RUNTIME_IDLE_SETTLE_MS)
+    this.runtimeIdleSettlers.set(run.sessionId, timer)
   }
 
   /** The rejection the agent answers a mid-turn provider change with. */
@@ -1904,15 +2025,31 @@ export class CodexClient extends CodexAcpClient<AppState> {
   }
 
   private enqueueModelWrite(id: string, write: () => Promise<void>, replaceRefused = false): Promise<void> {
+    // The base client marks `configPending[session]` before this write and only clears it when the
+    // promise settles. A single stuck engine write therefore left the model menu disabled forever:
+    // clicks were swallowed and no toast appeared. Bound the write, and always clear the pending
+    // flag for this session in `finally`, so the picker can recover even if the engine never answers.
+    const bounded = (): Promise<void> =>
+      Promise.race([
+        write(),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("模型切换超时，请稍后重试")), 15_000)
+        )
+      ])
     const previous = this.modelWrites.get(id) ?? Promise.resolve()
     const next = previous
-      .then(write, (error: unknown) => {
+      .then(bounded, (error: unknown) => {
         const code = error instanceof Error && "code" in error ? error.code : null
         if (!replaceRefused || (code !== -32600 && code !== -32602)) throw error
-        return write()
+        return bounded()
       })
       .finally(() => {
         if (this.modelWrites.get(id) === next) this.modelWrites.delete(id)
+        this.patch((state) => {
+          const configPending = { ...state.configPending }
+          delete configPending[id]
+          return { configPending }
+        })
       })
     this.modelWrites.set(id, next)
     return next
@@ -2231,6 +2368,62 @@ export class CodexClient extends CodexAcpClient<AppState> {
   }
 
   /**
+   * A 429/quota refusal is account-level for that gateway: every model on the same key shares the
+   * exhausted bucket. Record the provider block so the picker disables its sibling models, and move
+   * the conversation to a model from a different provider so the next send can actually work.
+   * Only this error class is auto-switched; ordinary failures keep the reader's model choice.
+   */
+  private recoverFromQuotaError(id: string, cause: unknown): void {
+    const message = cause instanceof Error ? cause.message : String(cause)
+    if (!isProviderQuotaError(message)) return
+    // The failed turn is over even if the engine's idle event is late; a pick made after it must
+    // land immediately instead of parking behind a ghost turn.
+    this.stoppedSessions.add(id)
+    const session = this.holds(id) ? this.session(id) : undefined
+    const current = session === undefined ? null : selectedModel(session.configOptions)
+    if (current === null || current === "") return
+    const provider = markProviderQuotaBlocked(current)
+    if (provider === null) return
+    const currentVendor = modelVendorId(current)
+    let alternatives = (session === undefined ? [] : modelValues(session.configOptions)).filter(
+      (model) => model !== current && modelVendorId(model) !== currentVendor
+    )
+    if (alternatives.length === 0) {
+      // The session's config list can be narrower than the shared provider catalog (especially on
+      // a thread opened before a provider was added). Consult the same snapshot the picker uses so
+      // a quota fallback still has somewhere to go.
+      const snapshot = getProviderSnapshot()
+      if (snapshot !== null) {
+        const groups = providerGroups(snapshot)
+        alternatives = ["google-antigravity", "qwen", "deepseek"]
+          .flatMap((vendor) => {
+            const group = groups.find((entry) => entry.id === vendor)
+            if (group === undefined) return []
+            const model = group.models.find(
+              (entry) => !providerQuotaBlocked(modelSelectionId(group.id, entry.id))
+            )
+            return model === undefined ? [] : [modelSelectionId(group.id, model.id)]
+          })
+      }
+    }
+    // Prefer a genuinely different quota pool. Antigravity's Gemini and the Qwen plan have their
+    // own limits; native GPT is the last resort because its model ids are not gateway ids here.
+    const fallback =
+      ["google-antigravity", "qwen", "deepseek", "native"]
+        .map((vendor) => alternatives.find((model) => modelVendorId(model) === vendor))
+        .find((model) => model !== undefined) ?? alternatives[0] ?? null
+    if (fallback === null || sameModelIdentity(fallback, current)) return
+    this.logInfo?.(`[quota-fallback] provider=${provider} ${current} -> ${fallback}`)
+    toast.info(
+      i18n.t("chat.providerQuotaFallback", { from: modelDisplayId(current), to: modelDisplayId(fallback) }),
+      { duration: 12_000 }
+    )
+    void this.setConfig(id, "model", fallback).catch((error: unknown) => {
+      this.logInfo?.(`[quota-fallback] failed ${current} -> ${fallback}: ${String(error).slice(0, 200)}`)
+    })
+  }
+
+  /**
    * Ends the current turn while keeping the ACP session attachable.
    *
    * Internal model-switch recovery uses this narrower stop: it needs the turn to settle so the
@@ -2428,6 +2621,28 @@ export class CodexClient extends CodexAcpClient<AppState> {
     if (this.slotTargets.main === id) return "main"
     if (this.slotTargets.chat === id) return "chat"
     return null
+  }
+
+  /**
+   * The persisted per-session selection is the user's last choice for THIS conversation. Restoring
+   * it from `open()` is asynchronous; a prompt sent in that window used to race ahead on the old
+   * thread model (Hakimi/Opus 429 even though the composer and settings already said Qwen).
+   * Register the model write synchronously here so `sendPrompt`'s flush waits for it.
+   */
+  private ensureRememberedSessionModel(id: string): void {
+    const remembered = this.sessionModels.get(id)?.model
+    if (remembered === null || remembered === undefined || remembered === "") return
+    const session = this.holds(id) ? this.session(id) : undefined
+    if (session === undefined || !session.attached || session.restoring) return
+    const current = selectedModel(session.configOptions)
+    if (current !== null && sameModelIdentity(current, remembered)) return
+    if (!modelValues(session.configOptions).some((entry) => sameModelIdentity(entry, remembered))) return
+    const key = `${id}:${remembered}`
+    if (this.appliedSessionModels.has(key) || this.hasModelWrite(id) || this.sessionBusy(id)) return
+    this.appliedSessionModels.add(key)
+    void this.setConfig(id, "model", remembered).catch(() => {
+      this.appliedSessionModels.delete(key)
+    })
   }
 
   /**
@@ -3026,6 +3241,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
     // of rows that had been waiting for minutes.
     if (queuedPromptCount(id) > 0 || this.queuedTurns.has(id)) return this.waitForIdleThenPrompt(id, prompt, options)
     const session = this.holds(id) ? this.session(id) : undefined
+    this.ensureRememberedSessionModel(id)
     // Stop closes the ACP session. The next explicit send reopens it instead of failing with
     // "Open the session before sending" after the paused queue was cleared.
     if (session !== undefined && !session.attached) return this.reopenThenPrompt(id, session.cwd, prompt, options)
@@ -4209,6 +4425,12 @@ export class CodexClient extends CodexAcpClient<AppState> {
       let unstartedTimer: ReturnType<typeof setTimeout> | null = null
       let unsubscribe: (() => void) | null = null
       let last = signature(this.state.sessions[id])
+      let quotaRecoveryStarted = false
+      const recoverQuota = (cause: unknown): void => {
+        if (quotaRecoveryStarted) return
+        quotaRecoveryStarted = true
+        this.recoverFromQuotaError(id, cause)
+      }
       // A steered prompt has no `turnEndedAt` entry of its own; the turn's idle still ends it.
       const startingState = this.state.sessions[id]?.state
       let sawActive = startingState !== undefined && startingState !== "idle"
@@ -4274,6 +4496,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
         }
         // The precise protocol signal, keyed by the accepted message id (what `waitForTurn` uses).
         if (receiptId !== null && session?.turnEndedAt[receiptId] !== undefined) {
+          if (session.error !== null) recoverQuota(session.error.error?.message ?? session.error.stopReason)
           clear()
           return
         }
@@ -4281,6 +4504,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
         // Only after the receipt: an idle seen during the pre-dispatch tool refresh is not this
         // turn ending, and clearing there would drop the heartbeat before the turn even starts.
         if (receiptId !== null && sawActive && session?.state === "idle") {
+          if (session.error !== null) recoverQuota(session.error.error?.message ?? session.error.stopReason)
           clear()
           return
         }
@@ -4319,6 +4543,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
           // A hidden `stoppedSessions` marker used to make every row behind this turn loop forever.
           // Pause visibly instead, so the reader can resume or clear the preserved messages.
           if (queuedPromptPauseReason(id) === null) pauseQueuedPrompts(id, "turn-error")
+          recoverQuota(error)
           reject(error)
         }
       )
@@ -4801,6 +5026,21 @@ export class CodexClient extends CodexAcpClient<AppState> {
     if (this.slotTargets[owner] !== session.id || !session.attached || session.restoring) return
     const model = selectedModel(session.configOptions)
     if (model !== null) {
+      const values = modelValues(session.configOptions)
+      const live = values.map(canonicalModelSelection)
+      if (live.length > 0 && !live.includes(canonicalModelSelection(model))) {
+        // The account no longer offers this model (for example Antigravity withdrew
+        // `gemini-4-argon`). Leaving the withdrawn id as the conversation's current value made
+        // every later pick look dead: the engine kept rejecting the old id. Move to a live
+        // sibling once, through the same setConfig entry every model switch uses.
+        const replacement = values[0]
+        const key = `${session.id}:${replacement}`
+        if (replacement !== undefined && !this.appliedSessionModels.has(key)) {
+          this.appliedSessionModels.add(key)
+          void this.setConfig(session.id, "model", replacement).catch(() => {})
+        }
+        return
+      }
       this.slotModels[owner] = model
       return
     }

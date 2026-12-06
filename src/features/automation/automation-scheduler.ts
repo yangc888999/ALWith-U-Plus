@@ -12,7 +12,8 @@ import {
   selfHealAutomationState,
   startAutomationRun,
   startAutomationSync,
-  sweepStaleSchedules
+  sweepStaleSchedules,
+  whenHydrated
 } from "./task-store"
 import type { AutomationRunRequest, AutomationRunResult, OnRunTask, ScheduledTask } from "./types"
 
@@ -119,7 +120,23 @@ export function serialAutomationExecutor(
   onTimeout?: (result: AutomationRunResult, request: AutomationRunRequest) => void | Promise<void>
 ): AutomationExecutor {
   let tail: Promise<void> = Promise.resolve()
+  // A scheduled interval task that is still running must not enqueue a second copy of itself;
+  // the same guard covers a double-clicked「立即运行」. The slot's nextRunAt is already advanced
+  // by the scheduler, so skipping the duplicate does not starve the next legitimate slot.
+  const activeTaskIds = new Set<string>()
   return (request) => {
+    if (activeTaskIds.has(request.taskId)) {
+      return Promise.resolve({
+        runId: request.runId,
+        taskId: request.taskId,
+        status: "failed",
+        summary: "",
+        sessionId: null,
+        error: "该任务已有一次运行在进行中，本次未重复启动",
+        finishedAt: Date.now()
+      })
+    }
+    activeTaskIds.add(request.taskId)
     // `run(request)` is invoked only once the previous task has settled, preserving the serial
     // guarantee; the timeout wraps the actual run so a hung turn still frees the queue. A queued
     // request can be up to 15 minutes old, so validity is checked here rather than at enqueue.
@@ -149,6 +166,7 @@ export function serialAutomationExecutor(
       () => undefined,
       () => undefined
     )
+    void result.finally(() => activeTaskIds.delete(request.taskId)).catch(() => undefined)
     return result
   }
 }
@@ -173,56 +191,64 @@ export function startAutomationScheduler(execute: AutomationExecutor, canRun: ()
   let ticking = false
   const tick = (): void => {
     if (ticking) return
-    const now = Date.now()
-    // 自愈放在 canRun 闸门前：重排/落定是纯本地操作，不消耗排期、不发起执行，引擎长时间
-    // 连不上时排期同样必须保持健康（否则会退回「永不推进」的老问题）。
-    if (healOnTick) {
-      healOnTick = false
-      // fire-and-forget：内部 await 完 KV hydrate 才动数据，不阻塞本轮 due；hydrate 若晚于
-      // 下面的 sweep，selfHeal 收尾时再扫一遍同样的幂等逻辑，收敛到同一结果。
-      void selfHealAutomationState(schedulerStart).catch(() => undefined)
-    }
-    // 排期自愈：错过补跑窗的陈旧 nextRunAt 没有任何推进路径（App 关闭几天后重启、合盖
-    // 睡眠跨越触发时刻），任务会「永不 due、永不重排」，实际永久失效。每个 tick 先清扫
-    // 再取 due —— sweepStaleSchedules 幂等、只碰超窗任务（dueTasks 只认 60s 窗内的，二者
-    // 互斥，不存在同一次既补跑又顺延）；错过的那一次不补跑，恢复的是后续排期。
-    sweepStaleSchedules(now)
-    if (!canRun()) return
     ticking = true
-    try {
-      for (const task of dueTasks(now)) {
-        // Snapshot the task before advancing the schedule: markTaskFired rewrites updatedAt,
-        // and the dequeue check compares that timestamp against this tick.
-        const request: AutomationRunRequest = {
-          runId: newRunId(),
-          taskId: task.id,
-          taskName: task.name,
-          prompt: task.prompt,
-          promptFile: task.promptFile,
-          instruction: task.instruction,
-          larkDeliveryMode: task.larkDeliveryMode,
-          larkRequireImages: task.larkRequireImages,
-          larkRequiredSections: task.larkRequiredSections,
-          larkAlertOnFailure: task.larkAlertOnFailure,
-          cwd: task.cwd,
-          fullAccess: task.fullAccess,
-          model: task.model,
-          effort: task.effort,
-          fastMode: task.fastMode,
-          larkNotify: task.larkNotify,
-          larkTargets: task.larkTargets,
-          larkMessageFormat: task.larkMessageFormat ?? "markdown",
-          larkIdentity: task.larkIdentity,
-          monitorSessionId: task.monitorSessionId,
-          taskFiredAt: now
+    void (async () => {
+      try {
+        // The first tick must not run against the empty pre-hydration snapshot. It could write a
+        // `running` record and advance nextRunAt, then have the delayed KV snapshot replace both
+        // and cause the same slot to execute twice. Wait for the boot read once, then keep the
+        // normal 30-second cadence.
+        if (healOnTick) {
+          healOnTick = false
+          await whenHydrated()
+          // Runs only after hydration: a stale `running` row must be settled against the real
+          // store, not against the empty pre-hydration snapshot.
+          await selfHealAutomationState(schedulerStart).catch(() => undefined)
         }
-        // 先推进排期再执行，避免 30s 内重复触发；单次任务会在这里自动停用。
-        markTaskFired(task.id, now)
-        void execute(request).catch(() => undefined)
+        const now = Date.now()
+        // Never advance a schedule while the engine is unavailable: doing so turns a cold start
+        // longer than the catch-up window into a silently missed daily run. The next ready tick
+        // sees the same nextRunAt and executes it.
+        if (!canRun()) return
+        // 排期自愈：错过补跑窗的陈旧 nextRunAt 没有任何推进路径（App 关闭几天后重启、合盖
+        // 睡眠跨越触发时刻），任务会「永不 due、永不重排」，实际永久失效。每个 tick 先清扫
+        // 再取 due —— sweepStaleSchedules 幂等、只碰超窗任务（dueTasks 只认补跑窗内的，二者
+        // 互斥，不存在同一次既补跑又顺延）；错过的那一次不补跑，恢复的是后续排期。
+        sweepStaleSchedules(now)
+        for (const task of dueTasks(now)) {
+          // Snapshot the task before advancing the schedule: markTaskFired rewrites updatedAt,
+          // and the dequeue check compares that timestamp against this tick.
+          const request: AutomationRunRequest = {
+            runId: newRunId(),
+            taskId: task.id,
+            taskName: task.name,
+            prompt: task.prompt,
+            promptFile: task.promptFile,
+            instruction: task.instruction,
+            larkDeliveryMode: task.larkDeliveryMode,
+            larkRequireImages: task.larkRequireImages,
+            larkRequiredSections: task.larkRequiredSections,
+            larkAlertOnFailure: task.larkAlertOnFailure,
+            cwd: task.cwd,
+            fullAccess: task.fullAccess,
+            model: task.model,
+            effort: task.effort,
+            fastMode: task.fastMode,
+            larkNotify: task.larkNotify,
+            larkTargets: task.larkTargets,
+            larkMessageFormat: task.larkMessageFormat ?? "markdown",
+            larkIdentity: task.larkIdentity,
+            monitorSessionId: task.monitorSessionId,
+            taskFiredAt: now
+          }
+          // 先推进排期再执行，避免 30s 内重复触发；单次任务会在这里自动停用。
+          markTaskFired(task.id, now)
+          void execute(request).catch(() => undefined)
+        }
+      } finally {
+        ticking = false
       }
-    } finally {
-      ticking = false
-    }
+    })()
   }
   // 启动后稍等一下，别和引擎冷启动抢资源；之后每 30s 检查一次。
   const kickoff = window.setTimeout(tick, KICKOFF_MS)

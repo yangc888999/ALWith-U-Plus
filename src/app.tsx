@@ -1255,7 +1255,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
         // not when the task was saved, so editing the file is enough to change the next run.
         const template =
           request.promptFile !== undefined && request.promptFile.trim() !== ""
-            ? (await commands.readTextFile({ path: request.promptFile.trim() })).trim()
+            ? (await commands.automationPromptRead({ cwd, path: request.promptFile.trim() })).trim()
             : request.prompt.trim()
         if (template === "") throw new Error(t("automation.promptFileEmpty"))
         const prompt = buildAutomationPrompt(request, template)

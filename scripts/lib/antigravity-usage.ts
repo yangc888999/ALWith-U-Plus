@@ -40,7 +40,14 @@ export class AntigravityUsageReader {
   async read(transport: UsageTransport, signal: AbortSignal): Promise<{ tier?: unknown; account?: AccountIdentity | null; usage: AntigravityUsage }> {
     try {
       const session = (this.session ??= await this.open(transport, signal))
-      if (!session.supported) return { tier: session.tier, account: session.account, usage: { status: "unavailable" } }
+      if (!session.supported) {
+        // Newer `agy` builds can drop `/usage` entirely. Release the probe session immediately:
+        // keeping it cached would leave an idle ACP conversation and its temp directory behind
+        // for the rest of the app run, and no later read could ever become supported.
+        this.session = null
+        await session.dispose().catch(() => {})
+        return { tier: session.tier, account: session.account, usage: { status: "unavailable" } }
+      }
       const output = { sessionId: session.sessionId, text: "" }
       this.output = output
       const result = await transport.prompt(session.sessionId, "/usage", signal)

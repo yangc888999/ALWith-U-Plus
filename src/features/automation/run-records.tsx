@@ -19,6 +19,7 @@ import {
   AlertDialogTitle
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { describeError } from "@/lib/error-text"
 import { cn } from "@/lib/utils"
 
 import { clearRuns, getAutomationSnapshot, listRuns, subscribeAutomation } from "./task-store"
@@ -50,36 +51,93 @@ function formatDuration(record: RunRecord): string {
   return `${minutes}m ${seconds % 60}s`
 }
 
-const STATUS_DOT: Record<RunStatus | "waiting", string> = {
+const STATUS_DOT: Record<RunStatus | "waiting" | "delivery" | "alert", string> = {
   running: "bg-sky-500",
   success: "bg-emerald-500",
   no_content: "bg-muted-foreground/60",
   failed: "bg-rose-500",
-  waiting: "bg-amber-500"
+  waiting: "bg-amber-500",
+  delivery: "bg-amber-500",
+  alert: "bg-rose-500"
 }
 
-const STATUS_TEXT: Record<RunStatus | "waiting", string> = {
+const STATUS_TEXT: Record<RunStatus | "waiting" | "delivery" | "alert", string> = {
   running: "text-sky-700 dark:text-sky-300",
   success: "text-emerald-700 dark:text-emerald-300",
   no_content: "text-muted-foreground",
   failed: "text-rose-700 dark:text-rose-300",
-  waiting: "text-amber-700 dark:text-amber-300"
+  waiting: "text-amber-700 dark:text-amber-300",
+  delivery: "text-amber-700 dark:text-amber-300",
+  alert: "text-rose-700 dark:text-rose-300"
+}
+
+type DisplayStatus = RunStatus | "waiting" | "delivery" | "alert"
+
+/**
+ * The model status and the delivery status are different facts. A successful turn whose Lark
+ * delivery failed must not render as a green "success", and an alert that never reached the
+ * reader must not disappear behind a green row.
+ */
+function displayStatus(record: RunRecord): DisplayStatus {
+  if (record.status === "running") return record.needsAuth ? "waiting" : "running"
+  if (record.status === "failed") return "failed"
+  if (record.status === "no_content") return "no_content"
+  if (record.deliveries?.some((delivery) => delivery.status !== "sent")) return "delivery"
+  if (record.alertDelivery?.status === "failed") return "alert"
+  return "success"
+}
+
+/** Localize a known engine error, but keep an unrecognized audit message verbatim. */
+function readableRunError(error: string): string {
+  const described = describeError(error)
+  return described.startsWith("操作没有完成：") || described.startsWith("That did not finish：")
+    ? error
+    : described
+}
+
+function statusKey(status: DisplayStatus): string {
+  switch (status) {
+    case "running":
+      return "automation.runStatusRunning"
+    case "waiting":
+      return "automation.runStatusWaiting"
+    case "delivery":
+      return "automation.runStatusDeliveryFailed"
+    case "alert":
+      return "automation.runStatusAlertFailed"
+    case "no_content":
+      return "automation.runStatusNoContent"
+    case "failed":
+      return "automation.runStatusFailed"
+    default:
+      return "automation.runStatusSuccess"
+  }
 }
 
 /**
  * 一行摘要：运行中给固定文案；失败优先给错误；成功时，引擎内部停止原因
  * （end_turn / tool_call / …）对用户无意义，回退为任务名或「已完成」；agent 写的真实结果照常显示。
  */
-function briefOf(record: RunRecord, runningLabel: string, t: (key: string) => string): string {
-  if (record.status === "running") return runningLabel
-  if (record.status === "no_content") return t("automation.runNoContent")
+function briefOf(
+  record: RunRecord,
+  runningLabel: string,
+  t: (key: string, options?: Record<string, unknown>) => string
+): string {
+  const status = displayStatus(record)
+  if (status === "running" || status === "waiting") return runningLabel
+  if (status === "delivery") {
+    const reason = record.deliveries?.find((delivery) => delivery.status !== "sent")?.error
+    return t("automation.runBriefDeliveryFailed", { reason: reason || t("automation.runNoContent") })
+  }
+  if (status === "alert") return t("automation.runBriefAlertFailed")
+  if (status === "no_content") return t("automation.runNoContent")
   if (record.status === "success") {
     const ENGINE_STOP_TOKENS = /^(end_turn|tool_call|max_tokens|stop|length|content_filter)$/
     const summary = record.summary?.trim() ?? ""
     if (summary !== "" && !ENGINE_STOP_TOKENS.test(summary)) return summary
     return record.taskName?.trim() || t("automation.ranOk")
   }
-  const text = (record.error ?? record.summary ?? "").replace(/\s+/g, " ").trim()
+  const text = readableRunError(record.error ?? record.summary ?? "").replace(/\s+/g, " ").trim()
   return text === "" ? "—" : text
 }
 
@@ -151,7 +209,7 @@ export function RunRecords() {
                   <span
                     className={cn(
                       "size-1.5 shrink-0 rounded-full",
-                      STATUS_DOT[record.status === "running" && record.needsAuth ? "waiting" : record.status]
+                      STATUS_DOT[displayStatus(record)]
                     )}
                   />
                   <span className="w-24 shrink-0 text-[11px] text-muted-foreground tabular-nums">
@@ -165,20 +223,10 @@ export function RunRecords() {
                   <span
                     className={cn(
                       "shrink-0 text-[11px]",
-                      STATUS_TEXT[record.status === "running" && record.needsAuth ? "waiting" : record.status]
+                      STATUS_TEXT[displayStatus(record)]
                     )}
                   >
-                    {t(
-                      record.status === "running" && record.needsAuth
-                        ? "automation.runStatusWaiting"
-                        : record.status === "running"
-                          ? "automation.runStatusRunning"
-                          : record.status === "success"
-                            ? "automation.runStatusSuccess"
-                            : record.status === "no_content"
-                              ? "automation.runStatusNoContent"
-                              : "automation.runStatusFailed"
-                    )}
+                    {t(statusKey(displayStatus(record)))}
                   </span>
                   <ChevronRightIcon
                     className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
@@ -209,7 +257,7 @@ export function RunRecords() {
                           {record.error !== null ? t("automation.runDetailError") : t("automation.runDetailResult")}
                         </div>
                         <pre className="max-h-48 overflow-auto rounded bg-background/70 p-2 font-sans text-[11px] break-words whitespace-pre-wrap text-foreground">
-                          {record.error ?? record.summary}
+                          {record.error !== null ? readableRunError(record.error) : record.summary}
                         </pre>
                       </div>
                     )}
@@ -282,6 +330,12 @@ export function RunRecords() {
                         </ul>
                       </div>
                     )}
+                    {record.status === "failed" &&
+                      record.deliveries?.some((delivery) => delivery.status === "sent") && (
+                        <p className="rounded border border-amber-500/40 bg-amber-500/10 p-2 text-amber-700 dark:text-amber-300">
+                          {t("automation.runInconsistentDelivery")}
+                        </p>
+                      )}
                   </div>
                 )}
               </li>

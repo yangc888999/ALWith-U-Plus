@@ -189,7 +189,25 @@ export function sessionModelGroups(
 ): Array<{ id: string; name: string; models: SessionModel[] }> {
   if (options === null || options === undefined) return []
   const option = options.find((entry) => entry.category === "model" && entry.type === "select")
-  if (option === undefined || !isSelectOption(option) || !isGroupedSelect(option.options)) return []
+  if (option === undefined || !isSelectOption(option)) return []
+  // The Claude-era adapter publishes flat options when no gateway groups are registered, while
+  // earlier builds always wrapped the native list in a group. Both shapes describe the same
+  // ChatGPT picker; treating flat choices as ungrouped made every native-model consumer see null.
+  if (!isGroupedSelect(option.options)) {
+    return [
+      {
+        id: NATIVE_MODEL_GROUP.id,
+        name: NATIVE_MODEL_GROUP.name,
+        models: option.options.map((choice) => ({
+          id: choice.value,
+          label: choice.name ?? choice.value,
+          groupId: NATIVE_MODEL_GROUP.id,
+          groupName: NATIVE_MODEL_GROUP.name,
+          ...reasoningMetadata(choice)
+        }))
+      }
+    ]
+  }
   const groups = [...option.options].sort(
     (left, right) => Number(right.groupId === NATIVE_MODEL_GROUP.id) - Number(left.groupId === NATIVE_MODEL_GROUP.id)
   )

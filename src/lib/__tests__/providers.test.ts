@@ -50,6 +50,7 @@ test("displayModelLabel keeps the fallback when the user never renamed the model
 test("every built-in provider is offered, and a new chat starts on the bundled Qwen 4 Max Preview", () => {
   expect(PROVIDERS.map((provider) => provider.id)).toEqual([
     "openai",
+    "anthropic",
     "deepseek",
     "openrouter",
     "qwen",
@@ -300,6 +301,28 @@ test("Antigravity is the first gateway group, immediately after ChatGPT in every
     ]
   }
   expect(providerGroups(snapshot).map((group) => group.id)).toEqual(["openai", "google-antigravity", "qwen", "custom_private"])
+})
+
+test("the retired standalone Gemini route never resurfaces from an old snapshot", () => {
+  const snapshot: ProviderSnapshot = {
+    revision: 1,
+    appliedRevision: 1,
+    status: "applied",
+    error: null,
+    providers: {
+      gemini: { configured: true, disabled: false, region: null, base_url: null, protocol: "responses" },
+      qwen: { configured: true, disabled: false, region: null, base_url: null, protocol: "responses" }
+    },
+    builtInModels: {
+      gemini: [{ api_id: "gemini-3.5-flash", label: "Gemini 3.5 Flash" }]
+    },
+    managedProviders: [],
+    customProviders: []
+  }
+  expect(providerGroups(snapshot).map((group) => group.id)).not.toContain("gemini")
+  expect(providerGroups(snapshot).flatMap((group) => group.models).map((model) => model.id)).not.toContain(
+    "gemini-3.5-flash"
+  )
 })
 
 test("a removed gateway never falls back to local Antigravity", () => {

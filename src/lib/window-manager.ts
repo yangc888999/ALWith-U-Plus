@@ -62,17 +62,19 @@ export type SettingsNavigation = { section: SettingsSection; providerId?: string
  * request. Raising the level for one frame gives AppKit an explicit order-front request, then the
  * normal level is restored so the window does not stay above the main one.
  */
-async function revealWindow(win: WebviewWindow): Promise<void> {
+async function revealWindow(win: WebviewWindow, refocus = false): Promise<void> {
   const optionalWindow = win as WebviewWindow & {
     unminimize?: () => Promise<void>
-    setAlwaysOnTop?: (alwaysOnTop: boolean) => Promise<void>
   }
   await optionalWindow.unminimize?.().catch(() => {})
   await win.show()
-  await optionalWindow.setAlwaysOnTop?.(true).catch(() => {})
   await win.setFocus()
-  if (optionalWindow.setAlwaysOnTop !== undefined) {
-    setTimeout(() => void optionalWindow.setAlwaysOnTop?.(false).catch(() => {}), 160)
+  // A newly created WKWebView can miss the first key-window request while AppKit is still
+  // ordering the frame. Retry once after the frame settles; do not temporarily raise the window
+  // above everything (that was the visible flash on every open).
+  if (refocus) {
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    await Promise.resolve(win.setFocus()).catch(() => {})
   }
 }
 
@@ -80,14 +82,34 @@ async function revealWindow(win: WebviewWindow): Promise<void> {
 export async function toggleSettingsWindow(section?: SettingsSection, target: SettingsTarget = {}): Promise<void> {
   const existing = await WebviewWindow.getByLabel("settings")
   if (existing && (await existing.isVisible())) {
-    // Hide, not destroy: scroll offset and section survive for the next open.
-    await existing.hide().catch(() => {})
-    return
+    const optionalWindow = existing as WebviewWindow & { isFocused?: () => Promise<boolean> }
+    // Only a focused window should toggle closed. A visible-but-behind window must be raised,
+    // otherwise the first click after leaving Settings just hides it (the "click, flash, click
+    // again" symptom) instead of bringing it forward.
+    const focused = await optionalWindow.isFocused?.().catch(() => true)
+    if (focused !== false) {
+      // Hide, not destroy: scroll offset and section survive for the next open.
+      await existing.hide().catch(() => {})
+      return
+    }
   }
   await openSettingsWindow(section, target)
 }
 
-export async function openSettingsWindow(section?: SettingsSection, target: SettingsTarget = {}): Promise<void> {
+let settingsOpening: Promise<void> | null = null
+
+export function openSettingsWindow(section?: SettingsSection, target: SettingsTarget = {}): Promise<void> {
+  // Two callers can fire for one click (rail toggle plus a menu/deep-link event). Letting both
+  // run creates the window twice; the first one is shown blank and immediately replaced, which
+  // looks like a flash and needs a second click. One in-flight creation is enough.
+  if (settingsOpening !== null) return settingsOpening
+  settingsOpening = openSettingsWindowOnce(section, target).finally(() => {
+    settingsOpening = null
+  })
+  return settingsOpening
+}
+
+async function openSettingsWindowOnce(section?: SettingsSection, target: SettingsTarget = {}): Promise<void> {
   const existing = await WebviewWindow.getByLabel("settings")
   if (existing) {
     let shown = true
@@ -145,7 +167,7 @@ export async function openSettingsWindow(section?: SettingsSection, target: Sett
     backgroundColor: themeBackgroundRGB()
   })
   let reveal: Promise<void> | null = null
-  const showCreatedWindow = (): Promise<void> => (reveal ??= revealWindow(win))
+  const showCreatedWindow = (): Promise<void> => (reveal ??= revealWindow(win, true))
   await new Promise<void>((resolve, reject) => {
     let settled = false
     const finish = (task: Promise<void>): void => {

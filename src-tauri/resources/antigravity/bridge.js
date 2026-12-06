@@ -9836,8 +9836,11 @@ class AntigravityUsageReader {
   async read(transport, signal) {
     try {
       const session = this.session ??= await this.open(transport, signal);
-      if (!session.supported)
+      if (!session.supported) {
+        this.session = null;
+        await session.dispose().catch(() => {});
         return { tier: session.tier, account: session.account, usage: { status: "unavailable" } };
+      }
       const output = { sessionId: session.sessionId, text: "" };
       this.output = output;
       const result = await transport.prompt(session.sessionId, "/usage", signal);
@@ -9896,6 +9899,14 @@ class AntigravityUsageReader {
   }
 }
 
+// scripts/lib/antigravity-tool-names.ts
+function isLoopbackToolName(name) {
+  return name.replace(/^mcp__?/, "").startsWith("codex-tools_");
+}
+function stripMcpPrefix(name) {
+  return name.replace(/^mcp__?/, "").replace(/^codex-tools_/, "");
+}
+
 // scripts/lib/antigravity-tool-queue.ts
 function toolPermissionChoice(options) {
   return (options.find((option) => option.kind === "allow_once") ?? options.find((option) => option.kind === "allow_always"))?.optionId ?? null;
@@ -9947,9 +9958,14 @@ class AntigravityToolQueue {
 }
 
 // scripts/antigravity-bridge.ts
-var binary = process.argv[process.argv.indexOf("--binary") + 1];
-if (!process.argv.includes("--binary") || !binary)
+var binaryIndex = process.argv.indexOf("--binary");
+var binary = binaryIndex >= 0 ? process.argv[binaryIndex + 1] : undefined;
+var binaryArgs = binaryIndex >= 0 ? process.argv.slice(binaryIndex + 2) : [];
+if (binary === undefined || binary === "")
   throw new Error("Antigravity ACP binary was not supplied");
+var quotaIndex = process.argv.indexOf("--quota-binary");
+var quotaBinary = quotaIndex >= 0 ? process.argv[quotaIndex + 1] : undefined;
+var ACP_CLIENT_INFO = { name: "zed", version: "1.5.0" };
 var turns = new Map;
 var sessions = new Map;
 var loopbackMcp;
@@ -9957,16 +9973,18 @@ var sessionKeys = new Map;
 var permissions = new Map;
 var turnPermissions = new Map;
 var child = null;
+var quotaChild = null;
 var starting = null;
 var observedAccount = null;
 var regionError = "User location is not supported for the API use.";
+var ineligibleRegionError = "not currently available in your location";
 function send(event) {
   process.stdout.write(`${JSON.stringify(event)}
 `);
 }
 function reportError(error, requestId) {
   const raw = error instanceof Error ? error.message : String(error);
-  const message = raw.includes(regionError) ? `antigravity_region_unsupported: ${regionError}` : raw;
+  const message = raw.includes(regionError) || raw.includes(ineligibleRegionError) ? `antigravity_region_unsupported: ${raw}` : raw;
   send({ type: "error", requestId, message: message.slice(0, 1000) });
 }
 
@@ -10151,9 +10169,6 @@ function flattenTools(tools) {
     visit(tool);
   return { tools: output, published };
 }
-function stripMcpPrefix(name) {
-  return name.startsWith("codex-tools_") ? name.slice("codex-tools_".length) : name;
-}
 loopbackMcp = new LoopbackMcp;
 function accountIdentity(value) {
   const queue = [value];
@@ -10198,6 +10213,9 @@ function observeAccountFromOfficialLog(text) {
       }
     } catch {}
   }
+  return redactAccountDetail(text);
+}
+function redactAccountDetail(text) {
   return text.replace(/([?&]Email=)[^&\s'"}]+/gi, "$1<redacted>").replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "<redacted-email>");
 }
 function sendText(turn, text) {
@@ -10220,7 +10238,7 @@ function receiveText(turn, text) {
 function startAgent() {
   if (starting !== null)
     return starting;
-  const processHandle = spawn(binary, [], {
+  const processHandle = spawn(binary, binaryArgs, {
     cwd: process.env.ANTIGRAVITY_WORKDIR ?? homedir(),
     env: {
       ...process.env,
@@ -10238,7 +10256,7 @@ function startAgent() {
     const turn = sessions.get(params.sessionId);
     const tool = params.toolCall;
     const name = typeof tool.name === "string" ? tool.name : typeof tool.title === "string" ? tool.title : "";
-    if (turn !== undefined && name.startsWith("codex-tools_")) {
+    if (turn !== undefined && isLoopbackToolName(name)) {
       const optionId = toolPermissionChoice(params.options ?? []);
       return Promise.resolve(optionId === null ? { outcome: { outcome: "cancelled" } } : { outcome: { outcome: "selected", optionId } });
     }
@@ -10282,6 +10300,11 @@ function startAgent() {
     if (update.sessionUpdate === "available_commands_update") {
       usage.commands(params.sessionId, update.availableCommands.some((command) => command.name === "usage"));
       return;
+    }
+    if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
+      const usageText = update.content.text;
+      if (typeof usageText === "string" && usageText !== "")
+        usage.text(params.sessionId, usageText);
     }
     const turn = sessions.get(params.sessionId);
     if (turn === undefined || turn.abort.signal.aborted)
@@ -10328,10 +10351,12 @@ function startAgent() {
   processHandle.once("error", ended);
   processHandle.once("close", (code) => ended(new Error(`Antigravity ACP exited (${code ?? "signal"})`)));
   const context = connection.agent;
-  starting = context.request(methods.agent.initialize, {
+  const initialize = {
     protocolVersion: PROTOCOL_VERSION,
-    clientCapabilities: { auth: { terminal: true } }
-  }).then((ready) => ({ context, ready, usage })).catch((error) => {
+    clientCapabilities: { auth: { terminal: true } },
+    clientInfo: { name: ACP_CLIENT_INFO.name, version: ACP_CLIENT_INFO.version }
+  };
+  starting = context.request(methods.agent.initialize, initialize).then((ready) => ({ context, ready, usage })).catch((error) => {
     ended(new Error("Antigravity initialization failed"));
     processHandle.kill();
     throw error;
@@ -10355,7 +10380,7 @@ async function selectOption(context, sessionId, options, category, value, signal
   if (option.currentValue === value)
     return options;
   const choices = option.options.flatMap((entry) => ("options" in entry) ? entry.options : [entry]);
-  if (!choices.some((entry) => entry.value === value)) {
+  if (!choices.some((entry) => entry.value === value) && category !== "model") {
     throw new Error(`Antigravity does not offer ${value} for ${category} on this account.`);
   }
   const result = await context.request(methods.agent.session.setConfigOption, {
@@ -10456,21 +10481,78 @@ async function runTurn(message) {
 function accountTier(meta) {
   return meta?.antigravity?.tier ?? null;
 }
+function usageTransport(agent) {
+  const { context } = agent;
+  return {
+    open: async (cwd, signal) => {
+      const opened = await context.request(methods.agent.session.new, { cwd, mcpServers: [] }, { cancellationSignal: signal });
+      return { sessionId: opened.sessionId, tier: accountTier(opened._meta), account: accountIdentity(opened._meta) };
+    },
+    prompt: (sessionId, text, signal) => context.request(methods.agent.session.prompt, {
+      sessionId,
+      prompt: [{ type: "text", text }]
+    }, { cancellationSignal: signal }),
+    close: (sessionId) => closeSession(agent, sessionId)
+  };
+}
+async function readFallbackUsage(binaryPath) {
+  const signal = AbortSignal.timeout(55000);
+  const processHandle = spawn(binaryPath, [], {
+    cwd: process.env.ANTIGRAVITY_WORKDIR ?? homedir(),
+    env: {
+      ...process.env,
+      NO_PROXY: [process.env.NO_PROXY, "127.0.0.1", "localhost", "::1"].filter(Boolean).join(","),
+      no_proxy: [process.env.no_proxy, "127.0.0.1", "localhost", "::1"].filter(Boolean).join(",")
+    },
+    stdio: ["pipe", "pipe", "pipe"]
+  });
+  quotaChild = processHandle;
+  const release = () => {
+    if (quotaChild === processHandle)
+      quotaChild = null;
+  };
+  processHandle.once("close", release);
+  processHandle.once("error", release);
+  processHandle.stderr.on("data", (data) => process.stderr.write(redactAccountDetail(data.toString())));
+  const usage = new AntigravityUsageReader;
+  const connection = client({ name: "alwith-u-antigravity-bridge" }).onNotification(methods.client.session.update, ({ params }) => {
+    const update = params.update;
+    if (update.sessionUpdate === "available_commands_update") {
+      usage.commands(params.sessionId, update.availableCommands.some((command) => command.name === "usage"));
+      return;
+    }
+    if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" && typeof update.content.text === "string" && update.content.text !== "") {
+      usage.text(params.sessionId, update.content.text);
+    }
+  }).connect(ndJsonStream2(Writable.toWeb(processHandle.stdin), Readable.toWeb(processHandle.stdout)));
+  try {
+    const ready = await connection.agent.request(methods.agent.initialize, {
+      protocolVersion: PROTOCOL_VERSION,
+      clientCapabilities: { auth: { terminal: true } },
+      clientInfo: { name: ACP_CLIENT_INFO.name, version: ACP_CLIENT_INFO.version }
+    }, { cancellationSignal: signal });
+    return await usage.read(usageTransport({ context: connection.agent, ready, usage }), signal);
+  } finally {
+    await usage.clear().catch(() => {});
+    connection.close();
+    release();
+    processHandle.kill();
+  }
+}
 async function readUsage(readId) {
   try {
+    if (quotaBinary !== undefined && quotaBinary !== "") {
+      try {
+        const result = await readFallbackUsage(quotaBinary);
+        send({ type: "usage", readId, ...result });
+        return;
+      } catch {
+        process.stderr.write(`[antigravity] quota fallback failed; trying the primary ACP
+`);
+      }
+    }
     const agent = await startAgent();
-    const { context, usage } = agent;
-    const result = await usage.read({
-      open: async (cwd, signal) => {
-        const opened = await context.request(methods.agent.session.new, { cwd, mcpServers: [] }, { cancellationSignal: signal });
-        return { sessionId: opened.sessionId, tier: accountTier(opened._meta), account: accountIdentity(opened._meta) };
-      },
-      prompt: (sessionId, text, signal) => context.request(methods.agent.session.prompt, {
-        sessionId,
-        prompt: [{ type: "text", text }]
-      }, { cancellationSignal: signal }),
-      close: (sessionId) => closeSession(agent, sessionId)
-    }, AbortSignal.timeout(60000));
+    const result = await agent.usage.read(usageTransport(agent), AbortSignal.timeout(60000));
     send({ type: "usage", readId, ...result });
   } catch {
     send({ type: "usage", readId, usage: { status: "error" } });
@@ -10495,11 +10577,39 @@ async function readProfile(readId) {
       await rm2(directory, { recursive: true, force: true }).catch(() => {});
   }
 }
+async function readModels(readId) {
+  let directory;
+  let sessionId;
+  try {
+    const agent = await startAgent();
+    directory = await mkdtemp2(join2(tmpdir2(), "alwith-gemini-models-"));
+    const opened = await agent.context.request(methods.agent.session.new, { cwd: directory, mcpServers: [] }, { cancellationSignal: AbortSignal.timeout(15000) });
+    sessionId = opened.sessionId;
+    const option = (opened.configOptions ?? []).find((entry) => entry.type === "select" && entry.category === "model");
+    const choices = option?.type === "select" ? option.options.flatMap((entry) => ("options" in entry) ? entry.options : [entry]) : [];
+    send({
+      type: "models",
+      readId,
+      models: choices.map((choice) => ({ value: choice.value, label: choice.name })),
+      current: option?.type === "select" ? option.currentValue : null
+    });
+  } catch (error) {
+    send({ type: "models", readId, models: [], error: error instanceof Error ? error.message : String(error) });
+  } finally {
+    if (sessionId !== undefined && starting !== null) {
+      starting.then((agent) => closeSession(agent, sessionId)).catch(() => {});
+    }
+    if (directory !== undefined)
+      await rm2(directory, { recursive: true, force: true }).catch(() => {});
+  }
+}
 async function account(message) {
   if (message.type === "usage")
     return readUsage(message.readId);
   if (message.type === "profile")
     return readProfile(message.readId);
+  if (message.type === "models")
+    return readModels(message.readId);
   const { context, ready, usage } = await startAgent();
   if (message.type === "initialize") {
     send({ type: "ready", agentInfo: ready.agentInfo ?? null, authMethods: ready.authMethods ?? [] });
@@ -10524,7 +10634,7 @@ lines.on("line", (line) => {
       turns.get(message.requestId)?.abort.abort();
     else if (message.type === "permission_answer") {
       permissions.get(message.permissionId)?.resolve(message.optionId);
-    } else if (message.type === "initialize" || message.type === "login" || message.type === "logout" || message.type === "usage" || message.type === "profile") {
+    } else if (message.type === "initialize" || message.type === "login" || message.type === "logout" || message.type === "usage" || message.type === "profile" || message.type === "models") {
       accountQueue = accountQueue.then(() => account(message)).catch((error) => reportError(error));
     }
   } catch (error) {
@@ -10534,6 +10644,7 @@ lines.on("line", (line) => {
 function stop() {
   const agent = starting;
   child?.kill();
+  quotaChild?.kill();
   Promise.resolve(agent).then((ready) => ready?.usage.clear()).catch(() => {}).finally(() => process.exit(0));
 }
 lines.on("close", stop);

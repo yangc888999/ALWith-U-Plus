@@ -606,9 +606,10 @@ export function markTaskFired(id: string, at: number = Date.now()): void {
 }
 
 /** A persisted nextRunAt can be days old after sleep or a relaunch. Only a task whose schedule
- * is still inside its validity and just missed its slot counts as due; anything older is skipped
- * rather than replayed, matching the "missed runs are not caught up" rule. */
-const CATCH_UP_WINDOW_MS = 60_000
+ * is still inside its validity and recently missed its slot counts as due; anything older is
+ * skipped rather than replayed. Ten minutes covers a cold engine start, hydration, macOS wake and
+ * a slow tool call without turning a closed laptop into a next-day duplicate report. */
+const CATCH_UP_WINDOW_MS = 10 * 60_000
 
 /** 到期的任务（已启用 + 有排期 + 排期 <= now + 仍在有效期内 + 未过期太久）。 */
 export function dueTasks(now: number = Date.now()): ScheduledTask[] {

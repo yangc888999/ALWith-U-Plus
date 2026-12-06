@@ -1826,7 +1826,7 @@ test("refresh replaces the complete list and preserves the last snapshot on fail
   await client.listSessions({ reset: true })
   expect(client.state.sessionList.map((sessionRow) => sessionRow.sessionId)).toEqual(["external"])
   fake.listSessions.current = () => ({ sessions: [], nextCursor: "unexpected" })
-  await expect(client.listSessions({ reset: true })).rejects.toThrow("Full session list returned a cursor")
+  await expect(client.listSessions({ reset: true })).rejects.toThrow("session/list repeated a cursor")
   expect(client.state.sessionList.map((sessionRow) => sessionRow.sessionId)).toEqual(["external"])
 })
 
@@ -4786,6 +4786,40 @@ test("an idle ACP session releases a stale Runtime running row promptly", async 
     expect(probe.sessionBusy(id)).toBe(false)
   } finally {
     clock.mockRestore()
+  }
+})
+
+test("an explicit Runtime idle settles a lost ACP terminal update without cancelling the turn", async () => {
+  const { client, fake } = await make()
+  const id = await client.newSession("/tmp/runtime-idle-terminal")
+  await fake.pushUpdate(id, { sessionUpdate: "state_update", state: "running" })
+  expect(client.session(id).state).toBe("running")
+
+  vi.useFakeTimers()
+  try {
+    client.applyRunStates([
+      {
+        sessionId: id,
+        state: "idle",
+        reusableDraft: false,
+        owner: "stdio",
+        cwd: "/tmp/runtime-idle-terminal",
+        title: "Runtime settled",
+        since: Date.now(),
+        lastActivityAt: Date.now(),
+        version: 2,
+        interruption: null,
+        tasks: [],
+        listeningPorts: [],
+        executionId: null,
+        executionRole: null
+      }
+    ])
+    await vi.advanceTimersByTimeAsync(750)
+    expect(client.session(id)).toMatchObject({ state: "idle", lastStopReason: null })
+    expect(fake.cancels).not.toContain(id)
+  } finally {
+    vi.useRealTimers()
   }
 })
 

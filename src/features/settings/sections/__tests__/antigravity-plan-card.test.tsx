@@ -1,27 +1,46 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeAll, beforeEach, expect, test, vi } from "vitest"
 
 import { initI18n } from "@/lib/i18n"
 
 const host = vi.hoisted(() => ({
+  listeners: [] as Array<(event: { payload: string }) => void>,
   listener: undefined as ((event: { payload: string }) => void) | undefined,
   status: vi.fn(),
   start: vi.fn(),
   send: vi.fn(),
+  recheck: vi.fn(),
   apply: vi.fn(),
   load: vi.fn(),
-  open: vi.fn()
+  open: vi.fn(),
+  syncModels: vi.fn(),
+  resetSync: vi.fn()
 }))
 
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true }))
 vi.mock("@tauri-apps/api/event", () => ({
   listen: async (_event: string, listener: typeof host.listener) => {
-    host.listener = listener
-    return () => { host.listener = undefined }
+    if (listener !== undefined) host.listeners.push(listener)
+    host.listener = (event) => {
+      for (const registered of host.listeners) registered(event)
+    }
+    return () => {
+      if (listener === undefined) return
+      host.listeners = host.listeners.filter((registered) => registered !== listener)
+    }
   }
 }))
 vi.mock("@/bindings", () => ({
-  commands: { antigravityStatus: host.status, antigravityStart: host.start, antigravitySend: host.send }
+  commands: {
+    antigravityStatus: host.status,
+    antigravityStart: host.start,
+    antigravitySend: host.send,
+    antigravityRecheck: host.recheck
+  }
+}))
+vi.mock("@/features/antigravity/model-sync", () => ({
+  resetAntigravityModelSync: host.resetSync,
+  syncAntigravityModels: host.syncModels
 }))
 vi.mock("@/lib/providers", () => ({ applyProvidersWhenIdle: host.apply, loadProviders: host.load }))
 vi.mock("@/lib/open", () => ({ openExternal: host.open }))
@@ -32,13 +51,16 @@ beforeAll(() => initI18n("en"))
 
 beforeEach(() => {
   vi.clearAllMocks()
+  host.listeners = []
   host.listener = undefined
   host.status.mockResolvedValue({ installed: false, signedIn: false, authType: null })
   host.start.mockResolvedValue(null)
   host.send.mockResolvedValue(null)
+  host.recheck.mockResolvedValue(null)
   host.apply.mockResolvedValue(null)
   host.load.mockResolvedValue(null)
   host.open.mockResolvedValue(null)
+  host.syncModels.mockResolvedValue(null)
 })
 
 test("Antigravity card reads status on first open without applying provider changes", async () => {
@@ -87,24 +109,45 @@ test("a signed-in Antigravity account renders the live quota window", async () =
     .map(([value]) => JSON.parse(value.message) as { type: string; readId?: string })
     .find((message) => message.type === "usage")
   expect(usageCall?.readId).toBeTruthy()
-  host.listener?.({
-    payload: JSON.stringify({
-      type: "usage",
-      readId: usageCall?.readId,
-      usage: {
-        status: "ready",
-        limits: [
-          {
-            group: "Gemini Models",
-            label: "7 days",
-            resetsAt: Date.UTC(2026, 11, 10, 15, 38),
-            remainingPercent: 90
-          }
-        ]
-      }
+  act(() => {
+    host.listener?.({
+      payload: JSON.stringify({
+        type: "usage",
+        readId: usageCall?.readId,
+        usage: {
+          status: "ready",
+          limits: [
+            {
+              group: "Gemini Models",
+              label: "7 days",
+              resetsAt: Date.UTC(2026, 11, 10, 15, 38),
+              remainingPercent: 90
+            }
+          ]
+        }
+      })
     })
   })
   expect(await screen.findByText("7 days")).toBeVisible()
   expect(screen.getByText("90% remaining")).toBeVisible()
   expect(screen.getByText(/Resets/)).toBeVisible()
+})
+
+test("a refused account is marked blocked and can be rechecked without signing out", async () => {
+  host.status.mockResolvedValue({
+    installed: true,
+    signedIn: true,
+    authType: "oauth-personal",
+    accountEmail: "reader@example.com",
+    inferenceBlocked: true,
+    blockedReason: "antigravity_region_unsupported"
+  })
+  render(<AntigravityPlanCard />)
+
+  expect(await screen.findByText("Inference is unavailable on this account or network")).toBeVisible()
+  expect(screen.getByText("reader@example.com")).toBeVisible()
+  fireEvent.click(screen.getByRole("button", { name: "Recheck" }))
+
+  await waitFor(() => expect(host.recheck).toHaveBeenCalledOnce())
+  expect(host.resetSync).toHaveBeenCalled()
 })

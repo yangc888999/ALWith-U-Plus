@@ -59,6 +59,7 @@ import {
 } from "@/lib/model-config"
 import { modelFastModeFor } from "@/lib/model-fast-mode"
 import { isGatewayModelIdentity, modelDisplayId } from "@/lib/model-identity"
+import { providerQuotaBlocked } from "@/lib/provider-quota-blocks"
 import {
   displayModelLabel,
   isAccountModel,
@@ -283,7 +284,9 @@ function toOption(
     groupName,
     enabled: true,
     // 只排除 provider 明确拒绝过的 tombstone；不再有「可能不可用 / 未验证」猜测。
-    available: !entry.retired,
+    // A provider-level 429 means every model on that key is unusable for the cooldown window;
+    // disabling the whole group is what stops the reader from switching Opus -> Sonnet forever.
+    available: !entry.retired && !providerQuotaBlocked(entry.id),
     efforts: entry.efforts,
     defaultEffort: entry.defaultEffort,
     effortSupported: entry.efforts.length > 0,

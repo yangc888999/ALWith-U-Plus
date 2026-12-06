@@ -30,6 +30,7 @@ import { $ } from "bun"
 
 import manifest from "../package.json"
 import { patchAdapter } from "./lib/adapter-patch"
+import { patchVendorAdapter } from "./lib/adapter-patch-vendor"
 import { bridgeSource, stageBridge } from "./lib/bridge-artifact"
 import { stageComputer } from "./lib/computer-artifact"
 import { stageDriveNative } from "./lib/drive-artifact"
@@ -190,7 +191,18 @@ const adapterDirectory = join(root, "src-tauri/resources/adapter")
 mkdirSync(adapterDirectory, { recursive: true })
 const adapterDestination = join(adapterDirectory, "codex-acp-v2.mjs")
 // Apply pinned, regression-tested fixes every stage; generated resources are not the source of truth.
-await Bun.write(adapterDestination, patchAdapter(readFileSync(adapterEntry, "utf8")))
+// The vendor bundle carries the adapter-owned Claude subscription flow (OAuth + usage) that the
+// pinned npm build does not. It stays a runtime-only replacement so the client protocol and every
+// existing gateway keep their current versions. ALWITH_ADAPTER_VENDOR still overrides it.
+const vendorAdapter = join(root, "vendor/codex-acp-v2-0.7.98.mjs")
+const adapterVendor =
+  process.env.ALWITH_ADAPTER_VENDOR ?? (existsSync(vendorAdapter) ? "vendor/codex-acp-v2-0.7.98.mjs" : undefined)
+await Bun.write(
+  adapterDestination,
+  adapterVendor
+    ? patchVendorAdapter(readFileSync(join(root, adapterVendor), "utf8"))
+    : patchAdapter(readFileSync(adapterEntry, "utf8"))
+)
 const bootstrapBuild = await Bun.build({
   entrypoints: [join(root, "scripts/codex-bootstrap.ts")],
   target: "bun",
@@ -219,7 +231,7 @@ if (triple.endsWith("apple-darwin")) {
   await $`codesign --verify --strict ${launcherDestination}`
 }
 console.log(`alwith-codex-launcher -> ${launcherDestination}`)
-if (triple === nativeTriple) {
+if (triple === nativeTriple && !adapterVendor) {
   assertVersion(
     "staged ACP adapter",
     (await $`${bunDestination} --no-install ${adapterDestination} --version`.text()).trim(),

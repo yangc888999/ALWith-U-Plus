@@ -15,6 +15,7 @@ import { ThemeProvider } from "@/components/theme-provider"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ZoomFeedback } from "@/features/appearance/zoom-feedback"
+import { syncAntigravityModels } from "@/features/antigravity/model-sync"
 import { AuthGate } from "@/features/auth/auth-gate"
 import { initPlatformAuth } from "@/features/auth/store"
 import { hydrateNavigationSound } from "@/features/chat/codex/navigation-sound-store"
@@ -287,6 +288,9 @@ async function bootstrap(): Promise<void> {
     void startStartupImports().catch(reportExtensionError)
     void startModelOverloadAlerts().catch((error: unknown) => surfaceGlobalError(describe(error)))
     void startModelRetryingAlerts().catch((error: unknown) => surfaceGlobalError(describe(error)))
+    // Fresh install / account switch: learn which Antigravity models this account really has, so
+    // the picker cannot offer a Claude model the account will refuse. Cached replies skip this.
+    void syncAntigravityModels()
     void useUpdaterStore
       .getState()
       .init()

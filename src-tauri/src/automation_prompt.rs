@@ -50,6 +50,19 @@ pub fn automation_prompt_write(cwd: String, path: String, content: String) -> Re
     fs::write(file, content).map_err(|error| error.to_string())
 }
 
+/// Reads the task's Markdown prompt with the same path and size contract as the writer. The
+/// generic `read_text_file` command has a different 256 KiB/document-extension policy, so using it
+/// here made a valid 300 KiB prompt fail with "只支持读取 markdown 或文本文件" at run time.
+#[tauri3_specta::command]
+pub fn automation_prompt_read(cwd: String, path: String) -> Result<String, String> {
+    let file = resolve_prompt_path(&cwd, &path)?;
+    let metadata = fs::metadata(&file).map_err(|error| error.to_string())?;
+    if metadata.len() > MAX_PROMPT_BYTES as u64 {
+        return Err("The prompt file is too large".into());
+    }
+    fs::read_to_string(&file).map_err(|error| error.to_string())
+}
+
 fn valid_run_id(run_id: &str) -> bool {
     !run_id.is_empty()
         && run_id.len() <= 80
@@ -104,7 +117,11 @@ mod tests {
             "# New prompt\n".into(),
         )
         .unwrap();
-        assert_eq!(fs::read_to_string(prompt).unwrap(), "# New prompt\n");
+        assert_eq!(fs::read_to_string(&prompt).unwrap(), "# New prompt\n");
+        assert_eq!(
+            automation_prompt_read(root.path().to_string_lossy().into(), prompt.to_string_lossy().into()).unwrap(),
+            "# New prompt\n"
+        );
     }
 
     #[test]
@@ -147,8 +164,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let run = root.path().join(".alwith/automation/run-1");
         fs::create_dir_all(&run).unwrap();
-        fs::write(run.join("result.json"), r#"{"runId":"run-1","status":"ready","text":"ok","images":[]}"#)
-            .unwrap();
+        fs::write(run.join("result.json"), r#"{"runId":"run-1","status":"ready","text":"ok","images":[]}"#).unwrap();
         assert_eq!(
             read_automation_manifest_at(&root.path().to_string_lossy(), "run-1").unwrap(),
             r#"{"runId":"run-1","status":"ready","text":"ok","images":[]}"#

@@ -66,14 +66,15 @@ test("the company card asks for a sign-in instead of for a URL and a key", async
 test("a signed-in company account lists the models it issued and keeps effort editable", async () => {
   const view = render(<CompanyProviderCard provider={provider} />)
   await waitFor(() => expect(view.getByTestId("company-provider-state").textContent).toBe("provider.companySignedInAs"))
-  expect(view.getByTestId("company-provider-card")).toHaveAttribute("data-surface", "card")
-  expect(view.getByTestId("company-provider-card").className).not.toContain("border")
+  expect(view.getByTestId("company-provider-card")).toHaveAttribute("data-surface", "provider")
+  expect(view.getByTestId("company-provider-card").className).toContain("border")
   expect(view.getByText("DeepSeek V4.1 Flash")).toBeTruthy()
   expect(view.getByText("deepseek-V4.1-flash")).toBeTruthy()
   // Only the thinking level is ours to change; everything else belongs to the account.
-  expect(view.getByText("companyModel.reasoningLabel")).toBeTruthy()
+  expect(view.getByLabelText("companyModel.reasoningLabel")).toBeTruthy()
   expect(view.queryByRole("button", { name: "provider.companyLogin" })).toBeNull()
   expect(view.queryByLabelText("Base URL")).toBeNull()
+  expect(view.queryByTestId("company-model-display-name")).toBeNull()
 })
 
 test("a fresh gateway login reads as signed in even while the account service still says expired", async () => {

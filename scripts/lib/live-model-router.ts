@@ -1,5 +1,5 @@
 export function startModelProbe() {
-  type WireTurn = { model: string; reasoning?: { effort?: string }; service_tier?: string; delegation: boolean }
+  type WireTurn = { model: string; reasoning?: { effort?: string }; service_tier?: string; delegation: boolean; gateway: string | null }
   const seen = new Map<string, WireTurn[]>()
   const held = new Map<string, Promise<void>>()
   const failures = new Map<string, { code: string; message: string }>()
@@ -17,7 +17,7 @@ export function startModelProbe() {
       if (!marker) return new Response("Expected model probe prompt", { status: 400 })
       const definitions = payload.tools ?? payload.input.filter((item) => item.type === "additional_tools").flatMap((item) => item.tools ?? [])
       const delegation = /"name":"(?:[\w.]+[.:]+)?spawn_agent"/.test(JSON.stringify(definitions))
-      seen.set(marker, [...(seen.get(marker) ?? []), { model: payload.model, reasoning: payload.reasoning, service_tier: payload.service_tier, delegation }])
+      seen.set(marker, [...(seen.get(marker) ?? []), { model: payload.model, reasoning: payload.reasoning, service_tier: payload.service_tier, delegation, gateway: request.headers.get("x-alwith-gateway") }])
       if (held.has(marker)) await held.get(marker)
       const item = { type: "message", id: `msg_${marker}`, role: "assistant", content: [] }
       const content = { type: "output_text", text: marker, annotations: [] }
@@ -49,12 +49,13 @@ export function startModelProbe() {
       return () => { held.delete(marker); gate.resolve() }
     },
     received: (marker: string) => seen.has(marker),
-    assertModel(marker: string, expected: string, effort?: string, fast?: boolean, ultra = false) {
+    assertModel(marker: string, expected: string, effort?: string, fast?: boolean, ultra = false, gateway?: string | null) {
       const turns = seen.get(marker)
-      if (!turns?.length || turns.some((turn) => turn.model !== expected ||
+      if (!turns?.length || turns.some((turn) => (turn.model.startsWith("native:") ? turn.model.slice("native:".length) : turn.model) !== expected ||
         (effort !== undefined && turn.reasoning?.effort !== effort) || (ultra && !turn.delegation) ||
-        (fast !== undefined && (turn.service_tier === "priority" || turn.service_tier === "fast") !== fast)))
-        throw new Error(`Expected ${expected} effort=${effort} fast=${fast}, received ${JSON.stringify(turns ?? [])}`)
+        (fast !== undefined && (turn.service_tier === "priority" || turn.service_tier === "fast") !== fast) ||
+        (gateway !== undefined && turn.gateway !== gateway)))
+        throw new Error(`Expected ${expected} effort=${effort} fast=${fast} gateway=${gateway}, received ${JSON.stringify(turns ?? [])}`)
       console.log("wire:", JSON.stringify(turns.at(-1)))
     },
     close: () => server.stop(true)

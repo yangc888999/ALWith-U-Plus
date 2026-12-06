@@ -24,6 +24,8 @@ const UPSTREAM_PROJECT_URL = "https://github.com/ALwith-ai/alwith-u"
 export function AboutSection() {
   const [clientVersion, setClientVersion] = useState<string | null>(null)
   const [cliVersion, setCliVersion] = useState<string | null>(null)
+  const [claudeVersion, setClaudeVersion] = useState<string | null>(null)
+  const [antigravityVersion, setAntigravityVersion] = useState<string | null>(null)
   // The customization list lives behind a link now: the About page itself stays a short list of
   // facts, and the eleven bullets open on demand.
   const [changeLogOpen, setChangeLogOpen] = useState(false)
@@ -41,11 +43,18 @@ export function AboutSection() {
   useEffect(() => {
     if (!isTauri()) return
     let disposed = false
-    void Promise.allSettled([getVersion(), invoke<string>("codex_version")]).then(([client, cli]) => {
+    void Promise.allSettled([
+      getVersion(),
+      invoke<string>("codex_version"),
+      invoke<string>("claude_adapter_version"),
+      invoke<string>("antigravity_version")
+    ]).then(([client, cli, claude, antigravity]) => {
       if (disposed) return
       if (client.status === "fulfilled") setClientVersion(client.value)
       if (cli.status === "fulfilled") setCliVersion(cli.value)
-      for (const result of [client, cli]) {
+      if (claude.status === "fulfilled") setClaudeVersion(claude.value)
+      if (antigravity.status === "fulfilled") setAntigravityVersion(antigravity.value)
+      for (const result of [client, cli, claude, antigravity]) {
         if (result.status === "rejected") {
           const error: unknown = result.reason
           toast.error(error instanceof Error ? error.message : String(error))
@@ -175,6 +184,14 @@ export function AboutSection() {
 
         <SettingsCard title={t("settings.buildInfo")}>
           <EngineUpdateRow cliVersion={cliVersion} />
+          <SettingRow compact title={t("settings.claude")}>
+            <span className="text-sm text-muted-foreground">
+              {t("settings.claudeAdapterValue", { version: claudeVersion ?? "—" })}
+            </span>
+          </SettingRow>
+          <SettingRow compact title={t("settings.antigravityAcp")}>
+            <span className="text-sm text-muted-foreground">{antigravityVersion ?? "—"}</span>
+          </SettingRow>
         </SettingsCard>
 
         <SettingsCard title={t("settings.changeLog")}>
@@ -242,10 +259,8 @@ function ChangeLogDialog({
 function EngineUpdateRow({ cliVersion }: { cliVersion: string | null }) {
   const { t } = useTranslation()
   return (
-    <SettingRow compact title={t("settings.engine")}>
-      <span className="text-sm text-muted-foreground">
-        {t("settings.codexVersion", { version: cliVersion ?? "—" })}
-      </span>
+    <SettingRow compact title={t("settings.codexCli")}>
+      <span className="text-sm text-muted-foreground">{cliVersion ?? "—"}</span>
     </SettingRow>
   )
 }

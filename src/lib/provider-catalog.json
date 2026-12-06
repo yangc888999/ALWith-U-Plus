@@ -7,6 +7,36 @@
     "models": []
   },
   {
+    "id": "anthropic",
+    "name": "Anthropic",
+    "apiType": "anthropic",
+    "baseUrl": "https://api.anthropic.com",
+    "keyUrl": "https://platform.claude.com/settings/keys",
+    "models": [
+      {
+        "id": "claude-opus-5-5",
+        "label": "Opus 5.5",
+        "description": "Anthropic's default model for coding and agentic work."
+      },
+      {
+        "id": "claude-sonnet-5-5",
+        "label": "Sonnet 5.5",
+        "description": "Speed and capability for everyday coding and agent work."
+      },
+      {
+        "id": "claude-haiku-5-5",
+        "label": "Haiku 5.5",
+        "description": "Anthropic's fastest and lowest-cost model."
+      },
+      {
+        "id": "claude-fable-5-2",
+        "label": "Fable 5.2",
+        "description": "Anthropic's most capable model for the most demanding work."
+      }
+    ],
+    "catalog": "anthropic/models.json"
+  },
+  {
     "id": "deepseek",
     "name": "DeepSeek",
     "baseUrl": "https://api.deepseek.com/",

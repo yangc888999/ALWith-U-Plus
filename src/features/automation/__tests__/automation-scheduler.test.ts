@@ -447,8 +447,8 @@ test("a schedule that goes stale while the app stays open is swept by a later ti
   expect(store.listTasks()[0].nextRunAt).toBe(scheduled)
   expect(run).not.toHaveBeenCalled()
 
-  // 合盖睡眠：时钟跳过 11-07 08:05，醒来已过 60s 补跑窗（08:05 → 08:10，宽限早过）。
-  vi.setSystemTime(new Date(2026, 10, 7, 8, 10, 0))
+  // 合盖睡眠：时钟跳过 11-07 08:05，醒来已过 10 分钟补跑窗（08:05 → 08:20，宽限早过）。
+  vi.setSystemTime(new Date(2026, 10, 7, 8, 20, 0))
   expect(store.listTasks()[0].nextRunAt).toBe(scheduled) // 睡醒但还没 tick：仍是陈旧值
 
   // 第二轮 tick（30s 周期，elapsed 5s → 30s）：内联 sweep 必须把排期推进到下一个未来时刻。

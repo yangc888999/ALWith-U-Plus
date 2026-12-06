@@ -61,6 +61,7 @@ test("every built-in provider is offered, and Hakimi exposes its three Claude mo
   // Hakimi sits last — the user's own gateway reads best at the bottom of the list.
   expect(providers.map((provider) => provider.id)).toEqual([
     "openai",
+    "anthropic",
     "deepseek",
     "openrouter",
     "qwen",
@@ -91,5 +92,14 @@ test("every built-in provider is offered, and Hakimi exposes its three Claude mo
       "max"
     ])
   }
+  const anthropic = providers.find((entry) => entry.id === "anthropic")
+  expect(anthropic?.catalog).toBe("anthropic/models.json")
+  expect(anthropic?.models.map((model) => model.id)).toEqual([
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+    "claude-fable-5-2"
+  ])
+  expect(tauri.bundle.resources).toHaveProperty("resources/anthropic", "anthropic")
   expect(tauri.bundle.resources).toHaveProperty("resources/hakimi", "hakimi")
 })

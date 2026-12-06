@@ -2,12 +2,14 @@ import { act, fireEvent, render, waitFor, within } from "@testing-library/react"
 import { useState } from "react"
 import { beforeAll, beforeEach, expect, test, vi } from "vitest"
 
+import { settingsFixture } from "@/lib/__tests__/settings-fixture"
 import { initI18n } from "@/lib/i18n"
 import { ALL_PROVIDERS, type ProviderSnapshot } from "@/lib/providers"
 import type { SettingsAccount } from "@/lib/settings-bridge"
 
 import { CodexAccountSummary } from "../codex-provider-section"
 import { CustomProviderEditor, ProviderRow, ProviderTabs, retryOnRevisionConflict } from "../provider-section"
+import { ProviderReliabilitySettings } from "../provider-reliability"
 
 beforeAll(async () => {
   await initI18n("en")
@@ -79,28 +81,29 @@ test("connection configuration starts collapsed and expands on request", async (
   expect(view.getByRole("button", { name: "Save configuration" })).toBeInTheDocument()
 })
 
-test("the disable error alerts switch enables silent retries when checked", async () => {
+test("the advanced switches live in the shared reliability card and stay live", async () => {
   const { setOverload429ReminderDisabled } = await import("@/lib/overload-429-settings")
   setOverload429ReminderDisabled(false)
-  const view = render(
-    <ProviderRow
-      provider={openrouter}
-      saved={null}
-      revision={1}
-      busy={false}
-      models={[]}
-      onSave={vi.fn()}
-      onSaveModels={saveModels}
-    />
-  )
-  const toggle = view.getByRole("switch", { name: "Disable model error alerts" })
-  expect(toggle).not.toBeChecked()
-  await act(() => Promise.try(() => fireEvent.click(toggle)))
-  expect(toggle).toBeChecked()
+  const view = render(<ProviderReliabilitySettings />)
+
+  expect(view.getAllByText("Global")).toHaveLength(2)
+  expect(view.getAllByText("GPT")).toHaveLength(1)
+  expect(view.getAllByText("OpenRouter")).toHaveLength(2)
+  expect(view.container.textContent).not.toContain("provider.scope.")
+
+  const overloadRetry = view.getByRole("switch", { name: "Automatic retry for GPT model overload" })
+  expect(overloadRetry).not.toBeChecked()
+  await act(() => Promise.try(() => fireEvent.click(overloadRetry)))
+  expect(overloadRetry).toBeChecked()
+  expect(localStorage.getItem("chat.overload-notice-enabled")).toBe("false")
+
+  const alerts = view.getByRole("switch", { name: "Disable model error alerts" })
+  expect(alerts).not.toBeChecked()
+  await act(() => Promise.try(() => fireEvent.click(alerts)))
+  expect(alerts).toBeChecked()
   expect(localStorage.getItem("chat.overload-429-reminder-enabled")).toBe("false")
-  await act(() => Promise.try(() => fireEvent.click(toggle)))
-  expect(toggle).not.toBeChecked()
-  expect(localStorage.getItem("chat.overload-429-reminder-enabled")).toBe("true")
+
+  expect(view.getByRole("switch", { name: "New free model alerts" })).toBeInTheDocument()
 })
 
 test("an untouched row follows loaded regions and submits the revision it displayed", async () => {
@@ -376,7 +379,7 @@ test("custom model previews reflect edits and keep the JSON draft when reopened"
   await enterText(view.getByLabelText("Models (JSON)"), draft)
   await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Preview models" }))))
   expect(view.getByText("Model B")).toBeTruthy()
-  expect(view.getByText("model-b")).toBeTruthy()
+  expect(view.getAllByText("model-b").length).toBeGreaterThan(0)
   await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Edit JSON" }))))
   expect((view.getByLabelText("Models (JSON)") as HTMLTextAreaElement).value).toBe(draft)
   await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Save configuration" }))))
@@ -984,27 +987,15 @@ test("a connection save retries once when a model toggle moved the revision", as
   expect(refresh).toHaveBeenCalledTimes(1)
 })
 
-test("the overload reminder switch is on by default and turns off in one click", () => {
-  const saveConnection = vi.fn(() => Promise.try(() => snapshot(1)))
-  const view = render(
-    <ProviderRow
-      provider={openai}
-      native
-      saved={null}
-      revision={1}
-      busy={false}
-      models={[]}
-      onSave={saveConnection}
-      onSaveModels={saveModels}
-    />
-  )
-
-  const toggle = view.getByRole("switch", { name: "Mute model overload notices" })
-  expect(toggle.getAttribute("aria-checked")).toBe("true")
-  fireEvent.click(toggle)
-  expect(toggle.getAttribute("aria-checked")).toBe("false")
-  // The preference is written immediately: there is nothing to stage, unlike the old count field.
-  expect(localStorage.getItem("chat.overload-notice-enabled")).toBe("false")
+test("free model watch in the shared card writes the persisted setting", async () => {
+  const fixture = settingsFixture()
+  const view = render(<ProviderReliabilitySettings />)
+  const toggle = view.getByRole("switch", { name: "New free model alerts" })
+  expect(toggle).not.toBeChecked()
+  await act(() => Promise.try(() => fireEvent.click(toggle)))
+  expect(fixture.values.get("providers.freeModelWatch")).toBe(true)
+  expect(toggle).toBeChecked()
+  vi.restoreAllMocks()
 })
 
 test("a conflict that leaves the revision unchanged still surfaces", async () => {
@@ -1078,19 +1069,21 @@ test("choosing Chat Completions marks the row dirty and submits the protocol on 
   expect(view.getByLabelText("Upstream protocol")).toHaveTextContent("Chat Completions")
 })
 
-test("Antigravity's local bridge never renders as an editable custom provider tab", () => {
+test("Antigravity renders as a read-only membership provider tab", () => {
   const view = render(
     <ProviderTabs
       activeId="hakimi"
       keys={{}}
       customProviders={[
+        customProvider
+      ]}
+      readOnlyMembershipProviders={[
         {
           id: "google-antigravity",
           name: "Antigravity",
           baseUrl: "local://google-antigravity-acp",
           models: [{ label: "Gemini 3 Pro", api_id: "gemini-3-pro" }]
-        },
-        customProvider
+        }
       ]}
       managedProviders={[]}
       onSelect={() => {}}
@@ -1098,6 +1091,7 @@ test("Antigravity's local bridge never renders as an editable custom provider ta
     />
   )
 
-  expect(view.queryByRole("button", { name: "Antigravity" })).toBeNull()
+  expect(view.getByRole("button", { name: "Antigravity" })).toBeVisible()
+  expect(view.getByTestId("google-antigravity-status")).toHaveAttribute("data-configured", "true")
   expect(view.getByRole("button", { name: "Private gateway" })).toBeVisible()
 })

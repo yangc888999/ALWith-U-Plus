@@ -1174,35 +1174,48 @@ fn forward_routed(mut request: tiny_http::Request) -> Result<(), String> {
         Some(target) => crate::external_models::routed_target(&target),
         None => requested.clone(),
     };
+    // The Claude-era adapter addresses each gateway by its own provider entry and sends the bare
+    // upstream model id. Those entries still share the local bridge URL, so the entry names its
+    // gateway in `x-alwith-gateway`; that header is the route, and the model needs no prefix.
+    let header_gateway = request
+        .headers()
+        .iter()
+        .find(|header| header.field.equiv("x-alwith-gateway"))
+        .map(|header| header.value.as_str().trim().to_string())
+        .filter(|gateway| !gateway.is_empty());
     // All three model spellings go through one parser. A malformed `gateway:` value must never be
     // mistaken for a native id, because that is how an external model once reached ChatGPT.
     let identity = ModelIdentity::parse(&selection);
-    let (gateway, upstream_model) = match &identity {
-        ModelIdentity::Gateway { gateway_id, model_id, .. } => (gateway_id.as_str(), model_id.as_str()),
-        ModelIdentity::Native { .. } => {
-            // An alias may point at one of Codex's own models as well. The backend validates the
-            // name it receives, so the resolved model has to replace the alias id here too.
-            if selection != requested {
-                parsed["model"] = Value::String(selection.clone());
+    let (gateway, upstream_model) = if let Some(gateway) = header_gateway {
+        (gateway, selection.clone())
+    } else {
+        match &identity {
+            ModelIdentity::Gateway { gateway_id, model_id, .. } => (gateway_id.clone(), model_id.clone()),
+            ModelIdentity::Native { model } => {
+                // An alias may point at one of Codex's own models as well. The backend validates the
+                // name it receives, so the resolved model has to replace the alias id here too.
+                // `native:` is the Claude-era adapter's transport marker for a GPT model selected
+                // while a gateway is active; ChatGPT must never receive that prefix.
+                parsed["model"] = Value::String(model.clone());
+                return forward_chatgpt(request, &parsed);
             }
-            return forward_chatgpt(request, &parsed);
-        }
-        ModelIdentity::Invalid(_) => {
-            let body = json!({"error":{
-                "message":"model_route_required: gateway model names need a provider route",
-                "type":"model_route_required"
-            }});
-            return respond(request, 400, "application/json", body.to_string().as_bytes());
+            ModelIdentity::Invalid(_) => {
+                let body = json!({"error":{
+                    "message":"model_route_required: gateway model names need a provider route",
+                    "type":"model_route_required"
+                }});
+                return respond(request, 400, "application/json", body.to_string().as_bytes());
+            }
         }
     };
-    let Some(route) = router_routes().read().ok().and_then(|map| map.get(gateway).cloned()) else {
-        let (status, body) = missing_gateway_response(gateway, &requested);
+    let Some(route) = router_routes().read().ok().and_then(|map| map.get(&gateway).cloned()) else {
+        let (status, body) = missing_gateway_response(&gateway, &requested);
         return respond(request, status, "application/json", body.as_bytes());
     };
-    parsed["model"] = Value::String(upstream_model.to_string());
+    parsed["model"] = Value::String(upstream_model.clone());
     // Codex sends the callable catalog as an `additional_tools` input item on some turns. Every
     // routed Responses provider, including Antigravity, must see the same top-level `tools` list;
-    // doing this after the Antigravity early return silently removed Gemini's MCP declarations.
+    // doing this after the Antigravity early return silently removed its MCP declarations.
     if parsed.get("tools").is_none()
         && let Some(input) = parsed.get_mut("input").and_then(Value::as_array_mut)
         && input.first().is_some_and(|item| item["type"] == "additional_tools" && item["tools"].is_array())
@@ -1212,7 +1225,7 @@ fn forward_routed(mut request: tiny_http::Request) -> Result<(), String> {
     }
     if route.protocol == RouteProtocol::Antigravity {
         log::info!("bridge: routed model={selection} gateway={gateway} upstream=local-google-acp");
-        return crate::antigravity::respond_to_turn(APP_HANDLE.get(), request, upstream_model, &parsed);
+        return crate::antigravity::respond_to_turn(APP_HANDLE.get(), request, &upstream_model, &parsed);
     }
     let dropped = strip_web_search_tools(&mut parsed);
     if dropped > 0 {

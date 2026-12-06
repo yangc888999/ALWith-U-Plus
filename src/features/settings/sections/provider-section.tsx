@@ -39,6 +39,7 @@ import {
   SelectValue
 } from "@/components/alwith-ui/select"
 import { MimoLogo } from "@/components/icons/mimo-logo"
+import { AntigravityLogo } from "@/components/icons/antigravity-logo"
 import { ProviderMark } from "@/components/provider-mark"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -63,7 +64,6 @@ import { LEGACY_ENTERPRISE_PROVIDER_ID } from "@/features/auth/enterprise-provid
 import { type FreeModelProfile, freeModelProfiles } from "@/features/providers/free-model-capability"
 import {
   acknowledgeFreeModels,
-  FREE_MODEL_WATCH_SETTING,
   getCachedFreeModels,
   getNewFreeModelIds,
   getPendingNewFreeModelIds,
@@ -77,16 +77,6 @@ import { describeError } from "@/lib/error-text"
 import { modelFastModeSnapshot, setModelFastMode, subscribeModelFastMode } from "@/lib/model-fast-mode"
 import { parseModelIdentity } from "@/lib/model-identity"
 import { openExternal } from "@/lib/open"
-import {
-  overload429ReminderDisabled,
-  setOverload429ReminderDisabled,
-  subscribeOverload429ReminderDisabled
-} from "@/lib/overload-429-settings"
-import {
-  overloadNoticeEnabled,
-  setOverloadNoticeEnabled,
-  subscribeOverloadNoticeEnabled
-} from "@/lib/overload-retry-settings"
 import { orchestratedSessionsUsing, providerCloseBlocker } from "@/lib/provider-usage"
 import type {
   CustomModel,
@@ -120,11 +110,11 @@ import {
   testProvider
 } from "@/lib/providers"
 import { useSettingsNativeModels } from "@/lib/settings-bridge"
-import { useBooleanSetting } from "@/lib/use-boolean-setting"
 import { useProviders } from "@/lib/use-providers"
 import { cn } from "@/lib/utils"
 
 import { COMPANY_PROVIDER_TAB, CompanyProviderCard } from "./company-provider-card"
+import { AntigravityProviderCard } from "./antigravity-provider-card"
 import { MembershipSection } from "./membership-section"
 import { ModelSection } from "./model-section"
 import { ProviderReliabilitySettings } from "./provider-reliability"
@@ -187,6 +177,17 @@ export async function retryOnRevisionConflict<T>(
 function isRecoverableApplyError(error: string): boolean {
   return /could not (apply|remove)/i.test(error) || /retry to apply saved settings/i.test(error)
 }
+
+/**
+ * Shared model-table tracks. Keep the five user-facing columns in this exact order everywhere:
+ * Name, Effort, acceleration, enabled, delete. The model ID remains in the expanded configuration.
+ * The leading narrow track is only for the
+ * reorder/selection handle. A scroll container owns the responsive fallback, rather than
+ * wrapping fields underneath each other and making a model ID disappear from its own column.
+ */
+const MODEL_TABLE_GRID =
+  "grid grid-cols-[1.25rem_minmax(14rem,1fr)_7rem_3rem_3.25rem_2.5rem] items-center gap-x-3"
+const MODEL_TABLE_MIN_WIDTH = "min-w-[38rem]"
 
 const PLACEHOLDER_MODEL_ID = "model-id"
 const PLACEHOLDER_MODEL_LABEL = "My Model"
@@ -387,7 +388,7 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
 
   const saveBuiltIn = async (
     revision: number,
-    provider: Provider,
+    provider: Pick<Provider, "id" | "name">,
     nextModels: CustomModel[],
     reason: ModelSaveReason,
     attempt = 0
@@ -409,7 +410,10 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
         toast.error(describe(error))
         return null
       }
-      const models = providerBuiltInModels(result, provider.id)
+      const models =
+        provider.id === "google-antigravity"
+          ? (result.customProviders.find((entry) => entry.id === provider.id)?.models ?? [])
+          : providerBuiltInModels(result, provider.id)
       // The catalog persisted. A runtime apply error (e.g. -32602 while a session is busy) is
       // recoverable: schedule_apply retries it on the next idle boundary, so treat it as success
       // rather than a hard failure that leaves the row stuck dirty and scares the user.
@@ -471,6 +475,14 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
     [snapshot]
   )
   const activeCustom = editableCustomProviders.find((provider) => provider.id === activeId) ?? null
+  // Local membership routes belong in the provider/model overview, but their connection data is
+  // owned by their official ACP runtimes. Keep them out of the API-key editor while retaining a
+  // first-class, read-only tab that shows the selectable account catalog.
+  const readOnlyMembershipProviders = useMemo(
+    () => snapshot?.customProviders.filter((provider) => provider.id === "google-antigravity") ?? [],
+    [snapshot]
+  )
+  const activeReadOnlyMembership = readOnlyMembershipProviders.find((provider) => provider.id === activeId) ?? null
   // Account-issued providers (the company channel). They are not editable: the account owns the
   // gateway, the key and the model list, so they render as a state card instead of an editor.
   // Memoised because the fallback `[]` would otherwise be a new array on every render and keep
@@ -485,7 +497,7 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
 
   useEffect(() => {
     if (!snapshot || activeId === "new" || activeId === COMPANY_PROVIDER_TAB) return
-    if (activeBuiltIn || activeCustom || activeManaged) return
+    if (activeBuiltIn || activeCustom || activeManaged || activeReadOnlyMembership) return
     // The remembered provider no longer exists (a removed custom one): fall back to the provider
     // the default model points at, and only then to the first built-in.
     const fromDefault = providerIdForModel(defaultModelSnapshot()?.model ?? null)
@@ -493,6 +505,7 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
       fromDefault !== null &&
       (PROVIDERS.some((provider) => provider.id === fromDefault) ||
         editableCustomProviders.some((provider) => provider.id === fromDefault) ||
+        readOnlyMembershipProviders.some((provider) => provider.id === fromDefault) ||
         managedProviders.some((provider) => provider.id === fromDefault))
     setActiveId(resolvable && fromDefault !== null ? fromDefault : (PROVIDERS[0]?.id ?? ""))
   }, [
@@ -500,152 +513,187 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
     activeId,
     activeBuiltIn,
     activeCustom,
+    activeReadOnlyMembership,
     activeManaged,
     managedProviders,
     editableCustomProviders,
+    readOnlyMembershipProviders,
     setActiveId
   ])
 
   const configuredCount = snapshot
     ? PROVIDERS.filter((provider) => provider.native === true || keys[provider.id] !== undefined).length +
-      editableCustomProviders.length
+      editableCustomProviders.length +
+      readOnlyMembershipProviders.length
     : 0
 
   return (
     <div className="flex flex-col gap-6">
-      <MembershipSection />
-      <SettingsCard title={t("provider.defaultsTitle")} desc={t("provider.defaultsDesc")}>
-        <ModelSection
-          onApplied={(model) => {
-            if (model === null) return
-            const identity = parseModelIdentity(model)
-            const providerId =
-              identity.kind === "gateway"
-                ? identity.gatewayId
-                : PROVIDERS.find((provider) => provider.native === true)?.id
-            if (providerId != null && providerId !== "") setActiveId(providerId)
-          }}
+      <section id="models-membership" className="scroll-mt-4">
+        <MembershipSection
+          providerRevision={snapshot?.revision ?? 0}
+          providerBusy={busy !== null}
+          onProviderApplied={() => void loadProviders()}
         />
-      </SettingsCard>
-      <div id="provider-config">
-        <SettingsCard
-          title={t("provider.sourceTitle")}
-          desc={t("provider.sourceDesc")}
-          action={
-            <span className="rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground">
-              {t("provider.configuredCount", { count: configuredCount })}
-            </span>
-          }
-        >
-          {snapshot?.status === "pending" && (
-            <p className="mb-3 text-sm text-muted-foreground">{t("provider.pending")}</p>
-          )}
-          {snapshot?.error && <p className="mb-3 text-sm text-destructive">{snapshot.error}</p>}
-          {/* 账号目录拉不到，跟「配置没应用」是两件事：「立即应用」能把后者写进引擎，对前者
+      </section>
+      <section id="models-defaults" className="scroll-mt-4">
+        <SettingsCard title={t("provider.defaultsTitle")} desc={t("provider.defaultsDesc")}>
+          <ModelSection
+            onApplied={(model) => {
+              if (model === null) return
+              const identity = parseModelIdentity(model)
+              const providerId =
+                identity.kind === "gateway"
+                  ? identity.gatewayId
+                  : PROVIDERS.find((provider) => provider.native === true)?.id
+              if (providerId != null && providerId !== "") setActiveId(providerId)
+            }}
+          />
+        </SettingsCard>
+      </section>
+      <section id="models-providers" className="scroll-mt-4">
+        <div id="provider-config">
+          <SettingsCard
+            title={t("provider.sourceTitle")}
+            desc={t("provider.sourceDesc")}
+            action={
+              <span className="rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground">
+                {t("provider.configuredCount", { count: configuredCount })}
+              </span>
+            }
+          >
+            {snapshot?.status === "pending" && (
+              <p className="mb-3 text-sm text-muted-foreground">{t("provider.pending")}</p>
+            )}
+            {snapshot?.error && <p className="mb-3 text-sm text-destructive">{snapshot.error}</p>}
+            {/* 账号目录拉不到，跟「配置没应用」是两件事：「立即应用」能把后者写进引擎，对前者
               一点用都没有。所以这里用中性色单独提示，也不触发下面那颗按钮。 */}
-          {snapshot?.managedError && <p className="mb-3 text-xs text-muted-foreground">{snapshot.managedError}</p>}
-          {snapshot && snapshot.status !== "applied" && (
-            <Button variant="outline" className="mb-3 self-start" disabled={busy !== null} onClick={() => void retry()}>
-              {t("provider.applyNow")}
-            </Button>
-          )}
-          {snapshot && (
-            <>
-              <ProviderTabs
-                activeId={activeId}
-                keys={keys}
-                customProviders={editableCustomProviders}
-                managedProviders={managedProviders}
-                onSelect={setActiveId}
-                onAdd={() => setActiveId("new")}
-              />
-              {/* The company channel renders first: it is issued by the signed-in account, not
+            {snapshot?.managedError && <p className="mb-3 text-xs text-muted-foreground">{snapshot.managedError}</p>}
+            {snapshot && snapshot.status !== "applied" && (
+              <Button
+                variant="outline"
+                className="mb-3 self-start"
+                disabled={busy !== null}
+                onClick={() => void retry()}
+              >
+                {t("provider.applyNow")}
+              </Button>
+            )}
+            {snapshot && (
+              <>
+                <ProviderTabs
+                  activeId={activeId}
+                  keys={keys}
+                  customProviders={editableCustomProviders}
+                  readOnlyMembershipProviders={readOnlyMembershipProviders}
+                  managedProviders={managedProviders}
+                  onSelect={setActiveId}
+                  onAdd={() => setActiveId("new")}
+                />
+                {/* The company channel renders first: it is issued by the signed-in account, not
                 configured here, and it only exposes what the account cannot set itself (the
                 default thinking level) plus the sign-in action when it is missing. */}
-              {managedProviders.length === 0 && (
-                <div hidden={activeId !== COMPANY_PROVIDER_TAB} className="pb-3">
-                  <CompanyProviderCard provider={null} />
-                </div>
-              )}
-              {managedProviders.map((provider) => (
-                <div key={provider.id} hidden={activeId !== provider.id} className="pb-3">
-                  <CompanyProviderCard provider={provider} />
-                </div>
-              ))}
-              {PROVIDERS.map((provider) => (
-                // The provider card is a boxed block: keep its border off the card's bottom edge.
-                <div key={provider.id} hidden={activeId !== provider.id} className="pb-3">
-                  <ProviderRow
-                    provider={provider}
-                    native={provider.native === true}
-                    connectionDefaultOpen={false}
-                    saved={keys[provider.id] ?? null}
-                    revision={snapshot.revision}
-                    busy={busy !== null}
-                    models={
-                      provider.id === "openrouter"
-                        ? mergeDiscoveredModels(
-                            providerRowModels(snapshot, provider, nativeModels),
-                            cachedFreeModels.map((model) => ({
-                              label: typeof model.name === "string" && model.name !== "" ? model.name : model.id,
-                              api_id: model.id,
-                              ...(typeof model.context_length === "number" && model.context_length > 0
-                                ? { contextWindow: model.context_length }
-                                : {}),
-                              enabled: false
-                            }))
-                          ).models
-                        : providerRowModels(snapshot, provider, nativeModels)
-                    }
-                    retired={provider.native === true ? [] : []}
-                    onSave={(revision, key) => save(revision, provider, key)}
-                    onSaveModels={(revision, nextModels, reason) => saveBuiltIn(revision, provider, nextModels, reason)}
-                    freeModelIds={provider.id === "openrouter" ? cachedFreeModels.map((model) => model.id) : []}
-                    freeProfiles={provider.id === "openrouter" ? freeProfiles : undefined}
-                    newModelIds={provider.id === "openrouter" ? newFreeModelIds : []}
-                    pendingNewModelIds={provider.id === "openrouter" ? pendingFreeModelIds : []}
-                    active={activeId === provider.id}
-                    onDisplayedNewModels={(ids: readonly string[]) => acknowledgeFreeModels(ids)}
-                    testResult={testResults[provider.id]}
-                    onTest={() => test(provider.id)}
-                  />
-                </div>
-              ))}
-              {editableCustomProviders.map((provider) => (
-                <div key={provider.id} hidden={activeId !== provider.id} className="pb-3">
+                {managedProviders.length === 0 && (
+                  <div hidden={activeId !== COMPANY_PROVIDER_TAB} className="pb-3">
+                    <CompanyProviderCard provider={null} />
+                  </div>
+                )}
+                {managedProviders.map((provider) => (
+                  <div key={provider.id} hidden={activeId !== provider.id} className="pb-3">
+                    <CompanyProviderCard provider={provider} />
+                  </div>
+                ))}
+                {readOnlyMembershipProviders.map((provider) => (
+                  <div key={provider.id} hidden={activeId !== provider.id} className="pb-3">
+                    <AntigravityProviderCard
+                      provider={provider}
+                      revision={snapshot.revision}
+                      busy={busy !== null}
+                      onSaveModels={(revision, nextModels) =>
+                        saveBuiltIn(revision, { id: provider.id, name: provider.name }, nextModels, "save")
+                      }
+                    />
+                  </div>
+                ))}
+                {PROVIDERS.map((provider) => (
+                  // The provider card is a boxed block: keep its border off the card's bottom edge.
+                  <div key={provider.id} hidden={activeId !== provider.id} className="pb-3">
+                    <ProviderRow
+                      provider={provider}
+                      native={provider.native === true}
+                      connectionDefaultOpen={false}
+                      saved={keys[provider.id] ?? null}
+                      revision={snapshot.revision}
+                      busy={busy !== null}
+                      models={
+                        provider.id === "openrouter"
+                          ? mergeDiscoveredModels(
+                              providerRowModels(snapshot, provider, nativeModels),
+                              cachedFreeModels.map((model) => ({
+                                label: typeof model.name === "string" && model.name !== "" ? model.name : model.id,
+                                api_id: model.id,
+                                ...(typeof model.context_length === "number" && model.context_length > 0
+                                  ? { contextWindow: model.context_length }
+                                  : {}),
+                                enabled: false
+                              }))
+                            ).models
+                          : providerRowModels(snapshot, provider, nativeModels)
+                      }
+                      retired={provider.native === true ? [] : []}
+                      onSave={(revision, key) => save(revision, provider, key)}
+                      onSaveModels={(revision, nextModels, reason) =>
+                        saveBuiltIn(revision, provider, nextModels, reason)
+                      }
+                      freeModelIds={provider.id === "openrouter" ? cachedFreeModels.map((model) => model.id) : []}
+                      freeProfiles={provider.id === "openrouter" ? freeProfiles : undefined}
+                      newModelIds={provider.id === "openrouter" ? newFreeModelIds : []}
+                      pendingNewModelIds={provider.id === "openrouter" ? pendingFreeModelIds : []}
+                      active={activeId === provider.id}
+                      onDisplayedNewModels={(ids: readonly string[]) => acknowledgeFreeModels(ids)}
+                      testResult={testResults[provider.id]}
+                      onTest={() => test(provider.id)}
+                    />
+                  </div>
+                ))}
+                {editableCustomProviders.map((provider) => (
+                  <div key={provider.id} hidden={activeId !== provider.id} className="pb-3">
+                    <CustomProviderEditor
+                      provider={provider}
+                      revision={snapshot.revision}
+                      busy={busy !== null}
+                      active={activeId === provider.id}
+                      testResult={testResults[provider.id]}
+                      onTest={() => test(provider.id)}
+                      onRemove={() => removeCustom(provider)}
+                      onSaved={setActiveId}
+                      onSave={saveCustom}
+                    />
+                  </div>
+                ))}
+                <div hidden={activeId !== "new"} className="pb-3">
                   <CustomProviderEditor
-                    provider={provider}
+                    key={customDraftVersion}
+                    provider={null}
                     revision={snapshot.revision}
                     busy={busy !== null}
-                    active={activeId === provider.id}
-                    testResult={testResults[provider.id]}
-                    onTest={() => test(provider.id)}
-                    onRemove={() => removeCustom(provider)}
-                    onSaved={setActiveId}
+                    onSaved={(id) => {
+                      setCustomDraftVersion((version) => version + 1)
+                      setActiveId(id)
+                    }}
                     onSave={saveCustom}
                   />
                 </div>
-              ))}
-              <div hidden={activeId !== "new"} className="pb-3">
-                <CustomProviderEditor
-                  key={customDraftVersion}
-                  provider={null}
-                  revision={snapshot.revision}
-                  busy={busy !== null}
-                  onSaved={(id) => {
-                    setCustomDraftVersion((version) => version + 1)
-                    setActiveId(id)
-                  }}
-                  onSave={saveCustom}
-                />
-              </div>
-            </>
-          )}
+              </>
+            )}
+          </SettingsCard>
+        </div>
+      </section>
+      <section id="models-advanced" className="scroll-mt-4">
+        <SettingsCard title={t("provider.customTitle")} desc={t("provider.customDesc")}>
+          <ProviderReliabilitySettings />
         </SettingsCard>
-      </div>
-      <SettingsCard title={t("provider.customTitle")} desc={t("provider.customDesc")}>
-        <ProviderReliabilitySettings />
-      </SettingsCard>
+      </section>
     </div>
   )
 }
@@ -678,6 +726,7 @@ export function ProviderTabs({
   activeId,
   keys,
   customProviders,
+  readOnlyMembershipProviders,
   managedProviders,
   onSelect,
   onAdd
@@ -685,12 +734,14 @@ export function ProviderTabs({
   activeId: string
   keys: Record<string, ProviderKey>
   customProviders: CustomProvider[]
+  readOnlyMembershipProviders?: CustomProvider[]
   managedProviders: CustomProvider[]
   onSelect: (id: string) => void
   onAdd: () => void
 }) {
   const { t } = useTranslation()
   const companyDisplayName = useCompanyModelDisplayName()
+  const readOnlyProviders = readOnlyMembershipProviders ?? []
   return (
     <div data-testid="provider-tabs" className="grid grid-cols-2 gap-2 pb-4 sm:grid-cols-3">
       {/* The company channel leads: it needs no key and no URL, only the account. Signed out, a
@@ -717,6 +768,17 @@ export function ProviderTabs({
           />
         ))
       )}
+      {readOnlyProviders.map((provider) => (
+        <ProviderTab
+          key={provider.id}
+          id={provider.id}
+          name={provider.name}
+          active={activeId === provider.id}
+          configured
+          icon={<AntigravityLogo className="size-5 shrink-0" />}
+          onClick={() => onSelect(provider.id)}
+        />
+      ))}
       {PROVIDERS.map((provider) => {
         // Native providers run on the Codex sign-in: they are always ready, no key needed.
         // A closed provider still has metadata (its key is kept) but is not configured.
@@ -836,7 +898,7 @@ function effortChoices(row: ModelRow): string[] {
   return [...new Set([...EFFORT_LEVELS, ...effortLevels(row)])]
 }
 
-function ModelEffortSelect({
+export function ModelEffortSelect({
   levels,
   value,
   onChange,
@@ -1115,19 +1177,6 @@ export function ProviderRow({
   // exactly as they were for day-to-day editing.
   const [modelFilter, setModelFilter] = useState("")
   const [freeOnly, setFreeOnly] = useState(false)
-  // A switch has no staged text: the value is live, so the settings window and the chat window
-  // share one store and either side's toggle reaches the bridge on the same tick.
-  const overloadNoticeEnabledValue = useSyncExternalStore(
-    subscribeOverloadNoticeEnabled,
-    overloadNoticeEnabled,
-    overloadNoticeEnabled
-  )
-  const [freeWatch, setFreeWatch] = useBooleanSetting(FREE_MODEL_WATCH_SETTING)
-  const reminder429Disabled = useSyncExternalStore(
-    subscribeOverload429ReminderDisabled,
-    overload429ReminderDisabled,
-    overload429ReminderDisabled
-  )
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set())
   // The manual 保存模型 action needs to know whether the pending edit was an add/remove, so the
@@ -1873,17 +1922,6 @@ export function ProviderRow({
                 </Field>
               </CollapsibleContent>
             </Collapsible>
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/50 bg-muted/20 px-3 py-2.5">
-              <div className="min-w-0">
-                <p className="text-sm font-medium">{t("defaultModel.overloadMute")}</p>
-                <p className="text-xs text-muted-foreground">{t("defaultModel.overloadMuteDescription")}</p>
-              </div>
-              <Switch
-                checked={overloadNoticeEnabledValue}
-                onCheckedChange={setOverloadNoticeEnabled}
-                aria-label={t("defaultModel.overloadMute")}
-              />
-            </div>
           </section>
         </>
       )}
@@ -1892,28 +1930,6 @@ export function ProviderRow({
           provider give me?") answered on the other axis, and it stays off the cards whose vendor
           publishes no quota at all. */}
       {hasProviderQuota(provider.id) && <ProviderUsageBlock providerId={provider.id} active={active} />}
-      {provider.id === "openrouter" && (
-        <div className="flex flex-col gap-2 rounded-lg border border-border/50 bg-muted/20 px-3 py-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-sm font-medium">{t("provider.freeWatchTitle")}</p>
-              <p className="text-xs text-muted-foreground">{t("provider.freeWatchDesc")}</p>
-            </div>
-            <Switch checked={freeWatch} onCheckedChange={setFreeWatch} aria-label={t("provider.freeWatchTitle")} />
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-sm font-medium">{t("provider.overload429Reminder")}</p>
-              <p className="text-xs text-muted-foreground">{t("provider.overload429ReminderDesc")}</p>
-            </div>
-            <Switch
-              checked={reminder429Disabled}
-              onCheckedChange={setOverload429ReminderDisabled}
-              aria-label={t("provider.overload429Reminder")}
-            />
-          </div>
-        </div>
-      )}
       <section className="space-y-3 pb-2" aria-labelledby={`${provider.id}-models`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h4 id={`${provider.id}-models`} className="text-sm font-medium">
@@ -2092,295 +2108,250 @@ export function ProviderRow({
         {retired.length > 0 && (
           <p className="text-xs text-muted-foreground">{t("provider.modelsRetired", { count: retired.length })}</p>
         )}
-        {modelRows.length > 0 && (
-          // Column labels match the row grid below. The api id sits under the name instead of
-          // taking a column of its own: eight columns in a ~490px settings panel squeezed the name
-          // down to "4…" and rendered 模型名称 vertically.
-          <div className="hidden items-center gap-2 px-3 text-xs font-medium text-muted-foreground @min-[34rem]/provider:grid @min-[34rem]/provider:grid-cols-[1.25rem_1rem_minmax(0,1fr)_3rem_5.5rem_2rem_2rem]">
-            {/* Empty cells, not `sr-only`: an absolutely positioned header cell is removed from
-                the grid flow and shifts every following label one column left. In bulk mode the
-                first column becomes the "select all shown" checkbox, sharing the drag column. */}
-            {selectionMode ? (
-              <Checkbox
-                checked={filteredRows.length > 0 && filteredRows.every((row) => selectedKeys.has(row.key))}
-                onCheckedChange={(checked) => (checked ? selectAllFiltered() : clearSelection())}
-                aria-label={t("provider.selectAll")}
-                className="justify-self-center"
-              />
-            ) : (
-              <span aria-hidden="true" />
-            )}
-            <span aria-hidden="true" />
-            <span>{t("provider.columnName")}</span>
-            <span className="text-center">{t("provider.columnEnabled")}</span>
-            <span>{t("provider.columnEffort")}</span>
-            <span className="text-center">{t("provider.columnFast")}</span>
-            <span className="text-center">{t("provider.columnDelete")}</span>
-          </div>
-        )}
-        <div className="space-y-2">
-          {filteredRows.length === 0 && modelRows.length > 0 && (
-            <p className="px-3 py-4 text-center text-xs text-muted-foreground" role="status">
-              {t("provider.noMatches")}
-            </p>
-          )}
-          {filteredRows.map((row, index) => (
-            <div
-              key={row.key}
-              data-model-row={row.key}
-              style={draggingKey === row.key ? { transform: `translateY(${dragOffset}px)` } : undefined}
-              className={cn(
-                "rounded-lg transition-shadow",
-                draggingKey === row.key && "relative z-10 opacity-70 shadow-lg",
-                dragOverKey === row.key &&
-                  draggingKey !== null &&
-                  draggingKey !== row.key &&
-                  "ring-2 ring-primary/50 ring-offset-1 ring-offset-background"
-              )}
-            >
-              <Collapsible
+        <div className="overflow-x-auto pb-1">
+          <div className={cn("space-y-2", MODEL_TABLE_MIN_WIDTH)}>
+            {modelRows.length > 0 && (
+              <div
                 className={cn(
-                  "group rounded-lg border",
-                  row.enabled ? "" : "opacity-60",
-                  // The model a new chat starts on stands out from the rest of the list.
-                  (native ? row.api_id : gatewayModelId(provider.id, row.api_id)) === defaultChoice?.model &&
-                    "border-primary/40 bg-primary/5"
+                  "border-b border-border/50 px-2.5 pb-2 text-[11px] font-medium text-muted-foreground",
+                  MODEL_TABLE_GRID
                 )}
               >
-                {/* Collapsed: the name and the actions only. Editing fields open on demand, so a
-                  provider with a dozen models stays readable instead of a wall of inputs. */}
-                <div className="flex flex-wrap items-center gap-2 px-3 py-2 @min-[34rem]/provider:grid @min-[34rem]/provider:grid-cols-[1.25rem_1rem_minmax(0,1fr)_3rem_5.5rem_2rem_2rem]">
-                  {/* The saved array is the order every picker reads; drag this handle to change it.
-                    Pointer events, not HTML5 drag: WKWebView shows the drag image but never
-                    delivers the drop, so the order never changed. */}
-                  {selectionMode ? (
-                    // Bulk mode borrows the drag column: the grid keeps its seven tracks and the
-                    // row does not shift by one cell when the mode is toggled.
-                    <Checkbox
-                      checked={selectedKeys.has(row.key)}
-                      onCheckedChange={() => toggleSelection(row.key)}
-                      aria-label={t("provider.selectModel", {
-                        name: row.label.trim() || row.api_id.trim() || row.key
-                      })}
-                      className="justify-self-center"
-                    />
-                  ) : (
-                    <span
-                      role="button"
-                      tabIndex={-1}
-                      aria-label={t("provider.dragModel")}
-                      aria-disabled={busy || filtering}
-                      title={t("provider.dragModel")}
-                      className={cn(
-                        "model-drag-handle touch-none text-muted-foreground opacity-60 transition-opacity select-none group-hover:opacity-100 focus-visible:opacity-100",
-                        filtering ? "cursor-not-allowed opacity-30" : "cursor-grab active:cursor-grabbing"
-                      )}
-                      onPointerDown={(event) => {
-                        if (!filtering) startPointerDrag(event, row.key)
-                      }}
-                      onPointerMove={movePointerDrag}
-                      onPointerUp={endPointerDrag}
-                      onPointerCancel={endPointerDrag}
-                      onClick={(event) => event.stopPropagation()}
-                    >
-                      <GripVerticalIcon className="size-3.5" aria-hidden="true" />
-                    </span>
-                  )}
-                  <CollapsibleTrigger
-                    render={
-                      <button
-                        type="button"
-                        className="col-span-2 col-start-2 flex min-w-0 flex-1 basis-[calc(100%-2rem)] items-center gap-1.5 p-0 py-0.5 text-start @min-[34rem]/provider:basis-auto"
-                      />
-                    }
-                  >
-                    <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-180" />
-                    {/* Name over id: one column, read top-down, so a long id never steals width
-                      from the name. */}
-                    <span className="flex min-w-0 flex-col">
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="min-w-0 truncate text-sm leading-4">
-                          {row.label.trim() || row.api_id.trim() || t("provider.modelNamePlaceholder")}
-                        </span>
-                        {newModelIdSet.has(row.api_id) && (
-                          <span className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1.5 text-[10px] leading-4 text-primary">
-                            {t("provider.newModel")}
-                          </span>
-                        )}
-                        {/* 免费模型的两个标签，都来自公开目录字段：推荐=能力参考分前三，
-                          多模态=输入模态除文本外还有图片/音频/视频/文件。 */}
-                        {freeProfiles?.get(row.api_id)?.recommended === true && (
-                          <span
-                            className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 text-[10px] leading-4 text-emerald-600 dark:text-emerald-400"
-                            title={t("provider.freeRecommendedHint", {
-                              score: freeProfiles.get(row.api_id)?.score ?? 0
-                            })}
-                          >
-                            {t("provider.freeRecommended")}
-                          </span>
-                        )}
-                        {freeProfiles?.get(row.api_id)?.multimodal === true && (
-                          <span
-                            className="shrink-0 rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 text-[10px] leading-4 text-sky-600 dark:text-sky-400"
-                            title={t("provider.modelMultimodalHint")}
-                          >
-                            {t("provider.modelMultimodal")}
-                          </span>
-                        )}
-                        {retiredIds.has(row.api_id) && (
-                          <span className="shrink-0 rounded-full border border-border bg-muted/40 px-1.5 text-[10px] leading-4 text-muted-foreground">
-                            {t("provider.modelWithdrawn")}
-                          </span>
-                        )}
-                      </span>
-                      {row.api_id.trim() !== "" && (
-                        <span className="min-w-0 truncate font-mono text-[10px] leading-3.5 text-muted-foreground">
-                          {row.api_id}
-                        </span>
-                      )}
-                    </span>
-                  </CollapsibleTrigger>
-                  <Switch
-                    aria-label={t("provider.modelEnabled")}
-                    title={t("provider.modelEnabled")}
-                    checked={row.enabled}
-                    onCheckedChange={(next) => editRow(row.key, { enabled: next })}
+                {selectionMode ? (
+                  <Checkbox
+                    checked={filteredRows.length > 0 && filteredRows.every((row) => selectedKeys.has(row.key))}
+                    onCheckedChange={(checked) => (checked ? selectAllFiltered() : clearSelection())}
+                    aria-label={t("provider.selectAll")}
                     className="justify-self-center"
                   />
-                  {/* Default effort for this model: overrides the catalog default in new chats. */}
-                  <Select
-                    value={String(row.defaultReasoningLevel ?? "").trim() || "auto"}
-                    onValueChange={(value: string | null) => editDefaultEffort(row.key, value ?? "auto")}
-                  >
-                    <SelectTrigger
-                      className="h-8 w-32 min-w-0 text-xs @min-[34rem]/provider:w-full"
-                      aria-label={t("provider.modelDefaultEffort")}
-                      title={t("provider.modelDefaultEffortHint")}
-                    >
-                      <SelectValue placeholder={t("provider.modelEffortAuto")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="auto">{t("provider.modelEffortAuto")}</SelectItem>
-                      {row.reasoningLevels
-                        .split(",")
-                        .map((level) => level.trim())
-                        .filter((level) => level !== "")
-                        .map((level) => (
-                          <SelectItem key={level} value={level}>
-                            {level}
-                          </SelectItem>
-                        ))}
-                    </SelectContent>
-                  </Select>
-                  {native && row.api_id.trim() !== "" ? (
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className={cn(
-                        "shrink-0",
-                        fastModes[row.api_id] === true ? "text-emerald-500" : "text-muted-foreground"
-                      )}
-                      aria-label={t("provider.modelFastMode")}
-                      aria-pressed={fastModes[row.api_id] === true}
-                      title={t("provider.modelFastModeHint")}
-                      disabled={busy}
-                      onClick={() => setModelFastMode(row.api_id, fastModes[row.api_id] !== true)}
-                    >
-                      <Zap
-                        className="size-4"
-                        fill={fastModes[row.api_id] === true ? "currentColor" : "none"}
-                        aria-hidden="true"
-                      />
-                    </Button>
-                  ) : (
-                    // Keep the delete button in the last column and show “no acceleration”.
-                    <span className="text-center text-xs text-muted-foreground">-</span>
+                ) : (
+                  <span aria-hidden="true" />
+                )}
+                <span className="whitespace-nowrap">{t("provider.columnName")}</span>
+                <span className="whitespace-nowrap">{t("provider.columnEffort")}</span>
+                <span className="text-center whitespace-nowrap">{t("provider.columnFast")}</span>
+                <span className="text-center whitespace-nowrap">{t("provider.columnEnabled")}</span>
+                <span className="text-center whitespace-nowrap">{t("provider.columnDelete")}</span>
+              </div>
+            )}
+            {filteredRows.length === 0 && modelRows.length > 0 && (
+              <p className="px-3 py-4 text-center text-xs text-muted-foreground" role="status">
+                {t("provider.noMatches")}
+              </p>
+            )}
+            {filteredRows.map((row, index) => (
+              <div
+                key={row.key}
+                data-model-row={row.key}
+                style={draggingKey === row.key ? { transform: `translateY(${dragOffset}px)` } : undefined}
+                className={cn(
+                  "rounded-lg transition-shadow",
+                  draggingKey === row.key && "relative z-10 opacity-70 shadow-lg",
+                  dragOverKey === row.key &&
+                    draggingKey !== null &&
+                    draggingKey !== row.key &&
+                    "ring-2 ring-primary/50 ring-offset-1 ring-offset-background"
+                )}
+              >
+                <Collapsible
+                  className={cn(
+                    "group rounded-lg border",
+                    row.enabled ? "" : "opacity-60",
+                    // The model a new chat starts on stands out from the rest of the list.
+                    (native ? row.api_id : gatewayModelId(provider.id, row.api_id)) === defaultChoice?.model &&
+                      "border-primary/40 bg-primary/5"
                   )}
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="text-muted-foreground transition-colors hover:text-destructive"
-                    aria-label={t("provider.removeModel")}
-                    title={t("provider.removeModel")}
-                    disabled={busy}
-                    onClick={() => removeRow(row.key)}
-                  >
-                    <Trash2Icon className="size-4" />
-                  </Button>
-                </div>
-                <CollapsibleContent className="space-y-3 border-t px-3 py-3">
-                  <div className="grid items-start gap-3 @min-[34rem]/provider:grid-cols-2">
-                    <label className="grid gap-1 text-xs">
-                      <span className="text-muted-foreground">{t("provider.modelName")}</span>
-                      <Input
-                        value={row.label}
-                        placeholder={t("provider.modelNamePlaceholder")}
-                        aria-label={`${t("provider.modelName")} ${index + 1}`}
-                        onChange={(event) => editRow(row.key, { label: event.target.value })}
-                      />
-                    </label>
-                    <label className="grid gap-1 text-xs">
-                      <span className="text-muted-foreground">{t("provider.modelId")}</span>
-                      <Input
-                        value={row.api_id}
-                        spellCheck={false}
-                        className="font-mono text-xs"
-                        placeholder={t("provider.modelIdPlaceholder")}
-                        aria-label={`${t("provider.modelId")} ${index + 1}`}
-                        onChange={(event) => editRow(row.key, { api_id: event.target.value })}
-                      />
-                    </label>
-                  </div>
-                  {native ? (
-                    // Native GPT context is owned by the engine, so the context-window field (only
-                    // meaningful for custom gateway providers, per modelContextHint) is hidden here.
-                    <div className="grid gap-2">
-                      <span className="text-xs text-muted-foreground">{t("provider.modelEfforts")}</span>
-                      {/* Effort levels are picked, not typed: a typo here silently dropped the whole
-                        ladder and the picker then offered no Effort at all. */}
-                      <div className="flex flex-wrap gap-1.5">
-                        {effortChoices(row).map((level) => {
-                          const selected = effortLevels(row).includes(level)
-                          return (
-                            <button
-                              key={level}
-                              type="button"
-                              aria-pressed={selected}
-                              aria-label={level}
-                              className={cn(
-                                "rounded-full border px-2 py-0.5 text-xs transition-colors",
-                                selected
-                                  ? "border-transparent bg-primary text-primary-foreground"
-                                  : "border-border text-muted-foreground hover:text-foreground"
-                              )}
-                              onClick={() =>
-                                editRow(row.key, { reasoningLevels: toggleEffortLevel(row, level).join(", ") })
-                              }
-                            >
-                              {level}
-                            </button>
-                          )
+                >
+                  {/* Collapsed: the name and the actions only. Editing fields open on demand, so a
+                  provider with a dozen models stays readable instead of a wall of inputs. */}
+                  <div className={cn("px-2.5 py-2", MODEL_TABLE_GRID)}>
+                    {/* The saved array is the order every picker reads; drag this handle to change it.
+                    Pointer events, not HTML5 drag: WKWebView shows the drag image but never
+                    delivers the drop, so the order never changed. */}
+                    {selectionMode ? (
+                      <Checkbox
+                        checked={selectedKeys.has(row.key)}
+                        onCheckedChange={() => toggleSelection(row.key)}
+                        aria-label={t("provider.selectModel", {
+                          name: row.label.trim() || row.api_id.trim() || row.key
                         })}
+                        className="shrink-0"
+                      />
+                    ) : (
+                      <span
+                        role="button"
+                        tabIndex={-1}
+                        aria-label={t("provider.dragModel")}
+                        aria-disabled={busy || filtering}
+                        title={t("provider.dragModel")}
+                        className={cn(
+                          "model-drag-handle touch-none justify-self-center text-muted-foreground opacity-60 transition-opacity select-none group-hover:opacity-100 focus-visible:opacity-100",
+                          filtering ? "cursor-not-allowed opacity-30" : "cursor-grab active:cursor-grabbing"
+                        )}
+                        onPointerDown={(event) => {
+                          if (!filtering) startPointerDrag(event, row.key)
+                        }}
+                        onPointerMove={movePointerDrag}
+                        onPointerUp={endPointerDrag}
+                        onPointerCancel={endPointerDrag}
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <GripVerticalIcon className="size-3.5" aria-hidden="true" />
+                      </span>
+                    )}
+                    <CollapsibleTrigger
+                      render={
+                        <button
+                          type="button"
+                          className="flex min-w-0 w-full items-center gap-1.5 p-0 py-0.5 text-start"
+                        />
+                      }
+                    >
+                      <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-180" />
+                      {/* Name over id: one column, read top-down, so a long id never steals width
+                      from the name. */}
+                      <span className="flex min-w-0 flex-col">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="min-w-0 truncate text-sm leading-4">
+                            {row.label.trim() || row.api_id.trim() || t("provider.modelNamePlaceholder")}
+                          </span>
+                          {newModelIdSet.has(row.api_id) && (
+                            <span className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1.5 text-[10px] leading-4 text-primary">
+                              {t("provider.newModel")}
+                            </span>
+                          )}
+                          {/* 免费模型的两个标签，都来自公开目录字段：推荐=能力参考分前三，
+                          多模态=输入模态除文本外还有图片/音频/视频/文件。 */}
+                          {freeProfiles?.get(row.api_id)?.recommended === true && (
+                            <span
+                              className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 text-[10px] leading-4 text-emerald-600 dark:text-emerald-400"
+                              title={t("provider.freeRecommendedHint", {
+                                score: freeProfiles.get(row.api_id)?.score ?? 0
+                              })}
+                            >
+                              {t("provider.freeRecommended")}
+                            </span>
+                          )}
+                          {freeProfiles?.get(row.api_id)?.multimodal === true && (
+                            <span
+                              className="shrink-0 rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 text-[10px] leading-4 text-sky-600 dark:text-sky-400"
+                              title={t("provider.modelMultimodalHint")}
+                            >
+                              {t("provider.modelMultimodal")}
+                            </span>
+                          )}
+                          {retiredIds.has(row.api_id) && (
+                            <span className="shrink-0 rounded-full border border-border bg-muted/40 px-1.5 text-[10px] leading-4 text-muted-foreground">
+                              {t("provider.modelWithdrawn")}
+                            </span>
+                          )}
+                        </span>
+                        <span className="sr-only">{row.api_id}</span>
+                      </span>
+                    </CollapsibleTrigger>
+                    <div className="contents">
+                      {/* Default effort for this model: overrides the catalog default in new chats. */}
+                      <Select
+                        value={String(row.defaultReasoningLevel ?? "").trim() || "auto"}
+                        onValueChange={(value: string | null) => editDefaultEffort(row.key, value ?? "auto")}
+                      >
+                        <SelectTrigger
+                          className="h-8 w-full min-w-0 text-xs"
+                          aria-label={t("provider.modelDefaultEffort")}
+                          title={t("provider.modelDefaultEffortHint")}
+                        >
+                          <SelectValue placeholder={t("provider.modelEffortAuto")} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="auto">{t("provider.modelEffortAuto")}</SelectItem>
+                          {row.reasoningLevels
+                            .split(",")
+                            .map((level) => level.trim())
+                            .filter((level) => level !== "")
+                            .map((level) => (
+                              <SelectItem key={level} value={level}>
+                                {level}
+                              </SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                      {native && row.api_id.trim() !== "" ? (
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          className={cn(
+                            "justify-self-center",
+                            fastModes[row.api_id] === true ? "text-emerald-500" : "text-muted-foreground"
+                          )}
+                          aria-label={t("provider.modelFastMode")}
+                          aria-pressed={fastModes[row.api_id] === true}
+                          title={t("provider.modelFastModeHint")}
+                          disabled={busy}
+                          onClick={() => setModelFastMode(row.api_id, fastModes[row.api_id] !== true)}
+                        >
+                          <Zap
+                            className="size-4"
+                            fill={fastModes[row.api_id] === true ? "currentColor" : "none"}
+                            aria-hidden="true"
+                          />
+                        </Button>
+                      ) : (
+                        // Keep the delete button in the last column and show “no acceleration”.
+                        <span className="justify-self-center text-center text-xs text-muted-foreground">
+                          -
+                        </span>
+                      )}
+                      <div className="justify-self-center">
+                        <Switch
+                          aria-label={t("provider.modelEnabled")}
+                          title={t("provider.modelEnabled")}
+                          checked={row.enabled}
+                          onCheckedChange={(next) => editRow(row.key, { enabled: next })}
+                        />
                       </div>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="justify-self-center text-muted-foreground transition-colors hover:text-destructive"
+                        aria-label={t("provider.removeModel")}
+                        title={t("provider.removeModel")}
+                        disabled={busy}
+                        onClick={() => removeRow(row.key)}
+                      >
+                        <Trash2Icon className="size-4" />
+                      </Button>
                     </div>
-                  ) : (
-                    <div className="grid items-start gap-3 @min-[34rem]/provider:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+                  </div>
+                  <CollapsibleContent className="space-y-3 border-t px-3 py-3">
+                    <div className="grid items-start gap-3 @min-[34rem]/provider:grid-cols-2">
                       <label className="grid gap-1 text-xs">
-                        <span className="text-muted-foreground">{t("provider.modelContext")}</span>
+                        <span className="text-muted-foreground">{t("provider.modelName")}</span>
                         <Input
-                          type="number"
-                          inputMode="numeric"
-                          min={1}
-                          value={row.contextWindow}
-                          placeholder={t("provider.modelContextPlaceholder")}
-                          aria-label={`${t("provider.modelContext")} ${index + 1}`}
-                          onChange={(event) => editRow(row.key, { contextWindow: event.target.value })}
+                          value={row.label}
+                          placeholder={t("provider.modelNamePlaceholder")}
+                          aria-label={`${t("provider.modelName")} ${index + 1}`}
+                          onChange={(event) => editRow(row.key, { label: event.target.value })}
                         />
                       </label>
+                      <label className="grid gap-1 text-xs">
+                        <span className="text-muted-foreground">{t("provider.modelId")}</span>
+                        <Input
+                          value={row.api_id}
+                          spellCheck={false}
+                          className="font-mono text-xs"
+                          placeholder={t("provider.modelIdPlaceholder")}
+                          aria-label={`${t("provider.modelId")} ${index + 1}`}
+                          onChange={(event) => editRow(row.key, { api_id: event.target.value })}
+                        />
+                      </label>
+                    </div>
+                    {native ? (
+                      // Native GPT context is owned by the engine, so the context-window field (only
+                      // meaningful for custom gateway providers, per modelContextHint) is hidden here.
                       <div className="grid gap-2">
                         <span className="text-xs text-muted-foreground">{t("provider.modelEfforts")}</span>
                         {/* Effort levels are picked, not typed: a typo here silently dropped the whole
-                          ladder and the picker then offered no Effort at all. */}
+                        ladder and the picker then offered no Effort at all. */}
                         <div className="flex flex-wrap gap-1.5">
                           {effortChoices(row).map((level) => {
                             const selected = effortLevels(row).includes(level)
@@ -2390,9 +2361,6 @@ export function ProviderRow({
                                 type="button"
                                 aria-pressed={selected}
                                 aria-label={level}
-                                // The name alone ("xhigh", "max") says nothing about what it costs,
-                                // so the same wording used by 默认模型 is available on hover.
-                                title={t(`defaultModel.effortLevels.${level}`, { defaultValue: "" })}
                                 className={cn(
                                   "rounded-full border px-2 py-0.5 text-xs transition-colors",
                                   selected
@@ -2409,23 +2377,70 @@ export function ProviderRow({
                           })}
                         </div>
                       </div>
-                    </div>
-                  )}
-                  <label className="grid gap-1 text-xs">
-                    <span className="text-muted-foreground">{t("provider.modelDefaultEffort")}</span>
-                    <ModelEffortSelect
-                      levels={row.reasoningLevels}
-                      value={row.defaultReasoningLevel}
-                      onChange={(next) => editDefaultEffort(row.key, next)}
-                      ariaLabel={`${t("provider.modelDefaultEffort")} ${index + 1}`}
-                    />
-                  </label>
-                </CollapsibleContent>
-              </Collapsible>
-            </div>
-          ))}
+                    ) : (
+                      <div className="grid items-start gap-3 @min-[34rem]/provider:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+                        <label className="grid gap-1 text-xs">
+                          <span className="text-muted-foreground">{t("provider.modelContext")}</span>
+                          <Input
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            value={row.contextWindow}
+                            placeholder={t("provider.modelContextPlaceholder")}
+                            aria-label={`${t("provider.modelContext")} ${index + 1}`}
+                            onChange={(event) => editRow(row.key, { contextWindow: event.target.value })}
+                          />
+                        </label>
+                        <div className="grid gap-2">
+                          <span className="text-xs text-muted-foreground">{t("provider.modelEfforts")}</span>
+                          {/* Effort levels are picked, not typed: a typo here silently dropped the whole
+                          ladder and the picker then offered no Effort at all. */}
+                          <div className="flex flex-wrap gap-1.5">
+                            {effortChoices(row).map((level) => {
+                              const selected = effortLevels(row).includes(level)
+                              return (
+                                <button
+                                  key={level}
+                                  type="button"
+                                  aria-pressed={selected}
+                                  aria-label={level}
+                                  // The name alone ("xhigh", "max") says nothing about what it costs,
+                                  // so the same wording used by 默认模型 is available on hover.
+                                  title={t(`defaultModel.effortLevels.${level}`, { defaultValue: "" })}
+                                  className={cn(
+                                    "rounded-full border px-2 py-0.5 text-xs transition-colors",
+                                    selected
+                                      ? "border-transparent bg-primary text-primary-foreground"
+                                      : "border-border text-muted-foreground hover:text-foreground"
+                                  )}
+                                  onClick={() =>
+                                    editRow(row.key, { reasoningLevels: toggleEffortLevel(row, level).join(", ") })
+                                  }
+                                >
+                                  {level}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                    <label className="grid gap-1 text-xs">
+                      <span className="text-muted-foreground">{t("provider.modelDefaultEffort")}</span>
+                      <ModelEffortSelect
+                        levels={row.reasoningLevels}
+                        value={row.defaultReasoningLevel}
+                        onChange={(next) => editDefaultEffort(row.key, next)}
+                        ariaLabel={`${t("provider.modelDefaultEffort")} ${index + 1}`}
+                      />
+                    </label>
+                  </CollapsibleContent>
+                </Collapsible>
+              </div>
+            ))}
+          </div>
+          {!native && <p className="text-xs leading-relaxed text-muted-foreground">{t("provider.modelContextHint")}</p>}
         </div>
-        {!native && <p className="text-xs leading-relaxed text-muted-foreground">{t("provider.modelContextHint")}</p>}
         {modelsError !== null && (
           <p className="text-xs text-destructive" role="alert">
             {modelsError}
@@ -2827,15 +2842,21 @@ export function CustomProviderEditor({
           // One table for both lists: the built-in provider's rows and these share the column
           // rhythm, the card per row, the switch, the effort dropdown and the trash. A custom
           // model edits in place and writes back to the JSON, so the two surfaces cannot drift.
-          <div className="space-y-2">
+          <div className="overflow-x-auto pb-1">
+            <div className={cn("space-y-2", MODEL_TABLE_MIN_WIDTH)}>
             {previewModels.length > 0 && (
-              <div className="hidden items-center gap-2 px-3 text-xs font-medium text-muted-foreground @min-[34rem]/provider:grid @min-[34rem]/provider:grid-cols-[1.25rem_minmax(0,1fr)_3rem_5.5rem_2rem_2rem]">
+              <div
+                className={cn(
+                  "border-b border-border/50 px-2.5 pb-2 text-[11px] font-medium text-muted-foreground",
+                  MODEL_TABLE_GRID
+                )}
+              >
                 <span aria-hidden="true" />
-                <span>{t("provider.columnName")}</span>
-                <span className="text-center">{t("provider.columnEnabled")}</span>
-                <span>{t("provider.columnEffort")}</span>
-                <span className="text-center">{t("provider.columnFast")}</span>
-                <span className="text-center">{t("provider.columnDelete")}</span>
+                <span className="whitespace-nowrap">{t("provider.columnName")}</span>
+                <span className="whitespace-nowrap">{t("provider.columnEffort")}</span>
+                <span className="text-center whitespace-nowrap">{t("provider.columnFast")}</span>
+                <span className="text-center whitespace-nowrap">{t("provider.columnEnabled")}</span>
+                <span className="text-center whitespace-nowrap">{t("provider.columnDelete")}</span>
               </div>
             )}
             <div ref={customListRef} className="space-y-2">
@@ -2843,8 +2864,8 @@ export function CustomProviderEditor({
                 <div
                   key={model.api_id}
                   className={cn(
-                    "flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2",
-                    "@min-[34rem]/provider:grid @min-[34rem]/provider:grid-cols-[1.25rem_minmax(0,1fr)_3rem_5.5rem_2rem_2rem]",
+                    "rounded-xl border px-2.5 py-2",
+                    MODEL_TABLE_GRID,
                     model.enabled === false && "opacity-60",
                     dragModelId === model.api_id && "opacity-70 ring-2 ring-primary/40"
                   )}
@@ -2854,7 +2875,7 @@ export function CustomProviderEditor({
                     tabIndex={-1}
                     aria-label={t("provider.dragModel")}
                     title={t("provider.dragModel")}
-                    className="cursor-grab touch-none text-muted-foreground opacity-60 transition-opacity select-none hover:opacity-100 active:cursor-grabbing"
+                    className="cursor-grab touch-none justify-self-center text-muted-foreground opacity-60 transition-opacity select-none hover:opacity-100 active:cursor-grabbing"
                     onPointerDown={(event) => {
                       event.preventDefault()
                       event.currentTarget.setPointerCapture(event.pointerId)
@@ -2872,87 +2893,84 @@ export function CustomProviderEditor({
                   >
                     <GripVerticalIcon className="size-3.5" aria-hidden="true" />
                   </span>
-                  <span className="flex min-w-0 flex-1 basis-[calc(100%-2rem)] flex-col @min-[34rem]/provider:basis-auto">
+                  <span className="flex min-w-0 flex-col">
                     <span className="min-w-0 truncate text-sm leading-4">{model.label}</span>
-                    <span className="flex min-w-0 items-center gap-1.5 text-[10px] leading-3.5 text-muted-foreground">
-                      <span className="min-w-0 truncate font-mono">{model.api_id}</span>
-                      {model.contextWindow != null && (
-                        <span className="shrink-0">
-                          {t("provider.contextWindowBadge", { value: model.contextWindow.toLocaleString() })}
-                        </span>
-                      )}
-                    </span>
+                    <span className="sr-only">{model.api_id}</span>
                   </span>
-                  <Switch
-                    aria-label={t("provider.modelEnabled")}
-                    title={t("provider.modelEnabled")}
-                    checked={model.enabled !== false}
-                    onCheckedChange={(next) => editPreviewModel(model.api_id, { enabled: next })}
-                    className="justify-self-center"
-                  />
-                  <Select
-                    value={model.defaultReasoningLevel ?? ""}
-                    onValueChange={(value: string | null) =>
-                      editPreviewModel(model.api_id, { defaultReasoningLevel: value ?? "" })
-                    }
-                  >
-                    <SelectTrigger
-                      className="h-8 w-32 min-w-0 text-xs @min-[34rem]/provider:w-full"
-                      aria-label={t("provider.modelDefaultEffort")}
-                      title={t("provider.modelDefaultEffortHint")}
-                      disabled={(model.reasoningLevels ?? []).length === 0}
+                  <div className="contents">
+                    <Select
+                      value={model.defaultReasoningLevel ?? ""}
+                      onValueChange={(value: string | null) =>
+                        editPreviewModel(model.api_id, { defaultReasoningLevel: value ?? "" })
+                      }
                     >
-                      <SelectValue placeholder={t("provider.modelEffortAuto")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="">{t("provider.modelEffortAuto")}</SelectItem>
-                      {(model.reasoningLevels ?? []).map((level) => (
-                        <SelectItem key={level} value={level}>
-                          {level}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className={cn(
-                      "justify-self-center",
-                      fastModels.includes(model.api_id) ? "text-emerald-500" : "text-muted-foreground"
-                    )}
-                    aria-label={t("provider.modelFastMode")}
-                    aria-pressed={fastModels.includes(model.api_id)}
-                    title={t("provider.modelFastModeHint")}
-                    onClick={() =>
-                      setFastModels((current) => {
-                        const next = current.includes(model.api_id)
-                          ? current.filter((item) => item !== model.api_id)
-                          : [...current, model.api_id]
-                        setModelFastMode(gatewayModelId(id, model.api_id), next.includes(model.api_id))
-                        return next
-                      })
-                    }
-                  >
-                    <Zap
-                      className="size-4"
-                      fill={fastModels.includes(model.api_id) ? "currentColor" : "none"}
-                      aria-hidden="true"
-                    />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="justify-self-center text-muted-foreground transition-colors hover:text-destructive"
-                    aria-label={t("provider.removeModelFromList")}
-                    title={t("provider.removeModelFromList")}
-                    disabled={busy || syncing}
-                    onClick={() => toggleDiscovered(model)}
-                  >
-                    <Trash2Icon className="size-4" />
-                  </Button>
+                      <SelectTrigger
+                        className="h-8 w-full min-w-0 text-xs"
+                        aria-label={t("provider.modelDefaultEffort")}
+                        title={t("provider.modelDefaultEffortHint")}
+                        disabled={(model.reasoningLevels ?? []).length === 0}
+                      >
+                        <SelectValue placeholder={t("provider.modelEffortAuto")} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="">{t("provider.modelEffortAuto")}</SelectItem>
+                        {(model.reasoningLevels ?? []).map((level) => (
+                          <SelectItem key={level} value={level}>
+                            {level}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className={cn(
+                        "justify-self-center",
+                        fastModels.includes(model.api_id) ? "text-emerald-500" : "text-muted-foreground"
+                      )}
+                      aria-label={t("provider.modelFastMode")}
+                      aria-pressed={fastModels.includes(model.api_id)}
+                      title={t("provider.modelFastModeHint")}
+                      onClick={() =>
+                        setFastModels((current) => {
+                          const next = current.includes(model.api_id)
+                            ? current.filter((item) => item !== model.api_id)
+                            : [...current, model.api_id]
+                          setModelFastMode(gatewayModelId(id, model.api_id), next.includes(model.api_id))
+                          return next
+                        })
+                      }
+                    >
+                      <Zap
+                        className="size-4"
+                        fill={fastModels.includes(model.api_id) ? "currentColor" : "none"}
+                        aria-hidden="true"
+                      />
+                    </Button>
+                    <div className="justify-self-center">
+                      <Switch
+                        aria-label={t("provider.modelEnabled")}
+                        title={t("provider.modelEnabled")}
+                        checked={model.enabled !== false}
+                        onCheckedChange={(next) => editPreviewModel(model.api_id, { enabled: next })}
+                      />
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="shrink-0 justify-self-center text-muted-foreground transition-colors hover:text-destructive"
+                      aria-label={t("provider.removeModelFromList")}
+                      title={t("provider.removeModelFromList")}
+                      disabled={busy || syncing}
+                      onClick={() => toggleDiscovered(model)}
+                    >
+                      <Trash2Icon className="size-4" />
+                    </Button>
+                  </div>
                 </div>
               ))}
+            </div>
             </div>
           </div>
         )}

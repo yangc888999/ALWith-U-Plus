@@ -321,7 +321,10 @@ export function createFakeAgent(): FakeAgent {
       ].filter((item) => item._meta.codex.archived === wantArchived && !deleted.has(item.sessionId))
     }
   }
-  app.onRequest("session/list", ({ params }) => list(params))
+  app.onRequest("session/list", ({ params }) => {
+    fullListRequests.push(params)
+    return list(params)
+  })
   app.onRequest(
     "_codex/session_list",
     (value) => {

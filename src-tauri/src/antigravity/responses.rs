@@ -385,19 +385,22 @@ pub(crate) fn respond_to_turn(
         return error_reply(request, 400, "antigravity_model_invalid", "This Antigravity model is not available.");
     }
     let Some(_slot) = TurnSlot::try_acquire() else {
+        return error_reply(request, 429, "antigravity_busy", "Antigravity 同时只能运行 2 轮，请等一轮结束后重试。");
+    };
+    if super::inference_blocked_reason().is_some() {
         return error_reply(
             request,
-            429,
-            "antigravity_busy",
-            "Gemini 同时只能运行 2 轮，请等一轮结束后重试。",
+            400,
+            "antigravity_region_unsupported",
+            "antigravity_region_unsupported: current account is not eligible for Antigravity in this location.",
         );
-    };
+    }
     if !super::signed_in() {
         return error_reply(
             request,
             400,
             "antigravity_sign_in_required",
-            "请先在「设置 → 大模型 → Gemini」连接 Google 账号，再重试。",
+            "请先在「设置 → 大模型 → Antigravity」连接 Google 账号，再重试。",
         );
     }
     let prompt = match request_prompt(body) {
@@ -413,7 +416,15 @@ pub(crate) fn respond_to_turn(
     };
     let mut stream = TurnUpdates::new(turn);
     if body["stream"].as_bool() == Some(true) {
-        return stream_events(request.into_writer(), || stream.wait_for_event()).map_err(|error| error.to_string());
+        let event_app = app.clone();
+        return stream_events(request.into_writer(), move || {
+            let event = stream.wait_for_event();
+            if let Some(TurnEvent::Error { message }) = &event {
+                super::note_inference_error(Some(&event_app), message);
+            }
+            event
+        })
+        .map_err(|error| error.to_string());
     }
     let mut text = String::new();
     loop {
@@ -423,7 +434,15 @@ pub(crate) fn respond_to_turn(
                 let value = json!({"id":stream.turn.id,"choices":[{"message":{"content":text},"finish_reason":finish_reason(&stop_reason)}]});
                 return reply_json(request, 200, &chat_to_responses(&value));
             }
-            Some(TurnEvent::Error { message }) => return error_reply(request, 400, "antigravity_error", &message),
+            Some(TurnEvent::Error { message }) => {
+                super::note_inference_error(Some(app), &message);
+                let code = if message.contains("antigravity_region_unsupported") {
+                    "antigravity_region_unsupported"
+                } else {
+                    "antigravity_error"
+                };
+                return error_reply(request, 400, code, &message);
+            }
             Some(TurnEvent::ToolCall { tool_call }) => {
                 let Some((call_id, name, arguments, namespace, custom)) = tool_call_fields(&tool_call) else {
                     return error_reply(

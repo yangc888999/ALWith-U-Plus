@@ -111,21 +111,22 @@ async function verifyModelSwitch(
     const first = probe && models.includes("gpt-6.2-sol") ? "gpt-6.2-sol" : current !== null && models.includes(current) ? current : models[0]
     const second = models.find((model) => model !== first)
     if (!first || !second) throw new Error(`Model switch needs two advertised GPT models; found ${models.length}`)
-    const turns = [[first, first], [second, second]] as [string, string][]
+    const turns: [string, string, string | null][] = [[first, first, null], [second, second, null]]
     const catalog: { models: { slug: string; multi_agent_reasoning_effort?: string }[] } | undefined = probe
       ? JSON.parse(Bun.spawnSync([staged("codex"), "debug", "models", "--bundled"]).stdout.toString()) : undefined
     if (probe) {
-      const gatewayTurns: [string, string][] = []
+      const gatewayTurns: [string, string, string | null][] = []
       for (const gateway of ["probe-a", "probe-b"]) {
         await port.acpRequest("codex", "providers/set", {
-          providerId: "openai", apiType: "openai", baseUrl: probe.url,
+          providerId: "openai", apiType: "openai", baseUrl: probe.url, headers: { "x-alwith-gateway": gateway },
           _meta: { codex: { id: gateway, name: gateway, mode: "catalog", runtimeId: "alwith" }, alwith: { models: [{ id: first, label: first }] } }
         })
-        gatewayTurns.push([`gateway:${gateway}:${first}`, `${gateway}/${first}`])
+        // The Claude-era adapter sends the bare upstream id; the gateway is named by the header.
+        gatewayTurns.push([`gateway:${gateway}:${first}`, first, gateway])
       }
       turns.unshift(...gatewayTurns)
     }
-    const verifyTurn = async (sessionId: string, target: string, upstream: string, fastChoice = true) => {
+    const verifyTurn = async (sessionId: string, target: string, upstream: string, fastChoice = true, gatewayHeader: string | null = null) => {
       const marker = `ROUTE_${crypto.randomUUID().slice(0, 8)}`
       await client.setConfig(sessionId, "model", target)
       if (selectedModelId(client.session(sessionId).configOptions) !== target) throw new Error(`Switch did not land: ${target}`)
@@ -145,10 +146,10 @@ async function verifyModelSwitch(
       }, 90_000, `reply on ${target}`)
       const wireEffort = effort === "ultra" ? catalog?.models.find((row) => row.slug === target)?.multi_agent_reasoning_effort : effort
       if (effort === "ultra" && !wireEffort) throw new Error(`Missing Ultra orchestration effort for ${target}`)
-      probe?.assertModel(marker, upstream, wireEffort, fast, effort === "ultra")
+      probe?.assertModel(marker, upstream, wireEffort, fast, effort === "ultra", gatewayHeader)
       console.log(`model switch: received the turn marker on selected model ${target}`)
     }
-    for (const [target, upstream] of turns) await verifyTurn(id, target, upstream)
+    for (const [target, upstream, gatewayHeader] of turns) await verifyTurn(id, target, upstream, true, gatewayHeader)
     if (probe) {
       await verifyTurn(id, first, first, false)
       const before = `ROUTE_${crypto.randomUUID().slice(0, 8)}`
@@ -169,14 +170,14 @@ async function verifyModelSwitch(
       await until(() => Object.hasOwn(client.session(id).turnEndedAt, receipt) && assistantText(client.session(id)).includes(before), 30_000, "original answer completes")
       await send(after)
       await until(() => client.session(id).state === "idle" && assistantText(client.session(id)).includes(after), 30_000, "first answer after switch")
-      probe.assertModel(before, first)
-      probe.assertModel(after, `probe-b/${first}`)
+      probe.assertModel(before, first, undefined, undefined, false, null)
+      probe.assertModel(after, first, undefined, undefined, false, "probe-b")
       console.log("mid-turn switch: original answer finished; next request used the selected gateway")
       const sibling = await client.newSession(directory)
       try {
         await Promise.all([
-          verifyTurn(id, `gateway:probe-a:${first}`, `probe-a/${first}`),
-          verifyTurn(sibling, `gateway:probe-b:${first}`, `probe-b/${first}`)
+          verifyTurn(id, `gateway:probe-a:${first}`, first, true, "probe-a"),
+          verifyTurn(sibling, `gateway:probe-b:${first}`, first, true, "probe-b")
         ])
         console.log("model isolation: concurrent sessions reached their own gateways")
       } finally {
@@ -249,6 +250,36 @@ async function check(transport: "stdio" | "ws", probe?: ReturnType<typeof startM
         console.log("memory cache: 6 loaded -> 2 frontend caches, 4 projections evicted; all 6 histories and unread states retained, every transcript replayed")
       } finally {
         for (const id of ids) await client.delete(id)
+      }
+      return
+    }
+    if (probe && process.env.ALWITH_LIVE_FOCUS === "model-switch-local") {
+      await verifyModelSwitch(client, directory, port, probe)
+      console.log("model switch: native pairs, gateway pairs, mid-turn switch and concurrent isolation verified")
+      return
+    }
+    if (probe && process.env.ALWITH_LIVE_FOCUS === "retract-local") {
+      const id = await client.newSession(directory, { draft: false })
+      await client.prepareAutomationModel(id, null, true)
+      const marker = `ROUTE_${crypto.randomUUID().slice(0, 8)}`
+      const release = probe.hold(marker)
+      const pending = client.prompt(id, [{ type: "text", text: `Reply with exactly ${marker} and nothing else.` }])
+      try {
+        await until(() => {
+          const target = messageRecallTarget(client.session(id))
+          return target !== null && textOf(target.message.content).includes(marker)
+        }, 15_000, "unanswered retract boundary")
+        const target = messageRecallTarget(client.session(id))
+        if (target === null) throw new Error("Unanswered retract boundary disappeared")
+        const result = await client.retractMessage(id, target.turnId)
+        if (!result.replayed) throw new Error("Unanswered retract succeeded but transcript replay failed")
+        if (client.session(id).items.some((item) => item.kind === "user" && textOf(item.content).includes(marker)))
+          throw new Error("Unanswered retracted message returned after replay")
+        console.log("retract: an unanswered message was removed durably")
+      } finally {
+        release()
+        await pending.catch(() => undefined)
+        await client.delete(id)
       }
       return
     }
@@ -714,7 +745,7 @@ async function verifyAsyncUserInput(client: CodexClient, directory: string): Pro
   }
 }
 
-const probe = ["models-local", "compact-local", "automation-local", "memory-local", "recall-local"].includes(process.env.ALWITH_LIVE_FOCUS ?? "") ? startModelProbe() : undefined
+const probe = ["models-local", "compact-local", "automation-local", "memory-local", "recall-local", "model-switch-local", "retract-local"].includes(process.env.ALWITH_LIVE_FOCUS ?? "") ? startModelProbe() : undefined
 try {
   for (const transport of ["stdio", "ws"] as const) await check(transport, probe)
 } finally {

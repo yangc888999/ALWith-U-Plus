@@ -70,7 +70,8 @@ function stripGatewayPrefix(label: string): string {
 function withSnapshotModels(groups: ModelGroup[], snapshot: ProviderSnapshot | null): ModelGroup[] {
   const next = groups.map((group) => ({ ...group, models: group.models.map((model) => ({ ...model })) }))
   if (snapshot === null) return next
-  for (const provider of pickerProviderGroups(snapshot)) {
+  const snapshotProviders = pickerProviderGroups(snapshot)
+  for (const provider of snapshotProviders) {
     // The snapshot keeps the public ID; session catalogs use the gateway's encoded runtime ID.
     const runtimeId = gatewayRuntimeId(provider.id)
     const matches = next.filter((group) => group.id === provider.id || group.id === runtimeId)
@@ -103,7 +104,12 @@ function withSnapshotModels(groups: ModelGroup[], snapshot: ProviderSnapshot | n
       else existing.label = label
     }
   }
-  return next
+  // Once a provider snapshot has real groups, it is authoritative. Keep a session-only group
+  // only during the empty/first-run state; otherwise old gateway rows can resurrect withdrawn
+  // models after reopening a conversation.
+  if (snapshotProviders.length === 0) return next
+  const ids = new Set(snapshotProviders.flatMap((provider) => [provider.id, gatewayRuntimeId(provider.id)]))
+  return next.filter((group) => ids.has(group.id))
 }
 
 /**

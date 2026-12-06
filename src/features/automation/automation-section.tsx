@@ -32,6 +32,7 @@ import { RunRecords } from "./run-records"
 import {
   createTask,
   getAutomationSnapshot,
+  listRuns,
   listTasks,
   newRunId,
   removeTask,
@@ -40,7 +41,7 @@ import {
   subscribeAutomation,
   updateTask
 } from "./task-store"
-import type { ScheduledTask, TaskDraft, TaskFilter } from "./types"
+import type { RunRecord, ScheduledTask, TaskDraft, TaskFilter } from "./types"
 
 type Translate = ReturnType<typeof useTranslation>["t"]
 
@@ -91,6 +92,9 @@ export function AutomationSection({ onOpenExtensions }: { onOpenExtensions: () =
   useMinuteTick()
 
   const tasks = listTasks()
+  const runs = listRuns()
+  const latestRunByTask = new Map<string, RunRecord>()
+  for (const run of runs) if (!latestRunByTask.has(run.taskId)) latestRunByTask.set(run.taskId, run)
   const executedTaskIds = new Set(getAutomationSnapshot().runs.map((run) => run.taskId))
   for (const task of tasks) if (task.folderLocked === true) executedTaskIds.add(task.id)
   const [tab, setTab] = useState<"tasks" | "runs">("tasks")
@@ -137,7 +141,12 @@ export function AutomationSection({ onOpenExtensions }: { onOpenExtensions: () =
     }
   }
   const remove = (task: ScheduledTask): void => {
-    if (!window.confirm(t("automation.deleteConfirm", { name: task.name }))) return
+    const runCount = runs.filter((run) => run.taskId === task.id).length
+    const message =
+      runCount > 0
+        ? t("automation.deleteConfirmWithRuns", { name: task.name, count: runCount })
+        : t("automation.deleteConfirm", { name: task.name })
+    if (!window.confirm(message)) return
     removeTask(task.id)
     toast.success(t("automation.toastDeleted"))
   }
@@ -271,8 +280,25 @@ export function AutomationSection({ onOpenExtensions }: { onOpenExtensions: () =
           {/* 任务卡片 */}
           {visible.length === 0 ? (
             <div className="rounded-lg border border-dashed border-border/70 py-14 text-center">
-              <p className="text-sm text-muted-foreground">{t("automation.empty")}</p>
-              <p className="mt-1 text-xs text-muted-foreground/70">{t("automation.emptyHint")}</p>
+              <p className="text-sm text-muted-foreground">
+                {tasks.length === 0 ? t("automation.empty") : t("automation.noMatch")}
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground/70">
+                {tasks.length === 0 ? t("automation.emptyHint") : t("automation.noMatchHint")}
+              </p>
+              {tasks.length > 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="mt-3"
+                  onClick={() => {
+                    setQuery("")
+                    setFilter("all")
+                  }}
+                >
+                  {t("automation.clearFilters")}
+                </Button>
+              )}
             </div>
           ) : (
             <div data-automation-task-grid="" className="grid grid-cols-1 gap-3 @min-[44rem]/automation:grid-cols-2">
@@ -280,6 +306,7 @@ export function AutomationSection({ onOpenExtensions }: { onOpenExtensions: () =
                 <TaskCard
                   key={task.id}
                   task={task}
+                  lastRun={latestRunByTask.get(task.id)}
                   onToggle={(enabled) => setTaskEnabled(task.id, enabled)}
                   onEdit={() => openEdit(task)}
                   onRemove={() => remove(task)}
@@ -306,6 +333,43 @@ export function AutomationSection({ onOpenExtensions }: { onOpenExtensions: () =
 /** `gateway:vendor:path%2Fmodel` → `path/model`; engine-native ids stay as they are. */
 function shortModelId(id: string): string {
   return modelDisplayId(id)
+}
+
+function formatRunWhen(ms: number): string {
+  const date = new Date(ms)
+  const pad = (value: number): string => String(value).padStart(2, "0")
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function lastRunDisplay(run: RunRecord): { labelKey: string; dot: string; className: string } {
+  if (run.status === "running") {
+    return {
+      labelKey: run.needsAuth ? "automation.runStatusWaiting" : "automation.runStatusRunning",
+      dot: run.needsAuth ? "bg-amber-500" : "bg-sky-500",
+      className: run.needsAuth ? "text-amber-700 dark:text-amber-300" : "text-sky-700 dark:text-sky-300"
+    }
+  }
+  if (run.status === "failed") {
+    return { labelKey: "automation.runStatusFailed", dot: "bg-rose-500", className: "text-rose-700 dark:text-rose-300" }
+  }
+  if (run.deliveries?.some((delivery) => delivery.status !== "sent")) {
+    return {
+      labelKey: "automation.runStatusDeliveryFailed",
+      dot: "bg-amber-500",
+      className: "text-amber-700 dark:text-amber-300"
+    }
+  }
+  if (run.alertDelivery?.status === "failed") {
+    return {
+      labelKey: "automation.runStatusAlertFailed",
+      dot: "bg-rose-500",
+      className: "text-rose-700 dark:text-rose-300"
+    }
+  }
+  if (run.status === "no_content") {
+    return { labelKey: "automation.runStatusNoContent", dot: "bg-muted-foreground/60", className: "text-muted-foreground" }
+  }
+  return { labelKey: "automation.runStatusSuccess", dot: "bg-emerald-500", className: "text-emerald-700 dark:text-emerald-300" }
 }
 
 function TabButton({
@@ -337,12 +401,14 @@ function TabButton({
 
 function TaskCard({
   task,
+  lastRun,
   onToggle,
   onEdit,
   onRemove,
   onRunNow
 }: {
   task: ScheduledTask
+  lastRun?: RunRecord
   onToggle: (enabled: boolean) => void
   onEdit: () => void
   onRemove: () => void
@@ -363,6 +429,7 @@ function TaskCard({
   const fastOn = task.model !== "" ? task.fastMode : choice?.fastMode === true
   const workspaceText = task.cwd
   const promptFileLabel = task.promptFile === "" ? "" : (task.promptFile.split(/[\\/]/).pop() ?? task.promptFile)
+  const lastRunStatus = lastRun === undefined ? null : lastRunDisplay(lastRun)
   return (
     <div
       className={cn(
@@ -389,6 +456,12 @@ function TaskCard({
             {schedule}
           </div>
           <div className="mt-0.5 text-[11px] text-muted-foreground">{nextRun}</div>
+          {lastRun !== undefined && lastRunStatus !== null && (
+            <div className={cn("mt-0.5 flex items-center gap-1 text-[11px]", lastRunStatus.className)}>
+              <span className={cn("size-1.5 shrink-0 rounded-full", lastRunStatus.dot)} />
+              {t("automation.lastRun", { status: t(lastRunStatus.labelKey), when: formatRunWhen(lastRun.startedAt) })}
+            </div>
+          )}
           <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground/80">
             <span className="truncate" title={modelText}>
               {t("automation.summaryModel", { value: modelText })}

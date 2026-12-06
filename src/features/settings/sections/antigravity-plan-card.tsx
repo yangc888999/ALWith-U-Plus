@@ -1,6 +1,6 @@
 import { isTauri } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
-import { ExternalLinkIcon, LogOutIcon, RefreshCwIcon } from "lucide-react"
+import { ExternalLinkIcon, LogOutIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react"
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -9,6 +9,7 @@ import { commands } from "@/bindings"
 import { AntigravityLogo } from "@/components/icons/antigravity-logo"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
+import { resetAntigravityModelSync, syncAntigravityModels } from "@/features/antigravity/model-sync"
 import type { AntigravityUsage } from "@/features/antigravity/usage"
 import { describeError } from "@/lib/error-text"
 import { openExternal } from "@/lib/open"
@@ -24,9 +25,24 @@ type AccountEvent =
   | { type: "profile"; readId?: string; account?: AccountIdentity }
   | { type: "account_hint"; account?: AccountIdentity }
   | { type: "usage"; readId?: string; usage?: AntigravityUsage }
+  | {
+      type: "models"
+      readId?: string
+      models?: Array<{ value?: string; label?: string }>
+      current?: string | null
+      error?: string
+    }
   | { type: "error"; message?: string }
 
-type Status = { installed: boolean; signedIn: boolean; authType: string | null; accountEmail: string | null }
+type Status = {
+  installed: boolean
+  signedIn: boolean
+  authType: string | null
+  accountEmail: string | null
+  modelsKnown?: boolean
+  inferenceBlocked?: boolean
+  blockedReason?: string | null
+}
 
 const ANTIGRAVITY_USAGE_URL =
   "https://antigravity.google.com/remote?project=outside-of-project&settingsOpen=true&settingsScreen=General"
@@ -63,12 +79,15 @@ export function AntigravityPlanCard({ embedded = false }: { embedded?: boolean }
   const [profileBusy, setProfileBusy] = useState(false)
   const [usage, setUsage] = useState<AntigravityUsage | null>(null)
   const [usageBusy, setUsageBusy] = useState(false)
+  const [recheckBusy, setRecheckBusy] = useState(false)
   const [usageUpdatedAt, setUsageUpdatedAt] = useState<number | null>(null)
   const statusRequest = useRef(0)
   const profileRead = useRef<string | null>(null)
   const usageRead = useRef<string | null>(null)
   const usageTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const autoReadUsage = useRef(false)
+  const autoReadModels = useRef(false)
+  const previousSignedIn = useRef<boolean | null>(null)
 
   const clearUsageTimer = useCallback((): void => {
     if (usageTimer.current === null) return
@@ -126,15 +145,28 @@ export function AntigravityPlanCard({ embedded = false }: { embedded?: boolean }
   }, [clearUsageTimer, status?.signedIn])
 
   useEffect(() => {
+    if (previousSignedIn.current === false && status?.signedIn === true) {
+      resetAntigravityModelSync()
+    }
+    previousSignedIn.current = status?.signedIn ?? null
     if (status?.signedIn !== true) {
       autoReadUsage.current = false
+      autoReadModels.current = false
       setUsage(null)
       setUsageUpdatedAt(null)
       return
     }
-    if (autoReadUsage.current) return
-    autoReadUsage.current = true
-    void readUsage()
+    if (!autoReadUsage.current) {
+      autoReadUsage.current = true
+      void readUsage()
+    }
+    if (!autoReadModels.current) {
+      autoReadModels.current = true
+      // The helper deduplicates this with the startup read and keeps its six-hour throttle.
+      // Opening Settings after login can therefore refresh a stale account cache without causing
+      // an ACP process per render.
+      void syncAntigravityModels()
+    }
   }, [readUsage, status?.signedIn])
 
   useEffect(() => {
@@ -176,6 +208,12 @@ export function AntigravityPlanCard({ embedded = false }: { embedded?: boolean }
         setUsageUpdatedAt(Date.now())
         return
       }
+      if (message.type === "models") {
+        // Startup detection can finish while this card is already open. Refresh from Rust so the
+        // badge and quota section follow the same authoritative result as the model picker.
+        void refreshStatus().catch(() => {})
+        return
+      }
       if (message.type === "account_hint") {
         if (message.account !== undefined) setAccount(message.account)
         return
@@ -197,11 +235,16 @@ export function AntigravityPlanCard({ embedded = false }: { embedded?: boolean }
       }
       setBusy(false)
       if (message.type === "logged_out") {
+        resetAntigravityModelSync()
         profileRead.current = null
         setProfileBusy(false)
         setAccount(null)
       } else if (message.account !== undefined) {
         setAccount(message.account)
+      }
+      if (message.type === "logged_in") {
+        resetAntigravityModelSync()
+        void syncAntigravityModels(true)
       }
       void refreshStatus(true).catch((error: unknown) => toast.error(describeError(error)))
     })
@@ -249,11 +292,29 @@ export function AntigravityPlanCard({ embedded = false }: { embedded?: boolean }
     }
   }
 
+  const recheckEligibility = async (): Promise<void> => {
+    if (recheckBusy) return
+    setRecheckBusy(true)
+    try {
+      await commands.antigravityRecheck()
+      resetAntigravityModelSync()
+      await refreshStatus(true)
+      void syncAntigravityModels(true)
+    } catch (error) {
+      toast.error(describeError(error))
+    } finally {
+      setRecheckBusy(false)
+    }
+  }
+
   const signedIn = status?.signedIn === true
   const installed = status?.installed === true
+  const inferenceBlocked = status?.inferenceBlocked === true
   const label = status === null
     ? t("provider.geminiDemo.statusInstalling")
-    : signedIn
+    : inferenceBlocked
+      ? t("provider.geminiDemo.statusBlocked")
+      : signedIn
       ? t("provider.geminiDemo.statusReady")
       : installed
         ? t("provider.geminiDemo.statusSignedOut")
@@ -309,6 +370,33 @@ export function AntigravityPlanCard({ embedded = false }: { embedded?: boolean }
             </Button>
           )}
         </div>
+        {signedIn && inferenceBlocked && (
+          <div
+            className="border-t border-amber-500/20 bg-amber-500/[0.06] px-4 py-3.5"
+            role="status"
+            data-testid="antigravity-inference-blocked"
+          >
+            <div className="flex flex-wrap items-start gap-3">
+              <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-foreground">{t("provider.geminiDemo.blockedTitle")}</p>
+                <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                  {t("provider.geminiDemo.blockedDescription")}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 shrink-0"
+                disabled={recheckBusy}
+                onClick={() => void recheckEligibility()}
+              >
+                {recheckBusy ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon className="size-3.5" />}
+                {t("provider.geminiDemo.recheckAction")}
+              </Button>
+            </div>
+          </div>
+        )}
         {signedIn && (
           <div className="border-t border-border/60 bg-muted/15 px-4 py-3.5">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -405,7 +493,7 @@ export function AntigravityPlanCard({ embedded = false }: { embedded?: boolean }
     <SettingsCard
       title={t("provider.geminiDemo.title")}
       icon={<AntigravityLogo className="size-4 text-foreground" />}
-      action={<ComponentStatusPill ok={signedIn} busy={busy || status === null} label={label} />}
+      action={<ComponentStatusPill ok={signedIn && !inferenceBlocked} busy={busy || status === null} label={label} />}
     >
       {panel}
     </SettingsCard>

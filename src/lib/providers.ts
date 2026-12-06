@@ -20,6 +20,7 @@ import type {
   TestResult
 } from "@/bindings"
 import { commands, events } from "@/bindings"
+import { ClaudeLogo } from "@/components/icons/claude-logo"
 import { DeepSeekLogo } from "@/components/icons/deepseek-logo"
 import { GrokLogo } from "@/components/icons/grok-logo"
 import { HakimiLogo } from "@/components/icons/hakimi-logo"
@@ -99,6 +100,7 @@ export type Provider = {
 }
 
 const logos: Record<string, Provider["logo"]> = {
+  anthropic: ClaudeLogo,
   deepseek: DeepSeekLogo,
   openai: OpenAILogo,
   hakimi: HakimiLogo,
@@ -222,10 +224,15 @@ export function providerGroups(
   // model resolver puts ChatGPT first; publishing Antigravity next keeps every picker consistent.
   // Unification guard (2026-12-01): keep Antigravity on this shared snapshot; do not add a second
   // settings/default-model/分工 picker or a direct API path for it.
-  const antigravity = snapshot.customProviders.filter((provider) => provider.id === "google-antigravity")
-  const otherCustomProviders = snapshot.customProviders.filter((provider) => provider.id !== "google-antigravity")
+  // Snapshots persisted by older windows predate `customProviders`. Treat that absence as an
+  // empty list so opening an old conversation cannot crash the shared model picker before the
+  // next provider refresh replaces the snapshot.
+  const customProviders = snapshot.customProviders ?? []
+  const providerMetadata = snapshot.providers ?? {}
+  const membershipRoutes = customProviders.filter((provider) => provider.id === "google-antigravity")
+  const otherCustomProviders = customProviders.filter((provider) => provider.id !== "google-antigravity")
   const builtIn = PROVIDERS.filter((provider) => {
-    const meta = snapshot.providers[provider.id]
+    const meta = providerMetadata[provider.id]
     return meta !== undefined && meta.disabled !== true
   })
   const builtInGroup = (provider: (typeof PROVIDERS)[number]) => {
@@ -248,7 +255,7 @@ export function providerGroups(
     // ChatGPT is the built-in first group. Antigravity is a local-only membership route and must come
     // after it, never before every built-in gateway: model fallback uses groups[0] / models[0].
     ...builtIn.filter((provider) => provider.native).map(builtInGroup),
-    ...antigravity.map(gatewayGroup),
+    ...membershipRoutes.map(gatewayGroup),
     // A closed provider keeps its key and metadata (disabled=true) but must leave every picker and
     // fallback: the engine catalog already drops it, so offering it here only yields rejected picks.
     ...builtIn.filter((provider) => !provider.native).map(builtInGroup),

@@ -61,13 +61,7 @@ pub async fn runtime_diagnostics(state: State<'_, RuntimeState>) -> Result<Runti
     let engine_online = state.current().is_ok();
     tauri::async_runtime::spawn_blocking(move || {
         let (runtime_processes, runtime_rss_bytes, codex_processes, codex_rss_bytes) = process_metrics();
-        RuntimeDiagnostics {
-            engine_online,
-            runtime_processes,
-            runtime_rss_bytes,
-            codex_processes,
-            codex_rss_bytes,
-        }
+        RuntimeDiagnostics { engine_online, runtime_processes, runtime_rss_bytes, codex_processes, codex_rss_bytes }
     })
     .await
     .map_err(|error| format!("runtime diagnostics task failed: {error}"))
@@ -429,6 +423,23 @@ pub async fn runtime_start(
         .env("ALWITH_RUNTIME_PARENT_PID", std::process::id().to_string())
         .env("RUST_LOG", "info")
         .hide_console();
+    // The adapter owns the Claude subscription OAuth and refreshes tokens with plain
+    // fetch. Launched by Finder, the app inherits no shell proxy variables, so those requests
+    // would hang on networks that require the macOS system proxy. Pass it down to the Runtime
+    // and its adapter child, preserving an explicitly supplied environment (same as Antigravity).
+    let has_proxy_env = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
+        .iter()
+        .any(|key| std::env::var_os(key).is_some());
+    if !has_proxy_env && let Some(proxy) = crate::providers::system_proxy() {
+        command.env("HTTPS_PROXY", &proxy).env("HTTP_PROXY", &proxy).env("ALL_PROXY", &proxy);
+        // Local bridge/router traffic must never go through the outbound proxy.
+        let no_proxy = ["localhost", "127.0.0.1", "::1"];
+        let existing = std::env::var("NO_PROXY").or_else(|_| std::env::var("no_proxy")).unwrap_or_default();
+        let merged =
+            if existing.trim().is_empty() { no_proxy.join(",") } else { format!("{existing},{}", no_proxy.join(",")) };
+        command.env("NO_PROXY", &merged).env("no_proxy", &merged);
+        log::info!("[runtime] routing adapter outbound through the macOS system proxy");
+    }
     if let Some(dir) = modules_dir() {
         command.env("ALWITH_MODULES_DIR", dir);
     }

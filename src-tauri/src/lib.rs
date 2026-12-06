@@ -17,6 +17,7 @@ mod bundled_extensions;
 mod chat_files;
 mod chat_window;
 mod chatgpt_auth;
+mod claude;
 mod codex_update;
 mod computer;
 mod draft_directory;
@@ -196,9 +197,13 @@ pub fn run() {
                 Err(error) => log::warn!("Cannot resolve panic report directory: {error}"),
             }
             app.manage(native::Native::load(app.handle())?);
-            // Gemini is an optional, user-authorized local ACP bridge. It owns no conversation
+            // Antigravity is an optional, user-authorized local ACP bridge. It owns no conversation
             // state and starts only after the reader explicitly installs or connects it.
             app.manage(antigravity::AntigravityBridge::default());
+            // Restore the last ACP-reported account models before the provider snapshot is built,
+            // so a restart does not briefly re-offer a model this account already refused.
+            antigravity::load_model_cache(app.handle());
+            antigravity::load_eligibility_cache(app.handle());
             mobile::initialize(app.handle())?;
             named_store::init(app.handle())?;
             settings::initialize(app.handle())?;
@@ -396,6 +401,7 @@ pub fn bindings() -> tauri3_specta::Bindings {
                 named_store::store_clear,
                 named_store::store_reload,
                 automation_prompt::automation_prompt_write,
+                automation_prompt::automation_prompt_read,
                 automation_prompt::read_automation_manifest,
                 project_memory::project_memory_ensure,
                 project_memory::project_memory_append,
@@ -410,12 +416,20 @@ pub fn bindings() -> tauri3_specta::Bindings {
                 provider_quota::provider_quota_cached,
                 provider_quota::provider_quota_clear,
                 provider_quota::openrouter_free_usage,
+                claude::claude_status,
+                claude::claude_adapter_version,
+                claude::claude_login,
+                claude::claude_logout,
+                claude::claude_usage,
                 bridge::gateway_retry_get,
                 bridge::gateway_retry_set,
                 antigravity::antigravity_status,
+                antigravity::antigravity_version,
                 antigravity::antigravity_start,
                 antigravity::antigravity_send,
                 antigravity::antigravity_stop,
+                antigravity::antigravity_save_models,
+                antigravity::antigravity_recheck,
                 lark_cli::lark_cli_status,
                 lark_cli::lark_cli_targets,
                 lark_cli::lark_cli_send,

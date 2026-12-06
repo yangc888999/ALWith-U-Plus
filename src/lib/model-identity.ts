@@ -36,6 +36,34 @@ function invalid(raw: string): ModelIdentity {
   return { kind: "invalid", selectionId: raw, routeId: raw, gatewayId: null, modelId: "" }
 }
 
+
+/**
+ * Decode the opaque gateway value published by the Claude-era adapter.
+ *
+ * Runtime redacts a known provider id anywhere it appears in an outbound config option, so the
+ * adapter sends `gateway:~<base64url(provider)>~<encoded model>`. The session store must see the
+ * ordinary `gateway:<provider>:<model>` spelling every other surface already understands.
+ */
+export function decodeWireModelSelection(value: string): string {
+  if (!value.startsWith("gateway:~")) return value
+  const rest = value.slice("gateway:~".length)
+  const separator = rest.indexOf("~")
+  if (separator <= 0 || separator === rest.length - 1) return value
+  try {
+    const base64 = rest
+      .slice(0, separator)
+      .replace(/-/g, "+")
+      .replace(/_/g, "/")
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4)
+    const bytes = Uint8Array.from(atob(padded), (character) => character.charCodeAt(0))
+    const gatewayId = new TextDecoder().decode(bytes)
+    if (gatewayId === "") return value
+    return `gateway:${encodeURIComponent(gatewayId)}:${rest.slice(separator + 1)}`
+  } catch {
+    return value
+  }
+}
+
 /** Build the canonical picker/session value for a gateway model. */
 export function modelSelectionId(gatewayId: string, modelId: string): string {
   return `gateway:${encodeURIComponent(gatewayId)}:${encodeURIComponent(modelId)}`

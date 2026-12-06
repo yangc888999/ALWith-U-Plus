@@ -193,6 +193,8 @@ struct Inner {
     /// used to paint a red banner next to a button that did nothing.
     managed_error: Option<String>,
     resource_dir: PathBuf,
+    /// The application data directory, used to find the app-owned Claude login.
+    data_dir: PathBuf,
     /// True while the engine is routing through the account-managed provider.
     managed_active: bool,
 }
@@ -365,10 +367,12 @@ impl Providers {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Saved::default(),
             Err(error) => return Err(error.into()),
         };
-        if close_deepseek_by_default(&mut saved)
+        let retired_gemini = drop_retired_gemini(&mut saved);
+        let closed_deepseek = close_deepseek_by_default(&mut saved);
+        if (retired_gemini || closed_deepseek)
             && let Err(error) = persist(&path, &saved)
         {
-            log::warn!("Provider store: could not persist the DeepSeek default close: {error}");
+            log::warn!("Provider store: could not persist the provider migration: {error}");
         }
         // 引擎目录是 GPT 模型的唯一真源，先同步再谈别的：`prepare_merged_catalog` 紧随其后，
         // 它写出的 merged.json 是引擎与四处选择器共用的那份清单。顺序颠倒会让新模型晚一个
@@ -403,6 +407,7 @@ impl Providers {
                 error: None,
                 managed_error: None,
                 resource_dir: app.path().resource_dir()?,
+                data_dir: directory,
                 managed_active,
             }),
             managed,
@@ -433,29 +438,49 @@ impl Inner {
         // Google OAuth lives in the official ACP runtime's Keychain record. The group is only
         // published after that record exists, so a model can never be selected before the reader
         // explicitly connects Google in Settings.
-        if crate::antigravity::signed_in() {
-            custom_providers.push(google_antigravity_provider());
+        if crate::antigravity::inference_available() {
+            custom_providers.push(google_antigravity_provider(
+                self.saved.built_in_model_overrides.get(crate::antigravity::gateway_id()).map(Vec::as_slice),
+            ));
         }
         Snapshot {
             revision: self.saved.revision,
             applied_revision: self.applied_revision,
-            providers: self
-                .saved
-                .credentials
-                .iter()
-                .map(|(id, key)| {
-                    (
-                        id.clone(),
+            providers: {
+                let mut providers: BTreeMap<String, Metadata> = self
+                    .saved
+                    .credentials
+                    .iter()
+                    .map(|(id, key)| {
+                        (
+                            id.clone(),
+                            Metadata {
+                                protocol: key.protocol,
+                                configured: !key.disabled,
+                                disabled: key.disabled,
+                                region: key.region.clone(),
+                                base_url: key.base_url.clone(),
+                            },
+                        )
+                    })
+                    .collect();
+                // A subscription login is a credential owned by the adapter, not a saved API key.
+                // Publishing the same metadata shape keeps every picker and settings tab on the
+                // shared snapshot instead of inventing a second model registry.
+                if crate::claude::signed_in(&self.data_dir) && !providers.contains_key("anthropic") {
+                    providers.insert(
+                        "anthropic".into(),
                         Metadata {
-                            protocol: key.protocol,
-                            configured: !key.disabled,
-                            disabled: key.disabled,
-                            region: key.region.clone(),
-                            base_url: key.base_url.clone(),
+                            protocol: Protocol::Responses,
+                            configured: true,
+                            disabled: false,
+                            region: None,
+                            base_url: Some("https://api.anthropic.com".into()),
                         },
-                    )
-                })
-                .collect(),
+                    );
+                }
+                providers
+            },
             custom_providers,
             managed_providers: self
                 .saved
@@ -488,8 +513,8 @@ impl Inner {
     }
 }
 
-fn google_antigravity_provider() -> PublicCustomProvider {
-    let provider = google_antigravity_custom_provider();
+fn google_antigravity_provider(overrides: Option<&[CustomModel]>) -> PublicCustomProvider {
+    let provider = google_antigravity_custom_provider(overrides);
     PublicCustomProvider {
         id: provider.id,
         name: provider.name,
@@ -500,39 +525,76 @@ fn google_antigravity_provider() -> PublicCustomProvider {
     }
 }
 
-fn google_antigravity_custom_provider() -> CustomProvider {
-    // Unification guard (2026-12-01): Gemini must be a normal provider in the shared router.
+fn google_antigravity_custom_provider(overrides: Option<&[CustomModel]>) -> CustomProvider {
+    build_antigravity_custom_provider(crate::antigravity::gateway_id(), "Antigravity", overrides)
+}
+
+fn build_antigravity_custom_provider(
+    gateway_id: &str, name: &str, overrides: Option<&[CustomModel]>,
+) -> CustomProvider {
+    // Unification guard (2026-12-01): Antigravity must be a normal provider in the shared router.
     // Never give it a vendor API base URL, a separate model picker, or a direct model-call path;
     // the Router replaces `local://google-antigravity-acp` with its own egress and Bearer token.
     let catalog: Value = serde_json::from_str(include_str!("../../src/features/antigravity/catalog.json"))
-        .expect("Gemini catalog must be valid JSON");
+        .expect("Antigravity catalog must be valid JSON");
     let efforts = catalog["efforts"]
         .as_array()
-        .expect("Gemini catalog efforts")
+        .expect("Antigravity catalog efforts")
         .iter()
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect::<Vec<_>>();
     let default_effort = catalog["defaultEffort"].as_str().map(str::to_owned);
-    let default_context_window = catalog["contextWindow"].as_u64();
-    let models = catalog["models"]
-        .as_array()
-        .expect("Gemini catalog models")
-        .iter()
-        .map(|model| CustomModel {
-            label: model["label"].as_str().expect("Gemini model label").to_owned(),
-            api_id: model["id"].as_str().expect("Gemini model id").to_owned(),
-            context_window: model["contextWindow"].as_u64().or(default_context_window),
-            description: Some("Available through Google Antigravity.".into()),
-            reasoning_levels: Some(efforts.clone()),
-            default_reasoning_level: default_effort.clone(),
-            default_reasoning_level_explicit: false,
-            enabled: Some(true),
+    // Read the live catalog, not the bundled JSON: ACP can publish a model (and its label) before
+    // this build ships. `catalog_models()` also narrows the list to the signed-in account.
+    let official_models: Vec<CustomModel> = crate::antigravity::catalog_models()
+        .into_iter()
+        .filter_map(|model| {
+            let slug = model["slug"].as_str()?;
+            let api_id = slug.strip_prefix(&format!("{gateway_id}/")).unwrap_or(slug);
+            Some(CustomModel {
+                label: model["display_name"].as_str().unwrap_or(api_id).to_owned(),
+                api_id: api_id.to_owned(),
+                context_window: model["context_window"].as_u64(),
+                description: model["description"].as_str().map(str::to_owned),
+                reasoning_levels: Some(efforts.clone()),
+                default_reasoning_level: model["default_reasoning_level"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| default_effort.clone()),
+                default_reasoning_level_explicit: false,
+                enabled: Some(true),
+            })
         })
         .collect();
+    // The OAuth runtime owns which upstream models the account may call. Local overrides may
+    // only preserve labels and picker inclusion; ids, windows and efforts stay official. Merge by
+    // id so a model added after the reader last saved the table still appears.
+    let models = match overrides {
+        Some(saved) if !saved.is_empty() => official_models
+            .into_iter()
+            .map(|official| {
+                let Some(saved) = saved.iter().find(|model| model.api_id == official.api_id) else {
+                    return official;
+                };
+                CustomModel {
+                    label: if saved.label.trim().is_empty() { official.label } else { saved.label.clone() },
+                    enabled: saved.enabled,
+                    default_reasoning_level: saved
+                        .default_reasoning_level
+                        .clone()
+                        .filter(|level| !level.trim().is_empty())
+                        .or(official.default_reasoning_level),
+                    default_reasoning_level_explicit: saved.default_reasoning_level_explicit,
+                    ..official
+                }
+            })
+            .collect(),
+        _ => official_models,
+    };
     CustomProvider {
-        id: crate::antigravity::gateway_id().to_owned(),
-        name: "Antigravity".into(),
+        id: gateway_id.to_owned(),
+        name: name.into(),
         icon: None,
         fast_models: Vec::new(),
         base_url: "local://google-antigravity-acp".into(),
@@ -542,6 +604,7 @@ fn google_antigravity_custom_provider() -> CustomProvider {
         api_key: ROUTER_TOKEN.into(),
     }
 }
+
 /// Bundled Codex model catalogs of the built-in providers (their `catalog` resource paths). The adapter
 /// merges them into Codex's own table at app-server start (`CODEX_ACP_MODEL_CATALOGS`), the only point
 /// where Codex reads model metadata.
@@ -573,6 +636,15 @@ fn close_deepseek_by_default(saved: &mut Saved) -> bool {
         credential.disabled = true;
     }
     true
+}
+/// The standalone Gemini provider was retired in favour of Antigravity. A credential or model
+/// override saved under that removed built-in id no longer has a catalog definition, and
+/// reconciliation would reject the whole provider set on it. Drop only that built-in record:
+/// `google-antigravity` is a different provider (and lives in `custom_providers`) and is untouched.
+fn drop_retired_gemini(saved: &mut Saved) -> bool {
+    let credential = saved.credentials.remove("gemini").is_some();
+    let overrides = saved.built_in_model_overrides.remove("gemini").is_some();
+    credential || overrides
 }
 fn definition(id: &str) -> Result<Value, String> {
     catalog().into_iter().find(|v| v["id"] == id).ok_or("Unknown provider".into())
@@ -1026,8 +1098,42 @@ fn update_built_in_models(
     if saved.revision != expected_revision {
         return Err("Provider settings changed in another window; reload and retry".into());
     }
-    if definition(id).is_err() {
+    if definition(id).is_err() && id != crate::antigravity::gateway_id() {
         return Err("Unknown provider".into());
+    }
+    if id == crate::antigravity::gateway_id() {
+        let official = google_antigravity_custom_provider(None).models;
+        if models.len() != official.len() {
+            return Err("Antigravity model catalog is owned by the official ACP".into());
+        }
+        let requested = models.into_iter().map(|model| (model.api_id.clone(), model)).collect::<BTreeMap<_, _>>();
+        let overrides = official
+            .into_iter()
+            .map(|mut model| {
+                let requested =
+                    requested.get(&model.api_id).ok_or("Antigravity model catalog is owned by the official ACP")?;
+                let label = requested.label.trim();
+                if !label.is_empty() {
+                    model.label = label.to_string();
+                }
+                model.enabled = requested.enabled;
+                // A local default effort is the one capability tweak that does not invent a
+                // server capability: it must still be one of the levels the official catalog
+                // publishes for this model. Empty means "follow the official default".
+                let level = requested.default_reasoning_level.as_deref().map(str::trim).unwrap_or("");
+                if !level.is_empty()
+                    && model.reasoning_levels.as_ref().is_some_and(|levels| levels.iter().any(|entry| entry == level))
+                {
+                    model.default_reasoning_level = Some(level.to_string());
+                    model.default_reasoning_level_explicit = requested.default_reasoning_level_explicit;
+                }
+                Ok(model)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let mut next = saved.clone();
+        next.revision = saved.revision.checked_add(1).ok_or("Provider revision exhausted")?;
+        next.built_in_model_overrides.insert(id.to_string(), overrides);
+        return Ok(next);
     }
     let mut ids = BTreeSet::new();
     let models = models
@@ -1121,6 +1227,24 @@ fn persist(path: &std::path::Path, saved: &Saved) -> Result<(), String> {
     let _ = merged_catalog_path(directory);
     Ok(())
 }
+/// Remove a saved credential because another credential mode (a Claude subscription login) took
+/// over. Persisted and revisioned like any other provider edit so reconciliation sees it.
+pub async fn clear_credential(app: &AppHandle, provider_id: &str) -> Result<(), String> {
+    let state = app.state::<Providers>();
+    let mut inner = state.inner.lock().await;
+    if inner.saved.credentials.remove(provider_id).is_none() {
+        return Ok(());
+    }
+    let next = Saved {
+        revision: inner.saved.revision.checked_add(1).ok_or("Provider revision exhausted")?,
+        ..inner.saved.clone()
+    };
+    persist(&state.path, &next)?;
+    inner.saved = next;
+    inner.error = None;
+    Ok(())
+}
+
 #[tauri3_specta::command]
 pub async fn providers_read(state: State<'_, Providers>) -> Result<Snapshot, String> {
     Ok(state.inner.lock().await.snapshot())
@@ -1130,6 +1254,9 @@ pub async fn providers_save(
     app: AppHandle, state: State<'_, Providers>, provider_id: String, input: Option<Input>, expected_revision: u64,
 ) -> Result<Snapshot, String> {
     let runtime = app.state::<crate::runtime::RuntimeState>();
+    // Saving an Anthropic API key is the other credential mode, so it replaces the subscription.
+    let replaces_claude_login = provider_id == "anthropic"
+        && input.as_ref().and_then(|input| input.api_key.as_deref()).is_some_and(|key| !key.trim().is_empty());
     // Persist first, then apply if this moment is safe. Waiting for another session's admission
     // held the settings save command forever (the spinner never stopped); the catalog is
     // independent of that admission and can be persisted immediately. When the runtime is busy,
@@ -1141,6 +1268,9 @@ pub async fn providers_save(
         persist(&state.path, &next)?;
         inner.saved = next;
         inner.error = None;
+    }
+    if replaces_claude_login {
+        crate::claude::forget_for_app(&app)?;
     }
     if admission.is_ok() {
         if let Ok(client) = runtime.current() {
@@ -1362,7 +1492,7 @@ pub fn schedule_apply(app: &AppHandle) {
 /// The providers the runtime should be running right now. A provider the user closed keeps its
 /// credential on disk but is not applied: that is what "关闭不删 KEY" has to mean for the engine,
 /// otherwise the models would stay reachable through a saved key.
-fn desired_providers(saved: &Saved) -> BTreeMap<String, AppliedProvider> {
+fn desired_providers(saved: &Saved, data_dir: &Path) -> BTreeMap<String, AppliedProvider> {
     let mut desired = saved
         .credentials
         .iter()
@@ -1374,11 +1504,29 @@ fn desired_providers(saved: &Saved) -> BTreeMap<String, AppliedProvider> {
             saved.custom_providers.iter().map(|(id, provider)| (id.clone(), AppliedProvider::Custom(provider.clone()))),
         )
         .collect::<BTreeMap<_, _>>();
-    if crate::antigravity::signed_in() {
+    if crate::antigravity::inference_available() {
         desired.insert(
             crate::antigravity::gateway_id().to_owned(),
-            AppliedProvider::Custom(google_antigravity_custom_provider()),
+            AppliedProvider::Custom(google_antigravity_custom_provider(
+                saved.built_in_model_overrides.get(crate::antigravity::gateway_id()).map(Vec::as_slice),
+            )),
         );
+    }
+    // Claude Pro/Max uses an adapter-owned OAuth file instead of a saved API key. It enters the
+    // catalog only while that file exists, and a deliberately closed provider stays closed.
+    if crate::claude::signed_in(data_dir) && !saved.credentials.get("anthropic").is_some_and(|key| key.disabled) {
+        desired.entry("anthropic".to_owned()).or_insert_with(|| {
+            AppliedProvider::BuiltIn(
+                Credential {
+                    api_key: String::new(),
+                    protocol: Protocol::Responses,
+                    region: None,
+                    base_url: None,
+                    disabled: false,
+                },
+                saved.built_in_model_overrides.get("anthropic").cloned(),
+            )
+        });
     }
     desired
 }
@@ -1406,7 +1554,8 @@ async fn reconcile(
 async fn reconcile_target(
     inner: &mut Inner, client: &RuntimeClient, resource_dir: &std::path::Path, catalog_dir: &Path, agent_id: &str,
 ) -> Result<(), String> {
-    let desired = desired_providers(&inner.saved);
+    let data_dir = inner.data_dir.clone();
+    let desired = desired_providers(&inner.saved, &data_dir);
     if inner.applied_revision == Some(inner.saved.revision) && inner.applied == desired {
         return Ok(());
     }
@@ -1495,14 +1644,42 @@ async fn reconcile_target(
             // written by OpenAI-family models. Route them through the local sanitizing proxy,
             // which strips that field and forwards everything else untouched.
             let is_sanitized = definition(id).ok().is_some_and(|d| d["apiType"].as_str() == Some("chat"));
+            // Anthropic is translated by the adapter itself. Sending it through the local Router
+            // would turn the Responses request into an OpenAI call, and a Claude subscription
+            // token would never be used. A non-empty key keeps the API-key path; otherwise the
+            // adapter-owned OAuth file supplies the credential.
+            let is_anthropic = definition(id).ok().is_some_and(|d| d["apiType"].as_str() == Some("anthropic"));
+            let claude_oauth = is_anthropic && bearer_token.trim().is_empty() && crate::claude::signed_in(&data_dir);
             let upstream_base = base_url.as_str().unwrap_or_default().to_string();
             let upstream_token = bearer_token.clone();
             // Threads written before the router existed are bound to their own provider and are
             // still resumed through it, so keep that route alive next to the shared one.
-            let base_url = crate::bridge::router_base_url().unwrap_or_else(|| upstream_base.clone());
+            let route_base = if is_anthropic {
+                upstream_base.clone()
+            } else {
+                crate::bridge::router_base_url().unwrap_or_else(|| upstream_base.clone())
+            };
+            let api_type = if is_anthropic { "anthropic" } else { "openai" };
+            let headers = if is_anthropic {
+                if claude_oauth {
+                    json!({
+                        "x-alwith-anthropic-auth-mode": "oauth",
+                        "x-alwith-anthropic-login": crate::claude::login_path(&data_dir).to_string_lossy(),
+                    })
+                } else {
+                    json!({})
+                }
+            } else {
+                // The Claude-era adapter sends the bare upstream model id to each gateway's base
+                // URL. Every local gateway still points at the one shared bridge, so name the
+                // gateway in a header and let the bridge restore its route (protocol, token,
+                // sanitizer) without encoding it inside the model again.
+                json!({"x-alwith-gateway": runtime_id})
+            };
+            let bearer_meta = if claude_oauth { Value::Null } else { json!(bearer_token) };
             if !already {
-                let result = client.acp_request(agent_id, "providers/set", json!({"providerId":"openai", "apiType":"openai", "baseUrl":base_url,
-                    "_meta":{"codex":{"id":runtime_id,"runtimeId":crate::bridge::ROUTER_ID,"name":name,"mode":"catalog","bearerToken":bearer_token,"config":config}, "alwith":{"models":models}}}), None, None)
+                let result = client.acp_request(agent_id, "providers/set", json!({"providerId":"openai", "apiType":api_type, "baseUrl":route_base, "headers":headers,
+                    "_meta":{"codex":{"id":runtime_id,"runtimeId":crate::bridge::ROUTER_ID,"name":name,"mode":"catalog","bearerToken":bearer_meta,"config":config}, "alwith":{"models":models}}}), None, None)
                     .await;
                 if let Err(error) = result {
                     record_application_error(id, "apply", &error, &mut pending, &mut failures);
@@ -1516,16 +1693,21 @@ async fn reconcile_target(
             // Register the live route only after the adapter accepted the catalog. Registering
             // first used to leave the bridge forwarding to credentials the engine never applied
             // whenever the adapter rejected the request because sessions were busy.
-            if is_sanitized {
-                crate::bridge::register_route(&runtime_id, &upstream_base);
+            if is_anthropic {
+                // The adapter owns this route end to end (Anthropic translation + OAuth refresh).
+                // A Router registration here would intercept the request before that translation.
+            } else {
+                if is_sanitized {
+                    crate::bridge::register_route(&runtime_id, &upstream_base);
+                }
+                // Every gateway is reachable through the one shared provider; the bridge decides where
+                // a turn actually goes from the `<gateway>/<model>` name Codex sends.
+                let protocol = match selected {
+                    AppliedProvider::BuiltIn(key, _) if id == "openrouter" => key.protocol,
+                    _ => Protocol::Responses,
+                };
+                crate::bridge::register_protocol_route(&runtime_id, &upstream_base, &upstream_token, is_sanitized, protocol);
             }
-            // Every gateway is reachable through the one shared provider; the bridge decides where
-            // a turn actually goes from the `<gateway>/<model>` name Codex sends.
-            let protocol = match selected {
-                AppliedProvider::BuiltIn(key, _) if id == "openrouter" => key.protocol,
-                _ => Protocol::Responses,
-            };
-            crate::bridge::register_protocol_route(&runtime_id, &upstream_base, &upstream_token, is_sanitized, protocol);
             if id == crate::antigravity::gateway_id() {
                 crate::antigravity::register_router_route();
             }
@@ -1533,14 +1715,17 @@ async fn reconcile_target(
             // registration alone leaves it "not found". Record a managed block as well.
             // codex 0.164 dropped wire_api = "chat"; the config block only exists so
             // thread/resume can resolve the provider name — actual traffic still goes through the
-            // adapter's runtime registration.
-            let wire_api = "responses";
-            provider_blocks.push(format!(
-                "{MANAGED_MARKER}\n[model_providers.{runtime_id}]\nname = \"{}\"\nbase_url = \"{}\"\nwire_api = \"{wire_api}\"\nexperimental_bearer_token = \"{}\"",
-                escape_toml(name.as_str().unwrap_or_default()),
-                escape_toml(&upstream_base),
-                escape_toml(&bearer_token)
-            ));
+            // adapter's runtime registration. Anthropic is omitted on purpose: its per-session
+            // provider block is a local adapter proxy, not the upstream Messages URL.
+            if !is_anthropic {
+                let wire_api = "responses";
+                provider_blocks.push(format!(
+                    "{MANAGED_MARKER}\n[model_providers.{runtime_id}]\nname = \"{}\"\nbase_url = \"{}\"\nwire_api = \"{wire_api}\"\nexperimental_bearer_token = \"{}\"",
+                    escape_toml(name.as_str().unwrap_or_default()),
+                    escape_toml(&upstream_base),
+                    escape_toml(&bearer_token)
+                ));
+            }
         }
         // The shared provider Codex actually runs on. Its token is a placeholder: the bridge
         // replaces the Authorization header with the token of the vendor the model belongs to.
@@ -1555,6 +1740,16 @@ async fn reconcile_target(
             let result = client.acp_request(agent_id, "providers/disable", json!({"providerId":"openai","_meta":{"codex":{"id":runtime_provider_id(&id)}}}), None, None)
                 .await;
             if let Err(error) = result {
+                // `providers/disable` is intentionally idempotent from ALWith's perspective.
+                // The adapter may already have dropped a logical gateway while the app was
+                // restarting or rebuilding its catalog. Treat that exact absence as a completed
+                // removal; otherwise `schedule_apply` retries the same no-op every three
+                // seconds, burns CPU and continually re-publishes stale provider state.
+                if provider_already_absent(&error) {
+                    log::info!("Provider catalog: provider={id} was already absent during removal");
+                    inner.applied.remove(&id);
+                    continue;
+                }
                 record_application_error(&id, "remove", &error, &mut pending, &mut failures);
                 continue;
             }
@@ -1562,6 +1757,9 @@ async fn reconcile_target(
         }
         Ok(())
     }.await;
+    if let Err(error) = &outcome {
+        log::warn!("Provider apply failed: {error}");
+    }
     inner.error = outcome.err().or_else(|| (!failures.is_empty()).then(|| failures.join("; ")));
     if inner.error.is_none()
         && !pending
@@ -1587,7 +1785,7 @@ async fn reconcile_target(
     }
 }
 
-const PROVIDERS_PENDING: &str = "Provider settings are pending; waiting for affected sessions to finish";
+pub(crate) const PROVIDERS_PENDING: &str = "Provider settings are pending; waiting for affected sessions to finish";
 
 /// Marker that owns the `[model_providers.*]` blocks ALWith writes into config.toml.
 const MANAGED_MARKER: &str = "# managed by ALWith";
@@ -2044,6 +2242,12 @@ fn record_application_error(
     } else {
         failures.push(format!("Provider {id} could not {operation} ({}); retry to apply saved settings", error.code));
     }
+}
+
+/// The adapter rejects a second removal once it has already discarded that gateway.  A retry
+/// cannot make that state more correct, so acknowledge it locally and converge the applied map.
+fn provider_already_absent(error: &ResponseError) -> bool {
+    error.code == -32603 && error.message.contains("model provider") && error.message.contains("no longer configured")
 }
 
 /// Preserve saved IDs while encoding custom IDs without collisions for the adapter's [a-z0-9-]+ grammar.
@@ -2652,10 +2856,10 @@ fn merged_catalog(app_data: &std::path::Path) -> Option<Value> {
             entries.push(template);
         }
     }
-    // Gemini is supplied by the local official ACP runtime rather than an API key. Keep its
+    // Antigravity is supplied by the local official ACP runtime rather than an API key. Keep its
     // identity in the engine catalog at boot; the public provider snapshot is still gated on a
     // confirmed Google sign-in, so this never exposes a selectable model prematurely.
-    if crate::antigravity::signed_in() {
+    if crate::antigravity::inference_available() {
         for entry in crate::antigravity::catalog_models() {
             let Some(slug) = entry.get("slug").and_then(Value::as_str) else { continue };
             if seen.insert(slug.to_owned()) {
@@ -3504,6 +3708,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn retiring_standalone_gemini_preserves_antigravity_and_is_idempotent() {
+        let mut saved = Saved::default();
+        saved.credentials.insert(
+            "gemini".into(),
+            Credential {
+                api_key: "old-google-key".into(),
+                protocol: Protocol::Responses,
+                region: None,
+                base_url: None,
+                disabled: false,
+            },
+        );
+        saved.built_in_model_overrides.insert(
+            "gemini".into(),
+            vec![CustomModel {
+                label: "Gemini 3.5 Flash".into(),
+                api_id: "gemini-3.5-flash".into(),
+                context_window: None,
+                description: None,
+                reasoning_levels: None,
+                default_reasoning_level: None,
+                default_reasoning_level_explicit: false,
+                enabled: Some(true),
+            }],
+        );
+        saved.custom_providers.insert(
+            "google-antigravity".into(),
+            CustomProvider {
+                id: "google-antigravity".into(),
+                name: "Antigravity".into(),
+                icon: None,
+                fast_models: Vec::new(),
+                base_url: "local://google-antigravity-acp".into(),
+                models: Vec::new(),
+                api_key: "alwith-router".into(),
+            },
+        );
+
+        assert!(drop_retired_gemini(&mut saved));
+        assert!(!saved.credentials.contains_key("gemini"));
+        assert!(!saved.built_in_model_overrides.contains_key("gemini"));
+        assert!(saved.custom_providers.contains_key("google-antigravity"));
+        assert!(!drop_retired_gemini(&mut saved));
+    }
+
+    #[test]
     fn macos_proxy_uses_the_enabled_https_endpoint() {
         let output = r#"
 <dictionary> {
@@ -3831,6 +4081,7 @@ mod tests {
             error: None,
             managed_error: None,
             resource_dir: PathBuf::from("/"),
+            data_dir: PathBuf::from("/"),
             managed_active: false,
         };
         let public = serde_json::to_string(&inner.snapshot()).unwrap();
@@ -3870,12 +4121,13 @@ mod tests {
             error: None,
             managed_error: None,
             resource_dir: PathBuf::from("/"),
+            data_dir: PathBuf::from("/"),
             managed_active: false,
         };
         let snapshot = inner.snapshot();
         assert!(!snapshot.providers["deepseek"].configured);
         assert!(snapshot.providers["deepseek"].disabled);
-        assert!(!desired_providers(&inner.saved).contains_key("deepseek"));
+        assert!(!desired_providers(&inner.saved, &inner.data_dir).contains_key("deepseek"));
 
         // Re-enable is the same flag the other way round; the key is still there.
         let reopened = update(
@@ -3968,6 +4220,7 @@ mod tests {
                     error: None,
                     managed_error: None,
                     resource_dir: PathBuf::from("/"),
+                    data_dir: PathBuf::from("/"),
                     managed_active: false
                 }
                 .snapshot()
@@ -4010,6 +4263,7 @@ mod tests {
                     error: None,
                     managed_error: None,
                     resource_dir: PathBuf::from("/"),
+                    data_dir: PathBuf::from("/"),
                     managed_active: false
                 }
                 .snapshot()
@@ -4248,6 +4502,7 @@ mod tests {
             error: None,
             managed_error: None,
             resource_dir: PathBuf::from("/"),
+            data_dir: PathBuf::from("/"),
             managed_active: false,
         };
         reconcile_test(&mut inner, &client).await.unwrap();
@@ -4288,6 +4543,7 @@ mod tests {
             error: None,
             managed_error: None,
             resource_dir: PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/resources")),
+            data_dir: PathBuf::from("/"),
             managed_active: false,
         }
     }
@@ -4446,6 +4702,17 @@ mod tests {
         assert!(!application_pending(&failures[0]));
     }
 
+    #[test]
+    fn an_already_removed_gateway_converges_without_a_retry_loop() {
+        let absent = ResponseError::new(
+            -32603,
+            "Internal error: Could not change the session provider: This chat uses model provider “gemini”, which is no longer configured.",
+        );
+        let unrelated = ResponseError::new(-32603, "Internal error: credential rejected");
+        assert!(provider_already_absent(&absent));
+        assert!(!provider_already_absent(&unrelated));
+    }
+
     #[tokio::test]
     async fn failed_apply_is_not_acknowledged_and_can_retry_without_exposing_private_error() {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -4464,6 +4731,47 @@ mod tests {
         reconcile_test(&mut inner, &client).await.unwrap();
         assert_eq!(calls.lock().unwrap().last().unwrap()["params"]["method"], "providers/disable");
         assert!(inner.applied.is_empty());
+    }
+
+    #[tokio::test]
+    async fn claude_subscription_registers_an_adapter_anthropic_gateway() {
+        use std::sync::atomic::AtomicBool;
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("claude-login.json"),
+            json!({
+                "access": "test-access",
+                "refresh": "test-refresh",
+                "expires": 9_999_999_999_999i64,
+                "email": "reader@example.com",
+                "plan": "max"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut inner = pending_provider();
+        inner.saved.credentials.clear();
+        inner.data_dir = directory.path().to_path_buf();
+        let (client, calls) = fake_runtime(Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        reconcile_test(&mut inner, &client).await.unwrap();
+        let snapshot = inner.snapshot();
+        assert!(snapshot.providers["anthropic"].configured);
+        assert_eq!(snapshot.built_in_models["anthropic"][0].api_id, "claude-opus-5-5");
+        let recorded = calls.lock().unwrap();
+        let set = recorded
+            .iter()
+            .find(|call| call["params"]["method"] == "providers/set")
+            .expect("Anthropic gateway reaches the adapter");
+        let params = &set["params"]["params"];
+        assert_eq!(params["apiType"], "anthropic");
+        assert_eq!(params["baseUrl"], "https://api.anthropic.com");
+        assert_eq!(params["headers"]["x-alwith-anthropic-auth-mode"], "oauth");
+        assert_eq!(
+            params["headers"]["x-alwith-anthropic-login"],
+            directory.path().join("claude-login.json").to_string_lossy().as_ref()
+        );
+        assert!(params["_meta"]["codex"]["bearerToken"].is_null());
+        assert_eq!(params["_meta"]["codex"]["id"], "anthropic");
     }
 
     #[tokio::test]
@@ -4502,6 +4810,7 @@ mod tests {
             error: None,
             managed_error: None,
             resource_dir: PathBuf::from("/"),
+            data_dir: PathBuf::from("/"),
             managed_active: false,
         };
         reconcile_test(&mut inner, &client).await.unwrap();
@@ -5590,7 +5899,7 @@ mod merged_catalog_tests {
 
     #[test]
     fn antigravity_catalog_carries_claude_and_per_model_context_windows() {
-        let provider = google_antigravity_custom_provider();
+        let provider = google_antigravity_custom_provider(None);
         let ids: Vec<&str> = provider.models.iter().map(|model| model.api_id.as_str()).collect();
         assert!(ids.contains(&"claude-opus-5-5"));
         assert!(ids.contains(&"claude-sonnet-5-5"));
@@ -5598,6 +5907,29 @@ mod merged_catalog_tests {
         let opus = provider.models.iter().find(|model| model.api_id == "claude-opus-5-5").unwrap();
         assert_eq!(opus.context_window, Some(1_000_000));
         let neon = provider.models.iter().find(|model| model.api_id == "gemini-4-neon").unwrap();
-        assert_eq!(neon.context_window, Some(128_000));
+        assert_eq!(neon.context_window, Some(512_000));
+    }
+
+    #[test]
+    fn antigravity_overrides_only_label_and_picker_state() {
+        let official = google_antigravity_custom_provider(None).models;
+        let mut forged = official.clone();
+        forged[0].api_id = "forged-model".into();
+        assert!(update_built_in_models(&Saved::default(), crate::antigravity::gateway_id(), forged, 0).is_err());
+
+        let mut requested = official.clone();
+        requested[0].label = "My local name".into();
+        requested[0].context_window = Some(1);
+        requested[0].enabled = Some(false);
+        requested[0].default_reasoning_level = Some("low".into());
+        requested[0].default_reasoning_level_explicit = true;
+        let saved = update_built_in_models(&Saved::default(), crate::antigravity::gateway_id(), requested, 0).unwrap();
+        let applied = saved.built_in_model_overrides.get(crate::antigravity::gateway_id()).unwrap();
+        let model = applied.iter().find(|model| model.api_id == official[0].api_id).unwrap();
+        assert_eq!(model.label, "My local name");
+        assert_eq!(model.context_window, official[0].context_window);
+        assert_eq!(model.enabled, Some(false));
+        assert_eq!(model.default_reasoning_level.as_deref(), Some("low"));
+        assert!(model.default_reasoning_level_explicit);
     }
 }

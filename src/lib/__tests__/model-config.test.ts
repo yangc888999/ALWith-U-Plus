@@ -340,9 +340,9 @@ test("the session parser keeps the integrated group first and the effort ladder 
   expect(sol).toMatchObject({ id: SOL, label: "6.1 Sol", efforts: ["low", "medium"], defaultEffort: "medium" })
 })
 
-test("a flat (ungrouped) model select is not mistaken for the integrated group", () => {
-  // The adapter always publishes groups; a flat select would have no group identity, so it must
-  // not be read as 「the engine published ChatGPT and nothing else」.
+test("a flat (ungrouped) model select is treated as the integrated ChatGPT group", () => {
+  // The Claude-era adapter publishes a flat list when no gateway groups are registered; it is
+  // still the native ChatGPT catalog and must remain available to model consumers.
   const flat = [
     {
       configId: "model",
@@ -354,8 +354,8 @@ test("a flat (ungrouped) model select is not mistaken for the integrated group",
     } as unknown as acp.SessionConfigOption
   ]
 
-  expect(sessionModelGroups(flat)).toEqual([])
-  expect(sessionModelEntries(flat)).toEqual([])
+  expect(sessionModelGroups(flat).map((group) => group.id)).toEqual(["chatgpt"])
+  expect(sessionModelEntries(flat).map((model) => model.id)).toEqual(["a"])
 })
 
 test("resolving a config is read-only: nothing is written back to storage", () => {

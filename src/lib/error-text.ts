@@ -17,6 +17,10 @@ type Rule = {
 
 const RULES: Rule[] = [
   { match: /bridge_upstream_timeout/i, key: "error.providerConnectionTimedOut" },
+  {
+    match: /^只支持读取 markdown 或文本文件$/i,
+    key: "error.automationReadFileUnsupported"
+  },
   // The native fs plugin opens a directory and macOS refuses with EPERM: the folder carries a
   // com.apple.macl mark (created by another app), so macOS grants only its creator access. The
   // reader can fix it in System Settings, so name that remedy instead of the raw os error line.
@@ -82,6 +86,9 @@ const RULES: Rule[] = [
     values: (match) => ({ value: match[1] })
   },
   {
+    // Antigravity's local ACP runtime answers a missing/expired Google sign-in with this bare
+    // sentence. It is not a ChatGPT credential failure: name the provider the reader must sign in
+    // to, otherwise the account menu sends them to the wrong login.
     match: /\bAuthentication required\b/i,
     key: "error.authenticationRequired"
   },
@@ -496,12 +503,13 @@ const RULES: Rule[] = [
     // Antigravity returns this 400 as an executor failure; the bridge tags it so it survives the
     // generic ACP stream error. Name the region limit instead of telling the reader to retry a
     // connection that will fail identically from this location.
-    match: /antigravity_region_unsupported|User location is not supported for the API use/i,
+    match:
+      /antigravity_region_unsupported|User location is not supported for the API use|not currently available in your location/i,
     key: "error.antigravityRegion"
   },
-  { match: /antigravity_busy|Two Antigravity turns|Gemini 同时只能运行/i, key: "error.antigravityBusy" },
+  { match: /antigravity_busy|Two Antigravity turns|(?:Gemini|Antigravity) 同时只能运行/i, key: "error.antigravityBusy" },
   {
-    match: /antigravity_sign_in_required|Sign in to Google in Settings|设置 → 大模型 → Google Antigravity/i,
+    match: /antigravity_sign_in_required|Sign in to Google in Settings|设置 → 大模型 → (?:Google )?Antigravity/i,
     key: "error.antigravitySignIn"
   },
   { match: /antigravity_model_invalid|This Antigravity model is not available/i, key: "error.antigravityModelInvalid" },

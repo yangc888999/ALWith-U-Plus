@@ -1,24 +1,39 @@
-import { Building2, RefreshCwIcon } from "lucide-react"
+import { Building2, RefreshCwIcon, Trash2Icon, Zap } from "lucide-react"
 import { useState, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from "@/components/alwith-ui/select"
+import { commands } from "@/bindings"
 import { useEnterpriseLogin } from "@/features/auth/use-enterprise-login"
-import { companyModelReasoningSnapshot, subscribeCompanyModelReasoning } from "@/lib/company-model-config"
-import { companyModelLabel, setCompanyModelDisplayName, useCompanyModelDisplayName } from "@/lib/company-display-name"
+import {
+  companyModelReasoningSnapshot,
+  setCompanyModelReasoning,
+  subscribeCompanyModelReasoning,
+  type CompanyReasoningLevel
+} from "@/lib/company-model-config"
 import { describeError } from "@/lib/error-text"
 import { applyProvidersWhenIdle, loadProviders, type CustomProvider } from "@/lib/providers"
 import { openSettingsWindow } from "@/lib/window-manager"
 
 import { ComponentStatusPill } from "./component-card-parts"
-import { CompanyReasoningRow } from "./company-reasoning-row"
-import { SettingRow, SettingsCard, SettingsDetails } from "./shared"
+import { SettingRow, SettingsDetails } from "./shared"
 
 /** The tab id the company provider uses while no account has issued one yet. */
 export const COMPANY_PROVIDER_TAB = "__company__"
+
+const COMPANY_MODEL_TABLE_GRID =
+  "grid grid-cols-[minmax(14rem,1fr)_7rem_3rem_3.25rem_2.5rem] items-center gap-x-3"
+const COMPANY_MODEL_TABLE_MIN_WIDTH = "min-w-[34rem]"
 
 /**
  * The company channel as a first-class provider card.
@@ -29,35 +44,21 @@ export const COMPANY_PROVIDER_TAB = "__company__"
  * expired token, so "a provider exists" used to keep showing 已登录 after the login had dropped.
  * The only editable part is the default thinking level, a property of the models below it.
  *
- * Layout follows the DeepSeek provider card: a titled card, a collapsible connection section and
- * a compact model table. The company account owns the rows; only the display name and default
- * thinking level are local preferences.
+ * Layout follows the provider cards: a titled card, a collapsible account section and a compact
+ * model table. The company account owns every model field; only the default thinking level is a
+ * local preference.
  */
 export function CompanyProviderCard({ provider }: { provider: CustomProvider | null }) {
   const { t } = useTranslation()
   const login = useEnterpriseLogin()
-  const displayName = useCompanyModelDisplayName()
-  /** null until the user types, so 保存 can drop back to the stored value after a save. */
-  const [draft, setDraft] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const reasoning = useSyncExternalStore(
     subscribeCompanyModelReasoning,
     companyModelReasoningSnapshot,
     companyModelReasoningSnapshot
   )
-  const name = companyModelLabel(provider?.name?.trim() || t("provider.companyName"))
+  const name = provider?.name?.trim() || t("provider.companyName")
   const models = provider?.models ?? []
-  // The name is a form field with a button, not a live-typing broadcast: every keystroke used to
-  // rewrite the channel name in the sidebar, the picker and the model table at once. A save makes
-  // the change one deliberate act, which is also how the other cards behave (see 保存配置).
-  const pendingName = draft ?? displayName
-  const nameDirty = pendingName.trim() !== displayName
-  const saveName = (): void => {
-    if (!nameDirty) return
-    setCompanyModelDisplayName(pendingName)
-    setDraft(null)
-    toast.success(t("provider.companyDisplayNameSaved"))
-  }
 
   // The native layer owns the gateway session and is the only judge (see `enterpriseSignedIn`).
   // The account service used to be consulted as a second opinion, and its stale record — it does
@@ -65,6 +66,12 @@ export function CompanyProviderCard({ provider }: { provider: CustomProvider | n
   const signedIn = login.authorized
   const needsLogin = !login.checking && !signedIn
   const expired = login.renewal !== null && (login.renewal.requires_login || login.renewal.error !== null)
+  const changeReasoning = (level: CompanyReasoningLevel): void => {
+    setCompanyModelReasoning(level)
+    void commands
+      .setCompanyModelReasoning({ level })
+      .catch((failure: unknown) => console.error("[company-model] push failed", failure))
+  }
 
   const state = login.checking
     ? t("provider.companyChecking")
@@ -100,13 +107,16 @@ export function CompanyProviderCard({ provider }: { provider: CustomProvider | n
   }
 
   return (
-    <SettingsCard
-      title={name}
-      desc={t("provider.companyModelsHint", { count: models.length })}
-      icon={<Building2 className="size-4 shrink-0" />}
-      action={<ComponentStatusPill ok={signedIn} busy={login.checking} label={shortState} />}
-    >
-      <div className="space-y-4" data-testid="company-provider-card" data-surface="card">
+    <div className="@container/provider space-y-5 rounded-xl border p-5" data-testid="company-provider-card" data-surface="provider">
+      <div className="flex flex-wrap items-center gap-3">
+        <Building2 className="size-6 shrink-0" />
+        <div className="min-w-0 flex-1">
+          <h3 className="text-sm font-medium">{name}</h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">{t("provider.companyModelsHint", { count: models.length })}</p>
+        </div>
+        <ComponentStatusPill ok={signedIn} busy={login.checking} label={shortState} />
+      </div>
+      <div className="space-y-4">
         <SettingsDetails summary={t("provider.companyConnection")} open={needsLogin}>
           <SettingRow
             title={t("provider.companyAccount")}
@@ -149,60 +159,71 @@ export function CompanyProviderCard({ provider }: { provider: CustomProvider | n
                   {t("provider.syncModels")}
                 </Button>
               </div>
-              <div className="overflow-hidden rounded-xl border border-border/60">
-                <div className="hidden items-center gap-3 border-b border-border/50 px-3 py-2 text-[11px] font-medium text-muted-foreground @min-[34rem]/settings-card:grid @min-[34rem]/settings-card:grid-cols-[minmax(0,1fr)_7rem_5rem]">
-                  <span>{t("provider.columnName")}</span>
-                  <span>{t("provider.companyContext")}</span>
-                  <span>{t("provider.columnEffort")}</span>
-                </div>
-                {models.length === 0 ? (
-                  <p className="px-3 py-4 text-center text-xs text-muted-foreground" role="status">
-                    {t("provider.companyModelEmpty")}
-                  </p>
-                ) : (
-                  models.map((model) => (
-                    <div
-                      key={model.api_id}
-                      className="grid items-center gap-3 border-t border-border/50 px-3 py-2.5 first:border-t-0 @min-[34rem]/settings-card:grid-cols-[minmax(0,1fr)_7rem_5rem]"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm">{model.label}</p>
-                        <p className="truncate font-mono text-[11px] text-muted-foreground">{model.api_id}</p>
+              <div className="overflow-x-auto rounded-xl border border-border/60">
+                <div className={COMPANY_MODEL_TABLE_MIN_WIDTH}>
+                  <div
+                    className={`${COMPANY_MODEL_TABLE_GRID} border-b border-border/50 bg-muted/20 px-3 py-2 text-[11px] font-medium text-muted-foreground`}
+                  >
+                    <span>{t("provider.columnName")}</span>
+                    <span>{t("provider.columnEffort")}</span>
+                    <span className="text-center">{t("provider.columnFast")}</span>
+                    <span className="text-center">{t("provider.columnEnabled")}</span>
+                    <span className="text-center">{t("provider.columnDelete")}</span>
+                  </div>
+                  {models.length === 0 ? (
+                    <p className="px-3 py-4 text-center text-xs text-muted-foreground" role="status">
+                      {t("provider.companyModelEmpty")}
+                    </p>
+                  ) : (
+                    models.map((model) => (
+                      <div
+                        key={model.api_id}
+                        className={`${COMPANY_MODEL_TABLE_GRID} border-t border-border/50 px-3 py-2.5 first:border-t-0`}
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm">{model.label}</p>
+                          <span className="sr-only">{model.api_id}</span>
+                        </div>
+                        <Select
+                          value={reasoning.reasoningLevel}
+                          onValueChange={(value) => changeReasoning((value ?? "max") as CompanyReasoningLevel)}
+                        >
+                          <SelectTrigger className="h-8 w-full min-w-0 text-xs" aria-label={t("companyModel.reasoningLabel")}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="low">{t("companyModel.levels.low")}</SelectItem>
+                            <SelectItem value="high">{t("companyModel.levels.high")}</SelectItem>
+                            <SelectItem value="max">{t("companyModel.levels.max")}</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <Zap
+                          className="size-4 justify-self-center text-muted-foreground/45"
+                          aria-label={t("provider.modelFastMode")}
+                          aria-disabled="true"
+                        />
+                        <Switch
+                          checked
+                          disabled
+                          aria-label={t("provider.modelEnabled")}
+                          title={t("provider.companyModelManaged")}
+                          className="justify-self-center opacity-55"
+                        />
+                        <Trash2Icon
+                          className="size-4 justify-self-center text-muted-foreground/45"
+                          aria-label={t("provider.removeModel")}
+                          aria-disabled="true"
+                        />
                       </div>
-                      <span className="text-xs text-muted-foreground">
-                        {typeof model.contextWindow === "number" && model.contextWindow > 0
-                          ? t("provider.companyWindow", { tokens: Math.round(model.contextWindow / 1000) })
-                          : "—"}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {t(`companyModel.levels.${reasoning.reasoningLevel}`)}
-                      </span>
-                    </div>
-                  ))
-                )}
+                    ))
+                  )}
+                </div>
               </div>
             </section>
-            <SettingRow title={t("provider.companyDisplayName")} aligned>
-              <div className="flex w-full items-center gap-2">
-                <Input
-                  id="company-model-display-name"
-                  className="min-w-0 flex-1"
-                  value={pendingName}
-                  placeholder={t("provider.companyName")}
-                  onChange={(event) => setDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") saveName()
-                  }}
-                />
-                <Button className="rounded-sm" disabled={!nameDirty} onClick={saveName}>
-                  {t("provider.companyDisplayNameSave")}
-                </Button>
-              </div>
-            </SettingRow>
-            <CompanyReasoningRow />
+            <p className="text-xs leading-5 text-muted-foreground">{t("companyModel.note")}</p>
           </>
         )}
       </div>
-    </SettingsCard>
+    </div>
   )
 }

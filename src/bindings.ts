@@ -28,6 +28,13 @@ export const commands = {
   automationPromptWrite: (args: { cwd: string; path: string; content: string }): Promise<null> =>
     __t3Invoke<null>("automation_prompt_write", args),
   /**
+   *  Reads the task's Markdown prompt with the same path and size contract as the writer. The
+   *  generic `read_text_file` command has a different 256 KiB/document-extension policy, so using it
+   *  here made a valid 300 KiB prompt fail with "只支持读取 markdown 或文本文件" at run time.
+   */
+  automationPromptRead: (args: { cwd: string; path: string }): Promise<string> =>
+    __t3Invoke<string>("automation_prompt_read", args),
+  /**
    *  Reads this run's Lark result manifest without widening `read_text_file`'s role/document allowlist.
    *
    *  The path is built here from the workspace and the validated run id, so the renderer cannot ask
@@ -88,6 +95,15 @@ export const commands = {
    *  Local `:free` usage; no `AppHandle`, because `bridge` needs it off the request path.
    */
   openrouterFreeUsage: (): Promise<FreeUsage_Serialize> => __t3Invoke<FreeUsage_Serialize>("openrouter_free_usage"),
+  claudeStatus: (): Promise<ClaudeStatus_Serialize> => __t3Invoke<ClaudeStatus_Serialize>("claude_status"),
+  /**
+   *  The bundled ACP adapter that carries Claude subscription traffic. Its version is part of the
+   *  core runtime story, like the Codex CLI version, so 关于 can show which adapter is running.
+   */
+  claudeAdapterVersion: (): Promise<string> => __t3Invoke<string>("claude_adapter_version"),
+  claudeLogin: (): Promise<ClaudeStatus_Serialize> => __t3Invoke<ClaudeStatus_Serialize>("claude_login"),
+  claudeLogout: (): Promise<ClaudeStatus_Serialize> => __t3Invoke<ClaudeStatus_Serialize>("claude_logout"),
+  claudeUsage: (): Promise<ClaudeUsage_Serialize> => __t3Invoke<ClaudeUsage_Serialize>("claude_usage"),
   /**
    *  The UI-facing reader for the same switch. Named apart from the plain accessor above because a
    *  tauri command and a plain function cannot share a name in one module.
@@ -103,9 +119,22 @@ export const commands = {
    */
   antigravityStatus: (): Promise<AntigravityStatus_Serialize> =>
     __t3Invoke<AntigravityStatus_Serialize>("antigravity_status"),
+  /**
+   *  Version of the ACP runtime that the next turn will use. The installed CLI updates on Google's
+   *  cadence; showing the bundled fallback's version after it has been replaced would mislead 关于.
+   */
+  antigravityVersion: (): Promise<string> => __t3Invoke<string>("antigravity_version"),
   antigravityStart: (): Promise<null> => __t3Invoke<null>("antigravity_start"),
   antigravitySend: (args: { message: string }): Promise<null> => __t3Invoke<null>("antigravity_send", args),
   antigravityStop: (): Promise<null> => __t3Invoke<null>("antigravity_stop"),
+  antigravitySaveModels: (args: { models: string[] }): Promise<null> =>
+    __t3Invoke<null>("antigravity_save_models", args),
+  /**
+   *  Clears the local eligibility gate after the reader changes region, proxy, or plan. The official
+   *  runtime remains the only authority; if the next prompt is refused, the gate is persisted again.
+   */
+  antigravityRecheck: (): Promise<AntigravityStatus_Serialize> =>
+    __t3Invoke<AntigravityStatus_Serialize>("antigravity_recheck"),
   larkCliStatus: (): Promise<LarkCliStatus_Serialize> => __t3Invoke<LarkCliStatus_Serialize>("lark_cli_status"),
   larkCliTargets: (args: { kind: string; query: string }): Promise<LarkTarget[]> =>
     __t3Invoke<LarkTarget[]>("lark_cli_targets", args),
@@ -874,6 +903,7 @@ export type CommandErrors = {
   storeClear: string
   storeReload: string
   automationPromptWrite: string
+  automationPromptRead: string
   readAutomationManifest: string
   projectMemoryEnsure: string
   projectMemoryAppend: string
@@ -888,12 +918,20 @@ export type CommandErrors = {
   providerQuotaCached: string
   providerQuotaClear: string
   openrouterFreeUsage: string
+  claudeStatus: string
+  claudeAdapterVersion: string
+  claudeLogin: string
+  claudeLogout: string
+  claudeUsage: string
   gatewayRetryGet: never
   gatewayRetrySet: never
   antigravityStatus: never
+  antigravityVersion: string
   antigravityStart: string
   antigravitySend: string
   antigravityStop: string
+  antigravitySaveModels: string
+  antigravityRecheck: never
   larkCliStatus: string
   larkCliTargets: string
   larkCliSend: string
@@ -1307,6 +1345,18 @@ export type AntigravityStatus_Deserialize = {
   signedIn: boolean
   authType?: string | null
   accountEmail?: string | null
+  /**
+   *  True once the account's real model list has been detected and cached. The UI uses this to
+   *  run one background detection after a fresh install or an account switch.
+   */
+  modelsKnown: boolean
+  /**
+   *  True when the official runtime has definitively refused prompts for this account/location.
+   *  Sign-in and model discovery can both succeed in this state, so the picker must use this
+   *  field rather than `signed_in` alone.
+   */
+  inferenceBlocked: boolean
+  blockedReason?: string | null
 }
 
 /**
@@ -1321,6 +1371,18 @@ export type AntigravityStatus_Serialize = {
   signedIn: boolean
   authType: string | null
   accountEmail: string | null
+  /**
+   *  True once the account's real model list has been detected and cached. The UI uses this to
+   *  run one background detection after a fresh install or an account switch.
+   */
+  modelsKnown: boolean
+  /**
+   *  True when the official runtime has definitively refused prompts for this account/location.
+   *  Sign-in and model discovery can both succeed in this state, so the picker must use this
+   *  field rather than `signed_in` alone.
+   */
+  inferenceBlocked: boolean
+  blockedReason: string | null
 }
 
 export type AppInfo = AppInfo_Serialize | AppInfo_Deserialize
@@ -1446,6 +1508,48 @@ export type CheckFailureReason =
   /**  A release was published but this build cannot use it (missing signature or filename). */
   | "invalidRelease"
   | "unknown"
+
+export type ClaudeStatus = ClaudeStatus_Serialize | ClaudeStatus_Deserialize
+
+export type ClaudeStatus_Deserialize = {
+  signedIn: boolean
+  email?: string | null
+  plan?: string | null
+}
+
+export type ClaudeStatus_Serialize = {
+  signedIn: boolean
+  email: string | null
+  plan: string | null
+}
+
+export type ClaudeUsage = ClaudeUsage_Serialize | ClaudeUsage_Deserialize
+
+export type ClaudeUsageWindow = ClaudeUsageWindow_Serialize | ClaudeUsageWindow_Deserialize
+
+export type ClaudeUsageWindow_Deserialize = {
+  label?: string | null
+  usedPercent: number
+  windowDurationMins?: number | null
+  /**  Unix seconds. */
+  resetsAt?: number | null
+}
+
+export type ClaudeUsageWindow_Serialize = {
+  label: string | null
+  usedPercent: number
+  windowDurationMins: number | null
+  /**  Unix seconds. */
+  resetsAt: number | null
+}
+
+export type ClaudeUsage_Deserialize = {
+  windows: ClaudeUsageWindow_Deserialize[]
+}
+
+export type ClaudeUsage_Serialize = {
+  windows: ClaudeUsageWindow_Serialize[]
+}
 
 export type CloseTab = null
 
