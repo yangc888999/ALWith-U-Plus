@@ -63,6 +63,14 @@ test("right-clicking a waiting user message offers recall", () => {
   expect(screen.getByRole("dialog", { name: "Recall message" })).toBeInTheDocument()
 })
 
+test("the recall dialog can always be dismissed with Cancel", () => {
+  const message = renderChat()
+  fireEvent.contextMenu(message, { button: 2 })
+  fireEvent.click(screen.getByRole("menuitem", { name: "Recall message" }))
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+  expect(screen.queryByRole("dialog", { name: "Recall message" })).toBeNull()
+})
+
 test("right-clicking a message whose reply started shows the model-busy toast", () => {
   const message = renderChat(true)
   fireEvent.contextMenu(message, { button: 2 })

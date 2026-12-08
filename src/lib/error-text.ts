@@ -519,6 +519,13 @@ const RULES: Rule[] = [
   { match: /antigravity_tool_protocol|invalid tool call/i, key: "error.antigravityToolProtocol" },
   { match: /antigravity_error/i, key: "error.antigravityError" },
   {
+    // Rollout projection can lose the latest turn after a malformed JSONL row. The replay path
+    // quarantines the bad line and retries; if it still fails, name the corruption instead of
+    // showing the engine's English "Latest turn is not mounted".
+    match: /latest turn is not mounted|durable rollout shrank before projection|malformed rollout line/i,
+    key: "error.projectionCorrupt"
+  },
+  {
     match: /stream disconnected|unexpected end of stream|connection reset by peer|error decoding response body/i,
     key: "error.streamInterrupted"
   },

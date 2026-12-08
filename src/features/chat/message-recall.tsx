@@ -40,9 +40,21 @@ export function MessageRecall({
   const connected = useStore(client.store, (state) => state.connection === "ready")
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
+  const openRef = useRef(open)
   const anchor = useRef<MessageRecallAnchor | null>(null)
   const cancelWait = useRef<(() => void) | null>(null)
   const { t } = useTranslation()
+
+  useEffect(() => {
+    openRef.current = open
+    if (open) return
+    // Closing must always win, including while a recall is waiting for the engine to settle.
+    // The previous guard left every close affordance (X, Esc, Cancel) inert once a retry hung,
+    // which is exactly the frozen modal in the Feishu report.
+    cancelWait.current?.()
+    cancelWait.current = null
+    setBusy(false)
+  }, [open])
 
   useEffect(() => {
     anchor.current = session === undefined || messageId === null ? null : messageRecallAnchor(session, messageId)
@@ -121,11 +133,13 @@ export function MessageRecall({
         return
       }
       const result = await client.retractMessage(sessionId, status.turnId, status.message.id)
+      if (!openRef.current) return
       restoreRecalledDraft(sessionId, draft)
       onOpenChange(false)
       if (result.replayed) toast.success(t("chat.recallSuccess"))
       else toast.warning(t("chat.recallRefreshFailed"))
     } catch (error) {
+      if (!openRef.current) return
       toast.error(describeError(error))
       const message = error instanceof Error ? error.message : String(error)
       if (message === t("chat.recallModelBusy") || message === t("chat.recallUnavailable")) onOpenChange(false)
@@ -140,7 +154,9 @@ export function MessageRecall({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next && !pending.current) onOpenChange(false)
+        // Closing is a user escape hatch, not part of the recall transaction. Never block it on
+        // `pending`: a stalled engine request otherwise turns the modal into an unclosable overlay.
+        if (!next) onOpenChange(false)
       }}
     >
       <DialogContent>
@@ -149,7 +165,7 @@ export function MessageRecall({
           <DialogDescription>{t("chat.recallDescription")}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
             {t("actions.cancel")}
           </Button>
           <Button disabled={busy || !connected} onClick={() => void recall()}>

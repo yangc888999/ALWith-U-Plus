@@ -2708,8 +2708,8 @@
     "accountModelConfigFailed": "Loading the ALwith model configuration failed. Retry, or sign in again.",
     "accountCleanupPending": "The previous ALwith account is still being cleaned up. Retry in a moment.",
     "enterpriseLogoutFailed": "Signing out on the server failed, but this computer's access was revoked.",
-    "enterpriseGatewayFailed": "The company model gateway is temporarily unavailable (retried automatically). Retry later, or switch to another model for now.",
-    "gatewayBadGateway": "The model gateway is temporarily unavailable (retried automatically). Retry later, or switch to another model for now.",
+    "enterpriseGatewayFailed": "The company model gateway is temporarily unavailable and still failed after the configured retries. Try again later or switch models.",
+    "gatewayBadGateway": "The model gateway is temporarily unavailable and still failed after the configured retries. Try again later or switch models.",
     "notSignedIn": "You are not signed in yet. Sign in with your ALwith account first.",
     "codexNotSignedIn": "Not signed in to Codex — sign in to ChatGPT first, then try again.",
     "sessionGone": "The engine cannot find this chat ({{id}}): it may have been deleted, or it was never saved before the engine restarted.",
@@ -2775,7 +2775,8 @@
     "streamBodyInterrupted": "The model response stream was interrupted before this turn finished. You can continue the conversation. If tools ran, check their results first to avoid repeating actions.",
     "agentReplaced": "The engine was replaced and no longer owns the agent this request named. The app reconnected itself; press Retry if it is still shown.",
     "agentExited": "The engine process exited; the app is reconnecting. If this stays on screen, press Reconnect.",
-    "threadNotLoaded": "The engine restarted and has not loaded this chat into memory yet. Reopen the chat to continue."
+    "threadNotLoaded": "The engine restarted and has not loaded this chat into memory yet. Reopen the chat to continue.",
+    "projectionCorrupt": "The conversation projection is damaged. A malformed rollout line was quarantined and recovery was attempted; reopen the chat if it still fails."
   },
   "groups": {
     "addRole": "Add role",

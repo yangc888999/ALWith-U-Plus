@@ -1546,11 +1546,10 @@ fn stall_payload(model: &str, reason: &str, retry_after: Option<u64>, attempt: u
 
 /// How many silent retries one request absorbs before the reader is told.
 ///
-/// With the switch on, a gateway keeps retrying without a ceiling. That is what the user asked for,
-/// but it also means a turn can sit behind a dead upstream for minutes with nothing on screen to
-/// distinguish it from a slow model. Ten retries is long enough that a normal flake never trips it
-/// and short enough that a real outage is reported while the reader is still waiting.
-const RETRY_ALERT_AFTER: u32 = 10;
+/// The gateway now has one initial attempt plus two retries. Tell the reader after the first
+/// retry, while the third attempt is still pending, so the count in the notice matches the real
+/// transport state instead of implying an unbounded background loop.
+const RETRY_ALERT_AFTER: u32 = 1;
 
 /// Tells the UI that this request has now been retried `RETRY_ALERT_AFTER` times.
 ///
@@ -1576,7 +1575,7 @@ fn publish_retrying(model: &str, retries: u32, request_id: &str) {
 /// single toast instead of one every few seconds for the rest of the retry window.
 fn note_retry(silent_retries: &mut u32, alerted: &mut bool, model: &str, request_id: &str) {
     *silent_retries += 1;
-    if !*alerted && *silent_retries > RETRY_ALERT_AFTER {
+    if !*alerted && *silent_retries >= RETRY_ALERT_AFTER {
         publish_retrying(model, *silent_retries, request_id);
         *alerted = true;
     }
@@ -1994,7 +1993,10 @@ const GATEWAY_RETRY_WINDOW: Duration = Duration::from_secs(2 * 60);
 /// The native route is unaffected either way: its single retry predates this switch and the switch
 /// is scoped to gateway models. Kept pure so both meanings are provable without opening a socket.
 fn gateway_attempts(retry_enabled: bool) -> Option<u32> {
-    if retry_enabled { Some(6) } else { Some(1) }
+    // The gateway/replay budget is deliberately bounded: one initial attempt plus two retries.
+    // The old six-attempt budget could keep a reader waiting through three 60-second header
+    // windows before the failure surfaced.
+    if retry_enabled { Some(3) } else { Some(1) }
 }
 
 /// Transport attempts for one upstream request. Only a gateway route is ever widened: the native
@@ -2009,7 +2011,7 @@ fn route_attempts(gateway: bool, retry_enabled: bool) -> Option<u32> {
 ///
 /// A counted route allows `total - 1` retries so its `.send()` threads stay bounded. Every route
 /// also observes the time window, so a future uncounted configuration cannot silently revive an
-/// hour-long retry loop.
+/// hour-long retry loop. Gateway routes currently total three attempts (two retries).
 fn may_retry_transport(transport_retries: u32, attempts: Option<u32>, deadline: Instant, now: Instant) -> bool {
     match attempts {
         Some(total) => transport_retries + 1 < total && now < deadline,
@@ -2024,6 +2026,19 @@ fn may_retry_transport(transport_retries: u32, attempts: Option<u32>, deadline: 
 fn retry_gap(retries: u32) -> Duration {
     let factor = 1u32 << retries.min(6);
     RETRY_GAP.saturating_mul(factor).min(MAX_RETRY_GAP)
+}
+
+/// The gateway retry schedule is intentionally shorter and user-visible: 2s, then 5s. The native
+/// route keeps the historical 400ms first retry; only the shared gateway uses this ladder.
+fn gateway_retry_gap(retries: u32) -> Duration {
+    match retries {
+        0 => Duration::from_secs(2),
+        _ => Duration::from_secs(5),
+    }
+}
+
+fn transport_gap(gateway: bool, retries: u32) -> Duration {
+    if gateway { gateway_retry_gap(retries) } else { retry_gap(retries) }
 }
 
 /// Whether a 502/503/504 may be replayed.
@@ -2295,7 +2310,7 @@ fn relay(
                 if error.is_connect()
                     && may_retry_transport(transport_retries, attempts, retry_deadline, Instant::now()) =>
             {
-                let gap = retry_gap(transport_retries);
+                let gap = transport_gap(gateway, transport_retries);
                 transport_retries += 1;
                 note_retry(&mut silent_retries, &mut alerted_retrying, model, &request_id);
                 log::warn!(
@@ -2321,7 +2336,7 @@ fn relay(
             // connect-failure path above — a stalled header phase is the same class of flake. A
             // gateway with the switch on keeps going until the retry window closes.
             HeaderWait::Timeout if may_retry_transport(transport_retries, attempts, retry_deadline, Instant::now()) => {
-                let gap = retry_gap(transport_retries);
+                let gap = transport_gap(gateway, transport_retries);
                 transport_retries += 1;
                 note_retry(&mut silent_retries, &mut alerted_retrying, model, &request_id);
                 log::warn!(
@@ -2640,7 +2655,7 @@ fn relay(
                 if gateway_retry_enabled()
                     && may_retry_transport(transport_retries, attempts, retry_deadline, Instant::now())
                 {
-                    let gap = retry_gap(transport_retries);
+                    let gap = transport_gap(gateway, transport_retries);
                     transport_retries += 1;
                     note_retry(&mut silent_retries, &mut alerted_retrying, &retry_model, &retry_request_id);
                     log::info!("bridge: retrying Hakimi stream before first output (attempt {transport_retries})");
@@ -4619,8 +4634,8 @@ data: [DONE]
         // Default: the switch is on, so a gateway retries through ordinary flakes but remains
         // bounded to protect the shared bridge worker pool from a dead upstream.
         assert!(gateway_retry_enabled(), "gateway retry must default to on");
-        assert_eq!(gateway_attempts(true), Some(6));
-        assert_eq!(route_attempts(true, true), Some(6));
+        assert_eq!(gateway_attempts(true), Some(3));
+        assert_eq!(route_attempts(true, true), Some(3));
         // Switched off, 「连接中断自动重试」 must mean **no** retry: one attempt, nothing hidden.
         assert_eq!(gateway_attempts(false), Some(1));
         assert_eq!(route_attempts(true, false), Some(1));
@@ -4639,7 +4654,7 @@ data: [DONE]
         assert_eq!(route_attempts(true, gateway_retry_enabled()), Some(1), "off means a single attempt");
         set_gateway_retry(true);
         assert!(gateway_retry_enabled());
-        assert_eq!(route_attempts(true, gateway_retry_enabled()), Some(6), "on keeps a finite retry budget");
+        assert_eq!(route_attempts(true, gateway_retry_enabled()), Some(3), "on keeps a finite retry budget");
     }
 
     #[test]
@@ -4648,13 +4663,13 @@ data: [DONE]
         let open = start + GATEWAY_RETRY_WINDOW;
         let closed = start;
         // Gateway with the switch on: both time and attempt count bound the retry loop.
-        for retries in [0u32, 1, 2, 3, 4] {
+        for retries in [0u32, 1] {
             assert!(
                 may_retry_transport(retries, route_attempts(true, true), open, start),
                 "retry {retries} must still be allowed inside the window"
             );
         }
-        assert!(!may_retry_transport(5, route_attempts(true, true), open, start));
+        assert!(!may_retry_transport(2, route_attempts(true, true), open, start));
         // The same retry window closes every route, even when its attempt counter has room.
         assert!(!may_retry_transport(0, route_attempts(true, true), closed, closed));
         // Native: its one retry is also inside the bounded window.

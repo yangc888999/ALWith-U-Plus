@@ -7,8 +7,8 @@
 //! provider that recorded the thread: this command hands the caller that origin.
 
 use serde::Serialize;
-use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -166,24 +166,47 @@ pub fn repair_session_rollout(session_id: String) -> Result<u64, String> {
     };
     let contents = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
     let mut kept: Vec<&str> = Vec::new();
+    let mut malformed: Vec<&str> = Vec::new();
     let mut removed = 0u64;
     for line in contents.lines() {
-        let is_reasoning = serde_json::from_str::<serde_json::Value>(line).ok().is_some_and(|value| {
-            value.get("type").and_then(|kind| kind.as_str()) == Some("response_item")
-                && value.pointer("/payload/type").and_then(|kind| kind.as_str()) == Some("reasoning")
-        });
+        let parsed = serde_json::from_str::<serde_json::Value>(line);
+        let Ok(value) = parsed else {
+            // A rollout is JSONL. A line that cannot be parsed corrupts every later projection;
+            // keep the raw bytes in a quarantine sidecar instead of silently dropping them.
+            malformed.push(line);
+            continue;
+        };
+        let is_reasoning = value.get("type").and_then(|kind| kind.as_str()) == Some("response_item")
+            && value.pointer("/payload/type").and_then(|kind| kind.as_str()) == Some("reasoning");
         if is_reasoning {
             removed += 1;
         } else {
             kept.push(line);
         }
     }
-    if removed == 0 {
+    if removed == 0 && malformed.is_empty() {
         return Ok(0);
     }
     let backup = path.with_extension("jsonl.bak-repair");
     if !backup.exists() {
         std::fs::copy(&path, &backup).map_err(|error| error.to_string())?;
+    }
+    if !malformed.is_empty() {
+        let quarantine = path.with_extension("jsonl.quarantine");
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&quarantine)
+            .map_err(|error| error.to_string())?;
+        for line in &malformed {
+            writeln!(file, "{line}").map_err(|error| error.to_string())?;
+        }
+        log::warn!(
+            "rollout {} quarantined {} malformed line(s) to {}",
+            path.display(),
+            malformed.len(),
+            quarantine.display()
+        );
     }
     let mut out = kept.join("\n");
     out.push('\n');
@@ -193,7 +216,7 @@ pub fn repair_session_rollout(session_id: String) -> Result<u64, String> {
     let staging = path.with_extension("jsonl.repair-tmp");
     std::fs::write(&staging, out).map_err(|error| error.to_string())?;
     std::fs::rename(&staging, &path).map_err(|error| error.to_string())?;
-    Ok(removed)
+    Ok(removed + malformed.len() as u64)
 }
 
 #[derive(Debug, Serialize, specta::Type)]

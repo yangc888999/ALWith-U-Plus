@@ -2708,8 +2708,8 @@
     "accountModelConfigFailed": "ALwith 模型配置加载失败，请重试或重新登录。",
     "accountCleanupPending": "上一个 ALwith 账号的清理尚未完成，请稍后重试。",
     "enterpriseLogoutFailed": "服务端退出登录失败，但本机权限已撤销。",
-    "enterpriseGatewayFailed": "公司模型网关暂时不可用（已自动重试）。请稍后重试，或先切换到其他模型。",
-    "gatewayBadGateway": "模型网关暂时不可用（已自动重试）。请稍后重试，或先切换到其他模型。",
+    "enterpriseGatewayFailed": "公司模型网关暂时不可用，已按连接策略重试仍失败。请稍后重试，或先切换到其他模型。",
+    "gatewayBadGateway": "模型网关暂时不可用，已按连接策略重试仍失败。请稍后重试，或先切换到其他模型。",
     "notSignedIn": "你还没有登录，请先登录 ALwith 账号。",
     "codexNotSignedIn": "还没有登录 Codex：点右上角头像完成 ChatGPT 登录后再试。",
     "sessionGone": "内核里找不到这条会话（{{id}}）：可能已被删除，或还没保存就随内核重启消失了。",
@@ -2775,7 +2775,8 @@
     "streamBodyInterrupted": "模型回复没有接收完整，本轮已中断。可以继续对话；如果已经执行过工具，请先确认结果，避免重复操作。",
     "agentReplaced": "内核换了一个进程，原来那个 agent 已经不属于这个连接了。已自动重连；如果还在，点重试即可。",
     "agentExited": "内核进程退出了，正在自动重连；如果这条提示还在，点「重新连接」即可。",
-    "threadNotLoaded": "内核刚重启，还没把这条会话读进内存。重新打开这条会话就能继续。"
+    "threadNotLoaded": "内核刚重启，还没把这条会话读进内存。重新打开这条会话就能继续。",
+    "projectionCorrupt": "会话记录投影损坏，已尝试隔离坏行并恢复；若仍失败，请重新打开会话。"
   },
   "groups": {
     "addRole": "新增角色",

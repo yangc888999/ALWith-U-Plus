@@ -1525,7 +1525,9 @@ export class CodexClient extends CodexAcpClient<AppState> {
           // refusal is specific enough to self-repair.
           const providerMismatch = replayRefusal(text)
           const internalError = /internal error/i.test(text)
-          const historyRefusal = providerMismatch || internalError
+          const projectionCorruption =
+            /durable rollout shrank before projection|latest turn is not mounted|malformed rollout line/i.test(text)
+          const historyRefusal = providerMismatch || internalError || projectionCorruption
           // Mixed-vendor transcripts may replay only on the model that created them. Open the
           // same thread on that model first, then let `restoreSessionModel` switch it back to the
           // reader's current model in place. This avoids both a failed open and a replacement row.
