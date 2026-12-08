@@ -61,7 +61,7 @@ import { usePendingChat } from "@/features/sessions/pending-chat"
 import { recentMainActivity } from "@/features/sessions/recent-main-activity"
 import { selectSession } from "@/features/sessions/select-session"
 import { SessionSidebar } from "@/features/sessions/session-sidebar"
-import { syncNeutralAccentWithTheme, useAccentDataAttribute } from "@/features/settings/accent-store"
+import { useAccentDataAttribute } from "@/features/settings/accent-store"
 import { HotkeysDialog } from "@/features/settings/hotkeys-dialog"
 import { startPriceRefresh } from "@/features/settings/price-refresh"
 import { useVoiceHandoff } from "@/features/voice/use-voice-handoff"
@@ -184,7 +184,6 @@ const SkillsPage = lazy(() =>
 export function App({ initialPreferences }: { initialPreferences: Preferences }) {
   useAccentDataAttribute()
   // 纯色 + 系统主题：只有主窗口是配色写入者，设置窗口靠 storage 事件跟随。
-  useEffect(() => syncNeutralAccentWithTheme({ writer: true }), [])
   useDriveConnection()
   useDrivePluginBridge()
   useDriveArchive()

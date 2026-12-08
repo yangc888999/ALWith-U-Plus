@@ -79,6 +79,7 @@
       "resources/kimi": "kimi",
       "resources/zhipu": "zhipu",
       "resources/minimax": "minimax",
+      "resources/opencode-zen": "opencode-zen",
       "resources/extensions": "extensions",
       "resources/rob_models": "rob_models",
       "resources/alwith-bridge": "alwith-bridge",

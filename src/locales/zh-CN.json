@@ -854,7 +854,7 @@
     "themeLight": "浅色",
     "themeDark": "深色",
     "themeSystem": "跟随系统",
-    "themePresetDesc": "浅色、深色、跟随系统，或直接选择 YUP 红 / 翡翠绿强调色；强调色会在当前明暗基础上生效。",
+    "themePresetDesc": "外观决定明暗，强调色决定按钮、焦点和选中态。强调色会在当前明暗基础上生效。",
     "allThemes": "全部主题",
     "themeMode": "界面明暗",
     "accentColor": "强调色",
@@ -869,7 +869,9 @@
       "emerald": "翡翠绿",
       "neutral": "中性",
       "snowWhite": "珍珠白",
-      "elegantBlack": "雅致黑"
+      "elegantBlack": "雅致黑",
+      "coral": "珊瑚橘",
+      "peach": "蜜桃粉"
     },
     "navigationSoundMode": "导航旋律",
     "navigationSoundModes": {
@@ -1138,7 +1140,8 @@
     "repairAuditTitle": "会话修复审计",
     "repairAuditDesc": "最近 50 次 rollout 修复/隔离记录；不删除原文件。",
     "repairAuditEmpty": "本机还没有会话修复记录。",
-    "repairAuditDetail": "删除推理项 {{reasoning}} 条，隔离坏行 {{malformed}} 条"
+    "repairAuditDetail": "删除推理项 {{reasoning}} 条，隔离坏行 {{malformed}} 条",
+    "accentTitle": "强调色"
   },
   "usage": {
     "title": "套餐用量限额",

@@ -1974,12 +1974,14 @@ html.dark[data-appearance="solid"] #root {
 :root[data-accent="yup-red"] {
   --accent-base: oklch(0.61 0.21 29);
   --accent-ink-base: oklch(0.47 0.18 29);
+  --primary-ink: #ffffff;
   --settings-accent: var(--accent-base);
   --settings-accent-ink: var(--accent-ink-base);
 }
 .dark[data-accent="yup-red"] {
   --accent-base: oklch(0.74 0.18 30);
   --accent-ink-base: oklch(0.86 0.14 30);
+  --primary-ink: #2a0a0a;
   --settings-accent: var(--accent-base);
   --settings-accent-ink: var(--accent-ink-base);
 }
@@ -2007,6 +2009,71 @@ html.dark[data-appearance="solid"] #root {
   --accent-ink-base: oklch(0.85 0.12 352);
   --settings-accent: var(--accent-base);
   --settings-accent-ink: var(--accent-ink-base);
+}
+
+:root[data-accent="emerald"] {
+  --accent-base: oklch(0.7 0.14 165);
+  --accent-ink-base: oklch(0.52 0.12 165);
+  --primary-ink: #04231b;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+.dark[data-accent="emerald"] {
+  --accent-base: oklch(0.78 0.13 165);
+  --accent-ink-base: oklch(0.87 0.1 165);
+  --primary-ink: #04231b;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+:root[data-accent="coral"] {
+  --accent-base: oklch(0.68 0.18 38);
+  --accent-ink-base: oklch(0.52 0.15 38);
+  --primary-ink: #2a1206;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+.dark[data-accent="coral"] {
+  --accent-base: oklch(0.78 0.15 38);
+  --accent-ink-base: oklch(0.87 0.11 38);
+  --primary-ink: #2a1206;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+:root[data-accent="peach"] {
+  --accent-base: oklch(0.8 0.11 20);
+  --accent-ink-base: oklch(0.56 0.12 20);
+  --primary-ink: #2a1206;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+.dark[data-accent="peach"] {
+  --accent-base: oklch(0.86 0.09 20);
+  --accent-ink-base: oklch(0.9 0.07 20);
+  --primary-ink: #2a1206;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+:root[data-accent="sky"] {
+  --accent-base: oklch(0.7 0.14 235);
+  --accent-ink-base: oklch(0.52 0.12 235);
+  --primary-ink: #06182a;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+.dark[data-accent="sky"] {
+  --accent-base: oklch(0.78 0.12 235);
+  --accent-ink-base: oklch(0.87 0.09 235);
+  --primary-ink: #06182a;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+
+/* The accent owns the app's primary action colour, so its buttons, focus rings and selected
+   states follow the appearance choice instead of staying a fixed blue/green. */
+:root[data-accent] {
+  --primary: var(--accent-base);
+  --primary-foreground: var(--primary-ink, #ffffff);
+  --ring: color-mix(in oklab, var(--accent-base) 62%, var(--background));
 }
 
 /* 珍珠白 / 雅致黑是「弱强调」主题：彩度 ≤0.012，默认混入比在侧栏选中态上只有 2.4 的

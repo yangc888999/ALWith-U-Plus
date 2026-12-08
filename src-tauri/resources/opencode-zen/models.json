@@ -1,0 +1,264 @@
+{
+  "models": [
+    {
+      "slug": "mimo-v2.6-flash-free",
+      "display_name": "MiMo V2.6 Flash Free",
+      "description": "Xiaomi MiMo flash model served free by OpenCode Zen.",
+      "context_window": 200000,
+      "max_context_window": 200000,
+      "input_modalities": [
+        "text"
+      ],
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Low reasoning"
+        },
+        {
+          "effort": "medium",
+          "description": "Medium reasoning"
+        },
+        {
+          "effort": "high",
+          "description": "High reasoning"
+        }
+      ],
+      "default_reasoning_level": "medium",
+      "supports_parallel_tool_calls": true
+    },
+    {
+      "slug": "deepseek-v4.1-flash-free",
+      "display_name": "DeepSeek V4.1 Flash Free",
+      "description": "DeepSeek V4.1 Flash served free by OpenCode Zen.",
+      "context_window": 200000,
+      "max_context_window": 200000,
+      "input_modalities": [
+        "text"
+      ],
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Low reasoning"
+        },
+        {
+          "effort": "medium",
+          "description": "Medium reasoning"
+        },
+        {
+          "effort": "high",
+          "description": "High reasoning"
+        }
+      ],
+      "default_reasoning_level": "medium",
+      "supports_parallel_tool_calls": true
+    },
+    {
+      "slug": "iceman-free",
+      "display_name": "Iceman Free",
+      "description": "Iceman model served free by OpenCode Zen.",
+      "context_window": 262144,
+      "max_context_window": 262144,
+      "input_modalities": [
+        "text"
+      ],
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Low reasoning"
+        },
+        {
+          "effort": "medium",
+          "description": "Medium reasoning"
+        },
+        {
+          "effort": "high",
+          "description": "High reasoning"
+        }
+      ],
+      "default_reasoning_level": "medium",
+      "supports_parallel_tool_calls": true
+    },
+    {
+      "slug": "flint-40b-free",
+      "display_name": "Flint 40B Free",
+      "description": "Flint 40B model served free by OpenCode Zen.",
+      "context_window": 262144,
+      "max_context_window": 262144,
+      "input_modalities": [
+        "text"
+      ],
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Low reasoning"
+        },
+        {
+          "effort": "medium",
+          "description": "Medium reasoning"
+        },
+        {
+          "effort": "high",
+          "description": "High reasoning"
+        }
+      ],
+      "default_reasoning_level": "medium",
+      "supports_parallel_tool_calls": true
+    },
+    {
+      "slug": "nemotron-3.5-super-vl-free",
+      "display_name": "Nemotron 3.5 Super VL Free",
+      "description": "NVIDIA Nemotron 3.5 Super vision-language model served free by OpenCode Zen.",
+      "context_window": 1048576,
+      "max_context_window": 1048576,
+      "input_modalities": [
+        "text"
+      ],
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Low reasoning"
+        },
+        {
+          "effort": "medium",
+          "description": "Medium reasoning"
+        },
+        {
+          "effort": "high",
+          "description": "High reasoning"
+        }
+      ],
+      "default_reasoning_level": "medium",
+      "supports_parallel_tool_calls": true
+    },
+    {
+      "slug": "jev-1.13-free",
+      "display_name": "Jev 1.13 Free",
+      "description": "Jev 1.13 model served free by OpenCode Zen.",
+      "context_window": 64000,
+      "max_context_window": 64000,
+      "input_modalities": [
+        "text"
+      ],
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Low reasoning"
+        },
+        {
+          "effort": "medium",
+          "description": "Medium reasoning"
+        },
+        {
+          "effort": "high",
+          "description": "High reasoning"
+        }
+      ],
+      "default_reasoning_level": "medium",
+      "supports_parallel_tool_calls": true
+    },
+    {
+      "slug": "nemotron-3.5-lightning-free",
+      "display_name": "Nemotron 3.5 Lightning Free",
+      "description": "NVIDIA Nemotron 3.5 Lightning served free by OpenCode Zen.",
+      "context_window": 262144,
+      "max_context_window": 262144,
+      "input_modalities": [
+        "text"
+      ],
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Low reasoning"
+        },
+        {
+          "effort": "medium",
+          "description": "Medium reasoning"
+        },
+        {
+          "effort": "high",
+          "description": "High reasoning"
+        }
+      ],
+      "default_reasoning_level": "medium",
+      "supports_parallel_tool_calls": true
+    },
+    {
+      "slug": "hy4-flash-free",
+      "display_name": "Hy4 Flash Free",
+      "description": "Hy4 Flash model served free by OpenCode Zen.",
+      "context_window": 1048576,
+      "max_context_window": 1048576,
+      "input_modalities": [
+        "text"
+      ],
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Low reasoning"
+        },
+        {
+          "effort": "medium",
+          "description": "Medium reasoning"
+        },
+        {
+          "effort": "high",
+          "description": "High reasoning"
+        }
+      ],
+      "default_reasoning_level": "medium",
+      "supports_parallel_tool_calls": true
+    },
+    {
+      "slug": "seaglass-alpha-free",
+      "display_name": "Seaglass Alpha Free",
+      "description": "Seaglass Alpha model served free by OpenCode Zen.",
+      "context_window": 1048576,
+      "max_context_window": 1048576,
+      "input_modalities": [
+        "text"
+      ],
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Low reasoning"
+        },
+        {
+          "effort": "medium",
+          "description": "Medium reasoning"
+        },
+        {
+          "effort": "high",
+          "description": "High reasoning"
+        }
+      ],
+      "default_reasoning_level": "medium",
+      "supports_parallel_tool_calls": true
+    },
+    {
+      "slug": "subq-savant-1.4-free",
+      "display_name": "SubQ Savant 1.4 Free",
+      "description": "SubQ Savant 1.4 model served free by OpenCode Zen.",
+      "context_window": 4194304,
+      "max_context_window": 4194304,
+      "input_modalities": [
+        "text"
+      ],
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Low reasoning"
+        },
+        {
+          "effort": "medium",
+          "description": "Medium reasoning"
+        },
+        {
+          "effort": "high",
+          "description": "High reasoning"
+        }
+      ],
+      "default_reasoning_level": "medium",
+      "supports_parallel_tool_calls": true
+    }
+  ]
+}

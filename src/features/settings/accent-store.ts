@@ -5,7 +5,7 @@ import { useEffect } from "react"
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
 
-export type AccentId = "snow-white" | "elegant-black" | "yup-red" | "emerald"
+export type AccentId = "yup-red" | "emerald" | "coral" | "peach" | "sky"
 
 export interface AccentPreset {
   id: AccentId
@@ -14,20 +14,20 @@ export interface AccentPreset {
   /** Representative light-theme colour, used for the picker swatch dot. */
   swatch: string
   /** Explicit foreground for the dot's check/icon; derived once, never measured at runtime. */
-  ink: "#1a1d24" | "#ffffff"
+  ink: string
 }
 
-// Only the two neutral appearance companions and the two supported brand accents remain
-// selectable. Legacy colours are normalized on read so existing preferences stay valid.
+// Appearance and accent are separate choices: the three light/dark/system cards pick contrast,
+// these five pick the brand colour that every primary button, focus ring and selection uses.
 export const ACCENT_PRESETS: AccentPreset[] = [
-  { id: "elegant-black", labelKey: "settings.accent.elegantBlack", swatch: "oklch(0.24 0.006 265)", ink: "#ffffff" },
-  { id: "snow-white", labelKey: "settings.accent.snowWhite", swatch: "oklch(0.97 0.004 250)", ink: "#1a1d24" },
-  // White on either brand accent is under 3.5:1; dark ink clears 5:1.
-  { id: "yup-red", labelKey: "settings.accent.yupRed", swatch: "oklch(0.64 0.2 29)", ink: "#1a1d24" },
-  { id: "emerald", labelKey: "settings.accent.emerald", swatch: "#00c29a", ink: "#1a1d24" }
+  { id: "yup-red", labelKey: "settings.accent.yupRed", swatch: "oklch(0.64 0.2 29)", ink: "#ffffff" },
+  { id: "emerald", labelKey: "settings.accent.emerald", swatch: "#00c29a", ink: "#061e19" },
+  { id: "coral", labelKey: "settings.accent.coral", swatch: "oklch(0.7 0.17 40)", ink: "#2a1206" },
+  { id: "peach", labelKey: "settings.accent.peach", swatch: "oklch(0.79 0.12 22)", ink: "#2a1206" },
+  { id: "sky", labelKey: "settings.accent.skyBlue", swatch: "oklch(0.7 0.13 235)", ink: "#06182a" }
 ]
 
-const DEFAULT_ACCENT: AccentId = "emerald"
+const DEFAULT_ACCENT: AccentId = "yup-red"
 
 /** A stored accent from an older build may have been removed from the picker. */
 export function normalizeAccentId(value: string | null | undefined): AccentId {
@@ -96,46 +96,4 @@ export function useAccentDataAttribute(): void {
     if (accent !== stored) useAccentStore.setState({ accent })
     document.documentElement.setAttribute("data-accent", accent)
   }, [accent, stored])
-}
-
-/**
- * 纯色档的两个中性配色跟着「实际明暗」走。
- *
- * 两个必须遵守的约束（2026-11-17 现场踩过）：**唯一写入者**与**合并瞬态**。
- *
- * 1. 唯一写入者：主窗口（`app.tsx`）传入 `writer: true`，设置窗口只读。
- *    两个窗口各按自己的 `html.dark` 决定「该用珍珠白还是雅致黑」时，一旦明暗不一致就会
- *    互相覆盖——A 写珍珠白、B 读到来又写回雅致黑、A 再写……配色就这样一直跳。
- *    设置窗口通过 accent-store 的 storage 事件同步主窗口的结论即可。
- *
- * 2. 合并瞬态：`ThemeProvider` 应用主题时是 `classList.remove("light","dark")` 再 `add()`，
- *    这一瞬间没有任何 dark class。逐次读会先判成「浅色 → 珍珠白」，再判回深色，视觉上闪一下。
- *    所以回调统一推迟到下一帧，只认最终态。
- */
-export function syncNeutralAccentWithTheme(options?: { writer?: boolean }): void {
-  if (typeof document === "undefined" || typeof MutationObserver === "undefined") return
-  if (options?.writer !== true) return
-  let queued = false
-  const apply = (): void => {
-    const root = document.documentElement
-    const state = useAccentStore.getState()
-    if (root.dataset.appearance !== "solid") return
-    // 纯色档下这两个中性色**就是**跟着明暗走的默认值；彩色强调色不是中性对，不干预。
-    if (state.accent !== "snow-white" && state.accent !== "elegant-black") return
-    const want: AccentId = root.classList.contains("dark") ? "elegant-black" : "snow-white"
-    if (state.accent !== want) state.setAccent(want, { auto: true })
-  }
-  const schedule = (): void => {
-    if (queued) return
-    queued = true
-    requestAnimationFrame(() => {
-      queued = false
-      apply()
-    })
-  }
-  new MutationObserver(schedule).observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ["class", "data-appearance"]
-  })
-  apply()
 }

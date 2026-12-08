@@ -1,45 +1,54 @@
 import { render, within } from "@testing-library/react"
 import { expect, test } from "vitest"
 
-import type { ResolvedTheme, Theme } from "@/components/theme-provider"
+import type { Theme } from "@/components/theme-provider"
 import type { AccentId } from "../../accent-store"
-import { AppearancePresetPicker } from "../appearance-section"
+import { AccentPicker, AppearanceThemePicker } from "../appearance-section"
 
-function renderPicker(theme: Theme, resolvedTheme: ResolvedTheme, accent: AccentId = "snow-white") {
-  const view = render(
-    <AppearancePresetPicker theme={theme} resolvedTheme={resolvedTheme} accent={accent} onSelect={() => {}} />
-  )
-  return {
-    container: view.container,
-    buttons: within(view.container).getAllByRole("button")
-  }
+function renderThemes(theme: Theme) {
+  const view = render(<AppearanceThemePicker theme={theme} onSelect={() => {}} />)
+  return { container: view.container, buttons: within(view.container).getAllByRole("button") }
 }
 
-test("the picker exposes exactly five themes", () => {
-  const { buttons } = renderPicker("light", "light")
+function renderAccents(accent: AccentId) {
+  const view = render(<AccentPicker accent={accent} onSelect={() => {}} />)
+  return { container: view.container, buttons: within(view.container).getAllByRole("button") }
+}
+
+test("the appearance picker offers exactly light, dark and system", () => {
+  const { buttons } = renderThemes("light")
+  expect(buttons).toHaveLength(3)
+  expect(buttons[0]).toHaveAttribute("aria-pressed", "true")
+  expect(buttons[1]).toHaveAttribute("aria-pressed", "false")
+  expect(buttons[2]).toHaveAttribute("aria-pressed", "false")
+})
+
+test("each appearance card reflects the stored theme without touching the accent", () => {
+  expect(renderThemes("light").buttons[0]).toHaveAttribute("aria-pressed", "true")
+  expect(renderThemes("dark").buttons[1]).toHaveAttribute("aria-pressed", "true")
+  expect(renderThemes("system").buttons[2]).toHaveAttribute("aria-pressed", "true")
+})
+
+test("the accent picker offers the five brand colours", () => {
+  const { buttons } = renderAccents("yup-red")
   expect(buttons).toHaveLength(5)
-  expect(buttons.every((button) => (button.textContent ?? "").trim().length > 0)).toBe(true)
+  expect(buttons[0]).toHaveAttribute("aria-pressed", "true")
 })
 
-test("a neutral accent selects the matching light/dark/system card", () => {
-  expect(renderPicker("light", "light", "snow-white").buttons[0]).toHaveAttribute("aria-pressed", "true")
-  expect(renderPicker("dark", "dark", "elegant-black").buttons[1]).toHaveAttribute("aria-pressed", "true")
-  expect(renderPicker("system", "dark", "elegant-black").buttons[2]).toHaveAttribute("aria-pressed", "true")
+test("only the stored accent is selected", () => {
+  const { buttons } = renderAccents("sky")
+  expect(buttons.map((button) => button.getAttribute("aria-pressed"))).toEqual([
+    "false",
+    "false",
+    "false",
+    "false",
+    "true"
+  ])
 })
 
-test("brand accents are the sole selected card and keep the current appearance", () => {
-  const dark = renderPicker("dark", "dark", "emerald")
-  expect(dark.buttons[1]).toHaveAttribute("aria-pressed", "false")
-  expect(dark.buttons[4]).toHaveAttribute("aria-pressed", "true")
-
-  const light = renderPicker("light", "light", "yup-red")
-  expect(light.buttons[0]).toHaveAttribute("aria-pressed", "false")
-  expect(light.buttons[3]).toHaveAttribute("aria-pressed", "true")
-})
-
-test("the selected card carries the check badge", () => {
-  const { buttons } = renderPicker("dark", "dark", "elegant-black")
-  expect(buttons[1].querySelector("svg")).not.toBeNull()
-  expect(buttons[1].querySelectorAll("svg")).toHaveLength(1)
-  expect(buttons[0].querySelectorAll("svg")).toHaveLength(0)
+test("the selected option carries the check badge", () => {
+  expect(renderThemes("dark").buttons[1].querySelectorAll("svg")).toHaveLength(1)
+  expect(renderThemes("dark").buttons[0].querySelectorAll("svg")).toHaveLength(0)
+  expect(renderAccents("coral").buttons[2].querySelectorAll("svg")).toHaveLength(1)
+  expect(renderAccents("coral").buttons[0].querySelectorAll("svg")).toHaveLength(0)
 })

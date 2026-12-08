@@ -199,6 +199,76 @@
     "catalog": "minimax/models.json"
   },
   {
+    "id": "opencode-zen",
+    "name": "OpenCode Zen",
+    "apiType": "chat",
+    "baseUrl": "https://opencode.ai/zen/v1",
+    "keyUrl": "https://opencode.ai/auth",
+    "catalog": "opencode-zen/models.json",
+    "models": [
+      {
+        "id": "mimo-v2.6-flash-free",
+        "label": "MiMo V2.6 Flash Free",
+        "description": "Free model served by OpenCode Zen.",
+        "contextWindow": 200000
+      },
+      {
+        "id": "deepseek-v4.1-flash-free",
+        "label": "DeepSeek V4.1 Flash Free",
+        "description": "Free model served by OpenCode Zen.",
+        "contextWindow": 200000
+      },
+      {
+        "id": "iceman-free",
+        "label": "Iceman Free",
+        "description": "Free model served by OpenCode Zen.",
+        "contextWindow": 262144
+      },
+      {
+        "id": "flint-40b-free",
+        "label": "Flint 40B Free",
+        "description": "Free model served by OpenCode Zen.",
+        "contextWindow": 262144
+      },
+      {
+        "id": "nemotron-3.5-super-vl-free",
+        "label": "Nemotron 3.5 Super VL Free",
+        "description": "Free model served by OpenCode Zen.",
+        "contextWindow": 1048576
+      },
+      {
+        "id": "jev-1.13-free",
+        "label": "Jev 1.13 Free",
+        "description": "Free model served by OpenCode Zen.",
+        "contextWindow": 64000
+      },
+      {
+        "id": "nemotron-3.5-lightning-free",
+        "label": "Nemotron 3.5 Lightning Free",
+        "description": "Free model served by OpenCode Zen.",
+        "contextWindow": 262144
+      },
+      {
+        "id": "hy4-flash-free",
+        "label": "Hy4 Flash Free",
+        "description": "Free model served by OpenCode Zen.",
+        "contextWindow": 1048576
+      },
+      {
+        "id": "seaglass-alpha-free",
+        "label": "Seaglass Alpha Free",
+        "description": "Free model served by OpenCode Zen.",
+        "contextWindow": 1048576
+      },
+      {
+        "id": "subq-savant-1.4-free",
+        "label": "SubQ Savant 1.4 Free",
+        "description": "Free model served by OpenCode Zen.",
+        "contextWindow": 4194304
+      }
+    ]
+  },
+  {
     "id": "hakimi",
     "name": "哈基米",
     "apiType": "chat",

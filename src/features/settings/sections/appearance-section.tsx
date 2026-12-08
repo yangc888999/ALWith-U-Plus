@@ -13,7 +13,7 @@ import {
   SelectTrigger,
   SelectValue
 } from "@/components/alwith-ui/select"
-import { type ResolvedTheme, type Theme, useTheme } from "@/components/theme-provider"
+import { type Theme, useTheme } from "@/components/theme-provider"
 import {
   NAVIGATION_INSTRUMENT_GROUPS,
   NAVIGATION_SOUND_MODES,
@@ -56,7 +56,7 @@ import { applyUiFont, DEFAULT_UI_FONT, isUiFont, UI_FONT_OPTIONS, type UiFont } 
 import { cn } from "@/lib/utils"
 import { setZoomLevel, ZOOM_LEVELS, zoomStore } from "@/lib/zoom"
 
-import { type AccentId, useAccentStore } from "../accent-store"
+import { ACCENT_PRESETS, type AccentId, useAccentStore } from "../accent-store"
 import { PreviewVisibleRow } from "./preview-visible-row"
 import { SettingRow, SettingsCard } from "./shared"
 import { SidebarVisibleRow } from "./sidebar-visible-row"
@@ -119,19 +119,9 @@ function LayoutShareRow({
   )
 }
 
-type AppearancePresetId = "light" | "dark" | "system" | "yup-red" | "emerald"
-
 type AppearancePreview = "light" | "dark" | "split"
 
-type AppearanceChoice = {
-  id: AppearancePresetId
-  label: string
-  preview: AppearancePreview
-  accent?: string
-  active: boolean
-}
-
-function ThemePreview({ preview, accent }: { preview: AppearancePreview; accent?: string }) {
+function ThemePreview({ preview }: { preview: AppearancePreview }) {
   return (
     <span
       aria-hidden="true"
@@ -173,88 +163,98 @@ function ThemePreview({ preview, accent }: { preview: AppearancePreview; accent?
           />
         </>
       )}
-      {accent !== undefined && (
-        <span className="absolute inset-x-2 bottom-2 h-1.5 rounded-full" style={{ background: accent }} />
-      )}
     </span>
   )
 }
 
-export function AppearancePresetPicker({
+/** Appearance is contrast only; the brand colour is a separate choice below. */
+export function AppearanceThemePicker({
   theme,
-  resolvedTheme,
-  accent,
   onSelect
 }: {
   theme: Theme
-  resolvedTheme: ResolvedTheme
-  accent: AccentId
-  onSelect: (preset: AppearancePresetId) => void
+  onSelect: (theme: Theme) => void
 }) {
   const { t } = useTranslation()
-  const neutralAccent = accent === "snow-white" || accent === "elegant-black"
-  const presets: AppearanceChoice[] = [
-    {
-      id: "light",
-      label: t("settings.themeLight"),
-      preview: "light",
-      active: theme === "light" && neutralAccent
-    },
-    {
-      id: "dark",
-      label: t("settings.themeDark"),
-      preview: "dark",
-      active: theme === "dark" && neutralAccent
-    },
-    {
-      id: "system",
-      label: t("settings.themeSystem"),
-      preview: "split",
-      active: theme === "system" && neutralAccent
-    },
-    {
-      id: "yup-red",
-      label: t("settings.accent.yupRed"),
-      preview: resolvedTheme === "dark" ? "dark" : "light",
-      accent: "var(--accent-preset-yup-red)",
-      active: accent === "yup-red"
-    },
-    {
-      id: "emerald",
-      label: t("settings.accent.emerald"),
-      preview: resolvedTheme === "dark" ? "dark" : "light",
-      accent: "var(--accent-preset-emerald)",
-      active: accent === "emerald"
-    }
+  const presets: Array<{ id: Theme; label: string; preview: AppearancePreview }> = [
+    { id: "light", label: t("settings.themeLight"), preview: "light" },
+    { id: "dark", label: t("settings.themeDark"), preview: "dark" },
+    { id: "system", label: t("settings.themeSystem"), preview: "split" }
   ]
   return (
-    <div role="group" aria-label={t("settings.allThemes")}>
-      <p className="mb-2 text-xs font-medium text-foreground">{t("settings.allThemes")}</p>
-      <div className="grid grid-cols-2 gap-3 @min-[32rem]/settings-card:grid-cols-5">
-        {presets.map((preset) => (
-          <button
-            key={preset.id}
-            type="button"
-            aria-pressed={preset.active}
-            onClick={() => onSelect(preset.id)}
-            className={cn(
-              "group flex min-w-0 flex-col gap-2 rounded-xl border p-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              preset.active
-                ? "border-[var(--settings-accent)] bg-muted text-foreground shadow-sm"
-                : "border-transparent text-foreground/80 hover:border-border hover:bg-muted/55 hover:text-foreground"
-            )}
-          >
-            <span className="relative block w-full">
-              <ThemePreview preview={preset.preview} accent={preset.accent} />
-              {preset.active && (
-                <span className="absolute right-1.5 top-1.5 grid size-5 place-items-center rounded-full bg-[var(--settings-accent)] text-[var(--settings-accent-ink)] shadow-sm">
-                  <CheckIcon className="size-3.5" strokeWidth={3} aria-hidden="true" />
-                </span>
+    <div role="group" aria-label={t("settings.theme")}>
+      <p className="mb-2 text-xs font-medium text-foreground">{t("settings.theme")}</p>
+      <div className="grid grid-cols-3 gap-3">
+        {presets.map((preset) => {
+          const active = theme === preset.id
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onSelect(preset.id)}
+              className={cn(
+                "group flex min-w-0 flex-col gap-2 rounded-xl border p-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                active
+                  ? "border-[var(--settings-accent)] bg-muted text-foreground shadow-sm"
+                  : "border-transparent text-foreground/80 hover:border-border hover:bg-muted/55 hover:text-foreground"
               )}
-            </span>
-            <span className="truncate text-center">{preset.label}</span>
-          </button>
-        ))}
+            >
+              <span className="relative block w-full">
+                <ThemePreview preview={preset.preview} />
+                {active && (
+                  <span className="absolute right-1.5 top-1.5 grid size-5 place-items-center rounded-full bg-[var(--settings-accent)] text-[var(--settings-accent-ink)] shadow-sm">
+                    <CheckIcon className="size-3.5" strokeWidth={3} aria-hidden="true" />
+                  </span>
+                )}
+              </span>
+              <span className="truncate text-center">{preset.label}</span>
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/** The accent drives the app's primary buttons, focus ring and selected states. */
+export function AccentPicker({
+  accent,
+  onSelect
+}: {
+  accent: AccentId
+  onSelect: (accent: AccentId) => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <div role="group" aria-label={t("settings.accentTitle")}>
+      <p className="mb-2 text-xs font-medium text-foreground">{t("settings.accentTitle")}</p>
+      <div className="grid grid-cols-5 gap-2">
+        {ACCENT_PRESETS.map((preset) => {
+          const active = accent === preset.id
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onSelect(preset.id)}
+              className={cn(
+                "flex min-w-0 flex-col items-center gap-1.5 rounded-xl border px-1.5 py-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                active
+                  ? "border-[var(--settings-accent)] bg-muted text-foreground shadow-sm"
+                  : "border-transparent text-foreground/80 hover:border-border hover:bg-muted/55 hover:text-foreground"
+              )}
+            >
+              <span
+                className="grid size-7 place-items-center rounded-full ring-1 ring-black/10 dark:ring-white/15"
+                style={{ background: preset.swatch }}
+              >
+                {active && <CheckIcon className="size-4" strokeWidth={3} style={{ color: preset.ink }} aria-hidden="true" />}
+              </span>
+              <span className="w-full truncate text-center">{t(preset.labelKey)}</span>
+            </button>
+          )
+        })}
       </div>
     </div>
   )
@@ -345,33 +345,10 @@ export function AppearanceSection() {
   }
   const queueMode = useSyncExternalStore(subscribeChatDisplayPreferences, getQueueSendMode, getQueueSendMode)
   const detail = useSyncExternalStore(subscribeChatDisplayPreferences, getConversationDetail, getConversationDetail)
-  const { theme, resolvedTheme, setTheme } = useTheme()
+  const { theme, setTheme } = useTheme()
   const zoom = useStore(zoomStore, (state) => state.level)
   const accent = useAccentStore((state) => state.accent)
   const setAccent = useAccentStore((state) => state.setAccent)
-  const selectAppearancePreset = (preset: AppearancePresetId): void => {
-    switch (preset) {
-      case "light":
-        setTheme("light")
-        setAccent("snow-white", { auto: true })
-        return
-      case "dark":
-        setTheme("dark")
-        setAccent("elegant-black", { auto: true })
-        return
-      case "system":
-        setTheme("system")
-        setAccent(resolvedTheme === "dark" ? "elegant-black" : "snow-white", {
-          auto: true
-        })
-        return
-      case "yup-red":
-        setAccent("yup-red")
-        return
-      case "emerald":
-        setAccent("emerald")
-    }
-  }
   const navigationInstrument = useStore(navigationSoundStore, (state) => state.instrument)
   const navigationSoundMode = useStore(navigationSoundStore, (state) => state.soundMode)
   const navigationInstrumentGroup = NAVIGATION_INSTRUMENT_GROUPS.find((group) =>
@@ -379,16 +356,14 @@ export function AppearanceSection() {
   ) as (typeof NAVIGATION_INSTRUMENT_GROUPS)[number]
   return (
     <>
-      {/* One appearance selector owns both contrast and brand colour; readers should never have
-          to combine a "theme" choice with a second, competing "appearance" choice. */}
+      {/* Contrast and brand colour are independent choices: the theme cards never change the
+          accent, and picking an accent never flips light/dark. */}
       <SettingsCard title={t("settings.appearanceCard")}>
         <div className="px-4 pb-3">
-          <AppearancePresetPicker
-            theme={theme}
-            resolvedTheme={resolvedTheme}
-            accent={accent}
-            onSelect={selectAppearancePreset}
-          />
+          <div className="space-y-4">
+            <AppearanceThemePicker theme={theme} onSelect={setTheme} />
+            <AccentPicker accent={accent} onSelect={setAccent} />
+          </div>
           <p className="mt-3 text-xs leading-5 text-muted-foreground">{t("settings.themePresetDesc")}</p>
         </div>
         <SettingRow compact title={t("settings.uiFont")} desc={t("settings.uiFontDesc")}>

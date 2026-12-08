@@ -14,9 +14,7 @@ vi.mock("@/bindings", () => ({
       { id: "accessibility", granted: true, state: "authorized" },
       { id: "screenRecording", granted: false, state: "notAuthorized" },
       { id: "inputMonitoring", granted: false, state: "notDetermined" },
-      { id: "fullDiskAccess", granted: false, state: "notAuthorized" },
-      { id: "camera", granted: true, state: "authorized" },
-      { id: "microphone", granted: false, state: "denied" }
+      { id: "fullDiskAccess", granted: false, state: "notAuthorized" }
     ]),
     permissionsCenterRequest: vi.fn(async () => null),
     permissionsCenterOpenSettings: vi.fn(async () => null),
@@ -34,7 +32,7 @@ beforeEach(() => {
 
 test("shows observable statuses and opens the correct authorization path", async () => {
   const { container } = render(<OperationPermissionCenter />)
-  await waitFor(() => expect(screen.getByText("Observable permissions: 2/6 granted")).toBeTruthy())
+  await waitFor(() => expect(screen.getByText("Observable permissions: 1/4 granted")).toBeTruthy())
   expect(screen.getByText("Accessibility")).toBeTruthy()
   expect(screen.getByText("Full Disk Access")).toBeTruthy()
   expect(screen.getByText("Files and folders")).toBeTruthy()

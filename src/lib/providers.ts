@@ -24,6 +24,9 @@ import { ClaudeLogo } from "@/components/icons/claude-logo"
 import { DeepSeekLogo } from "@/components/icons/deepseek-logo"
 import { GrokLogo } from "@/components/icons/grok-logo"
 import { HakimiLogo } from "@/components/icons/hakimi-logo"
+import { KimiLogo } from "@/components/icons/kimi-logo"
+import { MiniMaxLogo } from "@/components/icons/minimax-logo"
+import { OpenCodeLogo } from "@/components/icons/opencode-logo"
 import { MimoLogo } from "@/components/icons/mimo-logo"
 import { OpenAILogo } from "@/components/icons/openai-logo"
 import { OpenRouterLogo } from "@/components/icons/openrouter-logo"
@@ -107,7 +110,10 @@ const logos: Record<string, Provider["logo"]> = {
   openrouter: OpenRouterLogo,
   qwen: QwenLogo,
   xai: GrokLogo,
-  mimo: MimoLogo
+  mimo: MimoLogo,
+  kimi: KimiLogo,
+  minimax: MiniMaxLogo,
+  "opencode-zen": OpenCodeLogo
 }
 /**
  * The site's own favicon, used as the icon of a provider that has no drawn mark.

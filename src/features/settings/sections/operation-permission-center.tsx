@@ -19,7 +19,7 @@ import { SettingsCard, SettingsNote } from "./shared"
 
 type PermissionRow = {
   id: string
-  group: "core" | "files" | "media" | "devices" | "automation"
+  group: "core" | "files" | "automation"
   labelKey: string
   descKey: string
   /** Only the six macos-privacy permissions have a native status/request path. */
@@ -75,86 +75,6 @@ const ROWS: PermissionRow[] = [
     descKey: "computer.permissionCenterAppManagementDesc",
     optional: true,
     settingsUrl: "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles"
-  },
-  {
-    id: "mediaLibrary",
-    group: "media",
-    labelKey: "computer.permissionCenterMediaLibrary",
-    descKey: "computer.permissionCenterMediaLibraryDesc",
-    optional: true,
-    settingsUrl: "x-apple.systempreferences:com.apple.preference.security?Privacy_Media"
-  },
-  {
-    id: "photos",
-    group: "media",
-    labelKey: "computer.permissionCenterPhotos",
-    descKey: "computer.permissionCenterPhotosDesc",
-    optional: true,
-    settingsUrl: "x-apple.systempreferences:com.apple.preference.security?Privacy_Photos"
-  },
-  {
-    id: "contacts",
-    group: "media",
-    labelKey: "computer.permissionCenterContacts",
-    descKey: "computer.permissionCenterContactsDesc",
-    optional: true,
-    settingsUrl: "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts"
-  },
-  {
-    id: "calendars",
-    group: "media",
-    labelKey: "computer.permissionCenterCalendars",
-    descKey: "computer.permissionCenterCalendarsDesc",
-    optional: true,
-    settingsUrl: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
-  },
-  {
-    id: "reminders",
-    group: "media",
-    labelKey: "computer.permissionCenterReminders",
-    descKey: "computer.permissionCenterRemindersDesc",
-    optional: true,
-    settingsUrl: "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders"
-  },
-  {
-    id: "camera",
-    group: "devices",
-    labelKey: "computer.permissionCenterCamera",
-    descKey: "computer.permissionCenterCameraDesc",
-    supported: true,
-    optional: true
-  },
-  {
-    id: "microphone",
-    group: "devices",
-    labelKey: "computer.permissionCenterMicrophone",
-    descKey: "computer.permissionCenterMicrophoneDesc",
-    supported: true,
-    optional: true
-  },
-  {
-    id: "location",
-    group: "devices",
-    labelKey: "computer.permissionCenterLocation",
-    descKey: "computer.permissionCenterLocationDesc",
-    optional: true,
-    settingsUrl: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices"
-  },
-  {
-    id: "bluetooth",
-    group: "devices",
-    labelKey: "computer.permissionCenterBluetooth",
-    descKey: "computer.permissionCenterBluetoothDesc",
-    optional: true,
-    settingsUrl: "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth"
-  },
-  {
-    id: "localNetwork",
-    group: "devices",
-    labelKey: "computer.permissionCenterLocalNetwork",
-    descKey: "computer.permissionCenterLocalNetworkDesc",
-    optional: true,
-    settingsUrl: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork"
   },
   {
     id: "automation",
@@ -260,7 +180,7 @@ export function OperationPermissionCenter() {
           </span>
         </div>
       </div>
-      {(["core", "files", "media", "devices", "automation"] as const).map((group) => (
+      {(["core", "files", "automation"] as const).map((group) => (
         <div key={group} className="border-t border-border/60 px-4 py-3">
           <h3 className="mb-2 text-xs font-medium text-foreground/80">
             {t(`computer.permissionCenterGroup.${group}`)}

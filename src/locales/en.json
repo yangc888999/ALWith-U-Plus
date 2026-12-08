@@ -859,7 +859,7 @@
     "themeLight": "Light",
     "themeDark": "Dark",
     "themeSystem": "Follow system",
-    "themePresetDesc": "Pick Light, Dark, Follow system, or apply the YUP Red / Emerald accent on top of the current appearance.",
+    "themePresetDesc": "Appearance sets contrast; the accent colours primary buttons, focus rings and selected states in either mode.",
     "allThemes": "All themes",
     "themeMode": "Interface contrast",
     "accentColor": "Accent colour",
@@ -874,7 +874,9 @@
       "emerald": "Emerald Green",
       "neutral": "Neutral",
       "snowWhite": "Pearl White",
-      "elegantBlack": "Elegant Black"
+      "elegantBlack": "Elegant Black",
+      "coral": "Coral",
+      "peach": "Peach"
     },
     "navigationSoundMode": "Navigation melody",
     "navigationSoundModes": {
@@ -1138,7 +1140,8 @@
     "repairAuditTitle": "Session repair audit",
     "repairAuditDesc": "The last 50 rollout repair/quarantine records; originals are never deleted.",
     "repairAuditEmpty": "No session repair has run on this machine.",
-    "repairAuditDetail": "Removed {{reasoning}} reasoning item(s), quarantined {{malformed}} malformed line(s)"
+    "repairAuditDetail": "Removed {{reasoning}} reasoning item(s), quarantined {{malformed}} malformed line(s)",
+    "accentTitle": "Accent"
   },
   "usage": {
     "title": "Plan usage limits",
