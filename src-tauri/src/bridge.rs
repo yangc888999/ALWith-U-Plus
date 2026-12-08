@@ -403,6 +403,54 @@ fn drop_item_id(body: &[u8], index: usize) -> Option<Vec<u8>> {
     serde_json::to_vec(&parsed).ok()
 }
 
+/// Last model vendor seen for each conversation key (`prompt_cache_key`, the Codex thread id).
+///
+/// The proxy cannot rewrite the on-disk thread, but it can make the *first* request after a
+/// cross-vendor switch portable before any vendor sees provider-owned reasoning. This closes the
+/// gap where the old ladder only stripped reasoning after an upstream rejected it: that was one
+/// failed request and one billing event too late from the privacy/correctness standpoint.
+fn conversation_vendors() -> &'static std::sync::Mutex<HashMap<String, String>> {
+    static VENDORS: OnceLock<std::sync::Mutex<HashMap<String, String>>> = OnceLock::new();
+    VENDORS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn vendor_of_route(model: &str) -> &str {
+    // The shared router sends `<gateway>/<model>`; native ChatGPT sends a bare model id.
+    model.split('/').next().unwrap_or(model)
+}
+
+fn portable_on_vendor_switch(payload: &[u8], model: &str) -> Option<Vec<u8>> {
+    if model.is_empty() {
+        return None;
+    }
+    let parsed: Value = serde_json::from_slice(payload).ok()?;
+    let key = parsed.get("prompt_cache_key").and_then(Value::as_str)?;
+    if key.is_empty() {
+        return None;
+    }
+    let vendor = vendor_of_route(model).to_string();
+    let mut map = conversation_vendors().lock().ok()?;
+    let previous = map.insert(key.to_string(), vendor.clone());
+    // Keep the observation ledger bounded; an old entry only means one extra portable request.
+    if map.len() > 2048 {
+        map.clear();
+        map.insert(key.to_string(), vendor);
+        return None;
+    }
+    if previous.as_deref() == Some(vendor.as_str()) || previous.is_none() {
+        return None;
+    }
+    drop(map);
+    let stripped = portable_history(payload)?;
+    log::info!(
+        "bridge: vendor switch for conversation {} ({:?} -> {}); sent portable history",
+        key,
+        previous,
+        vendor
+    );
+    Some(stripped)
+}
+
 /// The same history with everything a switching vendor cannot own removed: reasoning items and
 /// item ids. Used once, only after a gateway refused the original payload.
 /// 一次拒绝最多用掉几级「削弱请求」的补救。每级只试一次，且只在响应体没有可执行语义时启动。
@@ -2248,6 +2296,13 @@ fn relay(
     payload: Vec<u8>, watch_stall: bool, watch_openrouter_errors: bool, chat_protocol: bool, portable_fallback: bool,
     gateway: bool,
 ) -> Result<(), String> {
+    // Proactively remove vendor-owned reasoning/ids when this conversation changed vendors. The
+    // existing retry ladder still handles an upstream that refuses the first request for another
+    // reason; this branch is the normal switch path, not an error path.
+    let mut payload = payload;
+    if let Some(portable) = portable_on_vendor_switch(&payload, model) {
+        payload = portable;
+    }
     // `forward_routed` computes this exactly once, for the one gateway that documents the
     // 429 / error.code=10000 pair. Reusing it keeps "this route is OpenRouter" in a single place
     // instead of threading a second near-identical flag through the signature.
@@ -4296,6 +4351,21 @@ data: [DONE]
     const RETRIED_ITEM_COUNT: usize = 420;
 
     #[test]
+    fn a_vendor_switch_sends_portable_history_proactively() {
+        let key = format!("conv-{}", std::process::id());
+        let body = format!(
+            r#"{{"model":"m","prompt_cache_key":"{}","input":[{{"type":"message","id":"msg_1","role":"user","content":"hi"}},{{"type":"reasoning","id":"rs_1","summary":[]}}]}}"#,
+            key
+        );
+        assert!(portable_on_vendor_switch(body.as_bytes(), "deepseek/model-a").is_none());
+        let stripped = portable_on_vendor_switch(body.as_bytes(), "hakimi/model-b").unwrap();
+        let parsed: Value = serde_json::from_slice(&stripped).unwrap();
+        let input = parsed.get("input").and_then(Value::as_array).unwrap();
+        assert_eq!(input.len(), 1);
+        assert!(input[0].get("id").is_none());
+        assert!(portable_on_vendor_switch(body.as_bytes(), "hakimi/model-c").is_none());
+    }
+
     fn portable_history_strips_foreign_reasoning_and_item_ids() {
         let body = br#"{"model":"m","input":[
             {"type":"message","role":"user","id":"msg_1","content":[{"type":"input_text","text":"hi"}]},
