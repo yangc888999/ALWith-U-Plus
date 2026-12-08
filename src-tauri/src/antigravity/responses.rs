@@ -32,6 +32,58 @@ impl Drop for TurnSlot {
     }
 }
 
+fn clipped(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        text.to_owned()
+    } else {
+        format!("{}…[truncated]", text.chars().take(limit).collect::<String>())
+    }
+}
+
+/// A compact, plain-text record of one historical tool item. These are context, never wire-level
+/// tool outputs: only the contiguous outputs at the end may drive the pending MCP call.
+fn historical_tool_text(item: &Value) -> Option<String> {
+    let kind = item["type"].as_str()?;
+    match kind {
+        "function_call" | "custom_tool_call" => {
+            let name = item["name"].as_str().unwrap_or("tool");
+            let arguments = item
+                .get("arguments")
+                .or_else(|| item.get("input"))
+                .map(|value| match value {
+                    Value::String(text) => text.clone(),
+                    value => value.to_string(),
+                })
+                .unwrap_or_default();
+            Some(format!("Earlier tool call {name}: {}", clipped(&arguments, 800)))
+        }
+        "function_call_output" | "custom_tool_call_output" => {
+            let output = match &item["output"] {
+                Value::String(text) => text.clone(),
+                value if !value.is_null() => value.to_string(),
+                _ => String::new(),
+            };
+            Some(format!("Earlier tool result: {}", clipped(&output, 800)))
+        }
+        _ => None,
+    }
+}
+
+/// A compaction summary is the only surviving record of turns the engine dropped. Without it the
+/// next provider starts after the summary with no account of what came before.
+fn compaction_text(item: &Value) -> Option<String> {
+    let kind = item["type"].as_str()?;
+    if !matches!(kind, "compaction" | "compaction_summary") {
+        return None;
+    }
+    for pointer in ["/summary", "/text", "/content"] {
+        if let Some(text) = item.pointer(pointer).and_then(Value::as_str).filter(|text| !text.trim().is_empty()) {
+            return Some(format!("Earlier conversation summary:\n{}", clipped(text, 8_000)));
+        }
+    }
+    None
+}
+
 fn request_prompt(body: &Value) -> Result<Vec<Value>, &'static str> {
     // Regression guard: Gemini runs inside the shared Codex router. It must receive the same
     // system/tool instructions as every other routed model; the old text-only sentence here
@@ -53,8 +105,30 @@ fn request_prompt(body: &Value) -> Result<Vec<Value>, &'static str> {
         .iter()
         .rposition(|message| message["role"] == "user")
         .ok_or("Antigravity needs a user message in the conversation.")?;
+    // The tail of the request is the currently suspended MCP call. Its outputs go through
+    // `tool_results`, not the prompt, so exclude exactly that contiguous block here.
+    let mut trailing_start = messages.len();
+    while trailing_start > 0
+        && matches!(
+            messages[trailing_start - 1]["type"].as_str(),
+            Some("function_call_output" | "custom_tool_call_output")
+        )
+    {
+        trailing_start -= 1;
+    }
     for (index, message) in messages.iter().enumerate() {
-        if !matches!(message["type"].as_str(), None | Some("message")) {
+        let item_type = message["type"].as_str();
+        if index < trailing_start {
+            if let Some(text) = compaction_text(message) {
+                prompt.push(json!({"type":"text", "text":text}));
+                continue;
+            }
+            if let Some(text) = historical_tool_text(message) {
+                prompt.push(json!({"type":"text", "text":text}));
+                continue;
+            }
+        }
+        if !matches!(item_type, None | Some("message")) {
             continue;
         }
         let role = match message["role"].as_str() {
@@ -99,6 +173,48 @@ fn request_prompt(body: &Value) -> Result<Vec<Value>, &'static str> {
         }
     }
     Ok(prompt)
+}
+
+/// The new user turn only. A reused ACP session already owns the earlier turns; resending the
+/// whole history would duplicate it inside Antigravity's own context.
+fn latest_user_prompt(body: &Value) -> Option<Vec<Value>> {
+    let input = &body["input"];
+    if let Some(text) = input.as_str().filter(|text| !text.trim().is_empty()) {
+        return Some(vec![json!({"type":"text", "text":text})]);
+    }
+    let messages = input.as_array()?;
+    let latest = messages
+        .iter()
+        .rev()
+        .find(|message| matches!(message["role"].as_str(), Some("user")) && matches!(message["type"].as_str(), None | Some("message")))?;
+    let content = &latest["content"];
+    if let Some(text) = content.as_str().filter(|text| !text.trim().is_empty()) {
+        return Some(vec![json!({"type":"text", "text":text})]);
+    }
+    let parts = content.as_array()?;
+    let mut blocks = Vec::new();
+    for part in parts {
+        match part["type"].as_str() {
+            Some("input_text" | "output_text" | "text") => {
+                if let Some(text) = part["text"].as_str().filter(|text| !text.is_empty()) {
+                    blocks.push(json!({"type":"text", "text":text}));
+                }
+            }
+            Some("input_image") => {
+                let inline = part["image_url"]
+                    .as_str()
+                    .and_then(|value| value.strip_prefix("data:"))
+                    .and_then(|value| value.split_once(";base64,"))
+                    .filter(|(mime, data)| {
+                        matches!(*mime, "image/png" | "image/jpeg" | "image/webp" | "image/gif") && !data.is_empty()
+                    })?;
+                blocks.push(json!({"type":"image", "mimeType":inline.0, "data":inline.1}));
+            }
+            Some("input_file" | "input_audio") => return None,
+            _ => {}
+        }
+    }
+    (!blocks.is_empty()).then_some(blocks)
 }
 
 fn tool_results(body: &Value) -> Vec<Value> {
@@ -411,7 +527,24 @@ pub(crate) fn respond_to_turn(
     let effort = body.pointer("/reasoning/effort").and_then(Value::as_str).filter(|effort| {
         catalog()["efforts"].as_array().is_some_and(|efforts| efforts.iter().any(|level| level == *effort))
     });
-    let turn = match start_turn(app, model, effort, prompt, tool_definitions(body), tool_results(body)) {
+    // One ACP session per Codex thread *and model*. Switching the model starts a fresh Antigravity
+    // session (the ACP agent cannot swap model families mid-conversation reliably), so a model
+    // change still gets the full history; ordinary turns send only the new user message.
+    let session_key = body["prompt_cache_key"]
+        .as_str()
+        .filter(|key| !key.is_empty() && key.len() <= 200)
+        .map(|key| format!("{key}::{model}"));
+    let delta_prompt = latest_user_prompt(body);
+    let turn = match start_turn(
+        app,
+        model,
+        effort,
+        prompt,
+        delta_prompt,
+        tool_definitions(body),
+        tool_results(body),
+        session_key.as_deref(),
+    ) {
         Ok(turn) => turn,
         Err(error) => return error_reply(request, 400, "antigravity_unavailable", &error),
     };
@@ -469,13 +602,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn replays_visible_history_and_router_instructions_without_tool_outputs() {
+    fn replays_visible_history_and_keeps_only_the_pending_tool_output_out_of_the_prompt() {
         let prompt = request_prompt(&json!({"instructions":"Codex internal instructions","input":[
             {"role":"developer","content":"not conversation history"},
             {"role":"user","content":[{"type":"input_text","text":"The project is Orchid."}]},
             {"role":"assistant","content":[{"type":"output_text","text":"I will remember Orchid."}]},
-            {"type":"function_call_output","output":"private tool output"},
-            {"role":"user","content":[{"type":"input_text","text":"What is its name?"},{"type":"input_image","image_url":"data:image/png;base64,AQID"}]}
+            {"type":"function_call_output","output":"historical tool output"},
+            {"role":"user","content":[{"type":"input_text","text":"What is its name?"},{"type":"input_image","image_url":"data:image/png;base64,AQID"}]},
+            {"type":"function_call_output","output":"pending tool output"}
         ]})).unwrap();
         let wire = json!(prompt).to_string();
         assert!(wire.contains("The project is Orchid."));
@@ -483,9 +617,39 @@ mod tests {
         assert!(wire.contains("What is its name?"));
         assert!(wire.contains("System instructions"));
         assert!(wire.contains("Codex internal instructions"));
+        assert!(wire.contains("historical tool output"));
         assert!(!wire.contains("not conversation history"));
-        assert!(!wire.contains("private tool output"));
+        assert!(!wire.contains("pending tool output"));
         assert_eq!(prompt.last().unwrap(), &json!({"type":"image","mimeType":"image/png","data":"AQID"}));
+    }
+
+    #[test]
+    fn delta_prompt_is_only_the_latest_user_turn() {
+        let delta = latest_user_prompt(&json!({"input":[
+            {"role":"user","content":"old question"},
+            {"role":"assistant","content":"old answer"},
+            {"role":"user","content":[{"type":"input_text","text":"new question"},{"type":"input_image","image_url":"data:image/png;base64,AQID"}]}
+        ]})).unwrap();
+        let wire = json!(delta).to_string();
+        assert!(wire.contains("new question"));
+        assert!(wire.contains("image/png"));
+        assert!(!wire.contains("old question"));
+        assert!(latest_user_prompt(&json!({"input":[{"role":"assistant","content":"only answer"}]})).is_none());
+    }
+
+    #[test]
+    fn keeps_compaction_summaries_and_the_user_tail_attached_to_a_legacy_packet() {
+        let prompt = request_prompt(&json!({"input":[
+            {"type":"compaction","summary":"The earlier work built Orchid and kept its API stable."},
+            {"role":"user","content":"【跨厂商上下文包 v1｜仅含可见对话】\n预算：12000 tokens\n旧摘要"},
+            {"role":"user","content":"现在继续。"}
+        ]})).unwrap();
+        let wire = json!(prompt).to_string();
+        assert!(wire.contains("Orchid and kept its API stable"));
+        // A legacy packet was concatenated with the real prompt in one ACP user message. Dropping
+        // the whole message would drop the reader's words too, so the packet stays readable.
+        assert!(wire.contains("跨厂商上下文包"));
+        assert!(wire.contains("现在继续"));
     }
 
     #[test]

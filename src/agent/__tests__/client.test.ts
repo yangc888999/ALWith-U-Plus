@@ -4067,7 +4067,7 @@ test("a prompt in another project never carries the previewed document", async (
   }
 })
 
-test("a cross-vendor switch sends one bounded provider-neutral handoff before the prompt", async () => {
+test("a cross-vendor switch reuses the live thread instead of writing a synthetic handoff turn", async () => {
   const { client, fake, port } = await make()
   await registerGateway(port, {
     id: "gateway",
@@ -4081,31 +4081,21 @@ test("a cross-vendor switch sends one bounded provider-neutral handoff before th
   await fake.pushUpdate(id, {
     sessionUpdate: "user_message",
     messageId: "u1",
-    content: [{ type: "text", text: `请整理这份报告 ${"细节".repeat(120)}` }]
+    content: [{ type: "text", text: "请整理这份报告" }]
   })
   await fake.pushUpdate(id, {
     sessionUpdate: "agent_message",
     messageId: "a1",
-    content: [{ type: "text", text: `已整理第一版 ${"细节".repeat(120)}` }]
-  })
-  await fake.pushUpdate(id, {
-    sessionUpdate: "user_message",
-    messageId: "u2",
-    content: [{ type: "text", text: `把结论放前面 ${"细节".repeat(120)}` }]
-  })
-  await fake.pushUpdate(id, {
-    sessionUpdate: "agent_message",
-    messageId: "a2",
-    content: [{ type: "text", text: `结论已前置 ${"细节".repeat(120)}` }]
+    content: [{ type: "text", text: "已整理第一版" }]
   })
   const before = client.session(id).items.length
   await client.switchSessionModel(id, "gateway:other:custom")
   await client.prompt(id, [{ type: "text", text: "继续" }])
-  expect(fake.prompts.at(-1)).toContain("跨厂商上下文包 v1")
-  expect(fake.prompts.at(-1)).toContain("请整理这份报告")
-  expect(fake.prompts.at(-1)).toContain("继续")
-  // The packet is wire-only: the transcript still has the original user turn and no duplicate.
-  expect(client.session(id).items.slice(0, before).some((item) => item.kind === "user")).toBe(true)
+  // ACP persists every prompt block. A handoff prompt would become a real user turn, so the next
+  // provider must receive the user's text and rely on the thread's full visible history.
+  expect(fake.prompts.at(-1)).toBe("继续")
+  expect(fake.prompts.at(-1)).not.toContain("跨厂商上下文包")
+  expect(client.session(id).items.length).toBe(before + 1)
 })
 
 test("same-provider switches reuse the live thread without a worker handoff", async () => {

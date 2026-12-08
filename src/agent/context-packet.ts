@@ -9,6 +9,10 @@
  *
  * This is a derived artifact, not a second conversation store. Codex's rollout remains the
  * authority; the packet is a one-turn handoff note and an auditable description of what was kept.
+ *
+ * It is currently built for audit/tests only: ACP persists every prompt block, so injecting a
+ * packet as a hidden block actually writes it into the user's transcript. The live cross-vendor
+ * path now reuses the provider session and replays the real history instead.
  */
 import type { Session } from "@alwith/api"
 import { textOf } from "@alwith/api"

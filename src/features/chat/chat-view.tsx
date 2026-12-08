@@ -87,6 +87,8 @@ const PERF_MIN_ITEMS = 20
 // what makes opening a long history feel stuck. While a replay runs the transcript handed to the
 // conversation is refreshed on this calm cadence instead; the store keeps every item either way.
 const REPLAY_RENDER_INTERVAL_MS = 650
+/** How many turns each conversation had loaded. Switching projects must not collapse it to page 1. */
+const visibleTurnsBySession = new Map<string, number>()
 
 /** Walk backwards from the tail instead of indexing the whole transcript: on a 10k-item replay
  *  this touches ~30 turns rather than 10k items on every streamed update. */
@@ -167,12 +169,13 @@ function Conversation({
   // Recount only when the transcript itself changes: a replayed session re-renders once per
   // streamed item, and counting every prompt each time is quadratic on big threads. This is the
   // windowing budget (user prompts), not the round badge: steering stays inside its native turn.
-  const totalTurns = useMemo(
-    () => session.items.reduce((count, item) => (item.kind === "user" ? count + 1 : count), 0),
-    [session.items]
-  )
   const [performanceMode] = useBooleanSetting("general.performanceMode", false)
-  const [visibleTurns, setVisibleTurns] = useState(INITIAL_TURNS)
+  const [visibleTurns, setVisibleTurns] = useState(
+    () => visibleTurnsBySession.get(session.id) ?? INITIAL_TURNS
+  )
+  useEffect(() => {
+    visibleTurnsBySession.set(session.id, visibleTurns)
+  }, [session.id, visibleTurns])
   // While a replay runs, hand the conversation a calm-cadence snapshot of the same session instead
   // of the live one: the store still receives every item on time, but 16ms ingest batches no longer
   // re-paint the window ~60 times a second. The snapshot settles to the live session the moment
@@ -203,6 +206,10 @@ function Conversation({
     setRenderedSession(liveSession.current)
   }, [session.items.length, session.restoring])
   const shownSession = session.restoring ? renderedSession : session
+  const totalTurns = useMemo(
+    () => shownSession.items.reduce((count, item) => (item.kind === "user" ? count + 1 : count), 0),
+    [shownSession.items]
+  )
   // While tokens stream in, let React keep the transcript update interruptible. The composer and
   // its draft/attachment state are urgent; markdown reflow is not. Replay already has its own
   // calm cadence, so keep its first-page guarantee by not deferring that path.

@@ -629,7 +629,8 @@ fn dispatch_event(pending: &Pending, mut value: Value) {
 }
 
 fn start_turn(
-    app: &AppHandle, model: &str, effort: Option<&str>, prompt: Vec<Value>, tools: Vec<Value>, tool_results: Vec<Value>,
+    app: &AppHandle, model: &str, effort: Option<&str>, prompt: Vec<Value>, delta_prompt: Option<Vec<Value>>,
+    tools: Vec<Value>, tool_results: Vec<Value>, session_key: Option<&str>,
 ) -> Result<Turn, String> {
     let state = app.state::<AntigravityBridge>();
     let mut guard = state.process.lock().map_err(|error| error.to_string())?;
@@ -638,10 +639,19 @@ fn start_turn(
     let id = uuid::Uuid::new_v4().to_string();
     let (sender, events) = mpsc::channel();
     process.pending.lock().unwrap().insert(id.clone(), sender);
-    let result = process.send(&json!({
+    let mut payload = json!({
         "type":"turn", "requestId":id, "model":model, "effort":effort, "prompt":prompt,
         "tools":tools, "toolResults":tool_results
-    }));
+    });
+    // `None` must be omitted, not sent as null: the bridge distinguishes "no stable session"
+    // from a session key and a null would be treated as a real map key.
+    if let Some(delta) = delta_prompt {
+        payload["deltaPrompt"] = json!(delta);
+    }
+    if let Some(key) = session_key {
+        payload["sessionKey"] = json!(key);
+    }
+    let result = process.send(&payload);
     if let Err(error) = result {
         process.pending.lock().unwrap().remove(&id);
         return Err(error);

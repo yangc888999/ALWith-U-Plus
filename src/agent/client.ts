@@ -4,7 +4,7 @@ import { toast } from "sonner"
 
 import { isEnterpriseModel } from "@/features/auth/enterprise-providers"
 import { CitationStreamFilter, withoutCitationMarkers } from "@/lib/citation-markers"
-import { buildContextPacket, formatContextPacket, isCrossProviderSwitch } from "@/agent/context-packet"
+import { isCrossProviderSwitch } from "@/agent/context-packet"
 import { companyModelConfig } from "@/lib/company-model-config"
 import { featureEnabled } from "@/lib/feature-flags"
 import { clearCandidateIds, forgetCandidateId, loadCandidateIds, rememberCandidateId } from "@/lib/candidate-branches"
@@ -739,8 +739,6 @@ export class CodexClient extends CodexAcpClient<AppState> {
   private readonly replayFailures = new Map<string, string>()
   /** Slots whose next replay is an explicit reader Retry: the refusal is answered once more, for real. */
   private readonly replayRetryOwners = new Set<DraftOwner>()
-  /** One provider-neutral handoff note to prepend to the first prompt after a vendor switch. */
-  private readonly pendingHandoffs = new Map<string, { from: string; to: string; at: number }>()
   /** Hidden fork branches used by the parallel comparison dialog; never in the sidebar. */
   private readonly candidateSessions = new Set(loadCandidateIds())
   private candidateForkNext = false
@@ -1540,7 +1538,11 @@ export class CodexClient extends CodexAcpClient<AppState> {
       // same thread is replayed under another model. Strip it before every open, not only after an
       // engine error: an archived session may be paged in from a list where the old picker never
       // triggered the normal replay path. User/assistant messages and tool records are untouched.
-      if (isTauri()) {
+      // Rewriting a rollout is only safe while no turn is appending to it. A running session is
+      // left untouched: opening it mid-turn used to rename a repair copy over the live file, and
+      // the engine kept writing to the unlinked inode — the tail of the conversation vanished from
+      // the next replay even though memory.md had recorded it.
+      if (isTauri() && !this.sessionBusy(id)) {
         try {
           const removed = await invoke<number>("repair_session_rollout", { sessionId: id })
           if (removed > 0) this.logInfo?.(`[replay] repaired id=${id} removed=${removed}`)
@@ -1600,7 +1602,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
           // Self-repair: gateway histories carry reasoning items the Responses API rejects when
           // replayed. Dropping them (keeping every user/assistant turn and tool call) makes the
           // conversation resumable again — verified by hand on two broken sessions.
-          if (historyRefusal && isTauri()) {
+          if (historyRefusal && isTauri() && !this.sessionBusy(id)) {
             try {
               const removed = await invoke<number>("repair_session_rollout", {
                 sessionId: id
@@ -2198,10 +2200,9 @@ export class CodexClient extends CodexAcpClient<AppState> {
         outcome: this.pendingModelFor(id) === null ? "applied" : "parked",
         durationMs: Date.now() - started
       })
-    if (!isCrossProviderSwitch(before, model)) return
-    // The next prompt is the one place a provider-neutral handoff can be inserted without
-    // duplicating every later turn. It is built from `Session.items`, never from rollout reasoning.
-    this.pendingHandoffs.set(id, { from: before ?? "unknown", to: model, at: Date.now() })
+    // The thread keeps the full visible history; Codex replays it to the new provider. A synthetic
+    // handoff prompt is not injected: ACP persists prompt blocks, so it would become a real user
+    // turn and every later replay would feed summaries back into the transcript.
   }
 
   override setConfig(id: string, configId: string, value: string | boolean, owner: DraftOwner = "main"): Promise<void> {
@@ -3620,9 +3621,8 @@ export class CodexClient extends CodexAcpClient<AppState> {
     // `null` on a healthy session: awaiting it would delay the synchronous local echo by a tick.
     const repair = this.ensureRunnableConfig(id)
     if (repair !== null) await repair
-    const handoff = this.consumeHandoff(id, prompt, options)
-    const wirePrompt = handoff?.prompt ?? prompt
-    const wireOptions = handoff?.options ?? options
+    const wirePrompt = prompt
+    const wireOptions = options
     const orchestration = orchestrationFor(id)
     // 分工 and 拉会 are mutually exclusive, and this gate — not the composer — is what enforces it.
     // A group conversation runs its roster by switching the shared session's model once per
@@ -3699,35 +3699,6 @@ export class CodexClient extends CodexAcpClient<AppState> {
         throw error
       }
       return this.promptWithTimeout(id, wirePrompt, wireOptions)
-    }
-  }
-
-  /**
-   * Builds the one-turn cross-vendor handoff, if this prompt follows a provider switch.
-   *
-   * Short chats stay untouched: the Codex thread already carries the visible turns, and a packet
-   * would only duplicate them. The packet earns its cost on a long conversation crossing vendors,
-   * where the new provider needs a bounded, provider-neutral account of what happened.
-   */
-  private consumeHandoff(
-    id: string,
-    prompt: acp.ContentBlock[],
-    options?: PromptOptions
-  ): { prompt: acp.ContentBlock[]; options?: PromptOptions } | null {
-    const pending = this.pendingHandoffs.get(id)
-    if (pending === undefined) return null
-    this.pendingHandoffs.delete(id)
-    if (!featureEnabled("crossVendorContext") || !this.holds(id)) return null
-    const session = this.session(id)
-    const packet = buildContextPacket(session, { model: pending.to })
-    if (packet.messages.length < 4 || packet.estimatedTokens < 300) return null
-    this.logInfo?.(
-      `[context-packet] session=${id} ${pending.from} -> ${pending.to} messages=${packet.messages.length} tokens=${packet.estimatedTokens} truncated=${packet.truncated}`
-    )
-    return {
-      prompt: [{ type: "text", text: formatContextPacket(packet) }, ...prompt],
-      // The packet is wire-only; the timeline keeps the user's original message.
-      options: { ...options, display: options?.display ?? prompt }
     }
   }
 
@@ -5322,7 +5293,6 @@ export class CodexClient extends CodexAcpClient<AppState> {
     this.clearCitationStreams(id)
     this.accountRevocations.delete(id)
     this.accountRecoveries.delete(id)
-    this.pendingHandoffs.delete(id)
     this.candidateSessions.delete(id)
     forgetCandidateId(id)
     this.setApp((state) => {

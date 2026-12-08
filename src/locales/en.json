@@ -1119,8 +1119,6 @@
     "featureFlags": {
       "crossVendorSwitch": "Cross-provider switching",
       "crossVendorSwitchDesc": "Allow one session to move to another provider. Off keeps switches within the same provider.",
-      "crossVendorContext": "Cross-provider context packet",
-      "crossVendorContextDesc": "When a long chat changes provider, send a bounded visible-conversation summary.",
       "parallelCandidates": "Parallel candidate branches",
       "parallelCandidatesDesc": "Run one checkpoint on several models as read-only hidden candidates; the main chat is not written.",
       "observability": "Switch and retry metrics",

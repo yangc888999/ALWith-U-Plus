@@ -229,6 +229,7 @@ pub fn repair_session_rollout(session_id: String) -> Result<u64, String> {
     let Some(path) = find_session_rollout(&codex_home()?, &session_id) else {
         return Err("Session rollout not found".into());
     };
+    let original_len = std::fs::metadata(&path).map_err(|error| error.to_string())?.len();
     let contents = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
     let mut kept: Vec<&str> = Vec::new();
     let mut malformed: Vec<&str> = Vec::new();
@@ -278,6 +279,12 @@ pub fn repair_session_rollout(session_id: String) -> Result<u64, String> {
     // Never truncate a rollout in place. A process crash between truncate and write would make
     // the entire conversation unreadable; staging beside the target keeps the old file intact
     // until the replacement is complete.
+    // The engine may still append while a repair is prepared. Never replace a file that grew:
+    // the appended turn would be lost because the rename swaps the inode under the writer.
+    let current_len = std::fs::metadata(&path).map_err(|error| error.to_string())?.len();
+    if current_len != original_len {
+        return Err("Rollout changed while repair was being prepared".into());
+    }
     let staging = path.with_extension("jsonl.repair-tmp");
     std::fs::write(&staging, out).map_err(|error| error.to_string())?;
     std::fs::rename(&staging, &path).map_err(|error| error.to_string())?;

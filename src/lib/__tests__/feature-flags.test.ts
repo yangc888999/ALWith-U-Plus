@@ -17,7 +17,6 @@ afterEach(() => {
 test("all flags default on and can be disabled independently", () => {
   expect(featureFlags()).toEqual({
     crossVendorSwitch: true,
-    crossVendorContext: true,
     parallelCandidates: true,
     observability: true,
     repairAudit: true

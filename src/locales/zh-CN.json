@@ -1119,8 +1119,6 @@
     "featureFlags": {
       "crossVendorSwitch": "跨厂商切换",
       "crossVendorSwitchDesc": "允许同一会话切换到其他供应商；关闭后只能在同厂商内换模型。",
-      "crossVendorContext": "跨厂商上下文包",
-      "crossVendorContextDesc": "长会话换供应商时，发送一份只含可见对话的预算内摘要。",
       "parallelCandidates": "并行候选分支",
       "parallelCandidatesDesc": "允许同一 checkpoint 用多个模型并行生成只读候选，不写主会话。",
       "observability": "切换与重试指标",

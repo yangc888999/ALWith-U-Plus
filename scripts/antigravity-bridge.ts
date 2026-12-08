@@ -30,6 +30,8 @@ type Message =
       prompt: acp.ContentBlock[]
       /** Responses tool declarations forwarded by the shared Router. */
       tools?: ToolDefinition[]
+      /** The newest user turn only; reused sessions send this instead of the whole history. */
+      deltaPrompt?: acp.ContentBlock[]
       /** Results from Codex for a suspended MCP call; resumes the existing ACP prompt. */
       toolResults?: Array<{ callId: string; output: string }>
       /** Real project directory for an Agent turn. Absent keeps the legacy text-only temp dir. */
@@ -59,8 +61,10 @@ const ACP_CLIENT_INFO = { name: "zed", version: "1.0.0" } as const
 const turns = new Map<string, Turn>()
 const sessions = new Map<string, Turn>()
 let loopbackMcp: LoopbackMcp
-/** Stable caller key -> ACP session id, so an Agent conversation survives across turns. */
+/** Stable caller key -> ACP session id, so a conversation survives across turns. */
 const sessionKeys = new Map<string, string>()
+/** Stable caller key -> the working directory its ACP session was opened in. */
+const sessionDirs = new Map<string, string>()
 /** Config options returned by session/new, kept so a reused session can still switch model/effort. */
 const sessionOptions = new Map<string, acp.SessionConfigOption[]>()
 /**
@@ -601,10 +605,13 @@ async function selectOption(
 }
 
 async function runTurn(message: Extract<Message, { type: "turn" }>): Promise<void> {
-  const { requestId, model, effort, prompt, cwd, sessionKey, tools = [], toolResults = [] } = message
-  // Unification guard (2026-12-01): only the shared `alwith` Router may send the text-only `turn`
-  // (no cwd/sessionKey). The cwd/sessionKey branch is legacy host plumbing for the removed native
-  // Agent command; do not expose it as a second model-call entry.
+  const { requestId, model, effort, prompt, deltaPrompt, cwd, sessionKey: rawSessionKey, tools = [], toolResults = [] } = message
+  // JSON `null` is not "absent": normalize before it becomes a Map key or a prompt.
+  const sessionKey = typeof rawSessionKey === "string" && rawSessionKey !== "" ? rawSessionKey : undefined
+  const delta = Array.isArray(deltaPrompt) ? deltaPrompt : undefined
+  // Unification guard (2026-12-01): only the shared `alwith` Router may send the text-only `turn`.
+  // The Router may now pass `sessionKey` so one Codex thread reuses one ACP session; `cwd` stays
+  // absent and a stable temp directory is used. Do not turn this into a second model-call entry.
   const isAgent = typeof cwd === "string" && cwd.trim() !== ""
   const turn: Turn = { requestId, abort: new AbortController(), hasText: false, openingText: "" }
   // Register the permission channel before any prompt: the ACP agent may ask while the turn runs.
@@ -634,18 +641,26 @@ async function runTurn(message: Extract<Message, { type: "turn" }>): Promise<voi
       // The outstanding ACP prompt owns completion and will emit its own done/error event.
       return
     }
-    directory = isAgent ? cwd! : await mkdtemp(join(tmpdir(), "alwith-gemini-chat-"))
     const { context } = agent
     const reused = sessionKey === undefined ? undefined : sessionKeys.get(sessionKey)
     let fresh = false
     let options: acp.SessionConfigOption[] = []
     if (reused !== undefined) {
-      // A resumed Agent session keeps its model/thought_level from the first turn; the host sends
-      // the same ids and they are already selected, so re-applying them is unnecessary.
+      // A resumed session keeps its model/thought_level from the first turn; the host sends the
+      // same ids and they are already selected, so re-applying them is unnecessary.
       sessionId = reused
       options = sessionOptions.get(reused) ?? []
       oneShot = false
     } else {
+      // Router turns have no real project directory. A stable temp dir per session keeps the ACP
+      // agent happy without creating a new directory on every turn.
+      directory =
+        isAgent
+          ? cwd!
+          : sessionKey === undefined
+            ? await mkdtemp(join(tmpdir(), "alwith-gemini-chat-"))
+            : (sessionDirs.get(sessionKey) ?? (await mkdtemp(join(tmpdir(), "alwith-gemini-chat-"))))
+      if (sessionKey !== undefined && !sessionDirs.has(sessionKey)) sessionDirs.set(sessionKey, directory)
       const opened = await context.request(
         acp.methods.agent.session.new,
         { cwd: directory, mcpServers: tools.length === 0 ? [] : [loopbackMcp.config(turn, tools)] },
@@ -678,7 +693,9 @@ async function runTurn(message: Extract<Message, { type: "turn" }>): Promise<voi
     try {
       const result = await context.request(
         acp.methods.agent.session.prompt,
-        { sessionId, prompt },
+        // A reused session already holds the earlier turns. Sending the full history again would
+        // make Antigravity see every turn twice; only the newest user turn is new.
+        { sessionId, prompt: reused !== undefined && delta !== undefined ? delta : prompt },
         { cancellationSignal: signal }
       )
       signal.throwIfAborted()

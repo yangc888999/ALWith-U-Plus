@@ -136,7 +136,6 @@ export function DiagnosticsSection() {
 
 const FLAGS: FeatureFlag[] = [
   "crossVendorSwitch",
-  "crossVendorContext",
   "parallelCandidates",
   "observability",
   "repairAudit"

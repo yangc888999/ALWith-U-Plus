@@ -9968,6 +9968,7 @@ var turns = new Map;
 var sessions = new Map;
 var loopbackMcp;
 var sessionKeys = new Map;
+var sessionDirs = new Map;
 var sessionOptions = new Map;
 var permissions = new Map;
 var turnPermissions = new Map;
@@ -10406,7 +10407,9 @@ async function selectOption(context, sessionId, options, category, value, signal
   return result.configOptions ?? options;
 }
 async function runTurn(message) {
-  const { requestId, model, effort, prompt, cwd, sessionKey, tools = [], toolResults = [] } = message;
+  const { requestId, model, effort, prompt, deltaPrompt, cwd, sessionKey: rawSessionKey, tools = [], toolResults = [] } = message;
+  const sessionKey = typeof rawSessionKey === "string" && rawSessionKey !== "" ? rawSessionKey : undefined;
+  const delta = Array.isArray(deltaPrompt) ? deltaPrompt : undefined;
   const isAgent = typeof cwd === "string" && cwd.trim() !== "";
   const turn = { requestId, abort: new AbortController, hasText: false, openingText: "" };
   if (isAgent)
@@ -10430,7 +10433,6 @@ async function runTurn(message) {
     if (resumedCount > 0) {
       return;
     }
-    directory = isAgent ? cwd : await mkdtemp2(join2(tmpdir2(), "alwith-gemini-chat-"));
     const { context } = agent;
     const reused = sessionKey === undefined ? undefined : sessionKeys.get(sessionKey);
     let fresh = false;
@@ -10440,6 +10442,9 @@ async function runTurn(message) {
       options = sessionOptions.get(reused) ?? [];
       oneShot = false;
     } else {
+      directory = isAgent ? cwd : sessionKey === undefined ? await mkdtemp2(join2(tmpdir2(), "alwith-gemini-chat-")) : sessionDirs.get(sessionKey) ?? await mkdtemp2(join2(tmpdir2(), "alwith-gemini-chat-"));
+      if (sessionKey !== undefined && !sessionDirs.has(sessionKey))
+        sessionDirs.set(sessionKey, directory);
       const opened = await context.request(methods.agent.session.new, { cwd: directory, mcpServers: tools.length === 0 ? [] : [loopbackMcp.config(turn, tools)] }, { cancellationSignal: signal });
       sessionId = opened.sessionId;
       options = opened.configOptions ?? [];
@@ -10464,7 +10469,7 @@ async function runTurn(message) {
     const cancel = () => void context.notify(methods.agent.session.cancel, { sessionId }).catch(() => {});
     signal.addEventListener("abort", cancel, { once: true });
     try {
-      const result = await context.request(methods.agent.session.prompt, { sessionId, prompt }, { cancellationSignal: signal });
+      const result = await context.request(methods.agent.session.prompt, { sessionId, prompt: reused !== undefined && delta !== undefined ? delta : prompt }, { cancellationSignal: signal });
       signal.throwIfAborted();
       if (turn.openingText.trim() === regionError)
         throw new Error(regionError);
