@@ -42,6 +42,7 @@ import { defaultModelChoice } from "./default-model"
 // The GPT catalog rules live in `model-config.ts`; the four exports below are kept for their old
 // call sites and delegate to it, so no surface can drift back to its own copy of the rule.
 import { catalogStatusOf, type NativeCatalog, resolveModelConfig } from "./model-config"
+import { getUnavailableModels } from "./provider-availability"
 import { modelDisplayId, modelSelectionId, parseModelIdentity } from "./model-identity"
 import catalog from "./provider-catalog.json"
 
@@ -241,18 +242,21 @@ export function providerGroups(
   })
   const builtInGroup = (provider: (typeof PROVIDERS)[number]) => {
     const overridden = snapshot.builtInModels?.[provider.id]
+    // The latest catalog fetch proved these ids are gone; keep them in Settings with a 已下架
+    // badge for recovery, but never offer them to a picker or a saved-default resolver again.
+    const unavailable = new Set(getUnavailableModels(provider.id))
     return {
       id: provider.id,
       name: provider.name,
       models: overridden
         ? overridden
-            .filter((model) => model.enabled !== false)
+            .filter((model) => model.enabled !== false && !unavailable.has(model.api_id))
             .map((model) => ({
               id: model.api_id,
               label: model.label,
               ...(model.description == null ? {} : { description: model.description })
             }))
-        : provider.models
+        : provider.models.filter((model) => !unavailable.has(model.id))
     }
   }
   return [

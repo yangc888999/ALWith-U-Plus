@@ -17,6 +17,9 @@ type Rule = {
 
 const RULES: Rule[] = [
   { match: /bridge_upstream_timeout/i, key: "error.providerConnectionTimedOut" },
+  // A saved credential can outlive the provider catalog (a provider removed from this build).
+  // Rust now skips it, but an older config may still reach this path once.
+  { match: /Unknown provider/i, key: "error.providerUnknown" },
   {
     match: /^只支持读取 markdown 或文本文件$/i,
     key: "error.automationReadFileUnsupported"

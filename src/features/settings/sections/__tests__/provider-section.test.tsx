@@ -82,7 +82,7 @@ test("connection configuration starts collapsed and expands on request", async (
 })
 
 test("syncing with the live catalog marks configured models it no longer lists", async () => {
-  const { markUnavailableModels } = await import("@/features/settings/provider-availability")
+  const { markUnavailableModels } = await import("@/lib/provider-availability")
   const discover = vi.fn(async () => [{ label: "Live", api_id: "live-model" }])
   const view = render(
     <ProviderRow

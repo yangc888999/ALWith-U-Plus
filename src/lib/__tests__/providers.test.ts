@@ -80,6 +80,29 @@ test("every built-in provider is offered, and a new chat starts on the bundled Q
   expect(resolveSessionModel(null, snapshot)).toBe(gatewayModelId(DEFAULT_PROVIDER_ID, DEFAULT_MODEL_ID))
 })
 
+test("models the live catalog dropped disappear from every picker", () => {
+  localStorage.setItem("alwith:provider-unavailable/openrouter", JSON.stringify(["retired/free"]))
+  const snapshot = {
+    revision: 77,
+    appliedRevision: 77,
+    status: "applied",
+    error: null,
+    providers: { openrouter: { configured: true, disabled: false, region: null, base_url: null, protocol: "chatCompletions" } },
+    customProviders: [],
+    builtInModels: {
+      openrouter: [
+        { label: "Retired", api_id: "retired/free" },
+        { label: "Live", api_id: "live/free" }
+      ]
+    },
+    managedProviders: []
+  } as ProviderSnapshot
+  setProviderSnapshot(snapshot)
+  const group = providerGroups(snapshot).find((entry) => entry.id === "openrouter")
+  expect(group?.models.map((model) => model.id)).toEqual(["live/free"])
+  localStorage.removeItem("alwith:provider-unavailable/openrouter")
+})
+
 test("a closed DeepSeek never becomes the fallback for a new chat", () => {
   const snapshot: ProviderSnapshot = {
     revision: 1,

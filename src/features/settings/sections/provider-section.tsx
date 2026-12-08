@@ -77,7 +77,7 @@ import {
   getUnavailableModels,
   markUnavailableModels,
   subscribeUnavailableModels
-} from "@/features/settings/provider-availability"
+} from "@/lib/provider-availability"
 import { useCompanyModelDisplayName } from "@/lib/company-display-name"
 import { defaultModelSnapshot, subscribeDefaultModel } from "@/lib/default-model"
 import { describeError } from "@/lib/error-text"
@@ -284,6 +284,9 @@ function providerIdForModel(model: string | null): string | null {
   return PROVIDERS.find((provider) => provider.native === true)?.id ?? null
 }
 
+/** One catalog comparison per app session; a failed fetch may retry on the next card open. */
+const availabilityChecked = new Set<string>()
+
 export function ProviderSection({ initialProviderId }: { initialProviderId?: string } = {}) {
   const { t } = useTranslation()
   const snapshot = useProviders()
@@ -324,6 +327,31 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
   useEffect(() => {
     if (initialProviderId !== undefined && initialProviderId !== "") setActiveId(initialProviderId)
   }, [initialProviderId, setActiveId])
+
+  // Opening a configured OpenRouter card is enough to learn which saved models the live catalog
+  // dropped; the user no longer has to press 更新模型列表 to see the 已下架 badge.
+  useEffect(() => {
+    if (activeId !== "openrouter" || availabilityChecked.has("openrouter")) return
+    const saved = keys.openrouter
+    const provider = PROVIDERS.find((entry) => entry.id === "openrouter")
+    if (snapshot === null || saved === undefined || saved.disabled === true || provider === undefined) return
+    availabilityChecked.add("openrouter")
+    const models = providerRowModels(snapshot, provider, nativeModels)
+    void discoverProviderModels({
+      baseUrl: saved.base_url ?? provider.baseUrl ?? "",
+      providerId: "openrouter"
+    })
+      .then((found) => {
+        const live = new Set(found.map((model) => model.api_id))
+        markUnavailableModels(
+          "openrouter",
+          models.map((model) => model.api_id).filter((id) => !live.has(id))
+        )
+      })
+      .catch(() => {
+        availabilityChecked.delete("openrouter")
+      })
+  }, [activeId, keys.openrouter, nativeModels, snapshot])
 
   const [customDraftVersion, setCustomDraftVersion] = useState(0)
   const [testResults, setTestResults] = useState<Record<string, ProviderTestResult>>({})

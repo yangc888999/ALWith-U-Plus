@@ -1496,7 +1496,12 @@ fn desired_providers(saved: &Saved, data_dir: &Path) -> BTreeMap<String, Applied
     let mut desired = saved
         .credentials
         .iter()
-        .filter(|(_, key)| !key.disabled)
+        // A credential for a provider this build no longer ships (for example a provider removed
+        // from the catalog) must not fail the whole apply with "Unknown provider". Keep it on
+        // disk so re-adding the provider restores it, but leave it out of the applied catalog.
+        .filter(|(id, key)| {
+            !key.disabled && (saved.custom_providers.contains_key(*id) || definition(id).is_ok())
+        })
         .map(|(id, key)| {
             (id.clone(), AppliedProvider::BuiltIn(key.clone(), saved.built_in_model_overrides.get(id).cloned()))
         })

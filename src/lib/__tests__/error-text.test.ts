@@ -18,6 +18,11 @@ test("a router error body is said in Chinese instead of printed as JSON", async 
   )
 })
 
+test("a credential for a removed provider is explained instead of printed in English", async () => {
+  await chinese()
+  expect(describeError(new Error("Unknown provider"))).toContain("不再受当前版本支持")
+})
+
 test("a missing vendor keeps the vendor's name", async () => {
   await chinese()
 
