@@ -23,9 +23,23 @@ export function parsePreviewReference(text: string): PreviewReference | null {
   return title && path ? { title, path } : null
 }
 
+const HREF_PREFIX = "alwith-file:"
+
+/** The absolute path behind a transcript reference link, or null for every other link. */
+export function previewReferencePath(href: string): string | null {
+  if (!href.startsWith(HREF_PREFIX)) return null
+  return decodeURIComponent(href.slice(HREF_PREFIX.length))
+}
+
+/** A link the chat renderer turns into a compact pill; clicking it opens the file in the workspace. */
+export function previewReferenceLink(reference: PreviewReference): string {
+  const label = reference.title.replace(/[\\[\]]/g, "\\$&")
+  return `[${label}](${HREF_PREFIX}${encodeURIComponent(reference.path)})`
+}
+
 export function compactPreviewReference(text: string): string {
   const reference = parsePreviewReference(text)
-  return reference === null ? text : `引用文档 · ${reference.title}`
+  return reference === null ? text : previewReferenceLink(reference)
 }
 
 /** Rewrites only the reference blocks; every other item keeps its identity so memoized views stay put. */

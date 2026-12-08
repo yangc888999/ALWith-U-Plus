@@ -1,8 +1,14 @@
 import { describe, expect, test } from "vitest"
 import type { Session } from "@alwith/api"
 
-import { compactPreviewReference, compactPreviewReferences, parsePreviewReference } from "../preview-reference"
+import {
+  compactPreviewReference,
+  compactPreviewReferences,
+  parsePreviewReference,
+  previewReferencePath
+} from "../preview-reference"
 
+const PATH = "/Users/flyme/Documents/report/2611_PL交易月报分析_261202_v1.0.html"
 const NOTE =
   "【当前预览文档】2611_PL交易月报分析_261202_v1.0.html\n/Users/flyme/Documents/report/2611_PL交易月报分析_261202_v1.0.html\n（下面这条消息针对预览中打开的该文档/内容）"
 
@@ -20,7 +26,9 @@ describe("preview reference", () => {
   })
 
   test("compacts the reference to one line without the path", () => {
-    expect(compactPreviewReference(NOTE)).toBe("引用文档 · 2611_PL交易月报分析_261202_v1.0.html")
+    expect(compactPreviewReference(NOTE)).toBe(
+      `[2611_PL交易月报分析_261202_v1.0.html](alwith-file:${encodeURIComponent(PATH)})`
+    )
     expect(compactPreviewReference("继续")).toBe("继续")
   })
 
@@ -31,8 +39,16 @@ describe("preview reference", () => {
 
     expect(compacted[0]).not.toBe(items[0])
     expect(compacted[0]).toMatchObject({
-      content: [{ type: "text", text: "引用文档 · 2611_PL交易月报分析_261202_v1.0.html" }, { type: "text", text: "继续" }]
+      content: [
+        { type: "text", text: `[2611_PL交易月报分析_261202_v1.0.html](alwith-file:${encodeURIComponent(PATH)})` },
+        { type: "text", text: "继续" }
+      ]
     })
+  })
+
+  test("decodes the path back out of the reference link", () => {
+    expect(previewReferencePath(`alwith-file:${encodeURIComponent(PATH)}`)).toBe(PATH)
+    expect(previewReferencePath("https://example.com")).toBeNull()
   })
 
   test("returns the same array when no message carries a reference", () => {

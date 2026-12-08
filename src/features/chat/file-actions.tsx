@@ -5,6 +5,7 @@ import { toast } from "sonner"
 
 import { useWorkspace } from "@/features/workspace/context"
 import { fileLocationPath, openExternal } from "@/lib/open"
+import { previewReferencePath } from "@/lib/preview-reference"
 
 import { openFilePreview } from "./dialogs/file-preview-modal"
 
@@ -14,6 +15,10 @@ export const ChatDirectoryContext = createContext<string | null>(null)
 export const ChatOpenSessionContext = createContext<((sessionId: string, title: string) => void) | null>(null)
 
 export function resolveChatLink(target: string, cwd: string | null): string {
+  // A preview reference in the transcript links to the file it cites. The stored prompt keeps the
+  // absolute path; the link carries it encoded so the pill text can stay short.
+  const referencePath = previewReferencePath(target)
+  if (referencePath !== null) return referencePath
   const relativeLocation = /^[^/\\:]+:\d+(?::\d+)?(?:[-–]\d+(?::\d+)?)?$/.test(target)
   if (
     (/^[a-z][a-z\d+.-]*:/i.test(target) && !relativeLocation) ||

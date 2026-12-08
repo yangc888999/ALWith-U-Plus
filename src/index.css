@@ -2742,3 +2742,47 @@ html[data-window-moving] [class*="backdrop-blur"] {
 .codex-user-message-group > .codex-user-actions {
   order: 3;
 }
+
+/* The preview reference the prompt carries (title, absolute path, explanation) is stored verbatim.
+   The transcript shows it as one compact pill instead: the pill is a link whose click opens the
+   document in the workspace, and its hover title still names the full path. */
+[data-user-message-bubble] a[href^="alwith-file:"] {
+  display: inline-block;
+  max-width: min(100%, 26rem);
+  margin-block-end: 0.25rem;
+  padding: 0.0625rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-decoration: none;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+/* The shared link renderer adds its own favicon/fallback glyph; the pill carries a document icon. */
+[data-user-message-bubble] a[href^="alwith-file:"] .codex-markdown-link-icon-container {
+  display: none;
+}
+[data-user-message-bubble] a[href^="alwith-file:"]::before {
+  content: "";
+  display: inline-block;
+  width: 0.875em;
+  height: 0.875em;
+  margin-inline-end: 0.375em;
+  background-color: currentColor;
+  vertical-align: -0.125em;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 2v6h6'/%3E%3C/svg%3E") center / contain no-repeat;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 2v6h6'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+[data-user-message-bubble] a[href^="alwith-file:"]:hover {
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+  color: var(--foreground);
+}
+[data-user-message-bubble] a[href^="alwith-file:"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
