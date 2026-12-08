@@ -28,6 +28,7 @@ import { client } from "@/lib/client"
 import { describeError } from "@/lib/error-text"
 import { groupByDirectory } from "@/lib/groups"
 import { beginProjectMemoryCompression, snapshotProjectMemory } from "@/lib/project-memory"
+import { compactPreviewReferences } from "@/lib/preview-reference"
 import { tidyHistory } from "@/lib/tidy-history"
 import { isTemporaryChatDir } from "@/lib/quick-chat"
 import { useBooleanSetting } from "@/lib/use-boolean-setting"
@@ -210,7 +211,9 @@ function Conversation({
     shownSession.restoring || shownSession.state !== "running" ? shownSession.items : deferredItems
   const historyWindow = useMemo(() => sliceLastTurns(transcriptItems, visibleTurns), [transcriptItems, visibleTurns])
   const windowedItems = useMemo(
-    () => deferHistoricalImages(historyWindow, shownSession.id),
+    // Historical prompts carry the injected preview reference (title + absolute path + a two-line
+    // note). Keep the model-facing text intact but show one short line in the transcript.
+    () => compactPreviewReferences(deferHistoricalImages(historyWindow, shownSession.id)),
     [historyWindow, shownSession.id]
   )
   const windowedSession = useMemo(() => ({ ...shownSession, items: windowedItems }), [shownSession, windowedItems])
