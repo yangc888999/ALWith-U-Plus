@@ -4,8 +4,12 @@ import { toast } from "sonner"
 
 import { isEnterpriseModel } from "@/features/auth/enterprise-providers"
 import { CitationStreamFilter, withoutCitationMarkers } from "@/lib/citation-markers"
+import { buildContextPacket, formatContextPacket, isCrossProviderSwitch } from "@/agent/context-packet"
 import { companyModelConfig } from "@/lib/company-model-config"
+import { featureEnabled } from "@/lib/feature-flags"
+import { clearCandidateIds, forgetCandidateId, loadCandidateIds, rememberCandidateId } from "@/lib/candidate-branches"
 import i18n from "@/lib/i18n"
+import { recordSwitchMetric } from "@/lib/switch-metrics"
 import { modelFastModeChoiceFor } from "@/lib/model-fast-mode"
 import {
   canonicalModelSelection,
@@ -150,6 +154,17 @@ export { NATIVE_MODEL_GROUP } from "./native-models"
 
 /** A model the gateway serves; Codex cannot list them, the client says what exists. */
 export type GatewayModel = { id: string; label?: string; description?: string }
+
+/** One model's answer in the hidden parallel comparison. */
+export type CandidateResult = {
+  /** Native session id of the surviving fork, or null when the candidate failed and was deleted. */
+  id: string | null
+  model: string
+  text: string
+  usage: Session["lastTurnUsage"]
+  error: string | null
+  durationMs: number
+}
 
 /** Fires when a session's selected model is known; `isGateway` tells whose model it is. */
 export type SessionModelListener = (sessionId: string, modelId: string, isGateway: boolean) => void
@@ -577,6 +592,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
         !Object.values(this.slotTargets).includes(id) &&
         this.state.draftSessions[id] === undefined &&
         !this.isDraft(id) &&
+        !this.candidateSessions.has(id) &&
         runtime !== "running" &&
         runtime !== "requires_action" &&
         !this.promptInFlight.has(id) &&
@@ -723,6 +739,11 @@ export class CodexClient extends CodexAcpClient<AppState> {
   private readonly replayFailures = new Map<string, string>()
   /** Slots whose next replay is an explicit reader Retry: the refusal is answered once more, for real. */
   private readonly replayRetryOwners = new Set<DraftOwner>()
+  /** One provider-neutral handoff note to prepend to the first prompt after a vendor switch. */
+  private readonly pendingHandoffs = new Map<string, { from: string; to: string; at: number }>()
+  /** Hidden fork branches used by the parallel comparison dialog; never in the sidebar. */
+  private readonly candidateSessions = new Set(loadCandidateIds())
+  private candidateForkNext = false
   private readonly resolveModelOption: ClientOptions["resolveModel"]
   private readonly defaultEffortOption: ClientOptions["defaultEffort"]
   private readonly defaultModelOption: ClientOptions["defaultModel"]
@@ -1158,6 +1179,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
   }
 
   override includeSession(summary: SessionSummary): void {
+    if (this.candidateSessions.has(summary.sessionId)) return
     if (this.divertSessionRow(summary)) return
     super.includeSession(summary)
   }
@@ -1167,10 +1189,15 @@ export class CodexClient extends CodexAcpClient<AppState> {
    * draft has no row to retain, even though it is a real native session.
    */
   protected override keepUnlisted(item: SessionSummary): boolean {
-    return super.keepUnlisted(item) || this.state.draftSessions[item.sessionId] !== undefined
+    return (
+      super.keepUnlisted(item) ||
+      this.state.draftSessions[item.sessionId] !== undefined ||
+      this.candidateSessions.has(item.sessionId)
+    )
   }
 
   protected override listSession(summary: SessionSummary): void {
+    if (this.candidateSessions.has(summary.sessionId)) return
     if (this.divertSessionRow(summary)) return
     super.listSession(summary)
   }
@@ -2142,10 +2169,39 @@ export class CodexClient extends CodexAcpClient<AppState> {
    * every internal role/automation/restore path converges on `writeModelSelection`.
    */
   async switchSessionModel(id: string, model: string, owner: DraftOwner = "main"): Promise<void> {
-    // Keep the ordinary UI call shape (`id, model`) intact; only a draft in the floating window
-    // needs the owner to keep confirmation scoped to that surface.
-    if (owner === "main") await this.setConfig(id, "model", model)
-    else await this.setConfig(id, "model", model, owner)
+    const before = this.holds(id) ? selectedModel(this.session(id).configOptions) : null
+    const started = Date.now()
+    if (!featureEnabled("crossVendorSwitch") && isCrossProviderSwitch(before, model))
+      throw new Error(i18n.t("chat.crossVendorSwitchDisabled"))
+    try {
+      // Keep the ordinary UI call shape (`id, model`) intact; only a draft in the floating window
+      // needs the owner to keep confirmation scoped to that surface.
+      if (owner === "main") await this.setConfig(id, "model", model)
+      else await this.setConfig(id, "model", model, owner)
+    } catch (error) {
+      if (featureEnabled("observability") && before !== null && before !== model)
+        recordSwitchMetric({
+          sessionId: id,
+          from: before,
+          to: model,
+          outcome: "failed",
+          durationMs: Date.now() - started,
+          error: error instanceof Error ? error.message : String(error)
+        })
+      throw error
+    }
+    if (featureEnabled("observability") && before !== null && before !== model)
+      recordSwitchMetric({
+        sessionId: id,
+        from: before,
+        to: model,
+        outcome: this.pendingModelFor(id) === null ? "applied" : "parked",
+        durationMs: Date.now() - started
+      })
+    if (!isCrossProviderSwitch(before, model)) return
+    // The next prompt is the one place a provider-neutral handoff can be inserted without
+    // duplicating every later turn. It is built from `Session.items`, never from rollout reasoning.
+    this.pendingHandoffs.set(id, { from: before ?? "unknown", to: model, at: Date.now() })
   }
 
   override setConfig(id: string, configId: string, value: string | boolean, owner: DraftOwner = "main"): Promise<void> {
@@ -2413,6 +2469,10 @@ export class CodexClient extends CodexAcpClient<AppState> {
     // Every model write, including role/automation/restore, observes the recall in flight. The
     // user-facing setConfig already guards this, but the direct commit core used to skip it.
     if (this.retractingSessions.has(id)) throw new Error(i18n.t("chat.recallBusy"))
+    if (!featureEnabled("crossVendorSwitch")) {
+      const current = this.holds(id) ? selectedModel(this.session(id).configOptions) : null
+      if (isCrossProviderSwitch(current, value)) throw new Error(i18n.t("chat.crossVendorSwitchDisabled"))
+    }
     await super.setConfig(id, "model", value)
     const actual = this.holds(id) ? selectedModel(this.session(id).configOptions) : null
     if (actual === null || canonicalModelSelection(actual) !== canonicalModelSelection(value))
@@ -3560,6 +3620,9 @@ export class CodexClient extends CodexAcpClient<AppState> {
     // `null` on a healthy session: awaiting it would delay the synchronous local echo by a tick.
     const repair = this.ensureRunnableConfig(id)
     if (repair !== null) await repair
+    const handoff = this.consumeHandoff(id, prompt, options)
+    const wirePrompt = handoff?.prompt ?? prompt
+    const wireOptions = handoff?.options ?? options
     const orchestration = orchestrationFor(id)
     // 分工 and 拉会 are mutually exclusive, and this gate — not the composer — is what enforces it.
     // A group conversation runs its roster by switching the shared session's model once per
@@ -3587,7 +3650,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
       )
     }
     try {
-      return await this.promptWithTimeout(id, prompt, options)
+      return await this.promptWithTimeout(id, wirePrompt, wireOptions)
     } catch (error) {
       if (!routeUnchanged(dispatchedModel)) throw error
       // The engine was replaced under a live conversation: its app-server starts with no threads
@@ -3601,7 +3664,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
           try {
             await this.replay(id, session.cwd)
             if (!routeUnchanged(dispatchedModel)) throw error
-            return await this.promptWithTimeout(id, prompt, options)
+            return await this.promptWithTimeout(id, wirePrompt, wireOptions)
           } catch {
             // Nothing to resume (a draft thread Codex never wrote a rollout for, say) or the retry
             // failed for its own reason: keep the error the reader can act on.
@@ -3635,7 +3698,36 @@ export class CodexClient extends CodexAcpClient<AppState> {
       } catch {
         throw error
       }
-      return this.promptWithTimeout(id, prompt, options)
+      return this.promptWithTimeout(id, wirePrompt, wireOptions)
+    }
+  }
+
+  /**
+   * Builds the one-turn cross-vendor handoff, if this prompt follows a provider switch.
+   *
+   * Short chats stay untouched: the Codex thread already carries the visible turns, and a packet
+   * would only duplicate them. The packet earns its cost on a long conversation crossing vendors,
+   * where the new provider needs a bounded, provider-neutral account of what happened.
+   */
+  private consumeHandoff(
+    id: string,
+    prompt: acp.ContentBlock[],
+    options?: PromptOptions
+  ): { prompt: acp.ContentBlock[]; options?: PromptOptions } | null {
+    const pending = this.pendingHandoffs.get(id)
+    if (pending === undefined) return null
+    this.pendingHandoffs.delete(id)
+    if (!featureEnabled("crossVendorContext") || !this.holds(id)) return null
+    const session = this.session(id)
+    const packet = buildContextPacket(session, { model: pending.to })
+    if (packet.messages.length < 4 || packet.estimatedTokens < 300) return null
+    this.logInfo?.(
+      `[context-packet] session=${id} ${pending.from} -> ${pending.to} messages=${packet.messages.length} tokens=${packet.estimatedTokens} truncated=${packet.truncated}`
+    )
+    return {
+      prompt: [{ type: "text", text: formatContextPacket(packet) }, ...prompt],
+      // The packet is wire-only; the timeline keeps the user's original message.
+      options: { ...options, display: options?.display ?? prompt }
     }
   }
 
@@ -3742,6 +3834,112 @@ export class CodexClient extends CodexAcpClient<AppState> {
    * prompt it is given — a second full copy of the conversation would cost as much as the turn
    * being reviewed and tell it nothing new.
    */
+  /**
+   * Deletes hidden candidates left by an interrupted comparison. Called once after connect, when
+   * the engine can actually enumerate/delete threads. A promoted branch already forgot its id.
+   */
+  async sweepStaleCandidates(): Promise<void> {
+    const ids = loadCandidateIds()
+    if (ids.length === 0) return
+    for (const id of ids) await this.delete(id).catch(() => {})
+    clearCandidateIds()
+  }
+
+  /** True while a hidden candidate branch is alive; the UI uses it for its own cleanup. */
+  isCandidateSession(id: string): boolean {
+    return this.candidateSessions.has(id)
+  }
+
+  private async forkCandidate(id: string, cwd: string, checkpointTurnId: string | undefined): Promise<string> {
+    this.candidateForkNext = true
+    try {
+      const forked = await this.fork(id, cwd, checkpointTurnId)
+      this.candidateSessions.add(forked)
+      rememberCandidateId(forked)
+      this.unlistSession(forked)
+      return forked
+    } finally {
+      this.candidateForkNext = false
+    }
+  }
+
+  /**
+   * Runs the same checkpoint on several models as hidden forks.
+   *
+   * The source session is never prompted, reconfigured or retracted. Every fork uses its own
+   * native session id, so one model's failure cannot cancel another, and the main conversation's
+   * latest turn stays exactly where the reader left it. Only a selected fork is promoted.
+   */
+  async runCandidateBranches(
+    sourceId: string,
+    cwd: string,
+    checkpointTurnId: string | undefined,
+    prompt: acp.ContentBlock[],
+    models: string[]
+  ): Promise<CandidateResult[]> {
+    if (!featureEnabled("parallelCandidates")) throw new Error(i18n.t("chat.parallelDisabled"))
+    const unique = [...new Set(models)].slice(0, 3)
+    if (unique.length < 2) throw new Error(i18n.t("chat.parallelNeedsTwo"))
+    const run = async (model: string): Promise<CandidateResult> => {
+      const startedAt = Date.now()
+      let id: string | null = null
+      try {
+        id = await this.forkCandidate(sourceId, cwd, checkpointTurnId)
+        await this.switchSessionModel(id, model)
+        if (this.modeSupports(id, "read-only")) await this.setConfig(id, "mode", "read-only").catch(() => {})
+        const receipt = await this.promptWithTimeout(id, prompt, undefined)
+        await this.waitForTurn(id, receipt)
+        const text = this.lastAssistantText(id)
+        if (text.trim() === "") throw new Error(i18n.t("chat.parallelEmpty"))
+        return {
+          id,
+          model,
+          text,
+          usage: this.session(id).lastTurnUsage,
+          error: null,
+          durationMs: Date.now() - startedAt
+        }
+      } catch (error) {
+        if (id !== null) await this.delete(id).catch(() => {})
+        return {
+          id: null,
+          model,
+          text: "",
+          usage: null,
+          error: error instanceof Error ? error.message : String(error),
+          durationMs: Date.now() - startedAt
+        }
+      }
+    }
+    return Promise.all(unique.map(run))
+  }
+
+  /** Makes a chosen candidate a normal listed fork; the source is still untouched. */
+  promoteCandidate(id: string): void {
+    if (!this.candidateSessions.delete(id)) throw new Error(i18n.t("chat.parallelUnknown"))
+    forgetCandidateId(id)
+    const session = this.holds(id) ? this.session(id) : undefined
+    if (session === undefined) throw new Error(i18n.t("chat.parallelUnknown"))
+    this.listSession({
+      sessionId: id,
+      cwd: this.projectPath(session.cwd),
+      title: session.title,
+      updatedAt: new Date().toISOString(),
+      archived: false
+    })
+    this.materializeDraft(id)
+  }
+
+  async discardCandidate(id: string): Promise<void> {
+    this.candidateSessions.delete(id)
+    forgetCandidateId(id)
+    await this.delete(id).catch(() => {})
+  }
+
+  async discardCandidates(ids: string[]): Promise<void> {
+    await Promise.all(ids.map((id) => this.discardCandidate(id)))
+  }
+
   async runIsolatedTurn(cwd: string, model: string, prompt: string): Promise<string> {
     const id = await this.openIsolatedSession(cwd, model)
     try {
@@ -5067,6 +5265,12 @@ export class CodexClient extends CodexAcpClient<AppState> {
     })
   }
 
+  /** A candidate's first prompt must never turn it into a sidebar row. */
+  protected override materializeDraft(id: string): void {
+    if (this.candidateSessions.has(id)) return
+    super.materializeDraft(id)
+  }
+
   protected override onDraftMaterialized(id: string): void {
     super.onDraftMaterialized(id)
     this.draftDirectoryIntents.delete(id)
@@ -5118,6 +5322,9 @@ export class CodexClient extends CodexAcpClient<AppState> {
     this.clearCitationStreams(id)
     this.accountRevocations.delete(id)
     this.accountRecoveries.delete(id)
+    this.pendingHandoffs.delete(id)
+    this.candidateSessions.delete(id)
+    forgetCandidateId(id)
     this.setApp((state) => {
       const { [id]: _draft, ...draftSessions } = state.draftSessions
       const { [id]: _window, ...sessionWindows } = state.sessionWindows
@@ -5145,8 +5352,14 @@ export class CodexClient extends CodexAcpClient<AppState> {
       ...options,
       meta: mergeMeta(modelHint(this.gatewayModels.get(id) ?? null), options.meta)
     })
+    if (this.candidateForkNext) {
+      this.candidateSessions.add(forked)
+      rememberCandidateId(forked)
+    }
     const title = sourceTitle ?? this.session(forked).title
-    if (title)
+    // A candidate must not consume a visible `(2)`/`(3)` title suffix; it is hidden until the
+    // reader keeps it, and the source title is already inherited by the fork.
+    if (title && !this.candidateForkNext)
       // The fork is already valid even when the engine cannot rename it. Some adapters do not
       // expose `_codex/session_rename`; letting that rejection escape made a successful fork
       // look like a failed switch and left the new thread orphaned.

@@ -17,6 +17,7 @@ import { info } from "@tauri-apps/plugin-log"
 
 import { selectedModelId } from "@/agent/native-models"
 import { client } from "@/lib/client"
+import { recordRetryMetric } from "@/lib/switch-metrics"
 import { parseModelIdentity, sameModelIdentity } from "@/lib/model-identity"
 import { overloadNoticeEnabled } from "@/lib/overload-retry-settings"
 import { displayModelLabel } from "@/lib/providers"
@@ -185,6 +186,13 @@ export async function startModelOverloadAlerts(): Promise<() => void> {
     // on to a local tool, that request is gone and the turn is not stalled — drop the notice.
     if (reason === "no_ack" && isRunningLocally(session)) return
     lastShown.set(dedupeKey, now)
+    recordRetryMetric({
+      model,
+      kind: "stalled",
+      attempt: typeof event.payload.attempt === "number" ? event.payload.attempt : 1,
+      sessionId: session.id,
+      requestId: typeof requestId === "string" ? requestId : undefined
+    })
     const minutes = typeof retryAfter === "number" && retryAfter > 0 ? Math.max(1, Math.round(retryAfter / 60)) : null
     notice = {
       sessionId: session.id,

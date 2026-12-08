@@ -1088,6 +1088,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
   useEffect(() => {
     if (connection !== "ready") return
     const stop = watchRunStates()
+    void client.sweepStaleCandidates()
     void stop.catch((error: unknown) => toast.error(describeError(error)))
     return () => {
       void stop.then(

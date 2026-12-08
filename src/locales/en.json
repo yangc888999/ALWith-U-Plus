@@ -706,7 +706,22 @@
     "modelFallbackManual": "Automatic model switch failed. Pick a model below and send again — history is intact.",
     "orchestrationModelReplaced": "The {{role}} model is no longer available; switched to “{{to}}”.",
     "selectionComment": "Comment",
-    "providerQuotaFallback": "{{from}} is out of quota; switched to {{to}}"
+    "providerQuotaFallback": "{{from}} is out of quota; switched to {{to}}",
+    "crossVendorSwitchDisabled": "Cross-provider switching is off. Re-enable it in Settings → Diagnostics.",
+    "parallelDisabled": "Parallel comparison is off. Re-enable it in Settings → Diagnostics.",
+    "parallelNeedsTwo": "Parallel comparison needs at least two different models.",
+    "parallelEmpty": "That candidate returned no content.",
+    "parallelUnknown": "That candidate branch no longer exists.",
+    "parallelTitle": "Compare in parallel",
+    "parallelDesc": "Run several models from the same checkpoint. The main chat is not written; keep one branch and delete the rest.",
+    "parallelModel": "Candidate {{count}}",
+    "parallelNoModels": "No models available",
+    "parallelPrompt": "Prompt",
+    "parallelRun": "Run comparison",
+    "parallelRunning": "Generating…",
+    "parallelKeep": "Keep this branch",
+    "parallelDiscardAll": "Discard all candidates",
+    "parallelKept": "Kept the branch from {{model}}"
   },
   "composer": {
     "mode": "Permissions",
@@ -1095,7 +1110,34 @@
     "groupsDesc": "Define the roles in a meeting and manage the meetings themselves.",
     "sidebarVisible": "Show sidebar",
     "sidebarVisibleDesc": "Project chats open with the sidebar docked; off keeps the icon rail — click an icon to expand.",
-    "close": "Close settings"
+    "close": "Close settings",
+    "featureFlagsTitle": "Cross-provider and observability switches",
+    "featureFlagsDesc": "Roll back each piece independently; no restart needed.",
+    "featureFlags": {
+      "crossVendorSwitch": "Cross-provider switching",
+      "crossVendorSwitchDesc": "Allow one session to move to another provider. Off keeps switches within the same provider.",
+      "crossVendorContext": "Cross-provider context packet",
+      "crossVendorContextDesc": "When a long chat changes provider, send a bounded visible-conversation summary.",
+      "parallelCandidates": "Parallel candidate branches",
+      "parallelCandidatesDesc": "Run one checkpoint on several models as read-only hidden candidates; the main chat is not written.",
+      "observability": "Switch and retry metrics",
+      "observabilityDesc": "Keep local switch outcomes, retry counts and timings for the usage dashboard.",
+      "repairAudit": "Session repair audit",
+      "repairAuditDesc": "Record rollout repair/quarantine counts and file scope."
+    },
+    "switchHealthTitle": "Switch and retry health (last 30 days, local only)",
+    "switchHealthDesc": "See whether cross-provider switches are stable and whether retries are increasing.",
+    "switchHealthClear": "Clear",
+    "switchHealthEmpty": "No switch or retry records yet.",
+    "switchHealthSuccess": "Switch success",
+    "switchHealthLatency": "Average switch time",
+    "switchHealthRetries": "Retries / stalls",
+    "switchHealthRetriesHint": "Automatic retries and no-response stalls",
+    "switchHealthProvider": "Most retried provider",
+    "repairAuditTitle": "Session repair audit",
+    "repairAuditDesc": "The last 50 rollout repair/quarantine records; originals are never deleted.",
+    "repairAuditEmpty": "No session repair has run on this machine.",
+    "repairAuditDetail": "Removed {{reasoning}} reasoning item(s), quarantined {{malformed}} malformed line(s)"
   },
   "usage": {
     "title": "Plan usage limits",
@@ -1360,7 +1402,8 @@
     "resetCreditSoonOne": "One GPT reset credit expires tomorrow",
     "resetCreditSoonOther": "{{count}} GPT reset credits expire tomorrow",
     "redeemWindowsOne": "Usage window reset",
-    "redeemWindowsOther": "{{count}} usage windows reset"
+    "redeemWindowsOther": "{{count}} usage windows reset",
+    "retryCost": "{{count}} automatic retries recorded locally; estimated extra cost at this window’s average is {{value}} (approximate)."
   },
   "provider": {
     "pending": "Saved. Changes apply automatically when busy conversations end; “Apply now” applies them without waiting.",

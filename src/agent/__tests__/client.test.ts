@@ -4067,6 +4067,93 @@ test("a prompt in another project never carries the previewed document", async (
   }
 })
 
+test("a cross-vendor switch sends one bounded provider-neutral handoff before the prompt", async () => {
+  const { client, fake, port } = await make()
+  await registerGateway(port, {
+    id: "gateway",
+    name: "Gateway",
+    baseUrl: "https://example.com/v1",
+    bearerToken: "test",
+    models: [{ id: "gateway:other:custom" }],
+    config: {}
+  })
+  const id = await client.newSession("/tmp/context-handoff", "gpt-6.1-sol")
+  await fake.pushUpdate(id, {
+    sessionUpdate: "user_message",
+    messageId: "u1",
+    content: [{ type: "text", text: `请整理这份报告 ${"细节".repeat(120)}` }]
+  })
+  await fake.pushUpdate(id, {
+    sessionUpdate: "agent_message",
+    messageId: "a1",
+    content: [{ type: "text", text: `已整理第一版 ${"细节".repeat(120)}` }]
+  })
+  await fake.pushUpdate(id, {
+    sessionUpdate: "user_message",
+    messageId: "u2",
+    content: [{ type: "text", text: `把结论放前面 ${"细节".repeat(120)}` }]
+  })
+  await fake.pushUpdate(id, {
+    sessionUpdate: "agent_message",
+    messageId: "a2",
+    content: [{ type: "text", text: `结论已前置 ${"细节".repeat(120)}` }]
+  })
+  const before = client.session(id).items.length
+  await client.switchSessionModel(id, "gateway:other:custom")
+  await client.prompt(id, [{ type: "text", text: "继续" }])
+  expect(fake.prompts.at(-1)).toContain("跨厂商上下文包 v1")
+  expect(fake.prompts.at(-1)).toContain("请整理这份报告")
+  expect(fake.prompts.at(-1)).toContain("继续")
+  // The packet is wire-only: the transcript still has the original user turn and no duplicate.
+  expect(client.session(id).items.slice(0, before).some((item) => item.kind === "user")).toBe(true)
+})
+
+test("same-provider switches reuse the live thread without a worker handoff", async () => {
+  const models: ReasoningModelFixture[] = [
+    { id: "gpt-6.1-sol", groupId: "chatgpt", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+    { id: "picked", groupId: "chatgpt", efforts: ["low", "medium", "high"], defaultEffort: "low" }
+  ]
+  const resolveModel = vi.fn(async (model: string | null) => model)
+  const { client, fake } = await make(
+    (fake) => configureReasoningModels(fake, models, "gpt-6.1-sol", "medium"),
+    undefined,
+    { resolveModel }
+  )
+  const id = await client.newSession("/tmp/same-provider")
+  resolveModel.mockClear()
+  await client.switchSessionModel(id, "picked")
+  expect(client.session(id).configOptions.find((option) => option.configId === "model")?.currentValue).toBe("picked")
+  expect(resolveModel).not.toHaveBeenCalled()
+  expect(fake.forks).toHaveLength(0)
+})
+
+test("parallel candidates fork the same checkpoint without writing the source chat", async () => {
+  const models: ReasoningModelFixture[] = [
+    { id: "gpt-6.1-sol", groupId: "chatgpt", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+    { id: "picked", groupId: "chatgpt", efforts: ["low", "medium", "high"], defaultEffort: "low" }
+  ]
+  const { client } = await make((fake) => configureReasoningModels(fake, models, "gpt-6.1-sol", "medium"))
+  const source = await client.newSession("/tmp/candidate-source")
+  const sourceItems = client.session(source).items.length
+  const results = await client.runCandidateBranches(
+    source,
+    "/tmp/candidate-source",
+    undefined,
+    [{ type: "text", text: "compare this" }],
+    ["gpt-6.1-sol", "picked"]
+  )
+  expect(results).toHaveLength(2)
+  expect(results.every((entry) => entry.error === null && entry.id !== null && entry.text.includes("reply:"))).toBe(true)
+  expect(client.session(source).items.length).toBe(sourceItems)
+  const ids = results.flatMap((entry) => (entry.id === null ? [] : [entry.id]))
+  expect(client.state.sessionList.some((row) => ids.includes(row.sessionId))).toBe(false)
+  expect(ids.every((id) => client.isCandidateSession(id))).toBe(true)
+  client.promoteCandidate(ids[0]!)
+  expect(client.state.sessionList.some((row) => row.sessionId === ids[0])).toBe(true)
+  await client.discardCandidates(ids.slice(1))
+  expect(client.state.sessions[ids[1]!]).toBeUndefined()
+})
+
 test("orchestration applies each role pair and restores the main conversation", async () => {
   const models: ReasoningModelFixture[] = [
     { id: "main-native", groupId: "chatgpt", efforts: ["low", "medium", "max"], defaultEffort: "max" },

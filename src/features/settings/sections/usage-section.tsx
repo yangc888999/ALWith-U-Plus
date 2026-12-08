@@ -4,7 +4,7 @@
 
 import { isTauri } from "@tauri-apps/api/core"
 import { ChevronDownIcon, CloudIcon, PlusIcon, RefreshCwIcon } from "lucide-react"
-import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
 
 import { commands, type UsageReport } from "@/bindings"
@@ -20,6 +20,7 @@ import {
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { nativeModelOverrides, providerGroups } from "@/lib/providers"
+import { subscribeSwitchMetrics, switchMetrics } from "@/lib/switch-metrics"
 import { useProviders } from "@/lib/use-providers"
 import { cn } from "@/lib/utils"
 
@@ -336,6 +337,7 @@ export function UsageSection({
   const locale = i18n.language
   const [report, setReport] = useState<UsageReport | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const healthMetrics = useSyncExternalStore(subscribeSwitchMetrics, switchMetrics, switchMetrics)
   // Only an explicit refresh spins. The first open paints the page shell immediately; the Rust
   // snapshot returns in one cache read and heavy cards mount in later frames (see `stage`).
   const [loading, setLoading] = useState(false)
@@ -931,6 +933,12 @@ export function UsageSection({
     return { total, unpriced: unpriced.size, priced: priced.size, unpricedModels }
   }, [view.points, prices, usdToCny, utcOffset])
 
+  // Retry attempts are extra upstream calls, not extra `requests` rows. Estimate their cost from
+  // this window's average priced request; the figure is clearly labelled as an estimate, and an
+  // unpriced window contributes nothing rather than a fake zero.
+  const retryAttempts = healthMetrics.retries.filter((entry) => entry.kind === "retrying").length
+  const retryExtraCost = view.totals.requests === 0 ? 0 : (cost.total / view.totals.requests) * retryAttempts
+
   /** Models that actually appear in the current window — what the price table is really pricing. */
   const usedModels = useMemo(() => {
     const set = new Set<string>()
@@ -1231,6 +1239,12 @@ export function UsageSection({
                       </div>
                     </div>
                   ) : null}
+                  <p className="mt-1.5 text-muted-foreground">
+                    {t("usageReport.retryCost", {
+                      count: retryAttempts,
+                      value: money(retryExtraCost, locale)
+                    })}
+                  </p>
                   <p className="mt-1.5 text-muted-foreground">{t("usageReport.costNote")}</p>
                 </>
               }

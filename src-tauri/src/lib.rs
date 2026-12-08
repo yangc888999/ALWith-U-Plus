@@ -568,6 +568,7 @@ pub fn bindings() -> tauri3_specta::Bindings {
                 session_origin::session_origin,
                 session_origin::session_first_model,
                 session_origin::repair_session_rollout,
+                session_origin::repair_audit_report,
                 session_origin::migrate_threads_to_router,
                 online_bi::online_bi_credentials_save,
                 online_bi::online_bi_credentials_load,

@@ -20,6 +20,8 @@ import { selectedModelId } from "@/agent/native-models"
 import { client } from "@/lib/client"
 import i18n from "@/lib/i18n"
 
+import { recordRetryMetric } from "@/lib/switch-metrics"
+
 import { label, matchesReportedModel, runningSession } from "./model-overload-alert"
 import { jumpToSession, summaryOf } from "./session-jump"
 
@@ -128,6 +130,13 @@ export async function startModelRetryingAlerts(): Promise<() => void> {
     const now = Date.now()
     if (strict !== null && strict.clock > 0 && strict.clock <= now && now - strict.clock < 5_000) return
     const session = strict ?? bestEffortSession(model)
+    recordRetryMetric({
+      model,
+      kind: "retrying",
+      attempt: retries + 1,
+      sessionId: session?.id,
+      requestId: typeof requestId === "string" ? requestId : undefined
+    })
     enqueue({
       model,
       retries,

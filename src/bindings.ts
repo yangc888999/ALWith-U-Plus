@@ -626,6 +626,12 @@ export const commands = {
   repairSessionRollout: (args: { sessionId: string }): Promise<number> =>
     __t3Invoke<number>("repair_session_rollout", args),
   /**
+   *  Recent repair/quarantine records, newest first. The settings diagnostics card reads this;
+   *  a missing ledger simply means no repair has run on this machine.
+   */
+  repairAuditReport: (): Promise<RepairAuditEntry_Serialize[]> =>
+    __t3Invoke<RepairAuditEntry_Serialize[]>("repair_audit_report"),
+  /**
    *  Moves every thread written before the shared router onto it, in place.
    *
    *  A thread records the provider it was born on and codex refuses to resume it anywhere else. The
@@ -1076,6 +1082,7 @@ export type CommandErrors = {
   sessionOrigin: string
   sessionFirstModel: string
   repairSessionRollout: string
+  repairAuditReport: string
   migrateThreadsToRouter: string
   onlineBiCredentialsSave: string
   onlineBiCredentialsLoad: string
@@ -2417,6 +2424,30 @@ export type RefreshedTokens = {
 }
 
 export type ReopenTab = null
+
+export type RepairAuditEntry = RepairAuditEntry_Serialize | RepairAuditEntry_Deserialize
+
+export type RepairAuditEntry_Deserialize = {
+  /**  Unix seconds; the UI shows the local time. */
+  at: number
+  sessionId: string
+  rollout: string
+  removedReasoning: number
+  malformedLines: number
+  backup?: string | null
+  quarantine?: string | null
+}
+
+export type RepairAuditEntry_Serialize = {
+  /**  Unix seconds; the UI shows the local time. */
+  at: number
+  sessionId: string
+  rollout: string
+  removedReasoning: number
+  malformedLines: number
+  backup: string | null
+  quarantine: string | null
+}
 
 export type ReplaceInFile = null
 

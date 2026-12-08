@@ -6,7 +6,7 @@
 //! surfaced as "打开这个聊天" cards and `api request internal error`. The fix is to resume on the
 //! provider that recorded the thread: this command hands the caller that origin.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -148,6 +148,71 @@ pub fn session_origin(session_id: String) -> Result<Option<SessionOrigin>, Strin
     Ok(Some(SessionOrigin { provider: provider.map(|raw| provider_name(&raw)), model }))
 }
 
+#[derive(Debug, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepairAuditEntry {
+    /// Unix seconds; the UI shows the local time.
+    pub at: u64,
+    pub session_id: String,
+    pub rollout: String,
+    pub removed_reasoning: u64,
+    pub malformed_lines: u64,
+    pub backup: Option<String>,
+    pub quarantine: Option<String>,
+}
+
+const REPAIR_AUDIT_MAX_BYTES: u64 = 2 * 1024 * 1024;
+
+fn repair_audit_path() -> Result<PathBuf, String> {
+    let home = std::env::var("HOME").map_err(|_| "HOME is not set".to_string())?;
+    Ok(PathBuf::from(home).join(".alwith").join("usage").join("repair-audit.jsonl"))
+}
+
+fn append_repair_audit(entry: &RepairAuditEntry) -> Result<(), String> {
+    let path = repair_audit_path()?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    // Keep the audit bounded; a repair loop must not grow this file forever. Rotate by rewriting
+    // the newest half when it crosses the cap.
+    if std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0) > REPAIR_AUDIT_MAX_BYTES {
+        if let Ok(contents) = std::fs::read_to_string(&path) {
+            let lines: Vec<&str> = contents.lines().collect();
+            let keep = lines.len() / 2;
+            let mut trimmed = lines[keep..].join("\n");
+            trimmed.push('\n');
+            let _ = std::fs::write(&path, trimmed);
+        }
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|error| error.to_string())?;
+    let line = serde_json::to_string(entry).map_err(|error| error.to_string())?;
+    writeln!(file, "{line}").map_err(|error| error.to_string())
+}
+
+/// Recent repair/quarantine records, newest first. The settings diagnostics card reads this;
+/// a missing ledger simply means no repair has run on this machine.
+#[tauri3_specta::command]
+pub fn repair_audit_report() -> Result<Vec<RepairAuditEntry>, String> {
+    let path = repair_audit_path()?;
+    let file = match File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut entries: Vec<RepairAuditEntry> = BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .filter_map(|line| serde_json::from_str::<RepairAuditEntry>(&line).ok())
+        .collect();
+    entries.reverse();
+    entries.truncate(50);
+    Ok(entries)
+}
+
 /// Removes the `reasoning` items from a session's rollout so its history can be replayed by a
 /// different provider.
 ///
@@ -216,6 +281,25 @@ pub fn repair_session_rollout(session_id: String) -> Result<u64, String> {
     let staging = path.with_extension("jsonl.repair-tmp");
     std::fs::write(&staging, out).map_err(|error| error.to_string())?;
     std::fs::rename(&staging, &path).map_err(|error| error.to_string())?;
+    let audit = RepairAuditEntry {
+        at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0),
+        session_id: session_id.clone(),
+        rollout: path.display().to_string(),
+        removed_reasoning: removed,
+        malformed_lines: malformed.len() as u64,
+        backup: backup.exists().then(|| backup.display().to_string()),
+        quarantine: if malformed.is_empty() {
+            None
+        } else {
+            Some(path.with_extension("jsonl.quarantine").display().to_string())
+        },
+    };
+    if let Err(error) = append_repair_audit(&audit) {
+        log::warn!("repair audit append failed: {error}");
+    }
     Ok(removed + malformed.len() as u64)
 }
 

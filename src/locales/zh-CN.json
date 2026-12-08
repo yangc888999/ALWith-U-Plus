@@ -706,7 +706,22 @@
     "modelFallbackManual": "自动切换模型没有成功。请在下方选择器里挑一个模型，再点一次发送；历史记录不会丢。",
     "orchestrationModelReplaced": "分工的{{role}}已经下线，已改用「{{to}}」。要继续用原模型，请先把它加回可用模型。",
     "selectionComment": "评论",
-    "providerQuotaFallback": "{{from}} 额度已用尽，已切换到 {{to}}"
+    "providerQuotaFallback": "{{from}} 额度已用尽，已切换到 {{to}}",
+    "crossVendorSwitchDisabled": "已关闭跨厂商切换。可在 设置 → 诊断 中重新开启。",
+    "parallelDisabled": "并行比较已关闭。可在 设置 → 诊断 中重新开启。",
+    "parallelNeedsTwo": "并行比较至少需要两个不同的模型。",
+    "parallelEmpty": "该候选模型没有返回内容。",
+    "parallelUnknown": "这个候选分支已不存在。",
+    "parallelTitle": "并行比较",
+    "parallelDesc": "在同一个 checkpoint 上让多个模型独立作答。主会话不会被写入；选中一个后保留为分支，其余删除。",
+    "parallelModel": "候选 {{count}}",
+    "parallelNoModels": "没有可用模型",
+    "parallelPrompt": "本轮问题",
+    "parallelRun": "开始比较",
+    "parallelRunning": "生成中…",
+    "parallelKeep": "保留此分支",
+    "parallelDiscardAll": "删除全部候选",
+    "parallelKept": "已保留 {{model}} 的分支"
   },
   "composer": {
     "mode": "权限",
@@ -1095,7 +1110,34 @@
     "autoRetryDesc": "供应商连接超时或断开时，自动重发同一请求，不打断当前回合。",
     "autoNudge": "长时间无输出自动催一句",
     "autoNudgeDesc": "模型超过 90 秒没有输出时，自动发送一条「继续」，每个回合最多两次。",
-    "close": "关闭设置"
+    "close": "关闭设置",
+    "featureFlagsTitle": "跨厂商与可观测性开关",
+    "featureFlagsDesc": "出问题时可以逐项回滚；关闭不需要重启。",
+    "featureFlags": {
+      "crossVendorSwitch": "跨厂商切换",
+      "crossVendorSwitchDesc": "允许同一会话切换到其他供应商；关闭后只能在同厂商内换模型。",
+      "crossVendorContext": "跨厂商上下文包",
+      "crossVendorContextDesc": "长会话换供应商时，发送一份只含可见对话的预算内摘要。",
+      "parallelCandidates": "并行候选分支",
+      "parallelCandidatesDesc": "允许同一 checkpoint 用多个模型并行生成只读候选，不写主会话。",
+      "observability": "切换与重试指标",
+      "observabilityDesc": "本地记录切换结果、重试次数和耗时，用于用量页看板。",
+      "repairAudit": "会话修复审计",
+      "repairAuditDesc": "记录 rollout 修复/隔离的数量和文件范围。"
+    },
+    "switchHealthTitle": "切换与重试健康度（近 30 天，仅本机）",
+    "switchHealthDesc": "观察跨厂商切换是否稳定，以及网关重试是否在变多。",
+    "switchHealthClear": "清空",
+    "switchHealthEmpty": "还没有切换或重试记录。",
+    "switchHealthSuccess": "切换成功率",
+    "switchHealthLatency": "平均切换耗时",
+    "switchHealthRetries": "重试 / 停滞",
+    "switchHealthRetriesHint": "含自动重试与无响应停滞",
+    "switchHealthProvider": "重试最多的供应商",
+    "repairAuditTitle": "会话修复审计",
+    "repairAuditDesc": "最近 50 次 rollout 修复/隔离记录；不删除原文件。",
+    "repairAuditEmpty": "本机还没有会话修复记录。",
+    "repairAuditDetail": "删除推理项 {{reasoning}} 条，隔离坏行 {{malformed}} 条"
   },
   "usage": {
     "title": "套餐用量限额",
@@ -1360,7 +1402,8 @@
     "resetCreditSoonOne": "您有 1 张重置 GPT 额度机会明日到期",
     "resetCreditSoonOther": "您有 {{count}} 张重置 GPT 额度机会明日到期",
     "redeemWindowsOne": "已重置 1 个限额窗口",
-    "redeemWindowsOther": "已重置 {{count}} 个限额窗口"
+    "redeemWindowsOther": "已重置 {{count}} 个限额窗口",
+    "retryCost": "本机记录到 {{count}} 次自动重试，按本窗口均价估算额外成本 {{value}}（近似值）。"
   },
   "provider": {
     "pending": "设置已保存。使用中的对话结束后自动生效；点“立即应用”可不等对话直接套用。",
