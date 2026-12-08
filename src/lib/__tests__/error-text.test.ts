@@ -442,6 +442,14 @@ test("a vendor 404 quotes what the upstream actually said", async () => {
   )
   expect(nested).toContain("No endpoints found for gpt-6.1-sol")
 
+  // A plain-text 404 keeps the vendor's remedy: OpenRouter names the slug that replaced a free model.
+  const plain = describeError(
+    new Error(
+      "unexpected status 404 Not Found: This model is unavailable for free. The paid version is available now - use this slug instead: inclusionai/ling-3.2-flash, url: http://127.0.0.1:56404/alwith/responses"
+    )
+  )
+  expect(plain).toContain("inclusionai/ling-3.2-flash")
+
   // No body at all: the sentence must still read as a sentence, not end on a colon.
   const bare = describeError(new Error("unexpected status 404 Not Found"))
   expect(bare).toContain("上游没有说明原因")

@@ -802,17 +802,22 @@ const VENDOR_DETAIL_MAX = 160
  */
 function vendorDetail(message: string): string {
   const body = /:\s*(\{[\s\S]*?\})\s*(?:,\s*url:|$)/.exec(message)?.[1] ?? ""
+  // Some vendors answer 404 with a plain sentence instead of JSON. OpenRouter, for one, says which
+  // slug replaced a retired free model — that sentence is the whole fix, so keep it too.
+  const plain = body === ""
+    ? /unexpected status 404[^:]*:\s*([\s\S]*?)\s*(?:,\s*url:|$)/i.exec(message)?.[1] ?? ""
+    : ""
   const fallback = i18n.t("error.providerEndpointNotFoundDetail")
   const neutral = typeof fallback === "string" ? fallback : ""
-  if (body === "") return neutral
+  if (body === "" && plain === "") return neutral
   let text: string | null = null
   try {
-    text = envelopeMessage(JSON.parse(body))
+    text = envelopeMessage(JSON.parse(body === "" ? plain : body))
   } catch {
     // Not JSON: the raw body still beats hiding it.
     text = null
   }
-  const detail = (text ?? body).replace(/\s+/g, " ").trim()
+  const detail = (text ?? (body === "" ? plain : body)).replace(/\s+/g, " ").trim()
   if (detail === "") return neutral
   return detail.length > VENDOR_DETAIL_MAX ? `${detail.slice(0, VENDOR_DETAIL_MAX)}…` : detail
 }

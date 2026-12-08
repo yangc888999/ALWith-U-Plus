@@ -2634,6 +2634,11 @@ fn custom_catalog(provider: &CustomProvider) -> Result<Value, String> {
                 // tiny unknown-model window: that triggers premature auto-compaction mid-turn.
                 object.insert("context_window".into(), json!(1_000_000u64));
                 object.insert("max_context_window".into(), json!(1_000_000u64));
+                // The same summary default applies here. OpenRouter free models that require
+                // reasoning answer 400 "Reasoning is mandatory ... cannot be disabled" when the
+                // template's `default_reasoning_summary: "none"` reaches the wire.
+                object.insert("default_reasoning_summary".into(), json!("auto"));
+                object.insert("reasoning_summary_format".into(), json!("auto"));
             }
             retarget_identity(&mut entry);
             Ok(entry)
