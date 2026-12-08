@@ -126,8 +126,11 @@ export function OperationPermissionCenter() {
   }, [load])
 
   const statusMap = useMemo(() => new Map(statuses.map((status) => [status.id, status])), [statuses])
-  const detected = statuses.length
-  const granted = statuses.filter((status) => status.granted).length
+  // Only the rows this panel still shows count, even if the backend can observe permissions
+  // (camera, microphone) that no longer belong to this page.
+  const visibleStatuses = statuses.filter((status) => ROWS.some((row) => row.id === status.id))
+  const detected = visibleStatuses.length
+  const granted = visibleStatuses.filter((status) => status.granted).length
   const settingsOnly = ROWS.filter((row) => row.supported !== true).length
 
   const stateOf = (row: PermissionRow): string => {
