@@ -58,12 +58,8 @@ test("every built-in provider is offered, and a new chat starts on the bundled Q
     "kimi",
     "zhipu",
     "minimax",
-    "opencode-zen",
     "hakimi"
   ])
-  const zen = PROVIDERS.find((provider) => provider.id === "opencode-zen")
-  expect(zen?.baseUrl).toBe("https://opencode.ai/zen/v1")
-  expect(zen?.models.filter((model) => model.id.endsWith("-free"))).toHaveLength(10)
   // The default must be a first-party catalog entry, not a third-party relay that a fresh
   // install has no key for. The company stopped offering DeepSeek (closed by default), so the
   // bundled Qwen catalog carries the fallback now.

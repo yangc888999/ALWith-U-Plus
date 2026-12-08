@@ -1575,7 +1575,7 @@
     "addPreset": "添加所选",
     "saveModels": "保存模型",
     "modelsDescription": "模型名仅影响显示，模型 ID 是接口调用名；Effort 留空则默认，按住左侧拖动可以调整模型顺序。",
-    "modelsRetired": "{{count}} 个模型已被供应商下架，暂不显示；引擎恢复后会自己回来。",
+    "modelsRetired": "{{count}} 个模型已不在最新目录中，仍保留在列表并标记为已下架。",
     "modelWithdrawn": "已下架",
     "modelUnverified": "未验证",
     "modelName": "显示名",
@@ -1736,7 +1736,9 @@
     "antigravitySyncUnavailable": "Antigravity 组件未安装或账号未登录。",
     "antigravitySyncFailed": "更新 Antigravity 模型列表失败，请重试。",
     "antigravityOverrideHint": "该账号下发的模型名称、上下文窗口和 Effort 档位由官方 ACP 管理。",
-    "companyModelManaged": "由公司统一管理"
+    "companyModelManaged": "由公司统一管理",
+    "removeWithdrawn": "移除 {{count}} 个已下架",
+    "withdrawnRemoved": "已移除 {{count}} 个已下架模型"
   },
   "defaultModel": {
     "title": "默认会话模型",

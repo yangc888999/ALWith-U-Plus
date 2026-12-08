@@ -73,6 +73,11 @@ import {
   subscribeFreeModels
 } from "@/features/providers/free-model-watch"
 import { pinCheckedFreeModels } from "@/features/settings/free-model-order"
+import {
+  getUnavailableModels,
+  markUnavailableModels,
+  subscribeUnavailableModels
+} from "@/features/settings/provider-availability"
 import { useCompanyModelDisplayName } from "@/lib/company-display-name"
 import { defaultModelSnapshot, subscribeDefaultModel } from "@/lib/default-model"
 import { describeError } from "@/lib/error-text"
@@ -1240,7 +1245,12 @@ export function ProviderRow({
   modelsAction?: ReactNode
 }) {
   const { t } = useTranslation()
-  const retiredIds = new Set(retired)
+  const unavailableIds = useSyncExternalStore(
+    subscribeUnavailableModels,
+    () => getUnavailableModels(provider.id),
+    () => getUnavailableModels(provider.id)
+  )
+  const retiredIds = useMemo(() => new Set([...retired, ...unavailableIds]), [retired, unavailableIds])
   const defaultChoice = useSyncExternalStore(subscribeDefaultModel, defaultModelSnapshot, defaultModelSnapshot)
   const [apiKey, setApiKey] = useState("")
   const [showKey, setShowKey] = useState(false)
@@ -1385,6 +1395,22 @@ export function ProviderRow({
     setModelFilter("")
     setFreeOnly(false)
     toast.success(t("provider.bulkDeleteDone", { count: removed }))
+  }
+
+  /** Drop the rows the latest catalog no longer lists; the reader decides when to clean up. */
+  const removeRetired = (): void => {
+    const next = modelRows.filter((row) => !retiredIds.has(row.api_id))
+    const removed = modelRows.length - next.length
+    if (removed === 0) return
+    if (next.length === 0) {
+      toast.error(t("provider.cannotRemoveLastModel"))
+      return
+    }
+    lastChange.current = "remove"
+    setModelRows(next)
+    setModelsDirty(true)
+    setModelsError(null)
+    toast.success(t("provider.withdrawnRemoved", { count: removed }))
   }
 
   useEffect(() => {
@@ -1546,6 +1572,13 @@ export function ProviderRow({
       }
       const current = parseModelRows(modelRows, t)
       const merged = mergeDiscoveredModels(current, found).models
+      // A configured id the live catalog no longer returns is kept (a temporary partial response
+      // must not delete configuration) but marked 已下架 so it stops looking usable.
+      const available = new Set(found.map((model) => model.api_id))
+      markUnavailableModels(
+        provider.id,
+        current.map((model) => model.api_id).filter((id) => !available.has(id))
+      )
       setModelRows(merged.map(toModelRow))
       setModelsDirty(true)
       setModelsError(null)
@@ -2197,8 +2230,13 @@ export function ProviderRow({
         </p>
         {/* Quiet, one line: the rows are still in the table below, they just are not offered
             anywhere until the provider serves them again. */}
-        {retired.length > 0 && (
-          <p className="text-xs text-muted-foreground">{t("provider.modelsRetired", { count: retired.length })}</p>
+        {retiredIds.size > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs text-muted-foreground">{t("provider.modelsRetired", { count: retiredIds.size })}</p>
+            <Button variant="outline" size="sm" className="h-6 px-2 text-[10px]" onClick={removeRetired}>
+              {t("provider.removeWithdrawn", { count: retiredIds.size })}
+            </Button>
+          </div>
         )}
         <div className="overflow-x-auto pb-1">
           <div className={cn("space-y-2", MODEL_TABLE_MIN_WIDTH)}>

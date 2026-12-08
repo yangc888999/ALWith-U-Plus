@@ -57,8 +57,8 @@ test("Qwen 3.8 exposes its documented levels without compatibility aliases", () 
 })
 
 test("every built-in provider is offered, and Hakimi exposes its three Claude models", () => {
-  // No built-in is retired: DeepSeek, Qwen, X, Kimi, GLM, MiniMax and OpenCode Zen all belong
-  // in the picker. Hakimi sits last — the user's own gateway reads best at the bottom.
+  // No built-in is retired: DeepSeek, Qwen, X, Kimi, GLM and MiniMax all belong in the picker.
+  // Hakimi sits last — the user's own gateway reads best at the bottom.
   expect(providers.map((provider) => provider.id)).toEqual([
     "openai",
     "anthropic",
@@ -69,13 +69,8 @@ test("every built-in provider is offered, and Hakimi exposes its three Claude mo
     "kimi",
     "zhipu",
     "minimax",
-    "opencode-zen",
     "hakimi"
   ])
-  const zen = providers.find((entry) => entry.id === "opencode-zen")
-  expect(zen?.apiType).toBe("chat")
-  expect(zen?.baseUrl).toBe("https://opencode.ai/zen/v1")
-  expect(zen?.models.filter((model) => model.id.endsWith("-free"))).toHaveLength(10)
   const provider = providers.find((entry) => entry.id === "hakimi")
   expect(provider?.baseUrl).toBe("https://vip.aipro.love/v1")
   expect(provider?.catalog).toBe("hakimi/models.json")

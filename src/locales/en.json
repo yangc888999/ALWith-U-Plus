@@ -1575,7 +1575,7 @@
     "addPreset": "Add selected",
     "saveModels": "Save models",
     "modelsDescription": "The model name is display-only; the model ID is what the API receives. Empty Effort uses the default; drag the left handle to reorder models.",
-    "modelsRetired": "{{count}} model(s) withdrawn by the provider are hidden until it returns.",
+    "modelsRetired": "{{count}} models are no longer in the latest catalog; they stay in the list marked as withdrawn.",
     "modelWithdrawn": "Withdrawn",
     "modelUnverified": "Unverified",
     "modelName": "Display name",
@@ -1736,7 +1736,9 @@
     "antigravitySyncUnavailable": "The Antigravity component is not installed or the account is not signed in.",
     "antigravitySyncFailed": "Could not update the Antigravity model list. Try again.",
     "antigravityOverrideHint": "Names, context windows and effort levels for account-issued models are managed by the official ACP.",
-    "companyModelManaged": "Managed by your organization"
+    "companyModelManaged": "Managed by your organization",
+    "removeWithdrawn": "Remove {{count}} withdrawn",
+    "withdrawnRemoved": "Removed {{count}} withdrawn models"
   },
   "defaultModel": {
     "title": "Default chat model",

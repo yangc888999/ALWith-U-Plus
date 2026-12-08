@@ -81,6 +81,30 @@ test("connection configuration starts collapsed and expands on request", async (
   expect(view.getByRole("button", { name: "Save configuration" })).toBeInTheDocument()
 })
 
+test("syncing with the live catalog marks configured models it no longer lists", async () => {
+  const { markUnavailableModels } = await import("@/features/settings/provider-availability")
+  const discover = vi.fn(async () => [{ label: "Live", api_id: "live-model" }])
+  const view = render(
+    <ProviderRow
+      provider={provider}
+      saved={{ configured: true, disabled: false, region: "cn", base_url: null, protocol: "responses" }}
+      revision={1}
+      busy={false}
+      models={[
+        { label: "Old", api_id: "old-model" },
+        { label: "Live", api_id: "live-model" }
+      ]}
+      onSave={vi.fn()}
+      onSaveModels={saveModels}
+      onDiscover={discover}
+    />
+  )
+  await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Update model list" }))))
+  await waitFor(() => expect(view.getByText("Remove 1 withdrawn")).toBeTruthy())
+  expect(view.getAllByText("Withdrawn")).toHaveLength(1)
+  markUnavailableModels(provider.id, [])
+})
+
 test("the advanced switches live in the shared reliability card and stay live", async () => {
   const { setOverload429ReminderDisabled } = await import("@/lib/overload-429-settings")
   setOverload429ReminderDisabled(false)
