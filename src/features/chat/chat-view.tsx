@@ -28,6 +28,7 @@ import { client } from "@/lib/client"
 import { describeError } from "@/lib/error-text"
 import { groupByDirectory } from "@/lib/groups"
 import { beginProjectMemoryCompression, snapshotProjectMemory } from "@/lib/project-memory"
+import { tidyHistory } from "@/lib/tidy-history"
 import { isTemporaryChatDir } from "@/lib/quick-chat"
 import { useBooleanSetting } from "@/lib/use-boolean-setting"
 
@@ -527,10 +528,13 @@ export function ChatView(props: ChatViewProps) {
                 session.state === "idle" &&
                 session.items.length > 0
               }
+              // Archive `memory.md` into `history.md` first, then compact. A failed archive must
+              // abort: the compaction rewrites the conversation that history.md has to preserve.
               onCompactContext={() => {
-                void client
-                  .prompt(session.id, [{ type: "text", text: "/compact" }])
-                  .catch((error: unknown) => toast.error(describeError(error)))
+                const root = isTemporaryChatDir(session.cwd) ? null : session.cwd
+                void tidyHistory(root, async () => {
+                  await client.prompt(session.id, [{ type: "text", text: "/compact" }])
+                }).catch((error: unknown) => toast.error(describeError(error)))
               }}
               onClearContext={
                 onClearContext

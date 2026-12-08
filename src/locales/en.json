@@ -299,7 +299,7 @@
     "contextCopyFailed": "Copy failed",
     "contextFindUnsupported": "In-page search is unavailable here",
     "clearContext": "Clear context",
-    "compactContext": "Compact context",
+    "compactContext": "Tidy history",
     "contextUnavailable": "Available when the conversation is ready and no turn is running",
     "clearContextConfirm": "Start a fresh conversation? It won't include messages from this one.",
     "previewContext": "Referring to {{name}}",
@@ -391,7 +391,7 @@
       "writing": "Writing the reply",
       "tool": "Running {{name}}",
       "planning": "Updating the plan",
-      "compacting": "Compacting context",
+      "compacting": "Tidying history",
       "confirm": "Waiting for your answer",
       "quiet": "This step: {{duration}}",
       "slowModel": "A reasoning model can spend minutes on a single step. Stop it, or switch models, only once it has clearly stopped or produced nothing for a long while.",
@@ -435,9 +435,9 @@
     },
     "historyInterrupted": "Stopped. Codex history may not contain the unfinished response.",
     "interrupted": "Stopped",
-    "contextCompacted": "Context compacted",
-    "compacting": "Compacting context",
-    "compactionFailed": "Context compaction failed",
+    "contextCompacted": "History tidied",
+    "compacting": "Tidying history",
+    "compactionFailed": "Could not tidy history",
     "attachImage": "Attach image",
     "pastedText": {
       "filename": "Pasted text.txt",
@@ -721,7 +721,8 @@
     "parallelRunning": "Generating…",
     "parallelKeep": "Keep this branch",
     "parallelDiscardAll": "Discard all candidates",
-    "parallelKept": "Kept the branch from {{model}}"
+    "parallelKept": "Kept the branch from {{model}}",
+    "promptHint": "Type /compact or use Tidy history to tidy this conversation; the summary becomes a note."
   },
   "composer": {
     "mode": "Permissions",

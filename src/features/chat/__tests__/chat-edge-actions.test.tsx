@@ -32,7 +32,7 @@ describe("chat edge actions", () => {
     expect(trigger.className).toContain("hover:w-44")
     expect(trigger.className).toContain("focus-visible:w-44")
 
-    fireEvent.click(view.getByRole("button", { name: "Compact context" }))
+    fireEvent.click(view.getByRole("button", { name: "Tidy history" }))
     expect(compact).toHaveBeenCalledTimes(1)
     expect(compressMemory).not.toHaveBeenCalled()
     expect(view.getByRole("button", { name: "Clear context" })).toBeDefined()
@@ -94,7 +94,7 @@ describe("chat edge actions", () => {
     const clear = vi.fn()
     const view = render(<ChatEdgeActions sessionId="chat" projectMemory={false} contextEnabled={false} onCompactContext={compact} onClearContext={clear} />)
     expect(view.queryByRole("button", { name: "Project memory" })).toBeNull()
-    for (const name of ["Compact context", "Clear context"]) {
+    for (const name of ["Tidy history", "Clear context"]) {
       const button = view.getByRole("button", { name }) as HTMLButtonElement
       expect(button.disabled).toBe(true)
       fireEvent.click(button)

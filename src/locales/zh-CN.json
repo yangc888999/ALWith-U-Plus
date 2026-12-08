@@ -299,7 +299,7 @@
     "contextCopyFailed": "复制失败",
     "contextFindUnsupported": "当前环境不支持页内查找",
     "clearContext": "清空上下文",
-    "compactContext": "压缩上下文",
+    "compactContext": "整理历史记录",
     "contextUnavailable": "会话就绪且当前任务结束后可用",
     "clearContextConfirm": "重新开始对话？新对话不会带入当前会话的消息。",
     "previewContext": "正在引用 {{name}}",
@@ -391,7 +391,7 @@
       "writing": "正在生成回复",
       "tool": "正在执行 {{name}}",
       "planning": "正在更新计划",
-      "compacting": "正在压缩上下文",
+      "compacting": "正在整理历史记录",
       "confirm": "等待你的确认",
       "quiet": "本步已 {{duration}}",
       "slowModel": "推理模型单步思考几分钟很正常；只有确认它真的停了，或长时间毫无输出，才需要停止或换个模型。",
@@ -435,9 +435,9 @@
     },
     "historyInterrupted": "已停止。Codex 历史可能未保存停止前的未完成回复。",
     "interrupted": "已停止",
-    "contextCompacted": "上下文已压缩",
-    "compacting": "正在压缩上下文",
-    "compactionFailed": "上下文压缩失败",
+    "contextCompacted": "历史记录已整理",
+    "compacting": "正在整理历史记录",
+    "compactionFailed": "整理历史记录失败",
     "attachImage": "添加图片",
     "pastedText": {
       "filename": "粘贴的文本.txt",
@@ -721,7 +721,8 @@
     "parallelRunning": "生成中…",
     "parallelKeep": "保留此分支",
     "parallelDiscardAll": "删除全部候选",
-    "parallelKept": "已保留 {{model}} 的分支"
+    "parallelKept": "已保留 {{model}} 的分支",
+    "promptHint": "输入 /compact 或点「整理历史记录」整理当前对话，摘要会成为一条笔记。"
   },
   "composer": {
     "mode": "权限",
