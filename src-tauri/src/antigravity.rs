@@ -183,10 +183,6 @@ pub(crate) fn inference_blocked_reason() -> Option<String> {
     eligibility_slot().read().ok().and_then(|slot| slot.clone())
 }
 
-fn local_cli_path() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from).map(|home| home.join(".gemini/bin/agy")).filter(|path| path.is_file())
-}
-
 /// An account switch invalidates the previous account's model list. Leaving it in place would hide
 /// models the new account has and offer models it does not.
 fn clear_model_cache(app: &AppHandle) {
@@ -195,6 +191,13 @@ fn clear_model_cache(app: &AppHandle) {
         let _guard = MODELS_FILE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let _ = std::fs::remove_file(path);
     }
+}
+
+/// Models that belong to the 1.5.25 CLI surface and must not leak into the standalone 1.5.2
+/// runtime. The retired Argon family is excluded as well: the supported account list is the five
+/// families published by agy_acp_server 1.5.2.
+fn supported_account_model(id: &str) -> bool {
+    id != "gemini-4-argon" && !id.starts_with("gemini-pro-orchestrator")
 }
 
 /// Restores the last detected account catalog before providers are loaded, so a restart keeps the
@@ -207,7 +210,17 @@ pub(crate) fn load_model_cache(app: &AppHandle) {
         ModelsCache::Legacy(ids) => ids.into_iter().map(|id| AccountModel { id, label: None }).collect::<Vec<_>>(),
         ModelsCache::Entries(entries) => entries,
     };
+    let cached_len = models.len();
+    let models = models
+    .into_iter()
+    .filter(|model| supported_account_model(&model.id))
+    .collect::<Vec<_>>();
     if !models.is_empty() {
+        // A cache written by the retired CLI can still contain Argon/Orchestrator ids. Rewrite it
+        // once on load so the next restart cannot briefly publish a model the 1.5.2 ACP rejects.
+        if models.len() != cached_len {
+            let _ = save_models(app, models.clone());
+        }
         set_available_models(models);
     }
 }
@@ -223,7 +236,7 @@ fn save_models(app: &AppHandle, models: Vec<AccountModel>) -> Result<(), String>
     let mut unique: Vec<AccountModel> = Vec::new();
     for model in models {
         let id = model.id.trim().to_owned();
-        if id.is_empty() || unique.iter().any(|known| known.id == id) {
+        if id.is_empty() || !supported_account_model(&id) || unique.iter().any(|known| known.id == id) {
             continue;
         }
         unique.push(AccountModel {
@@ -242,7 +255,7 @@ fn save_models(app: &AppHandle, models: Vec<AccountModel>) -> Result<(), String>
     std::fs::rename(&staging, &path).map_err(|error| format!("Cannot save Antigravity models: {error}"))?;
     set_available_models(unique);
     // The engine reads `model_catalog_json` when it opens the next session. Rewriting the merged
-    // catalog here is what lets a model published by the official CLI become selectable without
+    // catalog here is what lets a model published by the official ACP become selectable without
     // waiting for the next app launch.
     if let Ok(directory) = app.path().app_data_dir() {
         let _ = crate::providers::merged_catalog_path(&directory);
@@ -382,22 +395,14 @@ fn models_error_is_auth_failure(value: &Value) -> bool {
         || error.contains("auth_required")
 }
 
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
+}
+
 fn authentication_status() -> (bool, Option<String>) {
     if let Some(value) = auth_override_slot().read().ok().and_then(|slot| *slot) {
         return (value, Some("oauth-personal".to_owned()));
     }
-    // The installed `agy` CLI (1.5.24+) and the legacy bundled ACP keep separate credentials.
-    // Reading the legacy Keychain after switching runtimes made Settings claim the new CLI was
-    // signed in while every ACP request still asked for login. Keep status aligned with the runtime
-    // that start_bridge() will actually launch.
-    if std::env::var_os("ALWITH_U_ANTIGRAVITY_BINARY").is_none() && local_cli_path().is_some() {
-        // `agy` 1.5.24+ keeps its credential in a newer store than the legacy
-        // `~/.gemini/oauth_creds.json`. That file can still be present and expired, or belong to a
-        // different Google product, so it is not evidence that this ACP is signed in. Until the
-        // startup `models` probe gets a real reply, report signed-out rather than guessing.
-        return (false, Some("oauth-personal".to_owned()));
-    }
-
     let keychain_signed_in = Command::new("security")
         .args(["find-generic-password", "-s", "gemini", "-a", "antigravity-acp"])
         .stdin(Stdio::null())
@@ -406,7 +411,7 @@ fn authentication_status() -> (bool, Option<String>) {
         .status()
         .map(|status| status.success())
         .unwrap_or(false);
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = home_dir();
     let token_file = home
         .as_ref()
         .map(|home| home.join(".gemini/antigravity-acp/acp_token.json"))
@@ -419,24 +424,6 @@ fn authentication_status() -> (bool, Option<String>) {
             value.get("auth").and_then(|auth| auth.get("type")).and_then(|kind| kind.as_str()).map(str::to_owned)
         });
     (keychain_signed_in || token_file, auth_type)
-}
-
-#[derive(serde::Deserialize)]
-struct LocalCliAccounts {
-    #[serde(default)]
-    active: Option<String>,
-}
-
-fn local_cli_config_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from).map(|home| home.join(".gemini"))
-}
-
-fn local_cli_account_email() -> Option<String> {
-    let path = local_cli_config_dir()?.join("google_accounts.json");
-    let text = std::fs::read_to_string(path).ok()?;
-    let accounts = serde_json::from_str::<LocalCliAccounts>(&text).ok()?;
-    let email = accounts.active?.trim().to_owned();
-    (email.contains('@') && email.len() <= 320).then_some(email)
 }
 
 pub(crate) fn signed_in() -> bool {
@@ -588,7 +575,7 @@ fn catalog_models_with(available: Option<&[AccountModel]>) -> Vec<Value> {
     // without shipping a new ALWith release.
     if let Some(models) = available {
         for model in models {
-            if seen.iter().any(|id| id == &model.id) {
+            if !supported_account_model(&model.id) || seen.iter().any(|id| id == &model.id) {
                 continue;
             }
             entries.push(json!({
@@ -739,42 +726,15 @@ fn ensure_official_runtime(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(target)
 }
 
-/// Locate a bundled ACP runtime that is already available on disk.
-///
-/// Newer installed `agy` builds can stop advertising `/usage`. The older bundled runtime stays
-/// useful as a quota-only reader, but it must never trigger the ~300 MB fallback download on its
-/// own: missing quota is harmless, while an unexpected download is not. Release bundled bytes when
-/// they are present, otherwise return `None` and let the UI show its normal unavailable state.
-fn available_official_runtime(app: &AppHandle) -> Option<PathBuf> {
-    let target_dir = app.path().app_data_dir().ok()?.join("antigravity");
-    let target = target_dir.join(RUNTIME_FILES[0]);
-    if RUNTIME_FILES.iter().all(|name| target_dir.join(name).is_file()) {
-        return Some(target);
-    }
-    let source_dir = resource_root(app).ok()?.join("antigravity");
-    if !RUNTIME_FILES.iter().all(|name| source_dir.join(name).is_file()) {
-        return None;
-    }
-    std::fs::create_dir_all(&target_dir).ok()?;
-    for name in RUNTIME_FILES {
-        copy_runtime_file(&source_dir.join(name), &target_dir.join(name)).ok()?;
-    }
-    if let Ok(stamp) = std::fs::read_to_string(source_dir.join(RUNTIME_STAMP)) {
-        let _ = std::fs::write(target_dir.join(RUNTIME_STAMP), stamp);
-    }
-    Some(target)
-}
-
 /// Login state as the official ACP persisted it. This is deliberately a metadata check: the
 /// refresh token never enters U⁺ and no Keychain prompt is shown.
 #[tauri3_specta::command]
 pub fn antigravity_status(app: AppHandle) -> AntigravityStatus {
     let (signed_in, auth_type) = authentication_status();
-    let installed = local_cli_path().is_some()
-        || app.path().app_data_dir().ok().is_some_and(|directory| {
-            RUNTIME_FILES.iter().all(|name| directory.join("antigravity").join(name).is_file())
-        });
-    let account_email = signed_in.then(|| local_cli_account_email().or_else(|| cached_account_email(&app))).flatten();
+    let installed = app.path().app_data_dir().ok().is_some_and(|directory| {
+        RUNTIME_FILES.iter().all(|name| directory.join("antigravity").join(name).is_file())
+    });
+    let account_email = signed_in.then(|| cached_account_email(&app)).flatten();
     let blocked_reason = inference_blocked_reason();
     AntigravityStatus {
         installed,
@@ -795,24 +755,11 @@ pub fn antigravity_recheck(app: AppHandle) -> AntigravityStatus {
     antigravity_status(app)
 }
 
-/// Version of the ACP runtime that the next turn will use. The installed CLI updates on Google's
-/// cadence; showing the bundled fallback's version after it has been replaced would mislead 关于.
+/// The bundled ACP's version. This intentionally reports the stable runtime identity rather than
+/// the raw build string: 关于 should show `agy_acp_server 1.5.2`, not a Google build changelist.
 #[tauri3_specta::command]
-pub fn antigravity_version(app: AppHandle) -> Result<String, String> {
-    let binary = match std::env::var_os("ALWITH_U_ANTIGRAVITY_BINARY") {
-        Some(path) => PathBuf::from(path),
-        None => local_cli_path().unwrap_or(ensure_official_runtime(&app)?),
-    };
-    let output = Command::new(&binary)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("Cannot read Antigravity version from {}: {error}", binary.display()))?;
-    if !output.status.success() {
-        return Err(format!("Antigravity version check failed: {}", output.status));
-    }
-    let text = String::from_utf8(output.stdout).map_err(|error| error.to_string())?;
-    Ok(text.trim().trim_start_matches('v').to_owned())
+pub fn antigravity_version() -> Result<String, String> {
+    Ok(runtime::VERSION.to_owned())
 }
 
 #[tauri3_specta::command]
@@ -837,35 +784,17 @@ fn start_bridge(app: &AppHandle, guard: &mut Option<BridgeProcess>) -> Result<()
     if !script.is_file() {
         return Err(format!("Antigravity bridge missing at {}", script.display()));
     }
-    // Prefer the user's installed Antigravity CLI. Its `agy acp` endpoint is updated by Google's
-    // own updater and therefore receives new web models before the bundled fallback does. The
-    // fallback remains available for a clean machine or a CLI installation that is absent.
-    let (binary, binary_args) = match std::env::var_os("ALWITH_U_ANTIGRAVITY_BINARY") {
-        Some(path) => (PathBuf::from(path), Vec::<String>::new()),
-        None => {
-            let local = std::env::var_os("HOME").map(PathBuf::from).map(|home| home.join(".gemini/bin/agy"));
-            match local.filter(|path| path.is_file()) {
-                Some(path) => (path, vec!["acp".to_owned()]),
-                None => (ensure_official_runtime(app)?, Vec::new()),
-            }
-        }
-    };
+    // The supported runtime is the standalone agy_acp_server, launched directly without an
+    // `acp` subcommand. Do not auto-discover a separately installed CLI.
+    let (binary, binary_args) = (ensure_official_runtime(app)?, Vec::<String>::new());
     if !binary.is_file() {
         return Err(format!(
             "Antigravity ACP binary missing at {}. Install the official ACP binary there first.",
             binary.display()
         ));
     }
-    // A newer installed CLI may no longer implement `/usage`. Keep chat on it, but point the
-    // bridge at an already-present bundled runtime for quota reads only. Filtering the primary
-    // binary avoids launching the same ACP twice when the bundle itself is the chat runtime.
-    let quota_binary = available_official_runtime(app).filter(|path| path != &binary);
-
     let mut command = Command::new(sidecar_path("bun")?);
     command.arg("--no-install").arg(&script);
-    if let Some(quota) = &quota_binary {
-        command.arg("--quota-binary").arg(quota);
-    }
     command
         .arg("--binary")
         .arg(&binary)
@@ -1046,6 +975,8 @@ mod tests {
         assert_eq!(opus["context_window"], 1_000_000);
         assert!(models.iter().any(|model| model["slug"] == "google-antigravity/claude-sonnet-5-5"));
         assert!(!models.iter().any(|model| model["slug"] == "google-antigravity/gemini-3.8-flash"));
+        assert!(!models.iter().any(|model| model["slug"].as_str().unwrap_or("").contains("orchestrator")));
+        assert!(!models.iter().any(|model| model["slug"] == "google-antigravity/gemini-4-argon"));
         let neon = models.iter().find(|model| model["slug"] == "google-antigravity/gemini-4-neon").unwrap();
         assert_eq!(neon["context_window"], 512_000);
     }

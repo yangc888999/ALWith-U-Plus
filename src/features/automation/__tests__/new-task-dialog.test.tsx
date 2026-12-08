@@ -309,6 +309,57 @@ test("delivery content and message style explain that they are independent choic
   expect(screen.getByLabelText(i18n.t("automation.fieldLarkFormat"))).toBeTruthy()
 })
 
+test("script delivery hides app delivery controls and submits the advanced flag", async () => {
+  const task: ScheduledTask = {
+    ...DEFAULT_TASK_DRAFT,
+    id: "script-delivery",
+    name: "Script delivery",
+    cwd: "/tmp/project",
+    promptFile: "/tmp/project/template.md",
+    larkNotify: true,
+    larkTargets: [{ id: "oc_reports", name: "Reports", kind: "chat" }],
+    nextRunAt: null,
+    monitorSessionId: null,
+    createdAt: 0,
+    updatedAt: 0
+  }
+  const { onSubmit } = renderDialog(vi.fn(), task)
+  expect(screen.getByLabelText(i18n.t("automation.larkDeliveryMode"))).toBeTruthy()
+  fireEvent.click(screen.getByRole("radio", { name: new RegExp(i18n.t("automation.larkDeliveryScript")) }))
+  expect(screen.queryByLabelText(i18n.t("automation.larkDeliveryMode"))).toBeNull()
+  expect(screen.getByText(i18n.t("automation.larkScriptSendWarning"))).toBeTruthy()
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /confirm/i }))
+  })
+  expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ larkScriptSend: true })
+})
+
+test("app delivery can turn validation off and send the final reply without a manifest", async () => {
+  const task: ScheduledTask = {
+    ...DEFAULT_TASK_DRAFT,
+    id: "no-validation",
+    name: "No validation",
+    cwd: "/tmp/project",
+    promptFile: "/tmp/project/template.md",
+    larkNotify: true,
+    larkTargets: [{ id: "oc_reports", name: "Reports", kind: "chat" }],
+    nextRunAt: null,
+    monitorSessionId: null,
+    createdAt: 0,
+    updatedAt: 0
+  }
+  const { onSubmit } = renderDialog(vi.fn(), task)
+  expect(screen.getByLabelText(i18n.t("automation.larkDeliveryMode"))).toBeTruthy()
+  fireEvent.click(screen.getByRole("switch", { name: i18n.t("automation.larkValidate") }))
+  expect(screen.getByLabelText(i18n.t("automation.larkDeliveryMode"))).toBeTruthy()
+  expect(screen.queryByRole("switch", { name: i18n.t("automation.larkRequireImages") })).toBeNull()
+  expect(screen.getByText(i18n.t("automation.larkValidateOffHint"))).toBeTruthy()
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: /confirm/i }))
+  })
+  expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ larkValidate: false })
+})
+
 test("new tasks require artifact images and save configurable required sections", async () => {
   larkApi.status.mockResolvedValue(CLI_READY)
   larkApi.auth.mockResolvedValue(SIGNED_IN)

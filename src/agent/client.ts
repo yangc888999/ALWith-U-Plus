@@ -1,5 +1,4 @@
 import type * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable"
-import { messageRecallTarget } from "./message-recall"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { toast } from "sonner"
 
@@ -18,6 +17,8 @@ import {
 } from "@/lib/model-identity"
 import { isProviderQuotaError, markProviderQuotaBlocked, providerQuotaBlocked } from "@/lib/provider-quota-blocks"
 import { getProviderSnapshot, providerGroups } from "@/lib/providers"
+
+import { messageRecallTarget } from "./message-recall"
 
 /** The per-model overrides mirrored by the settings window (`alwith:native-model-overrides`). */
 function readNativeEffortOverrides(): Array<{
@@ -104,7 +105,12 @@ import {
   setGroupPaused,
   subscribeGroupControl
 } from "@/lib/group-runtime"
-import { groupSessionKind, groupSessionRows, rememberGroupSessionRow, replaceGroupSessionRows } from "@/lib/group-sessions"
+import {
+  groupSessionKind,
+  groupSessionRows,
+  rememberGroupSessionRow,
+  replaceGroupSessionRows
+} from "@/lib/group-sessions"
 import { type PendingPlan, pendingPlanFor, setPendingPlan } from "@/lib/pending-plan"
 import {
   beginQueuedPrompt,
@@ -723,6 +729,11 @@ export class CodexClient extends CodexAcpClient<AppState> {
   private readonly defaultFastModeOption: ClientOptions["defaultFastMode"]
   private readonly logInfo: ClientOptions["logInfo"]
 
+  /** Writes a diagnostic line through the same sink as the engine's own `[pending-model]` logs. */
+  log(message: string, detail?: unknown): void {
+    this.logInfo?.(detail === undefined ? message : `${message} ${JSON.stringify(detail)}`)
+  }
+
   constructor(openPort: () => Promise<RuntimeClient<Launch>>, options: ClientOptions) {
     const { resolveModel, defaultEffort, defaultModel, defaultFastMode, logInfo, ...base } = options
     super(
@@ -1231,11 +1242,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
     return id
   }
 
-  private async createNativeSession(
-    cwd: string,
-    model: string | null,
-    owner: DraftOwner | null
-  ): Promise<string> {
+  private async createNativeSession(cwd: string, model: string | null, owner: DraftOwner | null): Promise<string> {
     // No project chosen: the session must live in the quick-chat folder. An empty cwd made codex
     // fall back to process.cwd() (inside the app bundle), so the conversation was filed under a
     // bogus "project" and looked lost in the sidebar.
@@ -1483,7 +1490,20 @@ export class CodexClient extends CodexAcpClient<AppState> {
       // one codex accepts. The rollout's original provider goes stale after a model switch and
       // only misleads the route.
       const options = undefined
+      // Old vendor reasoning is the one part of a transcript the Responses API refuses when the
+      // same thread is replayed under another model. Strip it before every open, not only after an
+      // engine error: an archived session may be paged in from a list where the old picker never
+      // triggered the normal replay path. User/assistant messages and tool records are untouched.
+      if (isTauri()) {
+        try {
+          const removed = await invoke<number>("repair_session_rollout", { sessionId: id })
+          if (removed > 0) this.logInfo?.(`[replay] repaired id=${id} removed=${removed}`)
+        } catch (error) {
+          this.logInfo?.(`[replay] repair skipped id=${id}: ${String(error).slice(0, 200)}`)
+        }
+      }
       let currentModelFallbackAttempted = false
+      let originalModelAttempted = false
       // A replay that never settles looks exactly like a slow one until it is far too late, and the
       // reader is left on 「正在恢复聊天」 with no way out. Bound it: past this the session is
       // published as not-restoring and the error explains itself. A large thread replays in a few
@@ -1505,6 +1525,24 @@ export class CodexClient extends CodexAcpClient<AppState> {
           // refusal is specific enough to self-repair.
           const providerMismatch = replayRefusal(text)
           const internalError = /internal error/i.test(text)
+          const historyRefusal = providerMismatch || internalError
+          // Mixed-vendor transcripts may replay only on the model that created them. Open the
+          // same thread on that model first, then let `restoreSessionModel` switch it back to the
+          // reader's current model in place. This avoids both a failed open and a replacement row.
+          if (historyRefusal && !originalModelAttempted && isTauri()) {
+            originalModelAttempted = true
+            try {
+              const first = await invoke<string | null>("session_first_model", { sessionId: id })
+              if (first !== null && first !== saved?.model) {
+                this.logInfo?.(`[replay] retry original model id=${id} model=${first}`)
+                await this.replay(id, cwd, { meta: modelHint(first) })
+                this.logInfo?.(`[replay] original model opened id=${id} model=${first}`)
+                break
+              }
+            } catch (error) {
+              this.logInfo?.(`[replay] original model failed id=${id}: ${String(error).slice(0, 200)}`)
+            }
+          }
           // A chat that needs another provider makes the agent restart only its Codex process; a
           // request that happened to be in flight is refused while that runs. Transient — retry it.
           if (attempt === 0 && /restarted for a provider change while this request ran/i.test(text)) {
@@ -1514,17 +1552,19 @@ export class CodexClient extends CodexAcpClient<AppState> {
           // Self-repair: gateway histories carry reasoning items the Responses API rejects when
           // replayed. Dropping them (keeping every user/assistant turn and tool call) makes the
           // conversation resumable again — verified by hand on two broken sessions.
-          if (providerMismatch && isTauri()) {
+          if (historyRefusal && isTauri()) {
             try {
               const removed = await invoke<number>("repair_session_rollout", {
                 sessionId: id
               })
+              this.logInfo?.(`[replay] repair id=${id} removed=${removed} attempt=${attempt}`)
               if (removed > 0) {
                 await this.replay(id, cwd, options)
                 toast.success(i18n.t("chat.repairDone", { count: removed }))
                 break
               }
-            } catch {
+            } catch (error) {
+              this.logInfo?.(`[replay] repair failed id=${id}: ${String(error).slice(0, 200)}`)
               // Repair is best effort; fall through to the retry below.
             }
           }
@@ -1542,7 +1582,10 @@ export class CodexClient extends CodexAcpClient<AppState> {
             )
           if (
             !currentModelFallbackAttempted &&
-            (providerMismatch || internalError || missingProvider || /This chat uses|no longer configured|not found/i.test(text))
+            (providerMismatch ||
+              internalError ||
+              missingProvider ||
+              /This chat uses|no longer configured|not found/i.test(text))
           ) {
             currentModelFallbackAttempted = true
             try {
@@ -1576,6 +1619,23 @@ export class CodexClient extends CodexAcpClient<AppState> {
               break
             } catch {
               // fall through to the guidance below
+            }
+          }
+          // A terminated adapter session can become resumable again after the engine reconnects.
+          // Retry the same id once; never fork here, because a fork changes the thread id and adds
+          // a sidebar row. If it still cannot open, the caller shows the error on this chat.
+          if (
+            owner === "main" &&
+            attempt === 0 &&
+            /session.*(?:terminated|closed)|thread.*not found|no rollout found/i.test(text)
+          ) {
+            try {
+              this.logInfo?.(`[model-route] retry terminated id=${id}`)
+              await new Promise((resolve) => setTimeout(resolve, 600))
+              await this.replay(id, cwd)
+              break
+            } catch (retryError) {
+              this.logInfo?.(`[model-route] terminated retry failed id=${id}: ${String(retryError).slice(0, 300)}`)
             }
           }
           // Do not toast here: `open()` has many callers, and the caller that shows the failed
@@ -2032,9 +2092,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
     const bounded = (): Promise<void> =>
       Promise.race([
         write(),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("模型切换超时，请稍后重试")), 15_000)
-        )
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("模型切换超时，请稍后重试")), 15_000))
       ])
     const previous = this.modelWrites.get(id) ?? Promise.resolve()
     const next = previous
@@ -2212,6 +2270,19 @@ export class CodexClient extends CodexAcpClient<AppState> {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         const busy = this.turnBusyRejection(message)
+        // A provider-pinned thread means startup migration did not finish for this record. Never
+        // fork it here: a fork changes the thread id and adds a sidebar row, which violates the
+        // invariant that model switching keeps the conversation list unchanged. Surface the error
+        // and let the next launch's synchronous migration repair the record in place.
+        const pinned =
+          message.includes("Cannot change this thread's model provider") ||
+          message.includes("Could not change the session provider")
+        if (pinned) {
+          this.logInfo?.(`[model-route] provider-pinned id=${id} model=${value}`)
+          throw new ModelSelectionError(i18n.t("chat.modelSwitchFailed", { defaultValue: "切换模型失败，请重试" }), {
+            cause: error
+          })
+        }
         this.logInfo?.(
           `[pending-model] setConfig rejected id=${id} requested=${requested} value=${value} busy=${busy} message=${message.slice(0, 240)}`
         )
@@ -2297,22 +2368,35 @@ export class CodexClient extends CodexAcpClient<AppState> {
    * second write that skipped the effort/fast-mode follow-up would leave the new model running on
    * the previous model's effort.
    */
-  private async landModelSwitch(id: string, configId: string, value: string, requested: string): Promise<void> {
-    await super.setConfig(id, configId, value)
+  private async writeModelSelection(
+    id: string,
+    value: string,
+    requested: string,
+    options: { clearPending: boolean; settleDefaults: boolean }
+  ): Promise<void> {
+    await super.setConfig(id, "model", value)
     const actual = this.holds(id) ? selectedModel(this.session(id).configOptions) : null
     if (actual === null || canonicalModelSelection(actual) !== canonicalModelSelection(value))
       throw new ModelSelectionError(i18n.t("chat.modelSwitchNotApplied", { model: value }))
-    this.logInfo?.(`[pending-model] setConfig ok id=${id} model=${value} requested=${requested}`)
+    this.logInfo?.(`[model-write] setConfig ok id=${id} model=${value} requested=${requested}`)
     // The provider serves it after all (re-added, or the tombstone aged out): stop avoiding it.
     reviveModel(value)
-    // Clear the parked entry only when it is still this choice: a newer pick made while the write
-    // was in flight must survive it.
-    this.clearParkedModel(id, requested)
-    this.clearParkedModel(id, value)
-    // Settings know one default effort per model; a switch should land on it instead of inheriting
-    // the level the previous model happened to run on.
-    await this.applyEffortForModel(id, value)
-    await this.applyModelFastMode(id, value)
+    if (options.clearPending) {
+      // Clear the parked entry only when it is still this choice: a newer pick made while the write
+      // was in flight must survive it.
+      this.clearParkedModel(id, requested)
+      this.clearParkedModel(id, value)
+    }
+    if (options.settleDefaults) {
+      // Settings know one default effort per model; a switch should land on it instead of inheriting
+      // the level the previous model happened to run on.
+      await this.applyEffortForModel(id, value)
+      await this.applyModelFastMode(id, value)
+    }
+  }
+
+  private async landModelSwitch(id: string, _configId: string, value: string, requested: string): Promise<void> {
+    await this.writeModelSelection(id, value, requested, { clearPending: true, settleDefaults: true })
   }
 
   /**
@@ -2395,15 +2479,12 @@ export class CodexClient extends CodexAcpClient<AppState> {
       const snapshot = getProviderSnapshot()
       if (snapshot !== null) {
         const groups = providerGroups(snapshot)
-        alternatives = ["google-antigravity", "qwen", "deepseek"]
-          .flatMap((vendor) => {
-            const group = groups.find((entry) => entry.id === vendor)
-            if (group === undefined) return []
-            const model = group.models.find(
-              (entry) => !providerQuotaBlocked(modelSelectionId(group.id, entry.id))
-            )
-            return model === undefined ? [] : [modelSelectionId(group.id, model.id)]
-          })
+        alternatives = ["google-antigravity", "qwen", "deepseek"].flatMap((vendor) => {
+          const group = groups.find((entry) => entry.id === vendor)
+          if (group === undefined) return []
+          const model = group.models.find((entry) => !providerQuotaBlocked(modelSelectionId(group.id, entry.id)))
+          return model === undefined ? [] : [modelSelectionId(group.id, model.id)]
+        })
       }
     }
     // Prefer a genuinely different quota pool. Antigravity's Gemini and the Qwen plan have their
@@ -2411,13 +2492,14 @@ export class CodexClient extends CodexAcpClient<AppState> {
     const fallback =
       ["google-antigravity", "qwen", "deepseek", "native"]
         .map((vendor) => alternatives.find((model) => modelVendorId(model) === vendor))
-        .find((model) => model !== undefined) ?? alternatives[0] ?? null
+        .find((model) => model !== undefined) ??
+      alternatives[0] ??
+      null
     if (fallback === null || sameModelIdentity(fallback, current)) return
     this.logInfo?.(`[quota-fallback] provider=${provider} ${current} -> ${fallback}`)
-    toast.info(
-      i18n.t("chat.providerQuotaFallback", { from: modelDisplayId(current), to: modelDisplayId(fallback) }),
-      { duration: 12_000 }
-    )
+    toast.info(i18n.t("chat.providerQuotaFallback", { from: modelDisplayId(current), to: modelDisplayId(fallback) }), {
+      duration: 12_000
+    })
     void this.setConfig(id, "model", fallback).catch((error: unknown) => {
       this.logInfo?.(`[quota-fallback] failed ${current} -> ${fallback}: ${String(error).slice(0, 200)}`)
     })
@@ -2523,14 +2605,30 @@ export class CodexClient extends CodexAcpClient<AppState> {
     const queueWasPaused = queuedPromptPaused(id)
     let retracted = false
     const group = groupDiscussionSnapshot(id)
-    if (groupSessionKind({ sessionId: id, cwd: session.cwd, title: session.title, updatedAt: session.updatedAt, archived: false }) !== "project" || orchestrationFor(id) !== null)
+    if (
+      groupSessionKind({
+        sessionId: id,
+        cwd: session.cwd,
+        title: session.title,
+        updatedAt: session.updatedAt,
+        archived: false
+      }) !== "project" ||
+      orchestrationFor(id) !== null
+    )
       throw new Error(i18n.t("chat.recallManaged"))
     if (
-      this.retractingSessions.has(id) || this.stoppingSessions.has(id) || this.hasModelWrite(id) ||
-      this.orchestrating.has(id) || this.inRoleScope(id) || group.phase === "discussing" ||
-      group.phase === "closing" || groupControlFor(id).paused || pendingPlanFor(id) !== null ||
+      this.retractingSessions.has(id) ||
+      this.stoppingSessions.has(id) ||
+      this.hasModelWrite(id) ||
+      this.orchestrating.has(id) ||
+      this.inRoleScope(id) ||
+      group.phase === "discussing" ||
+      group.phase === "closing" ||
+      groupControlFor(id).paused ||
+      pendingPlanFor(id) !== null ||
       this.lifecycle.operations.busy(id)
-    ) throw new Error(i18n.t("chat.recallBusy"))
+    )
+      throw new Error(i18n.t("chat.recallBusy"))
     if (target === null || target.turnId !== turnId) throw new Error(i18n.t("chat.recallUnavailable"))
     this.retractingSessions.add(id)
     pauseQueuedPrompts(id, "stop")
@@ -2544,16 +2642,20 @@ export class CodexClient extends CodexAcpClient<AppState> {
       const laterUsers: MessageItem[] =
         selectedIndex < 0
           ? []
-          : snapshot.items
-              .slice(selectedIndex + 1)
-              .filter((item): item is MessageItem => item.kind === "user")
+          : snapshot.items.slice(selectedIndex + 1).filter((item): item is MessageItem => item.kind === "user")
       // Retracting an earlier unanswered message must not erase later unanswered messages that
       // the reader already sent. The durable operation is keyed by this message's turn; the local
       // fallback mirrors that exact item instead of truncating the whole transcript tail.
       const remaining = snapshot.items.filter((item) => item.id !== current.message.id)
       const response: unknown = await this.live().request("_codex/session_retract", { sessionId: id, turnId })
-      if (typeof response !== "object" || response === null || !("retracted" in response) || response.retracted !== true ||
-        !("turnId" in response) || response.turnId !== turnId) {
+      if (
+        typeof response !== "object" ||
+        response === null ||
+        !("retracted" in response) ||
+        response.retracted !== true ||
+        !("turnId" in response) ||
+        response.turnId !== turnId
+      ) {
         // The durable write can land while its response is lost. A replay is the authority: if the
         // selected bubble is gone, the recall did succeed and the caller may restore its draft.
         try {
@@ -2567,13 +2669,19 @@ export class CodexClient extends CodexAcpClient<AppState> {
       // usage/end markers are keyed by the user message id; the ACP turn id is a different key.
       const removed = new Set([turnId, current.message.id])
       const turnUsage = Object.fromEntries(Object.entries(snapshot.turnUsage).filter(([key]) => !removed.has(key)))
-      const turnEndedAt = Object.fromEntries(
-        Object.entries(snapshot.turnEndedAt).filter(([key]) => !removed.has(key))
-      )
+      const turnEndedAt = Object.fromEntries(Object.entries(snapshot.turnEndedAt).filter(([key]) => !removed.has(key)))
       retracted = true
       const recalled = {
-        items: remaining, turnUsage, turnEndedAt, clock: 0, appliedThrough: 0,
-        error: null, lastStopReason: null, usage: null, lastTurnUsage: null, terminals: {}
+        items: remaining,
+        turnUsage,
+        turnEndedAt,
+        clock: 0,
+        appliedThrough: 0,
+        error: null,
+        lastStopReason: null,
+        usage: null,
+        lastTurnUsage: null,
+        terminals: {}
       }
       try {
         await this.stopSession(id)
@@ -2593,7 +2701,8 @@ export class CodexClient extends CodexAcpClient<AppState> {
         return { replayed: true }
       } catch (error) {
         this.logInfo?.(`[recall] history refresh failed id=${id} error=${String(error).slice(0, 240)}`)
-        if (this.holds(id)) this.publishSession({ ...this.session(id), ...recalled, attached: false, restoring: false, state: "idle" })
+        if (this.holds(id))
+          this.publishSession({ ...this.session(id), ...recalled, attached: false, restoring: false, state: "idle" })
         return { replayed: false }
       }
     } catch (error) {
@@ -4221,7 +4330,10 @@ export class CodexClient extends CodexAcpClient<AppState> {
    */
   private async writeRoleModel(id: string, model: string): Promise<void> {
     await this.waitForIdle(id, ROLE_SWITCH_IDLE_MS)
-    await super.setConfig(id, "model", model)
+    // Roles use the same model-write core as the composer and automation. They do not clear a
+    // reader's parked choice or settle user defaults: the role writes its own effort immediately
+    // afterwards.
+    await this.writeModelSelection(id, model, model, { clearPending: false, settleDefaults: false })
   }
 
   /** Writes one selection's effort under the config id the adapter exposes, then reads it back. */
@@ -4480,8 +4592,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
           toast.info(i18n.t("chat.promptStarting"))
           unstartedTimer = setTimeout(() => {
             const pending = this.state.sessions[id]
-            if (!sawActive && pending?.state === "idle")
-              fail(i18n.t("chat.promptStartTimedOut"))
+            if (!sawActive && pending?.state === "idle") fail(i18n.t("chat.promptStartTimedOut"))
           }, UNSTARTED_PROMPT_TIMEOUT_MS - UNSTARTED_PROMPT_NOTICE_MS)
         }, UNSTARTED_PROMPT_NOTICE_MS)
       }
@@ -4736,7 +4847,10 @@ export class CodexClient extends CodexAcpClient<AppState> {
       assertOwnership()
       if (options.list === false) return
       options.onListed?.(id)
-      if (this.state.sessionList.some((row) => row.sessionId === id) || groupSessionRows().some((row) => row.sessionId === id))
+      if (
+        this.state.sessionList.some((row) => row.sessionId === id) ||
+        groupSessionRows().some((row) => row.sessionId === id)
+      )
         return
       const session = this.session(id)
       this.listSession({
@@ -4976,13 +5090,16 @@ export class CodexClient extends CodexAcpClient<AppState> {
     })
     const title = sourceTitle ?? this.session(forked).title
     if (title)
+      // The fork is already valid even when the engine cannot rename it. Some adapters do not
+      // expose `_codex/session_rename`; letting that rejection escape made a successful fork
+      // look like a failed switch and left the new thread orphaned.
       await this.renameSession(
         forked,
         forkTitle(
           title,
           known.flatMap((item) => (item.title ? [item.title] : []))
         )
-      )
+      ).catch(() => {})
     return forked
   }
 
@@ -5207,6 +5324,9 @@ export class CodexClient extends CodexAcpClient<AppState> {
     this.restoring.add(session.id)
     const apply = async (): Promise<void> => {
       const owner = this.state.sessionWindows[session.id] ?? "main"
+      // The saved model may belong to another vendor. All vendors share one runtime provider, so
+      // resolving and writing it on this same thread is sufficient; forking here would change the
+      // thread id and add a sidebar row.
       if (modelDiffers) {
         const resolved = await this.withTimeout(this.resolveModel(saved.model as string), 15_000, "resolveModel")
         const latest = this.holds(session.id) ? this.session(session.id) : session

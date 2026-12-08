@@ -626,45 +626,50 @@ test("the composer stays visible while initial providers and the native draft ar
   }
 })
 
-test.each(["composer", "sidebar"] as const)("initial preparation failure preserves its draft on %s retry", async (source) => {
-  const { restore } = await environment()
-  importDraft(DRAFT_SESSION_ID, { text: "retry input", mentions: [], attachments: [], modelId: null })
-  const failure = vi.spyOn(client, "prepareDraft").mockRejectedValueOnce(new Error("Preparation failed"))
-  function Surface({ retryRequest }: { retryRequest: number }) {
-    return (
-      <DraftChat
-        owner="main"
-        cwd="/tmp/retry"
-        retryRequest={retryRequest}
-        onCwdChange={() => {}}
-        onCreated={() => {}}
-        onSendingChange={() => {}}
-        onAuthRequired={() => {}}
-        onNewChat={() => {}}
-        providerSnapshot={providers}
-      />
-    )
+test.each(["composer", "sidebar"] as const)(
+  "initial preparation failure preserves its draft on %s retry",
+  async (source) => {
+    const { restore } = await environment()
+    importDraft(DRAFT_SESSION_ID, { text: "retry input", mentions: [], attachments: [], modelId: null })
+    const failure = vi.spyOn(client, "prepareDraft").mockRejectedValueOnce(new Error("Preparation failed"))
+    function Surface({ retryRequest }: { retryRequest: number }) {
+      return (
+        <DraftChat
+          owner="main"
+          cwd="/tmp/retry"
+          retryRequest={retryRequest}
+          onCwdChange={() => {}}
+          onCreated={() => {}}
+          onSendingChange={() => {}}
+          onAuthRequired={() => {}}
+          onNewChat={() => {}}
+          providerSnapshot={providers}
+        />
+      )
+    }
+    const view = render(<Surface retryRequest={0} />)
+    try {
+      await waitFor(() => expect(view.getByText(/Preparation failed/)).toBeTruthy())
+      expect((view.getByRole("textbox") as HTMLTextAreaElement).value).toBe("retry input")
+      expect((view.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(false)
+      expect(view.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(true)
+      expect(view.getByRole("button", { name: "Send" }).getAttribute("aria-busy")).toBe("false")
+      await act(() =>
+        Promise.try(() => {
+          if (source === "sidebar") view.rerender(<Surface retryRequest={1} />)
+          else fireEvent.click(view.getByRole("button", { name: "Retry" }))
+        })
+      )
+      await waitFor(() => expect(view.getByRole("button", { name: "Send" })).toBeEnabled())
+      expect((view.getByRole("textbox") as HTMLTextAreaElement).value).toBe("retry input")
+      expect(view.queryByText("Preparation failed")).toBeNull()
+    } finally {
+      await act(() => Promise.try(() => view.unmount()))
+      failure.mockRestore()
+      restore()
+    }
   }
-  const view = render(<Surface retryRequest={0} />)
-  try {
-    await waitFor(() => expect(view.getByText(/Preparation failed/)).toBeTruthy())
-    expect((view.getByRole("textbox") as HTMLTextAreaElement).value).toBe("retry input")
-    expect((view.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(false)
-    expect(view.getByRole("button", { name: "Send" }).hasAttribute("disabled")).toBe(true)
-    expect(view.getByRole("button", { name: "Send" }).getAttribute("aria-busy")).toBe("false")
-    await act(() => Promise.try(() => {
-      if (source === "sidebar") view.rerender(<Surface retryRequest={1} />)
-      else fireEvent.click(view.getByRole("button", { name: "Retry" }))
-    }))
-    await waitFor(() => expect(view.getByRole("button", { name: "Send" })).toBeEnabled())
-    expect((view.getByRole("textbox") as HTMLTextAreaElement).value).toBe("retry input")
-    expect(view.queryByText("Preparation failed")).toBeNull()
-  } finally {
-    await act(() => Promise.try(() => view.unmount()))
-    failure.mockRestore()
-    restore()
-  }
-})
+)
 
 test("a startup router/config failure retries without flashing the raw ACP error", async () => {
   const { restore } = await environment()
@@ -913,7 +918,7 @@ test.each(["hello", ""])(
   }
 )
 
-test("choosing a gateway in a prepared draft preserves input and sends on a newly created target-model session", async () => {
+test("choosing a gateway in a prepared draft keeps the same session and input", async () => {
   const { real, fake, restore } = await environment()
   fake.gateways.set("deepseek", {
     providerId: "openai",
@@ -947,16 +952,14 @@ test("choosing a gateway in a prepared draft preserves input and sends on a newl
     const original = must<string>(selected, "original draft")
     await act(() => Promise.try(() => fireEvent.click(view.getByTestId("model-trigger"))))
     await act(() => Promise.try(() => fireEvent.click(view.getByText("deepseek-flash"))))
-    await waitFor(() => expect(selected).not.toBe(original))
-    await waitFor(() => expect(view.getByRole("button", { name: "Send" })).not.toBeDisabled())
-    const replacement = must<string>(selected, "replacement draft")
-    expect(fake.modelHints.get(replacement)).toBe("deepseek-flash")
-    expect(fake.configChanges).toEqual([])
+    await waitFor(() => expect(fake.configChanges.length).toBeGreaterThan(0))
+    expect(selected).toBe(original)
+    expect(fake.configChanges.at(-1)).toBe("deepseek-flash")
+    expect(fake.deleted.has(original)).toBe(false)
     expect((view.getByRole("textbox") as HTMLTextAreaElement).value).toBe("preserve this question")
-    expect(drafts.get(replacement)?.mentions).toEqual(["/tmp/source.ts"])
+    expect(drafts.get(original)?.mentions).toEqual(["/tmp/source.ts"])
     await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Send" }))))
-    await waitFor(() => expect(real.session(replacement).items.some((item) => item.kind === "user")).toBe(true))
-    expect(fake.deleted.has(original)).toBe(true)
+    await waitFor(() => expect(real.session(original).items.some((item) => item.kind === "user")).toBe(true))
   } finally {
     await act(() => Promise.try(() => view.unmount()))
     restore()

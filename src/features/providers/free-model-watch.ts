@@ -19,6 +19,8 @@ export type CachedFreeModel = {
 type Cache = {
   rows: CachedFreeModel[]
   seen: string[]
+  /** Previously free rows that the current catalogue no longer lists. */
+  retiredRows: CachedFreeModel[]
   /** Newly discovered catalogue rows remain marked New after their notification is acknowledged. */
   newIds: string[]
   /** Notification queue; acknowledgement affects this only, never the persistent New marker. */
@@ -27,16 +29,19 @@ type Cache = {
 }
 const listeners = new Set<() => void>()
 const inFlight = new WeakMap<Store, Promise<string[]>>()
-const emptyCache = (): Cache => ({ rows: [], seen: [], newIds: [], pending: [], successDate: null })
-const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((id) => typeof id === "string")
+const emptyCache = (): Cache => ({ rows: [], seen: [], retiredRows: [], newIds: [], pending: [], successDate: null })
+const strings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((id) => typeof id === "string")
 
 export function isFreeModelId(id: string): boolean {
   return id.trim().toLowerCase().endsWith(":free")
 }
 
 function validZero(value: unknown): boolean {
-  return (typeof value === "number" && value === 0) ||
+  return (
+    (typeof value === "number" && value === 0) ||
     (typeof value === "string" && /^(?:0+(?:\.0*)?|\.0+)$/.test(value.trim()))
+  )
 }
 
 /** Missing, empty, negative, nonnumeric and partially zero prices are not free. */
@@ -48,7 +53,11 @@ function parseFreeModels(text: string): CachedFreeModel[] {
   for (const row of data) {
     if (typeof row !== "object" || row === null || typeof row.id !== "string" || !row.id.trim()) continue
     const pricing = row.pricing
-    const zero = pricing && typeof pricing === "object" && validZero(pricing.prompt) && validZero(pricing.completion) &&
+    const zero =
+      pricing &&
+      typeof pricing === "object" &&
+      validZero(pricing.prompt) &&
+      validZero(pricing.completion) &&
       Object.values(pricing).every(validZero)
     if (isFreeModelId(row.id) || zero) rows.set(row.id, { ...row })
   }
@@ -69,16 +78,32 @@ function parseCache(raw: string | null, rawKnown: string | null): Cache | null {
   try {
     if (raw !== null) {
       const cache = JSON.parse(raw) as Cache
-      if (Array.isArray(cache.rows) && cache.rows.every((row) => row && typeof row.id === "string") &&
-          strings(cache.seen) && strings(cache.pending) && (cache.successDate === null || typeof cache.successDate === "string")) {
-        return { ...cache, newIds: strings(cache.newIds) ? cache.newIds : cache.pending }
+      if (
+        Array.isArray(cache.rows) &&
+        cache.rows.every((row) => row && typeof row.id === "string") &&
+        strings(cache.seen) &&
+        strings(cache.pending) &&
+        (cache.successDate === null || typeof cache.successDate === "string")
+      ) {
+        return {
+          ...cache,
+          retiredRows:
+            Array.isArray(cache.retiredRows) && cache.retiredRows.every((row) => row && typeof row.id === "string")
+              ? cache.retiredRows
+              : [],
+          newIds: strings(cache.newIds) ? cache.newIds : cache.pending
+        }
       }
     }
-  } catch { /* Fall back to migrating the old baseline. */ }
+  } catch {
+    /* Fall back to migrating the old baseline. */
+  }
   try {
     const known: unknown = JSON.parse(rawKnown ?? "null")
     if (strings(known)) return { ...emptyCache(), seen: known }
-  } catch { /* A corrupt baseline must stay silent. */ }
+  } catch {
+    /* A corrupt baseline must stay silent. */
+  }
   return null
 }
 
@@ -128,6 +153,11 @@ const NO_IDS: readonly string[] = Object.freeze([])
 /** Metadata from the last successful public catalog fetch; safe to render without a key. */
 export function getCachedFreeModels(storage: Store = localStorage): readonly CachedFreeModel[] {
   return readCache(storage)?.rows ?? NO_MODELS
+}
+
+/** Metadata for free models that disappeared from a later catalogue fetch. */
+export function getRetiredFreeModels(storage: Store = localStorage): readonly CachedFreeModel[] {
+  return readCache(storage)?.retiredRows ?? NO_MODELS
 }
 
 export function getPendingNewFreeModelIds(storage: Store = localStorage): readonly string[] {
@@ -194,18 +224,30 @@ export function checkFreeModels(options: FreeModelCheckOptions = {}): Promise<st
   const previous = readCache(store)
   if (previous?.successDate === today) return Promise.resolve([])
   const task = (async () => {
-    const rows = parseFreeModels(await (options.fetcher ?? (() => commands.fetchText({ url: OPENROUTER_MODELS_URL })))())
+    const rows = parseFreeModels(
+      await (options.fetcher ?? (() => commands.fetchText({ url: OPENROUTER_MODELS_URL })))()
+    )
     // Re-read to preserve acknowledgements made while the request was in flight.
     const cache = readCache(store) ?? previous
     const ids = rows.map((row) => row.id)
+    const current = new Set(ids)
     const fresh = cache === null ? [] : newFreeModels(cache.seen, ids)
-    writeCache({
-      rows,
-      seen: [...new Set([...(cache?.seen ?? []), ...ids])],
-      newIds: [...new Set([...(cache?.newIds ?? []).filter((id) => ids.includes(id)), ...fresh])],
-      pending: [...new Set([...(cache?.pending ?? []), ...fresh])],
-      successDate: today
-    }, store)
+    // A free model that disappeared is no longer usable, but its metadata is still useful for the
+    // settings row: preserve it as retired until it either reappears or the user removes the row.
+    const retired = new Map((cache?.retiredRows ?? []).map((row) => [row.id, row]))
+    for (const row of cache?.rows ?? []) if (!current.has(row.id)) retired.set(row.id, row)
+    for (const id of ids) retired.delete(id)
+    writeCache(
+      {
+        rows,
+        seen: [...new Set([...(cache?.seen ?? []), ...ids])],
+        retiredRows: [...retired.values()].sort((a, b) => a.id.localeCompare(b.id)),
+        newIds: [...new Set([...(cache?.newIds ?? []).filter((id) => current.has(id)), ...fresh])],
+        pending: [...new Set([...(cache?.pending ?? []).filter((id) => current.has(id)), ...fresh])],
+        successDate: today
+      },
+      store
+    )
     if (fresh.length) {
       if (options.onNew) options.onNew(fresh)
       else if (settingsStore.get<boolean>(FREE_MODEL_WATCH_SETTING) === true) notifyNewFreeModels(fresh)
@@ -218,8 +260,12 @@ export function checkFreeModels(options: FreeModelCheckOptions = {}): Promise<st
 }
 
 export function startFreeModelWatch(): () => void {
-  const check = (): void => { void checkFreeModels().catch(() => undefined) }
-  const onVisible = (): void => { if (document.visibilityState === "visible") check() }
+  const check = (): void => {
+    void checkFreeModels().catch(() => undefined)
+  }
+  const onVisible = (): void => {
+    if (document.visibilityState === "visible") check()
+  }
   // The catalogue only needs one successful read per local calendar day, and the user wants that
   // read after the first launch of the day has settled. Wait one minute before the first check;
   // `checkFreeModels` deduplicates later launches and retries by `successDate`, so focus/online/
@@ -230,9 +276,15 @@ export function startFreeModelWatch(): () => void {
     launched = true
     check()
   }, 60_000)
-  const onFocus = (): void => { if (launched) check() }
-  const onOnline = (): void => { if (launched) check() }
-  const onVisibleAfterLaunch = (): void => { if (launched) onVisible() }
+  const onFocus = (): void => {
+    if (launched) check()
+  }
+  const onOnline = (): void => {
+    if (launched) check()
+  }
+  const onVisibleAfterLaunch = (): void => {
+    if (launched) onVisible()
+  }
   window.addEventListener("focus", onFocus)
   window.addEventListener("online", onOnline)
   document.addEventListener("visibilitychange", onVisibleAfterLaunch)

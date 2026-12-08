@@ -4,8 +4,7 @@
 // two windows talk over events, as ALwith Desktop's windows do.
 
 import type * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable"
-
-import { withDeadline } from "@/lib/with-deadline"
+import type { AccountReadResponse, RateLimitSnapshot } from "@nyssance/codex-acp-v2/client"
 import { isTauri } from "@tauri-apps/api/core"
 import { emitTo, listen } from "@tauri-apps/api/event"
 import * as React from "react"
@@ -13,7 +12,7 @@ import { toast } from "sonner"
 
 import type { PendingAction } from "@/agent/client"
 import { reviveCatalogModels } from "@/lib/retired-models"
-import type { AccountReadResponse, RateLimitSnapshot } from "@nyssance/codex-acp-v2/client"
+import { withDeadline } from "@/lib/with-deadline"
 
 export type SettingsEvents = { listen: typeof listen; emitTo: typeof emitTo }
 // Built per call, not at import: a surface that only needs the types (or a test that stubs the
@@ -202,9 +201,36 @@ export function serveSettingsBridge(
   }
 }
 
-/** Settings window: the main window's account + rate limits, `undefined` until the first answer. */
+const ACCOUNT_CACHE_KEY = "alwith.chatgpt.account.v1"
+
+/** The last signed-in account snapshot, so opening the quota tab paints immediately instead of
+ *  showing a skeleton until the main window answers with a live rate-limit read. */
+type CachedAccount = Exclude<SettingsAccount, null>
+
+function readAccountCache(): CachedAccount | null {
+  try {
+    const raw = window.localStorage.getItem(ACCOUNT_CACHE_KEY)
+    if (raw === null) return null
+    const value = JSON.parse(raw) as CachedAccount
+    if (value === null || typeof value !== "object" || value.account === undefined) return null
+    return value
+  } catch {
+    return null
+  }
+}
+
+function writeAccountCache(value: CachedAccount): void {
+  try {
+    window.localStorage.setItem(ACCOUNT_CACHE_KEY, JSON.stringify(value))
+  } catch {
+    // A blocked/full localStorage only costs the next cold paint; the live event is still shown.
+  }
+}
+
+/** Settings window: the main window's account + rate limits. The last successful snapshot is
+ *  painted first, then replaced by the live answer when it arrives. */
 export function useSettingsAccount(): SettingsAccount | undefined {
-  const [account, setAccount] = React.useState<SettingsAccount | undefined>(undefined)
+  const [account, setAccount] = React.useState<SettingsAccount | undefined>(() => readAccountCache() ?? undefined)
   const retry = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const retryDelay = React.useRef(8_000)
   React.useEffect(() => {
@@ -234,12 +260,29 @@ export function useSettingsAccount(): SettingsAccount | undefined {
     const stops = Promise.all([
       listen<SettingsAccount>(ACCOUNT, (event) => {
         if (disposed) return
-        setAccount(event.payload)
-        scheduleRetry(event.payload)
+        const payload = event.payload
+        // A null payload means "agent not connected", not "signed out": keep the cached card
+        // visible until a real account snapshot says otherwise.
+        if (payload === null) return
+        if (payload.account.account === null) {
+          // A real signed-out answer: the old card must not survive as if it were current.
+          try {
+            window.localStorage.removeItem(ACCOUNT_CACHE_KEY)
+          } catch {
+            // Ignore a blocked localStorage; the live signed-out snapshot is still rendered.
+          }
+        } else {
+          writeAccountCache(payload)
+        }
+        setAccount(payload)
+        scheduleRetry(payload)
       }),
       listen<string>(ACCOUNT_ERROR, (event) => {
         if (disposed) return
-        setAccount(null)
+        // Keep the last successful figures on screen (marked stale) instead of blanking the tab.
+        setAccount((previous) =>
+          previous === undefined || previous === null ? null : { ...previous, rateLimitsStale: true }
+        )
         toast.error(event.payload)
       })
     ])

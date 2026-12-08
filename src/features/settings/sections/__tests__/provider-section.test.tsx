@@ -8,8 +8,8 @@ import { ALL_PROVIDERS, type ProviderSnapshot } from "@/lib/providers"
 import type { SettingsAccount } from "@/lib/settings-bridge"
 
 import { CodexAccountSummary } from "../codex-provider-section"
-import { CustomProviderEditor, ProviderRow, ProviderTabs, retryOnRevisionConflict } from "../provider-section"
 import { ProviderReliabilitySettings } from "../provider-reliability"
+import { CustomProviderEditor, ProviderRow, ProviderTabs, retryOnRevisionConflict } from "../provider-section"
 
 beforeAll(async () => {
   await initI18n("en")
@@ -1074,9 +1074,7 @@ test("Antigravity renders as a read-only membership provider tab", () => {
     <ProviderTabs
       activeId="hakimi"
       keys={{}}
-      customProviders={[
-        customProvider
-      ]}
+      customProviders={[customProvider]}
       readOnlyMembershipProviders={[
         {
           id: "google-antigravity",
@@ -1094,4 +1092,43 @@ test("Antigravity renders as a read-only membership provider tab", () => {
   expect(view.getByRole("button", { name: "Antigravity" })).toBeVisible()
   expect(view.getByTestId("google-antigravity-status")).toHaveAttribute("data-configured", "true")
   expect(view.getByRole("button", { name: "Private gateway" })).toBeVisible()
+})
+
+test("Antigravity catalog reuses the provider table, locked to local overrides", () => {
+  const view = render(
+    <ProviderRow
+      provider={{ ...openai, id: "google-antigravity", name: "Antigravity" }}
+      hideConnection
+      readOnlyCatalog
+      headerHint="2 models are available from this account."
+      headerBadge={<span>Official ACP connected</span>}
+      saved={null}
+      revision={1}
+      busy={false}
+      models={[
+        {
+          label: "Gemini 4 Neon",
+          api_id: "gemini-4-neon",
+          reasoningLevels: ["high"],
+          defaultReasoningLevel: "high"
+        },
+        { label: "Gemini 4 Carbon", api_id: "gemini-4-carbon" }
+      ]}
+      onSave={vi.fn()}
+      onSaveModels={saveModels}
+    />
+  )
+
+  expect(view.getByText("2 models are available from this account.")).toBeInTheDocument()
+  expect(view.getByText("Official ACP connected")).toBeInTheDocument()
+  expect(view.getByPlaceholderText("Filter by name or id")).toBeInTheDocument()
+  expect(view.getAllByRole("button", { name: "Drag to reorder" })).toHaveLength(2)
+  expect(view.queryByRole("button", { name: "Connection settings" })).toBeNull()
+  expect(view.queryByRole("button", { name: "Update model list" })).toBeNull()
+  expect(view.queryByRole("button", { name: "Add model" })).toBeNull()
+  const removeButtons = view.getAllByRole("button", {
+    name: "Account-issued models cannot be removed. Rename, reorder or disable them instead."
+  })
+  expect(removeButtons).toHaveLength(2)
+  for (const button of removeButtons) expect(button).toBeDisabled()
 })

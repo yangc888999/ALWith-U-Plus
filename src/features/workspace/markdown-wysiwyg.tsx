@@ -1,3 +1,4 @@
+import type { MarkdownIntegration, PreviewContext } from "@alwith/module-editor/previews"
 /**
  * Markdown WYSIWYG integration: a formatting toolbar + underline mark + table row/column delete
  * commands, layered on top of whatever Markdown integration the host already provides (the Drive
@@ -11,7 +12,6 @@
 import type { Editor } from "@milkdown/core"
 import { commandsCtx, editorViewCtx, remarkStringifyOptionsCtx } from "@milkdown/core"
 import type { Ctx } from "@milkdown/ctx"
-import type { MarkdownIntegration, PreviewContext } from "@alwith/module-editor/previews"
 import {
   blockquoteSchema,
   bulletListSchema,
@@ -50,12 +50,15 @@ import type { ReactNode } from "react"
 import { useContext, useEffect, useState, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom"
 
+import { Toolbar, ToolbarButton, type ToolbarItem } from "./components/Toolbar"
+import { WorkspacePreviewActionsContext } from "./context"
 import {
   deleteTableColumnCommand,
   deleteTableRowCommand,
   focusEditor,
   indentCommand,
   outdentCommand,
+  setTextStyleCommand,
   toggleBlockquoteCommand,
   toggleBulletListCommand,
   toggleCodeBlockCommand,
@@ -64,14 +67,13 @@ import {
   wysiwygKeymap,
   wysiwygMarkdownCommands
 } from "./markdown-commands"
+import { textStyleRemark, textStyleSchema, withTextStyleHandler } from "./markdown-text-style"
 import { underlineRemark, underlineSchema, withUnderlineHandler } from "./markdown-underline"
-import { Toolbar, ToolbarButton, type ToolbarItem } from "./components/Toolbar"
-import { WorkspacePreviewActionsContext } from "./context"
 import {
   createSnapshotStore,
   EMPTY_FORMAT_STATE,
-  formatStateEqual,
   type FormatState,
+  formatStateEqual,
   type SnapshotStore,
   type WysiwygCommand,
   type WysiwygLabels
@@ -345,6 +347,15 @@ function MarkdownToolbar({
 
   const canEdit = state.canEdit
   const formatDisabled = !editing || !canEdit
+  const applyTextStyle = (attrs: { fontSize?: string; color?: string }): void => {
+    if (!editing) return
+    const instance = editor()
+    if (instance === null) return
+    instance.action((ctx) => {
+      ctx.get(commandsCtx).call(setTextStyleCommand.key, attrs)
+    })
+    focusEditor(instance)
+  }
   // `canEdit` is supplied by the optional Drive collaboration integration. It starts as false while
   // that integration establishes its write lease, even for an otherwise writable Markdown file.
   // It must gate formatting commands, but not the reader's entry into edit mode: the authoritative
@@ -398,13 +409,55 @@ function MarkdownToolbar({
       if (instance !== null) runCommand(instance, spec.command)
     }
   }))
+  formatItems.push(
+    {
+      key: "font-size",
+      separator: true,
+      disabled: formatDisabled,
+      node: (
+        <select
+          className="alwith-wysiwyg-font-control"
+          aria-label={labels.fontSize ?? "Font size"}
+          title={labels.fontSize ?? "Font size"}
+          disabled={formatDisabled}
+          defaultValue=""
+          onChange={(event) => applyTextStyle({ fontSize: event.currentTarget.value })}
+        >
+          <option value="" disabled>
+            {labels.fontSize ?? "Font size"}
+          </option>
+          <option value="12px">12 px</option>
+          <option value="14px">14 px</option>
+          <option value="16px">16 px</option>
+          <option value="20px">20 px</option>
+        </select>
+      )
+    },
+    {
+      key: "text-color",
+      disabled: formatDisabled,
+      node: (
+        <input
+          className="alwith-wysiwyg-color-control"
+          type="color"
+          aria-label={labels.textColor ?? "Text color"}
+          title={labels.textColor ?? "Text color"}
+          disabled={formatDisabled}
+          defaultValue="#d4d4d4"
+          onChange={(event) => applyTextStyle({ color: event.currentTarget.value })}
+        />
+      )
+    }
+  )
   const slot = useContext(WorkspacePreviewActionsContext)?.target ?? null
   if (slot !== null) {
     return (
       <>
         <Toolbar ariaLabel="Markdown formatting" items={formatItems} editing={editing} />
         {createPortal(
-          modeItems.map(({ key, separator: _separator, ...props }) => <ToolbarButton key={key} {...props} />),
+          modeItems.map(({ key, separator: _separator, ...props }) =>
+            "node" in props ? null : <ToolbarButton key={key} {...props} />
+          ),
           slot
         )}
       </>
@@ -458,13 +511,15 @@ export function createWysiwygMarkdownIntegration(
       // $remark returns [optionsCtx, plugin]; both must load or the plugin's ctx.get(options) fails.
       editor.use(underlineRemark)
       editor.use([underlineSchema.ctx, underlineSchema.mark])
+      editor.use(textStyleRemark)
+      editor.use([textStyleSchema.ctx, textStyleSchema.mark])
       editor.use(wysiwygMarkdownCommands)
       editor.use(wysiwygKeymap)
       editor.use(formatPlugin)
       // The stringify handler must exist before the processor is built (config → ConfigReady →
       // init reads remarkStringifyOptionsCtx), so injecting it here is guaranteed to take effect.
       editor.config((ctx) => {
-        ctx.update(remarkStringifyOptionsCtx, (options) => withUnderlineHandler(options))
+        ctx.update(remarkStringifyOptionsCtx, (options) => withTextStyleHandler(withUnderlineHandler(options)))
       })
     },
     async ready(editor) {

@@ -1,39 +1,32 @@
-import { Building2, RefreshCwIcon, Trash2Icon, Zap } from "lucide-react"
-import { useState, useSyncExternalStore } from "react"
+import { Building2, ChevronDownIcon, GripVerticalIcon, RefreshCwIcon, SearchIcon, Trash2Icon, Zap } from "lucide-react"
+import { useMemo, useState, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
+import { commands } from "@/bindings"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/alwith-ui/select"
 import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from "@/components/alwith-ui/select"
-import { commands } from "@/bindings"
 import { useEnterpriseLogin } from "@/features/auth/use-enterprise-login"
 import {
   companyModelReasoningSnapshot,
+  type CompanyReasoningLevel,
   setCompanyModelReasoning,
-  subscribeCompanyModelReasoning,
-  type CompanyReasoningLevel
+  subscribeCompanyModelReasoning
 } from "@/lib/company-model-config"
 import { describeError } from "@/lib/error-text"
-import { applyProvidersWhenIdle, loadProviders, type CustomProvider } from "@/lib/providers"
+import { applyProvidersWhenIdle, type CustomProvider, loadProviders } from "@/lib/providers"
 import { openSettingsWindow } from "@/lib/window-manager"
 
 import { ComponentStatusPill } from "./component-card-parts"
+import { MODEL_TABLE_GRID, MODEL_TABLE_MIN_WIDTH } from "./model-table-layout"
 import { SettingRow, SettingsDetails } from "./shared"
 
 /** The tab id the company provider uses while no account has issued one yet. */
 export const COMPANY_PROVIDER_TAB = "__company__"
-
-const COMPANY_MODEL_TABLE_GRID =
-  "grid grid-cols-[minmax(14rem,1fr)_7rem_3rem_3.25rem_2.5rem] items-center gap-x-3"
-const COMPANY_MODEL_TABLE_MIN_WIDTH = "min-w-[34rem]"
 
 /**
  * The company channel as a first-class provider card.
@@ -59,6 +52,14 @@ export function CompanyProviderCard({ provider }: { provider: CustomProvider | n
   )
   const name = provider?.name?.trim() || t("provider.companyName")
   const models = provider?.models ?? []
+  const [modelFilter, setModelFilter] = useState("")
+  const filteredModels = useMemo(() => {
+    const query = modelFilter.trim().toLowerCase()
+    if (query === "") return models
+    return models.filter(
+      (model) => model.label.toLowerCase().includes(query) || model.api_id.toLowerCase().includes(query)
+    )
+  }, [models, modelFilter])
 
   // The native layer owns the gateway session and is the only judge (see `enterpriseSignedIn`).
   // The account service used to be consulted as a second opinion, and its stale record — it does
@@ -107,12 +108,18 @@ export function CompanyProviderCard({ provider }: { provider: CustomProvider | n
   }
 
   return (
-    <div className="@container/provider space-y-5 rounded-xl border p-5" data-testid="company-provider-card" data-surface="provider">
+    <div
+      className="@container/provider space-y-5 rounded-xl border p-5"
+      data-testid="company-provider-card"
+      data-surface="provider"
+    >
       <div className="flex flex-wrap items-center gap-3">
         <Building2 className="size-6 shrink-0" />
         <div className="min-w-0 flex-1">
           <h3 className="text-sm font-medium">{name}</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">{t("provider.companyModelsHint", { count: models.length })}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {t("provider.companyModelsHint", { count: models.length })}
+          </p>
         </div>
         <ComponentStatusPill ok={signedIn} busy={login.checking} label={shortState} />
       </div>
@@ -138,7 +145,11 @@ export function CompanyProviderCard({ provider }: { provider: CustomProvider | n
             </div>
           </SettingRow>
           <p className="mt-3 text-xs leading-5 text-muted-foreground">
-            {login.error ? t("provider.companyUnknownHint") : expired ? t("provider.companyExpiredHint") : t("provider.companyHint")}
+            {login.error
+              ? t("provider.companyUnknownHint")
+              : expired
+                ? t("provider.companyExpiredHint")
+                : t("provider.companyHint")}
           </p>
         </SettingsDetails>
 
@@ -155,67 +166,131 @@ export function CompanyProviderCard({ provider }: { provider: CustomProvider | n
                   </span>
                 </h3>
                 <Button variant="outline" size="sm" disabled={refreshing} onClick={() => void refreshModels()}>
-                  {refreshing ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon className="size-3.5" />}
+                  {refreshing ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon className="size-4" />}
                   {t("provider.syncModels")}
                 </Button>
               </div>
+              <div className="flex flex-wrap items-center gap-2 py-1">
+                <div className="relative min-w-[12rem] flex-1">
+                  <SearchIcon
+                    className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  <Input
+                    value={modelFilter}
+                    onChange={(event) => setModelFilter(event.target.value)}
+                    placeholder={t("provider.filterPlaceholder")}
+                    aria-label={t("provider.filterPlaceholder")}
+                    spellCheck={false}
+                    className="h-8 ps-8 text-xs"
+                  />
+                </div>
+                <span className="shrink-0 text-[11px] whitespace-nowrap text-muted-foreground tabular-nums">
+                  {t("provider.showCount", { shown: filteredModels.length, total: models.length })}
+                </span>
+              </div>
               <div className="overflow-x-auto rounded-xl border border-border/60">
-                <div className={COMPANY_MODEL_TABLE_MIN_WIDTH}>
+                <div className={MODEL_TABLE_MIN_WIDTH}>
                   <div
-                    className={`${COMPANY_MODEL_TABLE_GRID} border-b border-border/50 bg-muted/20 px-3 py-2 text-[11px] font-medium text-muted-foreground`}
+                    className={`${MODEL_TABLE_GRID} border-b border-border/50 bg-muted/20 px-2.5 py-2 text-[11px] font-medium text-muted-foreground`}
                   >
-                    <span>{t("provider.columnName")}</span>
-                    <span>{t("provider.columnEffort")}</span>
-                    <span className="text-center">{t("provider.columnFast")}</span>
-                    <span className="text-center">{t("provider.columnEnabled")}</span>
-                    <span className="text-center">{t("provider.columnDelete")}</span>
+                    <span aria-hidden="true" />
+                    <span className="whitespace-nowrap">{t("provider.columnName")}</span>
+                    <span className="whitespace-nowrap">{t("provider.columnEffort")}</span>
+                    <span className="text-center whitespace-nowrap">{t("provider.columnFast")}</span>
+                    <span className="text-center whitespace-nowrap">{t("provider.columnEnabled")}</span>
+                    <span className="text-center whitespace-nowrap">{t("provider.columnDelete")}</span>
                   </div>
                   {models.length === 0 ? (
                     <p className="px-3 py-4 text-center text-xs text-muted-foreground" role="status">
                       {t("provider.companyModelEmpty")}
                     </p>
+                  ) : filteredModels.length === 0 ? (
+                    <p className="px-3 py-4 text-center text-xs text-muted-foreground" role="status">
+                      {t("provider.noMatches")}
+                    </p>
                   ) : (
-                    models.map((model) => (
-                      <div
-                        key={model.api_id}
-                        className={`${COMPANY_MODEL_TABLE_GRID} border-t border-border/50 px-3 py-2.5 first:border-t-0`}
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-sm">{model.label}</p>
-                          <span className="sr-only">{model.api_id}</span>
-                        </div>
-                        <Select
-                          value={reasoning.reasoningLevel}
-                          onValueChange={(value) => changeReasoning((value ?? "max") as CompanyReasoningLevel)}
-                        >
-                          <SelectTrigger className="h-8 w-full min-w-0 text-xs" aria-label={t("companyModel.reasoningLabel")}>
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="low">{t("companyModel.levels.low")}</SelectItem>
-                            <SelectItem value="high">{t("companyModel.levels.high")}</SelectItem>
-                            <SelectItem value="max">{t("companyModel.levels.max")}</SelectItem>
-                          </SelectContent>
-                        </Select>
-                        <Zap
-                          className="size-4 justify-self-center text-muted-foreground/45"
-                          aria-label={t("provider.modelFastMode")}
-                          aria-disabled="true"
-                        />
-                        <Switch
-                          checked
-                          disabled
-                          aria-label={t("provider.modelEnabled")}
-                          title={t("provider.companyModelManaged")}
-                          className="justify-self-center opacity-55"
-                        />
-                        <Trash2Icon
-                          className="size-4 justify-self-center text-muted-foreground/45"
-                          aria-label={t("provider.removeModel")}
-                          aria-disabled="true"
-                        />
-                      </div>
-                    ))
+                    <div className="space-y-2 p-2">
+                      {filteredModels.map((model) => (
+                        <Collapsible key={model.api_id} className="group rounded-lg border">
+                          <div className={`${MODEL_TABLE_GRID} px-2.5 py-2`}>
+                            <span
+                              role="button"
+                              tabIndex={-1}
+                              aria-label={t("provider.companyModelManaged")}
+                              aria-disabled="true"
+                              title={t("provider.companyModelManaged")}
+                              className="justify-self-center text-muted-foreground opacity-30"
+                            >
+                              <GripVerticalIcon className="size-3.5" aria-hidden="true" />
+                            </span>
+                            <CollapsibleTrigger
+                              render={
+                                <button
+                                  type="button"
+                                  className="flex w-full min-w-0 items-center gap-1.5 p-0 py-0.5 text-start"
+                                />
+                              }
+                            >
+                              <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-180" />
+                              <span className="min-w-0 truncate text-sm leading-4">{model.label}</span>
+                              <span className="sr-only">{model.api_id}</span>
+                            </CollapsibleTrigger>
+                            <Select
+                              value={reasoning.reasoningLevel}
+                              onValueChange={(value) => changeReasoning((value ?? "max") as CompanyReasoningLevel)}
+                            >
+                              <SelectTrigger
+                                className="h-8 w-full min-w-0 text-xs"
+                                aria-label={t("companyModel.reasoningLabel")}
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="low">low</SelectItem>
+                                <SelectItem value="high">high</SelectItem>
+                                <SelectItem value="max">max</SelectItem>
+                              </SelectContent>
+                            </Select>
+                            <Zap
+                              className="size-4 justify-self-center text-muted-foreground/45"
+                              aria-label={t("provider.modelFastMode")}
+                              aria-disabled="true"
+                            />
+                            <div className="justify-self-center">
+                              <Switch
+                                checked
+                                disabled
+                                aria-label={t("provider.modelEnabled")}
+                                title={t("provider.companyModelManaged")}
+                                className="opacity-55"
+                              />
+                            </div>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              className="justify-self-center text-muted-foreground/45"
+                              aria-label={t("provider.companyModelManaged")}
+                              title={t("provider.companyModelManaged")}
+                              disabled
+                            >
+                              <Trash2Icon className="size-4" />
+                            </Button>
+                          </div>
+                          <CollapsibleContent className="space-y-3 border-t px-3 py-3">
+                            <label className="grid gap-1 text-xs">
+                              <span className="text-muted-foreground">{t("provider.modelId")}</span>
+                              <Input
+                                value={model.api_id}
+                                readOnly
+                                aria-readonly="true"
+                                className="font-mono text-xs opacity-60"
+                              />
+                            </label>
+                          </CollapsibleContent>
+                        </Collapsible>
+                      ))}
+                    </div>
                   )}
                 </div>
               </div>

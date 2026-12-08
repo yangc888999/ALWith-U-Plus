@@ -29,9 +29,10 @@ import {
 import { deliverAutomationResult, sendAutomationAlert } from "@/features/automation/lark-delivery"
 import { completedRun, failedRun } from "@/features/automation/run-outcome"
 import { getTask, patchRunRecord, setTaskMonitorSession } from "@/features/automation/task-store"
-import type { AutomationRunResult, OnRunTask } from "@/features/automation/types"
+import type { OnRunTask } from "@/features/automation/types"
 import { ActionCard, ElicitationFormDialog } from "@/features/chat/action-card"
 import { ChatView } from "@/features/chat/chat-view"
+import { MODEL_FORK_EVENT, type ModelForkDetail } from "@/features/chat/composer/select-session-model"
 import { DRAFT_SESSION_ID, DraftChat } from "@/features/chat/draft-chat"
 import { chooseFolder } from "@/features/chat/draft-project-picker"
 import { newChatDirectory } from "@/features/chat/new-chat-directory"
@@ -279,6 +280,25 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
   const [newProjectOpen, setNewProjectOpen] = useState(false)
   // Management pages share the leading screen; the offscreen chat stays mounted.
   const [view, setView] = useState<"chat" | "story" | "extension" | WorkbenchPage>("chat")
+  // A terminated thread can be recovered onto a native fork. The recovery worker dispatches this
+  // event after the replacement exists; only the chat that requested recovery may be replaced, so
+  // a late event cannot yank another tab. Model switches never use this path.
+  useEffect(() => {
+    const onModelForked = (event: Event) => {
+      const detail = (event as CustomEvent<ModelForkDetail>).detail
+      if (!detail?.to || selectedIdRef.current !== detail.from) return
+      setSelectedId(detail.to)
+      setView("chat")
+      // Selecting the forked id is not enough: a fork starts as an unopened session, and leaving
+      // it that way produced the “这个聊天尚未打开 / 打开这个聊天” card after every cross-vendor
+      // switch. Attach/replay it in the background so the same transcript is immediately usable.
+      const row = client.state.sessionList.find((entry) => entry.sessionId === detail.to)
+      const cwd = row?.cwd ?? (client.holds(detail.to) ? client.session(detail.to).cwd : null)
+      if (cwd) void client.open(detail.to, cwd).catch(() => {})
+    }
+    window.addEventListener(MODEL_FORK_EVENT, onModelForked)
+    return () => window.removeEventListener(MODEL_FORK_EVENT, onModelForked)
+  }, [])
   const [leadingPage, setLeadingPage] = useState<WorkbenchPage>("overview")
   const leading =
     view === "extension" ||
@@ -745,7 +765,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
         .run(
           async () => {
             if (pendingKey !== null && existingKey !== undefined)
-              setPendingChat((current) => current?.key === existingKey ? { ...current, directory } : current)
+              setPendingChat((current) => (current?.key === existingKey ? { ...current, directory } : current))
             setQuickChatDirectoryPending(false)
             client.releaseDraftSlot("main")
             setDraftCollection(
@@ -917,7 +937,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
       }
       client.retryReplay("main")
       setDraftRetryRequest((value) => value + 1)
-      setPendingChat((current) => current?.key === pendingChat.key ? { ...current, status: "connecting" } : current)
+      setPendingChat((current) => (current?.key === pendingChat.key ? { ...current, status: "connecting" } : current))
     }
     setView("chat")
     setChatRevealRequest((value) => value + 1)
@@ -1337,8 +1357,13 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
             model
           )
           const outcome = completedRun(client.state.sessions[sessionId], receipt)
-          let artifact: Pick<AutomationRunResult, "summary" | "imagePaths"> | Record<string, never> = {}
-          if (outcome.status === "success" && request.larkNotify) {
+          let artifact: { summary?: string; imagePaths?: string[] } = {}
+          if (
+            outcome.status === "success" &&
+            request.larkNotify &&
+            request.larkScriptSend !== true &&
+            request.larkValidate !== false
+          ) {
             let raw: string
             try {
               raw = await commands.readAutomationManifest({ cwd: request.cwd, runId: request.runId })
@@ -1349,6 +1374,18 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
               throw new Error(t("automation.artifactReadFailed"))
             }
             artifact = parseAutomationArtifact(raw, request)
+          } else if (
+            outcome.status === "success" &&
+            request.larkNotify &&
+            request.larkScriptSend !== true &&
+            request.larkValidate === false &&
+            request.larkDeliveryMode === "artifact"
+          ) {
+            // Unvalidated delivery has no manifest: the run directory itself is the image list.
+            const images = await commands
+              .automationRunImages({ cwd: request.cwd, runId: request.runId })
+              .catch(() => [])
+            artifact = { imagePaths: images }
           }
           return {
             runId: request.runId,
@@ -1657,7 +1694,11 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
           <span>{t("chat.openingSession")}</span>
         </div>
       )
-    if (openFailure !== null && openFailure.row.sessionId === selectedId && (session === null || draftSessions[selectedId]))
+    if (
+      openFailure !== null &&
+      openFailure.row.sessionId === selectedId &&
+      (session === null || draftSessions[selectedId])
+    )
       return (
         <div className="mx-auto w-full max-w-3xl px-6 pt-12">
           <Alert variant="destructive">
@@ -1705,7 +1746,9 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
           onCwdChange={pickDraftFolder}
           onCwdResolved={chooseDraftFolder}
           onListed={onListed}
-          publishDraft={pendingChat !== null || draftProjectSession || draftDirectChat || isGroupDirectory(lastDirectory)}
+          publishDraft={
+            pendingChat !== null || draftProjectSession || draftDirectChat || isGroupDirectory(lastDirectory)
+          }
           retryRequest={draftRetryRequest}
           onOpenProject={openRecentProject}
           onCreated={draftCreated}

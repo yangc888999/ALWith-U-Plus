@@ -14,8 +14,8 @@ import { ErrorBoundary } from "@/components/error-boundary"
 import { ThemeProvider } from "@/components/theme-provider"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { ZoomFeedback } from "@/features/appearance/zoom-feedback"
 import { syncAntigravityModels } from "@/features/antigravity/model-sync"
+import { ZoomFeedback } from "@/features/appearance/zoom-feedback"
 import { AuthGate } from "@/features/auth/auth-gate"
 import { initPlatformAuth } from "@/features/auth/store"
 import { hydrateNavigationSound } from "@/features/chat/codex/navigation-sound-store"
@@ -29,12 +29,12 @@ import { initializeMobile } from "@/features/mobile/bridge"
 import { hydrateProfileOverrides } from "@/features/profile/profile-store"
 import { useUpdaterStore } from "@/features/updater/store"
 import { installErrorTextFormatter } from "@/lib/error-text"
+import { applyFontSizes } from "@/lib/font-size"
 import { startGatewayRetrySync } from "@/lib/gateway-retry-settings"
 import { initI18n } from "@/lib/i18n"
 import { startOverload429MuteSync } from "@/lib/overload-429-settings"
 import { startPreferenceSync } from "@/lib/preference-sync"
 import { defaultPreferences, loadPreferences } from "@/lib/preferences"
-import { applyFontSizes } from "@/lib/font-size"
 import { isQueueCancelled } from "@/lib/queued-prompt"
 import { bootstrapSettings } from "@/lib/settings-store"
 import { armStartupWindow } from "@/lib/startup-window"
@@ -209,17 +209,9 @@ async function bootstrap(): Promise<void> {
     language = await systemLocale().catch(() => null)
   }
   await initI18n(language)
-  // Legacy chats record the provider they were born on, and codex can only resume them by
-  // restarting the whole engine — which aborts whatever other chats are streaming. Move those
-  // records onto the shared router before the runtime starts, so no chat costs anyone else's turn.
-  if (isTauri()) {
-    // Thread migration is housekeeping for legacy chats, not something the first frame needs. It
-    // walks every stored thread, so on a first launch after an upgrade it can take a long time —
-    // and while it ran, the window sat on the placeholder. Move it off the first-frame path.
-    void invoke("migrate_threads_to_router").catch((error: unknown) => {
-      console.warn("[router-migration]", error)
-    })
-  }
+  // Legacy threads are moved onto the shared router synchronously in Tauri setup, before the
+  // Codex runtime can open the state DB. Keeping it there avoids a startup race that used to
+  // leave provider-pinned chats and made model switching fork into another sidebar row.
   // Turn errors are painted by the chat package itself; it asks this formatter for the wording.
   installErrorTextFormatter()
   await Promise.all([

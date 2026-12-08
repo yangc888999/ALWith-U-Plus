@@ -26,6 +26,9 @@ export function AboutSection() {
   const [cliVersion, setCliVersion] = useState<string | null>(null)
   const [claudeVersion, setClaudeVersion] = useState<string | null>(null)
   const [antigravityVersion, setAntigravityVersion] = useState<string | null>(null)
+  // `antigravity_version` installs on demand and can fail for a missing runtime or a broken one.
+  // The badge must say which, instead of a bare dash that reads like "not supported".
+  const [antigravityState, setAntigravityState] = useState<"unknown" | "missing" | "unreadable" | "ready">("unknown")
   // The customization list lives behind a link now: the About page itself stays a short list of
   // facts, and the eleven bullets open on demand.
   const [changeLogOpen, setChangeLogOpen] = useState(false)
@@ -48,13 +51,19 @@ export function AboutSection() {
       invoke<string>("codex_version"),
       invoke<string>("claude_adapter_version"),
       invoke<string>("antigravity_version")
-    ]).then(([client, cli, claude, antigravity]) => {
+    ]).then(async ([client, cli, claude, antigravity]) => {
       if (disposed) return
       if (client.status === "fulfilled") setClientVersion(client.value)
       if (cli.status === "fulfilled") setCliVersion(cli.value)
       if (claude.status === "fulfilled") setClaudeVersion(claude.value)
-      if (antigravity.status === "fulfilled") setAntigravityVersion(antigravity.value)
-      for (const result of [client, cli, claude, antigravity]) {
+      if (antigravity.status === "fulfilled") {
+        setAntigravityVersion(antigravity.value)
+        setAntigravityState("ready")
+      } else {
+        const status = await invoke<{ installed?: boolean }>("antigravity_status").catch(() => null)
+        setAntigravityState(status?.installed === false ? "missing" : "unreadable")
+      }
+      for (const result of [client, cli, claude]) {
         if (result.status === "rejected") {
           const error: unknown = result.reason
           toast.error(error instanceof Error ? error.message : String(error))
@@ -190,7 +199,16 @@ export function AboutSection() {
             </span>
           </SettingRow>
           <SettingRow compact title={t("settings.antigravityAcp")}>
-            <span className="text-sm text-muted-foreground">{antigravityVersion ?? "—"}</span>
+            <span className="text-sm text-muted-foreground">
+              {antigravityVersion ??
+                t(
+                  antigravityState === "missing"
+                    ? "settings.antigravityMissing"
+                    : antigravityState === "unreadable"
+                      ? "settings.antigravityUnreadable"
+                      : "settings.antigravityChecking"
+                )}
+            </span>
           </SettingRow>
         </SettingsCard>
 

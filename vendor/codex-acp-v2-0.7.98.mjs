@@ -72126,6 +72126,7 @@ class ProviderRouting {
     }
     this.gateways.set(hints.id, {
       id: hints.id,
+      runtimeId: hints.runtimeId ?? hints.id,
       apiType,
       baseUrl,
       headers: { ...request.headers ?? {} },
@@ -72151,6 +72152,42 @@ class ProviderRouting {
   gatewayIdFor(modelId) {
     return this.gatewayFor(modelId)?.id ?? null;
   }
+  runtimeIdForGateway(id) {
+    return this.gateway(id)?.runtimeId ?? null;
+  }
+  runtimeIdFor(modelId) {
+    const gateway = this.gatewayFor(modelId);
+    if (gateway !== null)
+      return gateway.runtimeId ?? null;
+    // A routed selection can outlive the gateway's current model catalog (a model was removed,
+    // renamed, or the catalog is one refresh behind). Every configured gateway shares one runtime
+    // provider, so a routed slug must still resolve to that runtime instead of falling through to
+    // the native provider and making Codex reject the existing thread as provider-pinned.
+    if (typeof modelId !== "string" || (!modelId.startsWith("gateway:") && !modelId.includes("/")))
+      return null;
+    for (const candidate of this.gateways.values())
+      if (candidate.runtimeId)
+        return candidate.runtimeId;
+    return null;
+  }
+  hasRuntime(id) {
+    if (typeof id !== "string" || id.length === 0) return false;
+    for (const gateway of this.gateways.values())
+      if (gateway.runtimeId === id) return true;
+    return false;
+  }
+  routesThroughPeer(gateway) {
+    return gateway !== null && gateway !== undefined && gateway.runtimeId !== gateway.id;
+  }
+  gatewayForRoutedSlug(slug) {
+    if (typeof slug !== "string") return null;
+    const slash = slug.indexOf("/");
+    if (slash <= 0) return null;
+    const gateway = this.gateway(slug.slice(0, slash));
+    if (gateway === null) return null;
+    const model = slug.slice(slash + 1);
+    return gateway.models.some((entry) => entry.id === model) ? gateway.id : null;
+  }
   isGatewayModel(modelId) {
     return this.gatewayFor(modelId) !== null;
   }
@@ -72168,7 +72205,12 @@ class ProviderRouting {
       return decodeURIComponent(modelId.slice("native:".length));
     if (modelId.startsWith("gateway:") || !this.hasGateways)
       return modelId;
-    return this.hasGateway(provider) ? gatewayModelId(provider, modelId) : modelId;
+    if (this.hasGateway(provider))
+      return gatewayModelId(provider, modelId);
+    const routed = this.gatewayForRoutedSlug(modelId);
+    if (routed !== null)
+      return gatewayModelId(routed, modelId.slice(modelId.indexOf("/") + 1));
+    return modelId;
   }
   nativeModel(selection, catalog = this.hasGateways) {
     return !catalog ? this.upstreamModel(selection) : selection.startsWith("gateway:") ? selection : `native:${encodeURIComponent(selection)}`;
@@ -72193,14 +72235,15 @@ class ProviderRouting {
     const gateway = this.gatewayFor(selectionId);
     return !selectionId.startsWith("gateway:") || (gateway?.models.some((model) => gatewayModelId(gateway.id, model.id) === selectionId) ?? false);
   }
-  upstreamModel(selectionId) {
+  upstreamModel(selectionId, provider) {
     if (!selectionId?.startsWith("gateway:"))
       return selectionId;
     const gateway = this.gatewayFor(selectionId);
     const model = gateway?.models.find((model) => gatewayModelId(gateway.id, model.id) === selectionId);
     if (!model)
       throw RequestError.invalidParams({ model: selectionId }, "The selected provider connection or model is unavailable");
-    return model.id;
+    const routed = provider === undefined ? this.routesThroughPeer(gateway) : provider === gateway.runtimeId;
+    return routed ? `${gateway.id}/${model.id}` : model.id;
   }
   disable(request) {
     if (request.providerId !== OPENAI_PROVIDER_ID)
@@ -72257,7 +72300,7 @@ class ProviderRouting {
     return {
       ...config,
       ...gateway.config,
-      model_providers: { ...existing, [gateway.id]: entry }
+      model_providers: { ...existing, [gateway.runtimeId ?? gateway.id]: entry }
     };
   }
   catalog(codexCatalog) {
@@ -72326,8 +72369,13 @@ function readHints(meta) {
     throw RequestError.invalidParams({ webSearch }, '_meta.alwith.webSearch names the search endpoints a gateway serves; only "deepseek" exists');
   const catalogPath = config["model_catalog_json"];
   const catalogEntries = typeof catalogPath === "string" ? readCatalogFile(catalogPath) : new Map;
+  const rawRuntimeId = codex["runtimeId"];
+  if (rawRuntimeId !== undefined && (typeof rawRuntimeId !== "string" || !GATEWAY_ID_PATTERN.test(rawRuntimeId))) {
+    throw RequestError.invalidParams({ runtimeId: rawRuntimeId }, "_meta.codex.runtimeId must match [a-z0-9-]+");
+  }
   return {
     id,
+    runtimeId: typeof rawRuntimeId === "string" ? rawRuntimeId : null,
     models,
     model,
     name,
@@ -74709,24 +74757,36 @@ class CodexAcpClient {
       if (typeof selection === "string")
         this.providerCatalog.upstreamModel(selection);
       const gatewayId = model === null ? null : this.providerCatalog.selectionProvider(model);
+      const modelProvider = typeof selection === "string"
+        ? this.providerCatalog.runtimeIdForGateway(gatewayId) ?? gatewayId ?? await this.getResumeModelProvider()
+        : persisted?.modelProvider ?? this.providerCatalog.runtimeIdForGateway(gatewayId) ?? gatewayId ?? await this.getResumeModelProvider();
       return {
         catalog: true,
-        ...model !== null ? { model: this.providerCatalog.nativeModel(model, true) } : {},
+        ...model !== null ? { model: this.providerCatalog.upstreamModel(model, modelProvider) } : {},
         gatewayId,
-        modelProvider: persisted?.modelProvider ?? gatewayId ?? await this.getResumeModelProvider()
+        modelProvider
       };
     }
     if (typeof selection === "string") {
-      const model = this.providerCatalog.upstreamModel(selection);
       const gatewayId = this.providerCatalog.gatewayIdFor(selection);
+      const modelProvider = this.providerCatalog.runtimeIdForGateway(gatewayId) ?? gatewayId ?? await this.getResumeModelProvider();
+      const model = this.providerCatalog.upstreamModel(selection, modelProvider);
       return {
         model,
         gatewayId,
-        modelProvider: gatewayId ?? await this.getResumeModelProvider()
+        modelProvider
       };
     }
     if (persisted && this.providerCatalog.active) {
       const thread = persisted;
+      if (this.providerCatalog.hasRuntime(thread.modelProvider)) {
+        const gatewayId = this.providerCatalog.gatewayForRoutedSlug(thread.model);
+        return {
+          ...thread.model ? { model: thread.model } : {},
+          gatewayId,
+          modelProvider: thread.modelProvider
+        };
+      }
       if (this.providerCatalog.hasGateway(thread.modelProvider)) {
         return {
           ...thread.model ? { model: thread.model } : {},
@@ -82896,8 +82956,11 @@ You have been logged out. Please try again.`);
     }
   }
   async rebindSessionProvider(session, model, force = false, rollbackRouting = this.codexAcpClient.providerCatalog) {
-    const target = this.codexAcpClient.providerCatalog.gatewayIdFor(model);
-    const current = this.codexAcpClient.providerCatalog.hasGateway(session.authProvider) ? session.authProvider : null;
+    const catalog = this.codexAcpClient.providerCatalog;
+    const target = catalog.runtimeIdFor(model);
+    const current = catalog.hasGateway(session.authProvider)
+      ? catalog.runtimeIdForGateway(session.authProvider)
+      : session.authProvider;
     if (!force && target === current)
       return;
     if (this.isSessionBusy(session.sessionId) || this.activePrompts.has(session.sessionId)) {

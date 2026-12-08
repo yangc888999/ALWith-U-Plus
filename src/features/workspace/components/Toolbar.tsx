@@ -13,12 +13,20 @@ export { ToolbarButton }
  * `separator`. Both the Markdown and HTML toolbars feed this component, so their layout, sizing,
  * grouping and active/disabled states can never diverge.
  */
-export interface ToolbarItem extends ToolbarButtonProps {
-  /** Stable React key. */
-  key: string
-  /** Draw a short separator before this entry. */
-  separator?: boolean
-}
+export type ToolbarItem =
+  | (ToolbarButtonProps & {
+      /** Stable React key. */
+      key: string
+      /** Draw a short separator before this entry. */
+      separator?: boolean
+    })
+  | {
+      /** Stable React key. */
+      key: string
+      /** A custom control (font size/color) rendered in place of a button. */
+      node: ReactNode
+      separator?: boolean
+    }
 
 export function Toolbar({
   ariaLabel,
@@ -39,11 +47,11 @@ export function Toolbar({
       data-editing={editing === undefined ? undefined : editing ? "true" : "false"}
     >
       {items.map((item) => {
-        const { key, separator, ...buttonProps } = item
+        const { key, separator } = item
         return (
           <Fragment key={key}>
             {separator === true && <span className="alwith-wysiwyg-separator" aria-hidden="true" />}
-            <ToolbarButton {...buttonProps} />
+            {"node" in item ? item.node : <ToolbarButton {...item} />}
           </Fragment>
         )
       })}

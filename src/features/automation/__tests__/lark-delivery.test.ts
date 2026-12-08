@@ -125,3 +125,63 @@ test("private alerts respect the explicit off switch", async () => {
   expect(await sendAutomationAlert({ ...request, larkAlertOnFailure: false }, "Failure", alert)).toBeUndefined()
   expect(alert).not.toHaveBeenCalled()
 })
+
+test("script delivery skips app targets and still alerts on failure", async () => {
+  const send = vi.fn()
+  const alert = vi.fn().mockResolvedValue(privateReceipt)
+  const scripted = { ...request, larkScriptSend: true }
+  const ok = await deliverAutomationResult(
+    scripted,
+    { status: "success", summary: "", error: null, imagePaths: [] },
+    send,
+    alert
+  )
+  expect(send).not.toHaveBeenCalled()
+  expect(ok.deliveries).toEqual([])
+  expect(alert).not.toHaveBeenCalled()
+
+  const failed = await deliverAutomationResult(
+    scripted,
+    { status: "failed", summary: "", error: "script failed" },
+    send,
+    alert
+  )
+  expect(send).not.toHaveBeenCalled()
+  expect(failed.deliveries).toEqual([])
+  expect(failed.alertDelivery).toEqual(privateReceipt)
+  expect(alert).toHaveBeenCalledTimes(1)
+})
+
+test("unvalidated app delivery sends the final reply without images", async () => {
+  const send = vi
+    .fn()
+    .mockResolvedValue(
+      larkTargets.map(({ id, name, kind }) => ({ targetId: id, targetName: name, kind, status: "sent", error: null }))
+    )
+  const alert = vi.fn()
+  await deliverAutomationResult(
+    { ...request, larkDeliveryMode: "artifact", larkRequireImages: true, larkValidate: false },
+    { status: "success", summary: "Final reply", error: null, imagePaths: [] },
+    send,
+    alert
+  )
+  expect(send).toHaveBeenCalledWith(larkTargets, "Final reply", [])
+  expect(alert).not.toHaveBeenCalled()
+})
+
+test("unvalidated app delivery still attaches this run's images", async () => {
+  const send = vi
+    .fn()
+    .mockResolvedValue(
+      larkTargets.map(({ id, name, kind }) => ({ targetId: id, targetName: name, kind, status: "sent", error: null }))
+    )
+  const alert = vi.fn()
+  await deliverAutomationResult(
+    { ...request, larkDeliveryMode: "artifact", larkRequireImages: true, larkValidate: false },
+    { status: "success", summary: "Final reply", error: null, imagePaths: [".alwith/automation/run-1/chart.png"] },
+    send,
+    alert
+  )
+  expect(send).toHaveBeenCalledWith(larkTargets, "Final reply", [".alwith/automation/run-1/chart.png"])
+  expect(alert).not.toHaveBeenCalled()
+})

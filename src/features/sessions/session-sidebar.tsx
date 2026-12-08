@@ -210,7 +210,7 @@ function RailAvatarButton({ onSelect }: { onSelect: () => void }) {
       >
         {avatar}
       </TooltipTrigger>
-      <TooltipContent side="inline-end">{profile?.displayName ?? t("sidebar.settings.account")}</TooltipContent>
+      <TooltipContent side="inline-end">{profile?.displayName ?? t("sidebar.account")}</TooltipContent>
     </Tooltip>
   )
 }

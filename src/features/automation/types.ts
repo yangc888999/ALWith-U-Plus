@@ -60,6 +60,12 @@ export interface TaskDraft {
   fastMode: boolean
   /** 运行结束后把结果推送到飞书。 */
   larkNotify: boolean
+  /** 高级：由任务提示词自己调用飞书 CLI 发送；应用不再验收或投递成果。 */
+  larkScriptSend?: boolean
+  /** 应用投递时是否要求 result.json / 必含章节 / 图片验收；false = 直接发最后一条正文。 */
+  larkValidate?: boolean
+  /** 脚本模式下展示/编辑的脚本文件路径（仅本机提示，不参与执行）。 */
+  larkScriptPath?: string
   larkTargets: LarkTarget[]
   /** Optional for old tasks and cross-window requests; the sender falls back to Markdown. */
   larkMessageFormat?: LarkMessageFormat
@@ -115,6 +121,8 @@ export interface RunRecord {
   deliveries?: DeliveryReceipt[]
   alertDelivery?: DeliveryReceipt
   imagePaths?: string[]
+  /** 本次成果由任务脚本自行发送，应用没有投递回执。 */
+  scriptDelivered?: boolean
   /** 运行中但会话已停在 requires_action：定时任务无人交互，需要用户去主窗口处理。 */
   needsAuth?: boolean
 }
@@ -150,6 +158,10 @@ export interface AutomationRunRequest {
   effort: string
   fastMode: boolean
   larkNotify: boolean
+  /** 高级：任务提示词自行发送；应用跳过成果投递，仅保留异常私聊。 */
+  larkScriptSend?: boolean
+  /** 应用投递时是否要求成果清单验收；false 时直接发送会话最后一条正文。 */
+  larkValidate?: boolean
   larkTargets: LarkTarget[]
   /** Optional for older queued requests; defaults to Markdown. */
   larkMessageFormat?: LarkMessageFormat

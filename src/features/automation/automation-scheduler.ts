@@ -156,10 +156,8 @@ export function serialAutomationExecutor(
       // The same deadline reaches the native Lark boundary. A run that completed after its queue
       // slot expired may still keep its local artifact, but it must never start a group delivery.
       const deliveryDeadlineAt = Date.now() + SERIAL_TASK_TIMEOUT_MS
-      return withSerialTimeout(
-        run({ ...request, deliveryDeadlineAt }),
-        request,
-        (result) => onTimeout?.(result, request)
+      return withSerialTimeout(run({ ...request, deliveryDeadlineAt }), request, (result) =>
+        onTimeout?.(result, request)
       )
     })
     tail = result.then(
@@ -235,6 +233,8 @@ export function startAutomationScheduler(execute: AutomationExecutor, canRun: ()
             effort: task.effort,
             fastMode: task.fastMode,
             larkNotify: task.larkNotify,
+            larkScriptSend: task.larkScriptSend === true,
+            larkValidate: task.larkValidate !== false,
             larkTargets: task.larkTargets,
             larkMessageFormat: task.larkMessageFormat ?? "markdown",
             larkIdentity: task.larkIdentity,

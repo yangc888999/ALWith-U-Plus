@@ -216,6 +216,9 @@ const CHINA_2026_NON_WORKDAYS =
 const OPENAI_NOTE = "Standard · 短上下文；长上下文另有定价"
 const XAI_NOTE = "短上下文 <200K；≥200K 时输入/缓存/输出同步上调"
 const OPENROUTER_NOTE = "OpenRouter 路由价（USD/百万 token，2026-11-13 官方目录快照）；点「更新」拉取当前价"
+/** Gemini 4's official USD list rates after the 2026-12-01 price change. Cache reads are the
+ *  implicit-cache rate (5% of input); explicit cachedContents is not offered on this family. */
+const GEMINI_NOTE = "Google 官方标准价（2026-12-01 起，USD/百万 token）；仅隐式缓存，命中按输入价 5% 计费"
 
 /**
  * Official standard API rates as of 2026-11-03, cross-checked against each vendor's pricing
@@ -240,6 +243,16 @@ export const DEFAULT_PRICES: ModelPrice[] = [
   entry("Claude", "claude-sonnet-5-5", 2, 0.1, 10, { note: "5 分钟缓存写入另计 $2.50/MTok" }),
   entry("Claude", "claude-haiku-5-5", 0.1, 0.01, 0.5, {
     note: "≤100K Token；超过 100K：输入 $0.50、缓存 $0.05、输出 $2.50"
+  }),
+
+  // Gemini — USD. These are the five model families exposed by the standalone
+  // agy_acp_server 1.5.2; CLI-only Argon and Orchestrator rows are intentionally absent.
+  entry("Gemini", "gemini-4-carbon", 4, 0.2, 20, {
+    note: `${GEMINI_NOTE}；2026-12-01 前为 $2/$10 首发价`
+  }),
+  entry("Gemini", "gemini-4-neon", 3, 0.15, 15, { note: GEMINI_NOTE }),
+  entry("Gemini", "gemini-4-hydrogen", 1.5, 0.075, 7.5, {
+    note: `${GEMINI_NOTE}；另有受限免费层`
   }),
 
   // DeepSeek — RMB, half price outside the weekday peak windows.
@@ -269,7 +282,9 @@ export const DEFAULT_PRICES: ModelPrice[] = [
   }),
 
   // 千问 Qwen — RMB, implicit cache-hit price.
-  entry("千问 Qwen", "qwen4-max-preview", 12, 0, 36, { note: "预览版按 qwen3.8-max 同档暂计；官方价格页未单列，发布后点「更新」校准" }),
+  entry("千问 Qwen", "qwen4-max-preview", 12, 0, 36, {
+    note: "预览版按 qwen3.8-max 同档暂计；官方价格页未单列，发布后点「更新」校准"
+  }),
   entry("千问 Qwen", "qwen3.8-max", 12, 1.5, 36, { note: "隐式缓存命中；显式缓存命中 ¥1.00/MTok" }),
   entry("千问 Qwen", "qwen3.8-27b", 3, 0.6, 12, { note: "隐式缓存命中；显式缓存命中 ¥0.30/MTok" }),
   entry("千问 Qwen", "qwen3.8-flash", 0.8, 0.1, 2.7, { note: "隐式 / 显式缓存命中价均为 ¥0.10/MTok" }),
@@ -415,8 +430,7 @@ function hasPrice(price: ModelPrice): boolean {
     price.input > 0 ||
     price.cached > 0 ||
     price.output > 0 ||
-    (price.offPeak !== null &&
-      (price.offPeak.input > 0 || price.offPeak.cached > 0 || price.offPeak.output > 0))
+    (price.offPeak !== null && (price.offPeak.input > 0 || price.offPeak.cached > 0 || price.offPeak.output > 0))
   )
 }
 
@@ -480,7 +494,10 @@ export function parseOpenRouterPrices(text: string, prefix: string): ParsedModel
   }
   const data = (parsed as { data?: unknown }).data
   if (!Array.isArray(data)) throw new Error("OpenRouter response has no models")
-  const prefixes = prefix.split(",").map((part) => part.trim()).filter((part) => part !== "")
+  const prefixes = prefix
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part !== "")
   if (prefixes.length === 0) throw new Error("no OpenRouter prefix configured")
   const keepFullId = prefixes.length > 1
   const rows: ParsedModelPrice[] = []
@@ -561,7 +578,7 @@ export const DEFAULT_VENDOR_SOURCES: Record<string, VendorSource> = {
     url: "https://help.aliyun.com/zh/model-studio/billing-for-model-studio",
     currency: "CNY",
     regex:
-      "<p>(?<model>qwen[0-9][a-z0-9.-]*)</p>[\\s\\S]{0,1200}?<p>(?<input>[\\d.]+)<span class=\"help-letter-space\"></span>元</p>[\\s\\S]{0,260}?<p>(?<output>[\\d.]+)<span class=\"help-letter-space\"></span>元</p>"
+      '<p>(?<model>qwen[0-9][a-z0-9.-]*)</p>[\\s\\S]{0,1200}?<p>(?<input>[\\d.]+)<span class="help-letter-space"></span>元</p>[\\s\\S]{0,260}?<p>(?<output>[\\d.]+)<span class="help-letter-space"></span>元</p>'
   },
   // Kimi: a JS `rows:` array — model, then input / output / cache-read, in ¥ per MTok. Verified
   // 13/68/1.30, 26/136/1.30, 20/100/2.00.
@@ -689,12 +706,22 @@ export function migratePriceState(persisted: unknown): PriceState {
   //
   // v9 adds the non-workday/holiday calendar to DeepSeek's off-peak rule. Existing priced rows
   // keep their numbers; only an empty calendar is filled from the curated default.
-  const normalized = (state.prices ?? DEFAULT_PRICES).map((price) => {
-    const base = { ...price, nonWorkdays: price.nonWorkdays ?? "" }
-    const vendor = customModelVendor(base.model)
-    if (vendor === null) return base
-    return { ...base, vendor, model: displayModelName(base.model) }
-  })
+  // v10 adds the Gemini 4 rows; v11 removes the CLI-only Argon/Orchestrator rows.
+  const retired = new Set([
+    "gemini-4-argon",
+    "gemini-pro-orchestrator",
+    "gemini-pro-orchestrator-neon",
+    "gemini-pro-orchestrator-carbon",
+    "gemini-pro-orchestrator-argon"
+  ])
+  const normalized = (state.prices ?? DEFAULT_PRICES)
+    .filter((price) => !retired.has(modelPriceKey(price.model)))
+    .map((price) => {
+      const base = { ...price, nonWorkdays: price.nonWorkdays ?? "" }
+      const vendor = customModelVendor(base.model)
+      if (vendor === null) return base
+      return { ...base, vendor, model: displayModelName(base.model) }
+    })
   const folded = mergeVendorAliases(normalized, DEFAULT_VENDOR_SOURCES)
   const defaultsByKey = new Map(DEFAULT_PRICES.map((price) => [modelPriceKey(price.model), price]))
   const filled = folded.prices.map((price) => {
@@ -751,11 +778,16 @@ export const usePriceStore = create<PriceState>()(
       vendorSources: DEFAULT_VENDOR_SOURCES,
       updatedAt: null,
       setPrices: (prices) => set({ prices, updatedAt: new Date().toISOString() }),
-      setUsdToCny: (usdToCny) => set({ usdToCny: Number.isFinite(usdToCny) && usdToCny > 0 ? usdToCny : DEFAULT_USD_TO_CNY }),
+      setUsdToCny: (usdToCny) =>
+        set({ usdToCny: Number.isFinite(usdToCny) && usdToCny > 0 ? usdToCny : DEFAULT_USD_TO_CNY }),
       setUtcOffset: (utcOffset) => set({ utcOffset: Number.isFinite(utcOffset) ? utcOffset : DEFAULT_UTC_OFFSET }),
       setVendorSource: (vendor, patch) =>
         set((state) => {
-          const current = state.vendorSources[vendor] ?? { url: "", regex: "", currency: looksCny(vendor) ? "CNY" : "USD" }
+          const current = state.vendorSources[vendor] ?? {
+            url: "",
+            regex: "",
+            currency: looksCny(vendor) ? "CNY" : "USD"
+          }
           return { vendorSources: { ...state.vendorSources, [vendor]: { ...current, ...patch } } }
         }),
       resetPrices: () =>
@@ -763,7 +795,7 @@ export const usePriceStore = create<PriceState>()(
     }),
     {
       name: "alwith-settings-prices",
-      version: 9,
+      version: 11,
       migrate: migratePriceState
     }
   )
@@ -777,8 +809,8 @@ export function matchesModel(price: ModelPrice, model: string): boolean {
   const actual = modelPriceKey(model)
   if (configured === "" || actual === "") return false
   if (configured === actual) return true
-  const bare = configured.includes("/") ? configured.split("/").pop() ?? "" : configured
-  const actualBare = actual.includes("/") ? actual.split("/").pop() ?? "" : actual
+  const bare = configured.includes("/") ? (configured.split("/").pop() ?? "") : configured
+  const actualBare = actual.includes("/") ? (actual.split("/").pop() ?? "") : actual
   return bare === actualBare
 }
 

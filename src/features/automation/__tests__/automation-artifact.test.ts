@@ -106,6 +106,20 @@ test("validated rich text preserves headings, styles, tables, code and links wit
   expect(parseAutomationArtifact(JSON.stringify({ ...manifest, text }), request).summary).toBe(text)
 })
 
+test("unvalidated app delivery asks for a final reply instead of result.json", () => {
+  const prompt = buildAutomationPrompt({ ...request, larkValidate: false }, "Template")
+  expect(prompt).toContain("without further validation")
+  expect(prompt).not.toContain(".alwith/automation/run-1/result.json")
+})
+
+test("script delivery lets the template send and skips the manifest", () => {
+  const prompt = buildAutomationPrompt({ ...request, larkScriptSend: true }, "Template")
+  expect(prompt).toContain("AUTOMATION DELIVERY CONTRACT (script delivery)")
+  expect(prompt).toContain("follow the template's Lark CLI sending instructions")
+  expect(prompt).not.toContain("Never send messages")
+  expect(prompt).not.toContain("result.json")
+})
+
 test("a task with both delivery switches off still cannot self-deliver through its template", () => {
   const prompt = buildAutomationPrompt({ ...request, larkNotify: false, larkAlertOnFailure: false }, "Template")
   expect(prompt).toContain("Template\n\nAnalyze yesterday only")

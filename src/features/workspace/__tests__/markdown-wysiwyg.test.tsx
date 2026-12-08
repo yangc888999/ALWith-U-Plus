@@ -7,8 +7,8 @@ import { useMemo, useState } from "react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
 import { WorkspacePreviewActionsContext } from "../context"
-import { createWysiwygMarkdownIntegration } from "../markdown-wysiwyg"
 import { deleteTableColumnCommand, deleteTableRowCommand } from "../markdown-commands"
+import { createWysiwygMarkdownIntegration } from "../markdown-wysiwyg"
 import type { WysiwygLabels } from "../wysiwyg-types"
 
 const labels: WysiwygLabels = {
@@ -273,6 +273,57 @@ test("underline button round-trips <u> through the serializer", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Underline" }))
   await waitFor(() => expect(props.context.onChange).toHaveBeenCalled())
   expect(props.context.onChange).toHaveBeenLastCalledWith(expect.stringContaining("<u>"))
+})
+
+test("font size and color apply to the selected Markdown text and survive serialization", async () => {
+  const editorRef = captureEditor()
+  const props = withWysiwyg(fixture("plain text\n"))
+  render(<Workbench props={props} />)
+  await enterEditMode()
+  const editor = editorRef.current
+  if (!editor) throw new Error("Missing editor")
+  const select = (from: number, to: number) => {
+    act(() => {
+      editor.action((ctx) => {
+        const view = ctx.get(editorViewCtx)
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)))
+      })
+    })
+  }
+  select(1, 6)
+  const fontSelect = screen.getByLabelText("Font size") as HTMLSelectElement
+  // jsdom does not apply `select.value = …`; selecting by index exercises the same change event.
+  fontSelect.selectedIndex = 3
+  fireEvent.change(fontSelect)
+  await waitFor(() => expect(props.context.onChange).toHaveBeenCalled())
+  expect(props.context.onChange).toHaveBeenLastCalledWith(expect.stringContaining("font-size: 16px"))
+  expect(props.context.onChange).toHaveBeenLastCalledWith(expect.stringContaining("<span"))
+
+  select(1, 6)
+  fireEvent.change(screen.getByLabelText("Text color"), { target: { value: "#ff0000" } })
+  await waitFor(() =>
+    expect(props.context.onChange).toHaveBeenLastCalledWith(expect.stringContaining("color: #ff0000"))
+  )
+  expect(props.context.onChange).toHaveBeenLastCalledWith(expect.stringContaining("font-size: 16px"))
+})
+
+test("existing styled <span> parses into a text-style mark and re-serializes", async () => {
+  const editorRef = captureEditor()
+  const props = withWysiwyg(fixture('a <span style="font-size: 18px; color: #ff0000">x</span> b\n'))
+  render(<Workbench props={props} />)
+  await enterEditMode()
+  const editor = editorRef.current
+  if (!editor) throw new Error("Missing editor")
+  act(() => {
+    editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx)
+      view.dispatch(view.state.tr.insertText("!", 1))
+    })
+  })
+  await waitFor(() => expect(props.context.onChange).toHaveBeenCalled())
+  expect(props.context.onChange).toHaveBeenLastCalledWith(
+    expect.stringContaining('<span style="font-size: 18px; color: #ff0000">x</span>')
+  )
 })
 
 test("existing <u>x</u> parses into an underline mark and re-serializes", async () => {

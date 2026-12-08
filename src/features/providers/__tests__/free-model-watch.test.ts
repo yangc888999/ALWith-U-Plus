@@ -4,15 +4,16 @@ afterEach(() => vi.restoreAllMocks())
 
 import {
   acknowledgeFreeModels,
-  getCachedFreeModels,
-  getPendingNewFreeModelIds,
-  startFreeModelWatch,
-  subscribeFreeModels,
   checkFreeModels,
   formatNewFreeModels,
+  getCachedFreeModels,
+  getPendingNewFreeModelIds,
+  getRetiredFreeModels,
   isFreeModelId,
   newFreeModels,
-  parseFreeModelIds
+  parseFreeModelIds,
+  startFreeModelWatch,
+  subscribeFreeModels
 } from "../free-model-watch"
 
 /** In-memory stand-in for localStorage so the baseline logic runs without a DOM store. */
@@ -76,7 +77,11 @@ test("snapshots keep their identity between reads, so React's store subscription
 test("the first check establishes a silent baseline, later checks report only additions", async () => {
   const store = memoryStorage()
   const onNew = vi.fn()
-  const first = await checkFreeModels({ fetcher: () => Promise.resolve(catalog("a:free", "b:free")), onNew, storage: store })
+  const first = await checkFreeModels({
+    fetcher: () => Promise.resolve(catalog("a:free", "b:free")),
+    onNew,
+    storage: store
+  })
   expect(first).toEqual([])
   expect(onNew).not.toHaveBeenCalled()
   // The baseline is persisted, not just held in a closure.
@@ -100,11 +105,24 @@ test("a malformed baseline re-baselines instead of reporting every model as new"
   expect(onNew).not.toHaveBeenCalled()
 })
 
+test("a free model removed from the catalogue becomes retired and clears when it returns", async () => {
+  const store = memoryStorage()
+  const update = (ids: string[], day: number) =>
+    checkFreeModels({
+      fetcher: async () => catalog(...ids),
+      now: () => new Date(2026, 10, day),
+      storage: store
+    })
+  await update(["a:free", "b:free"], 12)
+  await update(["a:free"], 13)
+  expect(getRetiredFreeModels(store).map((row) => row.id)).toEqual(["b:free"])
+  await update(["a:free", "b:free"], 14)
+  expect(getRetiredFreeModels(store)).toEqual([])
+})
+
 test("a failed fetch leaves the previous baseline untouched", async () => {
   const store = memoryStorage({ "alwith:free-model-watch/known": JSON.stringify(["a:free"]) })
-  await expect(
-    checkFreeModels({ fetcher: () => Promise.resolve("not json"), storage: store })
-  ).rejects.toThrow()
+  await expect(checkFreeModels({ fetcher: () => Promise.resolve("not json"), storage: store })).rejects.toThrow()
   expect(store.data.get("alwith:free-model-watch/known")).toBe(JSON.stringify(["a:free"]))
 })
 
@@ -112,7 +130,8 @@ test("explicit valid zero prices qualify, but absent and coercible prices do not
   const data = [
     { id: "zero", name: "Zero", pricing: { prompt: "0.00", completion: 0 } },
     ...[undefined, null, "", false, "no", -1, "-0", "1"].map((price, index) => ({
-      id: `invalid-${index}`, pricing: { prompt: price, completion: "0" }
+      id: `invalid-${index}`,
+      pricing: { prompt: price, completion: "0" }
     })),
     { id: "partial", pricing: { prompt: "0" } },
     { id: "extra-cost", pricing: { prompt: "0", completion: "0", request: "1" } }
@@ -133,10 +152,13 @@ test("same date and concurrent checks deduplicate; failures can retry", async ()
 test("migrates known history, preserves metadata and pending until displayed, and never reflags reappearances", async () => {
   const storage = memoryStorage({ "alwith:free-model-watch/known": JSON.stringify(["a:free"]) })
   const onNew = vi.fn()
-  const update = (day: number, ids: string[]) => checkFreeModels({
-    storage, onNew, now: () => new Date(2026, 10, day),
-    fetcher: async () => JSON.stringify({ data: ids.map((id) => ({ id, name: id, context_length: 8192 })) })
-  })
+  const update = (day: number, ids: string[]) =>
+    checkFreeModels({
+      storage,
+      onNew,
+      now: () => new Date(2026, 10, day),
+      fetcher: async () => JSON.stringify({ data: ids.map((id) => ({ id, name: id, context_length: 8192 })) })
+    })
   expect(await update(12, ["a:free", "b:free"])).toEqual(["b:free"])
   expect(getCachedFreeModels(storage)[1]).toMatchObject({ name: "b:free", context_length: 8192 })
   const listener = vi.fn()

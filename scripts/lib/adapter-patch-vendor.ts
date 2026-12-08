@@ -8,15 +8,11 @@
  */
 export function patchVendorAdapter(source: string): string {
   const replace = (before: string, after: string) => {
-    if (source.split(before).length !== 2)
-      throw new Error("Vendor adapter patch anchor changed or duplicated");
-    source = source.replace(before, after);
-  };
+    if (source.split(before).length !== 2) throw new Error("Vendor adapter patch anchor changed or duplicated")
+    source = source.replace(before, after)
+  }
 
-  replace(
-    '  "_codex/session_retry"\n];',
-    '  "_codex/session_retry",\n  "_codex/session_retract"\n];',
-  );
+  replace('  "_codex/session_retry"\n];', '  "_codex/session_retry",\n  "_codex/session_retract"\n];')
 
   replace(
     "  async alwithRequest(method, params, signal, requestId) {",
@@ -50,13 +46,13 @@ export function patchVendorAdapter(source: string): string {
     await server.sendRequest({ method: "thread/revert", params: { threadId: id, beforeTurnId: turnId } });
     return { retracted: true, turnId };
   }
-  async alwithRequest(method, params, signal, requestId) {`,
-  );
+  async alwithRequest(method, params, signal, requestId) {`
+  )
 
   replace(
     '    if (method === "_codex/session_retry") {',
-    '    if (method === "_codex/session_retract") return this.runWithProcessCheck(() => this.retractSession(params));\n    if (method === "_codex/session_retry") {',
-  );
+    '    if (method === "_codex/session_retract") return this.runWithProcessCheck(() => this.retractSession(params));\n    if (method === "_codex/session_retry") {'
+  )
 
   replace(
     '    const target = CATALOG_METHODS[method];\n    if (!target)\n      throw RequestError.methodNotFound(method);\n    const response = await this.codex.request(target, method === "_codex/account_read" ? { refreshToken: false } : params);',
@@ -104,8 +100,8 @@ export function patchVendorAdapter(source: string): string {
           { marketplacePath: skippedName ?? "remote", message: "ONLINE_MARKETPLACE_UNLOADED" }
         ];
       }
-    }`,
-  );
+    }`
+  )
 
   replace(
     "var HISTORY_PAGE_ITEMS = 100;\nvar HISTORY_PAGE_TIMEOUT_MS = 60000;",
@@ -118,8 +114,8 @@ function replayEntrySize(value) {
   if (Array.isArray(value)) return value.reduce((total, item) => total + replayEntrySize(item), 0);
   if (value !== null && typeof value === "object") return Object.values(value).reduce((total, item) => total + replayEntrySize(item), 0);
   return 0;
-}`,
-  );
+}`
+  )
 
   replace(
     "  async* threadItemEntryPages(threadId, options = {}) {\n    const turnId = options.turnId ?? null;",
@@ -161,18 +157,18 @@ function replayEntrySize(value) {
         yield selected;
       return;
     }
-    const turnId = options.turnId ?? null;`,
-  );
+    const turnId = options.turnId ?? null;`
+  )
 
   replace(
     "history = this.codexClient.threadItemEntryPages(response.thread.id, { lastItemCursor: response.rollout.itemsBackwardsCursor });",
-    "history = this.codexClient.threadItemEntryPages(response.thread.id, { lastItemCursor: response.rollout.itemsBackwardsCursor, maxItems: REPLAY_MAX_ITEMS });",
-  );
+    "history = this.codexClient.threadItemEntryPages(response.thread.id, { lastItemCursor: response.rollout.itemsBackwardsCursor, maxItems: REPLAY_MAX_ITEMS });"
+  )
 
   replace(
     "const history = this.codexClient.threadItemEntryPages(metadata.id, { allowUnmaterialized: true, observeLastPage });",
-    "const history = this.codexClient.threadItemEntryPages(metadata.id, { allowUnmaterialized: true, observeLastPage, maxItems: REPLAY_MAX_ITEMS });",
-  );
+    "const history = this.codexClient.threadItemEntryPages(metadata.id, { allowUnmaterialized: true, observeLastPage, maxItems: REPLAY_MAX_ITEMS });"
+  )
 
   // A gateway thread must not ask the engine's title model (a native GPT) through the gateway:
   // the vendor would receive an unknown model and the account would be charged for a request the
@@ -313,8 +309,8 @@ async function withNativeAccountFallback(method, read) {
   return response;
 }
 class AppServerClient {
-  signals = new WeakMap;`,
-  );
+  signals = new WeakMap;`
+  )
 
   replace(
     "  request(method, params) {\n    return this.current().connection.sendRequest(method, params);\n  }",
@@ -322,8 +318,8 @@ class AppServerClient {
     if (method === "account/read" || method === "account/rateLimits/read")
       return withNativeAccountFallback(method, () => this.current().connection.sendRequest(method, params));
     return this.current().connection.sendRequest(method, params);
-  }`,
-  );
+  }`
+  )
 
   replace(
     "  async getAccount() {\n    return this.codexClient.accountRead({ refreshToken: false });\n  }\n  async getRateLimits() {\n    return this.codexClient.accountRateLimitsRead();\n  }",
@@ -343,8 +339,8 @@ class AppServerClient {
       return limits;
     const native = await readNativeProviderSnapshot();
     return native?.rateLimits ?? limits;
-  }`,
-  );
+  }`
+  )
 
   // The old shared-router sidebar listed sessions from every provider and source. The 0.7.98
   // native `session/list` filters by the current model provider and by a state-db-only view, so
@@ -352,27 +348,24 @@ class AppServerClient {
   // all providers, every Codex source, and the regular thread list.
   replace(
     "    const preferredProvider = this.getModelProvider();\n    const modelProviders = preferredProvider ? [preferredProvider] : [];",
-    "    const modelProviders = [];",
-  );
+    "    const modelProviders = [];"
+  )
   replace(
     '    const sourceKinds = [\n      "cli",\n      "vscode",\n      "appServer",\n      "unknown"\n    ];',
-    '    const sourceKinds = [\n      "cli",\n      "vscode",\n      "exec",\n      "appServer",\n      "unknown"\n    ];',
-  );
+    '    const sourceKinds = [\n      "cli",\n      "vscode",\n      "exec",\n      "appServer",\n      "unknown"\n    ];'
+  )
   replace(
     '      cursor: request.cursor ?? null,\n      sortKey: "recency_at",\n      modelProviders,\n      sourceKinds,\n      useStateDbOnly: true',
-    '      cursor: request.cursor ?? null,\n      sortKey: "recency_at",\n      modelProviders,\n      sourceKinds',
-  );
+    '      cursor: request.cursor ?? null,\n      sortKey: "recency_at",\n      modelProviders,\n      sourceKinds'
+  )
 
   // A native snapshot cached before login/logout would keep the old status for up to a minute.
   // Drop it at both boundaries so the next account read asks the throwaway openai engine again.
   replace(
     "  async authenticate(_params, requestId, signal) {",
-    "  async authenticate(_params, requestId, signal) {\n    nativeAccountSnapshot = undefined;",
-  );
-  replace(
-    "  async logout(_params) {",
-    "  async logout(_params) {\n    nativeAccountSnapshot = undefined;",
-  );
+    "  async authenticate(_params, requestId, signal) {\n    nativeAccountSnapshot = undefined;"
+  )
+  replace("  async logout(_params) {", "  async logout(_params) {\n    nativeAccountSnapshot = undefined;")
 
   // Runtime redacts any known provider id that appears in an outbound config option, replacing
   // the middle of `gateway:<provider>:<model>` with `[REDACTED]`. The UI needs the real selection
@@ -422,8 +415,8 @@ function encodeModelConfigOption(option) {
   if (air !== undefined && typeof air.recommendedValue === "string")
     air.recommendedValue = encodeGatewayConfigValue(air.recommendedValue);
   return result;
-}`,
-  );
+}`
+  )
 
   replace(
     '  return {\n    id: MODEL_CONFIG_ID,\n    name: "Model",\n    description: "Model Codex uses for the session",\n    category: "model",\n    type: "select",\n    currentValue: currentBaseModelId,\n    options: groups.length === 0 ? options : [',
@@ -434,13 +427,13 @@ function encodeModelConfigOption(option) {
     category: "model",
     type: "select",
     currentValue: currentBaseModelId,
-    options: groups.length === 0 ? options : [`,
-  );
+    options: groups.length === 0 ? options : [`
+  )
 
   replace(
     "    ...recommendation ? { _meta: withAirMeta(undefined, AIR_RECOMMENDED_CONFIG_VALUE_KEY, recommendation) } : {}\n  };\n}\nfunction createReasoningEffortConfigOption",
-    "    ...recommendation ? { _meta: withAirMeta(undefined, AIR_RECOMMENDED_CONFIG_VALUE_KEY, recommendation) } : {}\n  });\n}\nfunction createReasoningEffortConfigOption",
-  );
+    "    ...recommendation ? { _meta: withAirMeta(undefined, AIR_RECOMMENDED_CONFIG_VALUE_KEY, recommendation) } : {}\n  });\n}\nfunction createReasoningEffortConfigOption"
+  )
 
   replace(
     "  async publishTitleForUserMessage(sessionState, prompt) {\n    if (isAsyncQuestionReplyPrompt(prompt))",
@@ -449,8 +442,8 @@ function encodeModelConfigOption(option) {
       sessionState.titleGen?.markExistingTitle();
       return;
     }
-    if (isAsyncQuestionReplyPrompt(prompt))`,
-  );
+    if (isAsyncQuestionReplyPrompt(prompt))`
+  )
 
   // A welcome/new-task draft has no session config yet. The UI carries its selected model in
   // `_meta.alwith.model` when it creates that first thread, but the vendor adapter only looked
@@ -461,20 +454,22 @@ function encodeModelConfigOption(option) {
     "  async sessionRoute(request) {\n    const requested = request.configOptions?.find((entry) => entry.configId === MODEL_CONFIG_ID)?.value;",
     `  async sessionRoute(request) {
     const hinted = request._meta?.alwith?.model;
-    const requested = request.configOptions?.find((entry) => entry.configId === MODEL_CONFIG_ID)?.value ?? (typeof hinted === "string" ? hinted : undefined);`,
-  );
+    const requested = request.configOptions?.find((entry) => entry.configId === MODEL_CONFIG_ID)?.value ?? (typeof hinted === "string" ? hinted : undefined);`
+  )
 
   // For an explicit picker selection, the target gateway is authoritative. The stock adapter
   // preferred the persisted thread provider even when it was `openai`, so a ChatGPT-created
   // thread could display a selected Gemini model while the next turn still authenticated against
   // ChatGPT. Only an ordinary reopen (no requested selection) is allowed to keep the historical
   // provider binding.
-  replace(
-    "        modelProvider: persisted?.modelProvider ?? gatewayId ?? await this.getResumeModelProvider()",
-    `        modelProvider: typeof selection === "string"
+  if (!source.includes('const modelProvider = typeof selection === "string"')) {
+    replace(
+      "        modelProvider: persisted?.modelProvider ?? gatewayId ?? await this.getResumeModelProvider()",
+      `        modelProvider: typeof selection === "string"
           ? gatewayId ?? await this.getResumeModelProvider()
-          : persisted?.modelProvider ?? gatewayId ?? await this.getResumeModelProvider()`,
-  );
+          : persisted?.modelProvider ?? gatewayId ?? await this.getResumeModelProvider()`
+    )
+  }
 
   // A same-provider model switch used to only update the adapter's local config. The Codex
   // thread keeps the model selected when it was resumed, so GPT→GPT and Antigravity→Antigravity
@@ -489,12 +484,29 @@ function encodeModelConfigOption(option) {
       if (value !== encoded)
         params = { ...params, value };
       if (sessionState.availableModels.some((model) => model.id === value)) {
-        const current = ModelId.fromString(sessionState.currentModelId).model;
-        if (current !== value)
+        const catalog = this.codexAcpClient.providerCatalog;
+        const target = catalog.runtimeIdFor(value);
+        const current = catalog.hasGateway(sessionState.authProvider)
+          ? catalog.runtimeIdForGateway(sessionState.authProvider)
+          : sessionState.authProvider;
+        if (target !== null && target === current) {
+          // Every gateway shares one runtime provider. Rebinding that same runtime unloads and
+          // resumes the thread; a refused resume closes the chat ("会话已终止"). The settings
+          // update persists the model in place and the next turn already carries it.
+          if (typeof this.codexAcpClient.appServerClient.threadSettingsUpdate === "function") {
+            try {
+              await this.codexAcpClient.appServerClient.threadSettingsUpdate({
+                threadId: sessionState.sessionId,
+                model: catalog.upstreamModel(value)
+              });
+            } catch { /* the per-turn model selection still applies */ }
+          }
+        } else if (target !== null) {
           await this.rebindSessionProvider(sessionState, value, true);
+        }
       }
-    }`,
-  );
+    }`
+  )
 
-  return source;
+  return source
 }

@@ -35,8 +35,8 @@ import { ChatActionsMenu } from "./chat-actions-menu"
 import { ChatBranchProvider } from "./chat-branches"
 import {
   ChatContextMenu,
-  type ContextMenuTarget,
   contextMenuMessageId,
+  type ContextMenuTarget,
   contextMenuText,
   isEditableTarget,
   selectionRectOf
@@ -45,13 +45,13 @@ import { ChatEdgeActions } from "./chat-edge-actions"
 import { ChatHeader } from "./chat-header"
 import { ChatHeaderActions } from "./chat-header-actions"
 import { useChatHost, useTimelineSlots } from "./chat-host"
+import { deferHistoricalImages } from "./codex/deferred-images"
 import { ChatComposer } from "./composer"
 import { useComposerSession } from "./composer-session"
 import { ModelEntry } from "./composer/model-entry"
 import { ChatSearch } from "./dialogs/chat-search"
 import { FilePreviewModal } from "./dialogs/file-preview-modal"
 import { ImageLightbox } from "./dialogs/image-lightbox"
-import { deferHistoricalImages } from "./codex/deferred-images"
 import { ChatDirectoryContext, ChatOpenSessionContext } from "./file-actions"
 import { MessageRecall } from "./message-recall"
 import { hasRecallDraft } from "./message-recall-draft"
@@ -413,6 +413,10 @@ export function ChatView(props: ChatViewProps) {
   // event before a bubble-phase listener runs.
   useEffect(() => {
     const open = (event: MouseEvent): void => {
+      // A left click must never open this menu. WebKit occasionally emits `contextmenu` with
+      // button 0 after a trackpad gesture or a synthetic click; it looked like the menu opened
+      // by itself. Real secondary clicks (button 2) and Control+click still pass.
+      if (event.type === "contextmenu" && event.button === 0 && !event.ctrlKey) return
       // Only the conversation surface this view owns. The workspace keeps its own menu, so a
       // right-click in one place never opens two overlapping menus. The drop-zone query is a
       // fallback: if the module never binds the ref, the menu must not silently vanish.
@@ -480,6 +484,7 @@ export function ChatView(props: ChatViewProps) {
   // A second, element-level path: some module surfaces stop the bubbling `contextmenu` before
   // the document listener sees it, so the view's own wrapper opens the same menu.
   const openContextMenu = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    if (event.type === "contextmenu" && event.button === 0 && !event.ctrlKey) return
     const target = event.target
     if (!(target instanceof Node)) return
     if (target instanceof Element && target.closest("[data-composer], [data-image-lightbox]") !== null) return
@@ -554,8 +559,9 @@ export function ChatView(props: ChatViewProps) {
                         } finally {
                           release()
                         }
-                      })()
-                        .catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)))
+                      })().catch((error: unknown) =>
+                        toast.error(error instanceof Error ? error.message : String(error))
+                      )
                     }
                   : undefined
               }

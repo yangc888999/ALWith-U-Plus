@@ -354,16 +354,17 @@ fn stream_function_tool_call(
 }
 
 pub(crate) fn respond_to_turn(
-    app: Option<&AppHandle>, request: Request, model: &str, body: &Value,
+    app: Option<&AppHandle>, request: Request, model: &str, body: &Value, trusted_router: bool,
 ) -> Result<(), String> {
     let authorization = format!("Bearer {}", crate::providers::ROUTER_TOKEN);
     // Codex's local HTTP client may send an Origin header even for a loopback request. The
     // unguessable router bearer is the actual boundary here; rejecting every Origin header made
     // the local conversation engine reject its own Gemini turns with HTTP 403.
-    if !request
-        .headers()
-        .iter()
-        .any(|header| header.field.equiv("Authorization") && header.value.as_str() == authorization)
+    if !trusted_router
+        && !request
+            .headers()
+            .iter()
+            .any(|header| header.field.equiv("Authorization") && header.value.as_str() == authorization)
     {
         return error_reply(
             request,

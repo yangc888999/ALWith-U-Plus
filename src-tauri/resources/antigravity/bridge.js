@@ -9778,6 +9778,64 @@ class TerminalHandle {
     await this.release();
   }
 }
+// scripts/lib/antigravity-tool-names.ts
+function isLoopbackToolName(name) {
+  return name.replace(/^mcp__?/, "").startsWith("codex-tools_");
+}
+function stripMcpPrefix(name) {
+  return name.replace(/^mcp__?/, "").replace(/^codex-tools_/, "");
+}
+
+// scripts/lib/antigravity-tool-queue.ts
+function toolPermissionChoice(options) {
+  return (options.find((option) => option.kind === "allow_once") ?? options.find((option) => option.kind === "allow_always"))?.optionId ?? null;
+}
+
+class AntigravityToolQueue {
+  pending = new Map;
+  queued = [];
+  publish;
+  cancel;
+  constructor(publish, cancel) {
+    this.publish = publish;
+    this.cancel = cancel;
+  }
+  has(callId) {
+    return this.pending.has(callId);
+  }
+  enqueue(call) {
+    this.queued.push(call);
+    this.pump();
+  }
+  take(callId) {
+    const call = this.pending.get(callId);
+    if (call !== undefined)
+      this.pending.delete(callId);
+    return call;
+  }
+  pump() {
+    const waiting = this.queued;
+    this.queued = [];
+    for (const call of waiting) {
+      if ([...this.pending.values()].some((pending) => pending.turn === call.turn)) {
+        this.queued.push(call);
+        continue;
+      }
+      this.pending.set(call.callId, call);
+      this.publish(call);
+    }
+  }
+  release(turn) {
+    const cancelled = [...this.pending.values(), ...this.queued].filter((call) => call.turn === turn);
+    this.queued = this.queued.filter((call) => call.turn !== turn);
+    for (const call of cancelled) {
+      this.pending.delete(call.callId);
+      this.cancel(call);
+    }
+    this.pump();
+  }
+}
+
 // scripts/lib/antigravity-usage.ts
 import { mkdtemp, rm } from "fs/promises";
 import { tmpdir } from "os";
@@ -9899,81 +9957,21 @@ class AntigravityUsageReader {
   }
 }
 
-// scripts/lib/antigravity-tool-names.ts
-function isLoopbackToolName(name) {
-  return name.replace(/^mcp__?/, "").startsWith("codex-tools_");
-}
-function stripMcpPrefix(name) {
-  return name.replace(/^mcp__?/, "").replace(/^codex-tools_/, "");
-}
-
-// scripts/lib/antigravity-tool-queue.ts
-function toolPermissionChoice(options) {
-  return (options.find((option) => option.kind === "allow_once") ?? options.find((option) => option.kind === "allow_always"))?.optionId ?? null;
-}
-
-class AntigravityToolQueue {
-  pending = new Map;
-  queued = [];
-  publish;
-  cancel;
-  constructor(publish, cancel) {
-    this.publish = publish;
-    this.cancel = cancel;
-  }
-  has(callId) {
-    return this.pending.has(callId);
-  }
-  enqueue(call) {
-    this.queued.push(call);
-    this.pump();
-  }
-  take(callId) {
-    const call = this.pending.get(callId);
-    if (call !== undefined)
-      this.pending.delete(callId);
-    return call;
-  }
-  pump() {
-    const waiting = this.queued;
-    this.queued = [];
-    for (const call of waiting) {
-      if ([...this.pending.values()].some((pending) => pending.turn === call.turn)) {
-        this.queued.push(call);
-        continue;
-      }
-      this.pending.set(call.callId, call);
-      this.publish(call);
-    }
-  }
-  release(turn) {
-    const cancelled = [...this.pending.values(), ...this.queued].filter((call) => call.turn === turn);
-    this.queued = this.queued.filter((call) => call.turn !== turn);
-    for (const call of cancelled) {
-      this.pending.delete(call.callId);
-      this.cancel(call);
-    }
-    this.pump();
-  }
-}
-
 // scripts/antigravity-bridge.ts
 var binaryIndex = process.argv.indexOf("--binary");
 var binary = binaryIndex >= 0 ? process.argv[binaryIndex + 1] : undefined;
 var binaryArgs = binaryIndex >= 0 ? process.argv.slice(binaryIndex + 2) : [];
 if (binary === undefined || binary === "")
   throw new Error("Antigravity ACP binary was not supplied");
-var quotaIndex = process.argv.indexOf("--quota-binary");
-var quotaBinary = quotaIndex >= 0 ? process.argv[quotaIndex + 1] : undefined;
-var ACP_CLIENT_INFO = { name: "zed", version: "1.5.0" };
+var ACP_CLIENT_INFO = { name: "zed", version: "1.0.0" };
 var turns = new Map;
 var sessions = new Map;
 var loopbackMcp;
 var sessionKeys = new Map;
+var sessionOptions = new Map;
 var permissions = new Map;
 var turnPermissions = new Map;
 var child = null;
-var quotaChild = null;
 var starting = null;
 var observedAccount = null;
 var regionError = "User location is not supported for the API use.";
@@ -9992,15 +9990,19 @@ class LoopbackMcp {
   server = null;
   port = 0;
   tenants = new Map;
-  calls = new AntigravityToolQueue((call) => send({ type: "tool_call", requestId: call.turn.requestId, toolCall: {
-    callId: call.callId,
-    name: call.published.name,
-    arguments: call.argumentsJson,
-    namespace: call.published.namespace,
-    custom: call.published.custom,
-    kind: "function",
-    status: "pending"
-  } }), (call) => {
+  calls = new AntigravityToolQueue((call) => send({
+    type: "tool_call",
+    requestId: call.turn.requestId,
+    toolCall: {
+      callId: call.callId,
+      name: call.published.name,
+      arguments: call.argumentsJson,
+      namespace: call.published.namespace,
+      custom: call.published.custom,
+      kind: "function",
+      status: "pending"
+    }
+  }), (call) => {
     clearInterval(call.timer);
     call.resolve({ content: [{ type: "text", text: "Codex turn ended before the tool completed" }], isError: true });
   });
@@ -10086,7 +10088,11 @@ class LoopbackMcp {
       response.end(body);
     };
     if (parsed.method === "initialize") {
-      reply({ protocolVersion: parsed.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "codex-tools", version: "1.0.0" } });
+      reply({
+        protocolVersion: parsed.params?.protocolVersion ?? "2025-06-18",
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: "codex-tools", version: "1.0.0" }
+      });
       return;
     }
     if (parsed.method === "ping") {
@@ -10114,7 +10120,11 @@ class LoopbackMcp {
       return;
     }
     const callId = `call_${crypto.randomUUID()}`;
-    response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+    response.writeHead(200, {
+      "content-type": "text/event-stream",
+      "cache-control": "no-cache",
+      connection: "keep-alive"
+    });
     response.flushHeaders();
     const waitingSince = Date.now();
     const timer = setInterval(() => {
@@ -10163,7 +10173,11 @@ function flattenTools(tools) {
       return;
     const publishedName = namespace && !name.startsWith(`${namespace}__`) ? `${namespace}__${name}` : name;
     published.set(publishedName, { name, namespace: namespace ?? null, custom: tool.type === "custom" });
-    output.push({ name: publishedName, description: String(tool.description ?? ""), inputSchema: tool.type === "custom" ? { type: "object", properties: { input: { type: "string" } }, required: ["input"] } : tool.parameters ?? { type: "object", properties: {} } });
+    output.push({
+      name: publishedName,
+      description: String(tool.description ?? ""),
+      inputSchema: tool.type === "custom" ? { type: "object", properties: { input: { type: "string" } }, required: ["input"] } : tool.parameters ?? { type: "object", properties: {} }
+    });
   };
   for (const tool of tools)
     visit(tool);
@@ -10343,6 +10357,7 @@ function startAgent() {
       waiter.resolve(null);
     permissions.clear();
     sessionKeys.clear();
+    sessionOptions.clear();
     sessions.clear();
     connection.close(error);
     usage.clear();
@@ -10353,7 +10368,7 @@ function startAgent() {
   const context = connection.agent;
   const initialize = {
     protocolVersion: PROTOCOL_VERSION,
-    clientCapabilities: { auth: { terminal: true } },
+    clientCapabilities: {},
     clientInfo: { name: ACP_CLIENT_INFO.name, version: ACP_CLIENT_INFO.version }
   };
   starting = context.request(methods.agent.initialize, initialize).then((ready) => ({ context, ready, usage })).catch((error) => {
@@ -10422,11 +10437,13 @@ async function runTurn(message) {
     let options = [];
     if (reused !== undefined) {
       sessionId = reused;
+      options = sessionOptions.get(reused) ?? [];
       oneShot = false;
     } else {
       const opened = await context.request(methods.agent.session.new, { cwd: directory, mcpServers: tools.length === 0 ? [] : [loopbackMcp.config(turn, tools)] }, { cancellationSignal: signal });
       sessionId = opened.sessionId;
       options = opened.configOptions ?? [];
+      sessionOptions.set(sessionId, options);
       fresh = true;
       if (sessionKey !== undefined) {
         sessionKeys.set(sessionKey, sessionId);
@@ -10434,11 +10451,14 @@ async function runTurn(message) {
       }
     }
     signal.throwIfAborted();
-    if (fresh) {
+    if (options.length > 0) {
       options = await selectOption(context, sessionId, options, "model", model, signal);
       if (effort !== null)
         await selectOption(context, sessionId, options, "thought_level", effort, signal);
+      sessionOptions.set(sessionId, options);
       signal.throwIfAborted();
+    } else if (fresh) {
+      throw new Error("Antigravity did not publish model configuration for this session.");
     }
     sessions.set(sessionId, turn);
     const cancel = () => void context.notify(methods.agent.session.cancel, { sessionId }).catch(() => {});
@@ -10495,62 +10515,8 @@ function usageTransport(agent) {
     close: (sessionId) => closeSession(agent, sessionId)
   };
 }
-async function readFallbackUsage(binaryPath) {
-  const signal = AbortSignal.timeout(55000);
-  const processHandle = spawn(binaryPath, [], {
-    cwd: process.env.ANTIGRAVITY_WORKDIR ?? homedir(),
-    env: {
-      ...process.env,
-      NO_PROXY: [process.env.NO_PROXY, "127.0.0.1", "localhost", "::1"].filter(Boolean).join(","),
-      no_proxy: [process.env.no_proxy, "127.0.0.1", "localhost", "::1"].filter(Boolean).join(",")
-    },
-    stdio: ["pipe", "pipe", "pipe"]
-  });
-  quotaChild = processHandle;
-  const release = () => {
-    if (quotaChild === processHandle)
-      quotaChild = null;
-  };
-  processHandle.once("close", release);
-  processHandle.once("error", release);
-  processHandle.stderr.on("data", (data) => process.stderr.write(redactAccountDetail(data.toString())));
-  const usage = new AntigravityUsageReader;
-  const connection = client({ name: "alwith-u-antigravity-bridge" }).onNotification(methods.client.session.update, ({ params }) => {
-    const update = params.update;
-    if (update.sessionUpdate === "available_commands_update") {
-      usage.commands(params.sessionId, update.availableCommands.some((command) => command.name === "usage"));
-      return;
-    }
-    if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" && typeof update.content.text === "string" && update.content.text !== "") {
-      usage.text(params.sessionId, update.content.text);
-    }
-  }).connect(ndJsonStream2(Writable.toWeb(processHandle.stdin), Readable.toWeb(processHandle.stdout)));
-  try {
-    const ready = await connection.agent.request(methods.agent.initialize, {
-      protocolVersion: PROTOCOL_VERSION,
-      clientCapabilities: { auth: { terminal: true } },
-      clientInfo: { name: ACP_CLIENT_INFO.name, version: ACP_CLIENT_INFO.version }
-    }, { cancellationSignal: signal });
-    return await usage.read(usageTransport({ context: connection.agent, ready, usage }), signal);
-  } finally {
-    await usage.clear().catch(() => {});
-    connection.close();
-    release();
-    processHandle.kill();
-  }
-}
 async function readUsage(readId) {
   try {
-    if (quotaBinary !== undefined && quotaBinary !== "") {
-      try {
-        const result = await readFallbackUsage(quotaBinary);
-        send({ type: "usage", readId, ...result });
-        return;
-      } catch {
-        process.stderr.write(`[antigravity] quota fallback failed; trying the primary ACP
-`);
-      }
-    }
     const agent = await startAgent();
     const result = await agent.usage.read(usageTransport(agent), AbortSignal.timeout(60000));
     send({ type: "usage", readId, ...result });
@@ -10566,7 +10532,12 @@ async function readProfile(readId) {
     directory = await mkdtemp2(join2(tmpdir2(), "alwith-gemini-profile-"));
     const opened = await agent.context.request(methods.agent.session.new, { cwd: directory, mcpServers: [] }, { cancellationSignal: AbortSignal.timeout(15000) });
     sessionId = opened.sessionId;
-    send({ type: "profile", readId, account: accountIdentity(opened._meta) ?? observedAccount, tier: accountTier(opened._meta) });
+    send({
+      type: "profile",
+      readId,
+      account: accountIdentity(opened._meta) ?? observedAccount,
+      tier: accountTier(opened._meta)
+    });
   } catch {
     send({ type: "profile", readId, account: null });
   } finally {
@@ -10615,7 +10586,11 @@ async function account(message) {
     send({ type: "ready", agentInfo: ready.agentInfo ?? null, authMethods: ready.authMethods ?? [] });
   } else if (message.type === "login") {
     const response = await context.request(methods.agent.authenticate, { methodId: message.methodId });
-    send({ type: "logged_in", tier: accountTier(response?._meta), account: accountIdentity(response?._meta) ?? observedAccount });
+    send({
+      type: "logged_in",
+      tier: accountTier(response?._meta),
+      account: accountIdentity(response?._meta) ?? observedAccount
+    });
   } else {
     await context.request(methods.agent.logout, {});
     await usage.clear();
@@ -10644,7 +10619,6 @@ lines.on("line", (line) => {
 function stop() {
   const agent = starting;
   child?.kill();
-  quotaChild?.kill();
   Promise.resolve(agent).then((ready) => ready?.usage.clear()).catch(() => {}).finally(() => process.exit(0));
 }
 lines.on("close", stop);

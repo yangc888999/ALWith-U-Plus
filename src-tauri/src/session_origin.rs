@@ -7,6 +7,8 @@
 //! provider that recorded the thread: this command hands the caller that origin.
 
 use serde::Serialize;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Serialize, specta::Type)]
@@ -51,6 +53,50 @@ fn find_rollout(directory: &Path, session_id: &str, budget: &mut usize) -> Optio
     None
 }
 
+/// Finds a rollout in either the live session tree or the archived tree.
+///
+/// Archived chats are still replayable, and their reasoning history needs the same repair as a
+/// live one. Looking only under `sessions` made the repair command return "rollout not found" and
+/// the UI fall back to "history cannot be replayed; start a new chat".
+fn find_session_rollout(home: &Path, session_id: &str) -> Option<PathBuf> {
+    for directory in ["sessions", "archived_sessions"] {
+        let mut budget = 20_000usize;
+        if let Some(found) = find_rollout(&home.join(directory), session_id, &mut budget) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// The model recorded by the first `turn_context` in a rollout.
+///
+/// A transcript whose later turns were switched across vendors may only be replayable on the
+/// model that created it. The app uses this to open the same thread before switching it back to
+/// the reader's current model.
+#[tauri3_specta::command]
+pub fn session_first_model(session_id: String) -> Result<Option<String>, String> {
+    if session_id.len() < 8 || !session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err("Invalid session id".into());
+    }
+    let Some(path) = find_session_rollout(&codex_home()?, &session_id) else {
+        return Ok(None);
+    };
+    let file = File::open(path).map_err(|error| error.to_string())?;
+    for line in BufReader::new(file).lines() {
+        let Ok(line) = line else { continue };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+        if value.get("type").and_then(|kind| kind.as_str()) != Some("turn_context") {
+            continue;
+        }
+        return Ok(value
+            .pointer("/payload/model")
+            .and_then(|entry| entry.as_str())
+            .or_else(|| value.pointer("/payload/turn_context/model").and_then(|entry| entry.as_str()))
+            .map(str::to_string));
+    }
+    Ok(None)
+}
+
 /// The runtime provider id for a custom provider is `custom-<hex(id)>`; the model picker knows it
 /// as the raw id (`custom_<…>`). Decode so the resume hint names something the adapter resolves.
 fn provider_name(raw: &str) -> String {
@@ -68,9 +114,7 @@ pub fn session_origin(session_id: String) -> Result<Option<SessionOrigin>, Strin
     if session_id.len() < 8 || !session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err("Invalid session id".into());
     }
-    let root = codex_home()?.join("sessions");
-    let mut budget = 20_000usize;
-    let Some(path) = find_rollout(&root, &session_id, &mut budget) else {
+    let Some(path) = find_session_rollout(&codex_home()?, &session_id) else {
         return Ok(None);
     };
     let contents = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
@@ -117,9 +161,7 @@ pub fn repair_session_rollout(session_id: String) -> Result<u64, String> {
     if session_id.len() < 8 || !session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err("Invalid session id".into());
     }
-    let root = codex_home()?.join("sessions");
-    let mut budget = 20_000usize;
-    let Some(path) = find_rollout(&root, &session_id, &mut budget) else {
+    let Some(path) = find_session_rollout(&codex_home()?, &session_id) else {
         return Err("Session rollout not found".into());
     };
     let contents = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
@@ -178,9 +220,49 @@ fn sqlite(db: &Path, sql: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
-/// Rewrites `payload.model_provider` in a rollout's `session_meta` line, keeping every other field
-/// and byte. Returns whether the file actually changed.
-fn rewrite_rollout_provider(path: &Path, router: &str) -> Result<bool, String> {
+/// The provider/model recorded by a rollout's `session_meta` line.
+type RolloutRoute = (Option<String>, Option<String>);
+
+fn rollout_route(path: &Path) -> Result<Option<RolloutRoute>, String> {
+    let file = File::open(path).map_err(|error| error.to_string())?;
+    let mut first = String::new();
+    BufReader::new(file).read_line(&mut first).map_err(|error| error.to_string())?;
+    let Ok(meta) = serde_json::from_str::<serde_json::Value>(first.trim_end()) else {
+        return Ok(None);
+    };
+    if meta.get("type").and_then(|kind| kind.as_str()) != Some("session_meta") {
+        return Ok(None);
+    }
+    let provider = meta.pointer("/payload/model_provider").and_then(|value| value.as_str()).map(str::to_string);
+    let model = meta.pointer("/payload/model").and_then(|value| value.as_str()).map(str::to_string);
+    Ok(Some((provider, model)))
+}
+
+/// Converts a provider-scoped bare model into the routed slug used by the shared router.
+///
+/// The adapter can resolve `gateway:<provider>:<model>` and `<provider>/<model>` after the thread
+/// provider becomes `alwith`. A bare model would otherwise lose its vendor and be treated as a
+/// native model. Native OpenAI models deliberately stay bare.
+fn routed_model_for_provider(model: Option<&str>, provider: Option<&str>, router: &str) -> Option<String> {
+    let model = model?;
+    let Some(provider) = provider else {
+        return Some(model.to_string());
+    };
+    if model.is_empty()
+        || provider == router
+        || provider == "openai"
+        || model.starts_with("gateway:")
+        || model.starts_with("native:")
+        || model.contains('/')
+    {
+        return Some(model.to_string());
+    }
+    Some(format!("{}/{}", provider_name(provider), model))
+}
+
+/// Rewrites the provider, and optionally the model, in a rollout's `session_meta` line while
+/// keeping every other field and byte. Returns whether the file actually changed.
+fn rewrite_rollout_route(path: &Path, router: &str, model: Option<&str>) -> Result<bool, String> {
     let contents = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
     let mut lines: Vec<String> = contents.lines().map(str::to_string).collect();
     let Some(first) = lines.first() else {
@@ -195,10 +277,19 @@ fn rewrite_rollout_provider(path: &Path, router: &str) -> Result<bool, String> {
     let Some(payload) = meta.get_mut("payload").and_then(|value| value.as_object_mut()) else {
         return Ok(false);
     };
-    if payload.get("model_provider").and_then(|value| value.as_str()) == Some(router) {
+    let mut changed = payload.get("model_provider").and_then(|value| value.as_str()) != Some(router);
+    if changed {
+        payload.insert("model_provider".into(), serde_json::Value::String(router.to_string()));
+    }
+    if let Some(model) = model
+        && payload.get("model").and_then(|value| value.as_str()) != Some(model)
+    {
+        payload.insert("model".into(), serde_json::Value::String(model.to_string()));
+        changed = true;
+    }
+    if !changed {
         return Ok(false);
     }
-    payload.insert("model_provider".into(), serde_json::Value::String(router.to_string()));
     lines[0] = serde_json::to_string(&meta).map_err(|error| error.to_string())?;
     let backup = path.with_extension("jsonl.bak-router");
     if !backup.exists() {
@@ -213,26 +304,28 @@ fn rewrite_rollout_provider(path: &Path, router: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Moves every thread written before the shared router onto it.
+/// Moves every thread written before the shared router onto it, in place.
 ///
-/// A thread records the provider it was born on and codex refuses to resume it anywhere else; the
-/// adapter's only remedy is restarting the whole app-server, which aborts whatever other chats are
-/// streaming ("内核正在切换厂商，这次请求被打断了"). Rewriting the record once — rollout
-/// `session_meta` plus the state DB row — lets those chats open on the router with no restart, so
-/// switching between vendors stops costing someone else's turn.
+/// A thread records the provider it was born on and codex refuses to resume it anywhere else. The
+/// old remedy was forking the thread, which changed its id and added a sidebar row. Rewriting the
+/// provider in both records keeps the same thread id, title and list position. Gateway models are
+/// converted to routed slugs first so the shared provider can still identify their vendor.
 ///
-/// Runs before the runtime starts. The state DB is copied once to `state_5.sqlite.bak-router` and
-/// each rollout keeps a `.jsonl.bak-router`; a missing or locked DB is a no-op, not a failure.
+/// This runs synchronously from Tauri setup, before the Codex runtime can open the state DB. The
+/// DB is copied once to `state_5.sqlite.bak-router` and each changed rollout keeps a
+/// `.jsonl.bak-router`; a missing or locked DB is a no-op, not a failure.
 #[tauri3_specta::command]
 pub fn migrate_threads_to_router() -> Result<RouterMigration, String> {
+    migrate_threads_at(&codex_home()?)
+}
+
+fn migrate_threads_at(home: &Path) -> Result<RouterMigration, String> {
     let router = crate::bridge::ROUTER_ID;
-    let home = codex_home()?;
     let db = home.join("state_5.sqlite");
     if !db.is_file() {
         return Ok(RouterMigration { threads: 0, rollouts: 0 });
     }
-    let listing = match sqlite(&db, &format!("SELECT id, rollout_path FROM threads WHERE model_provider <> '{router}'"))
-    {
+    let listing = match sqlite(&db, "SELECT id, model, model_provider, rollout_path FROM threads") {
         Ok(listing) => listing,
         Err(error) => {
             log::warn!("thread router migration skipped: {error}");
@@ -247,31 +340,59 @@ pub fn migrate_threads_to_router() -> Result<RouterMigration, String> {
     if !backup.exists() {
         std::fs::copy(&db, &backup).map_err(|error| error.to_string())?;
     }
+
     let mut rollouts = 0u64;
-    let mut ids: Vec<String> = Vec::new();
+    let mut threads = 0u64;
     for row in &rows {
         let Some(id) = row.get("id").and_then(|value| value.as_str()) else {
             continue;
         };
-        if let Some(path) = row.get("rollout_path").and_then(|value| value.as_str()) {
-            match rewrite_rollout_provider(Path::new(path), router) {
-                Ok(changed) => {
-                    if changed {
-                        rollouts += 1;
-                    }
+        let provider = row.get("model_provider").and_then(|value| value.as_str());
+        let model = row.get("model").and_then(|value| value.as_str());
+        let path = row.get("rollout_path").and_then(|value| value.as_str());
+        let route = path.and_then(|path| rollout_route(Path::new(path)).ok().flatten());
+        let rollout_provider = route.as_ref().and_then(|(recorded, _)| recorded.as_deref());
+        // A previous interrupted migration may already have changed the DB provider while the
+        // rollout still names the old one. Use that recorded provider to route a bare model too.
+        let effective_provider = match provider {
+            Some(recorded) if recorded != router => Some(recorded),
+            _ => rollout_provider,
+        };
+        let routed_model = routed_model_for_provider(model, effective_provider, router);
+        let provider_changed = provider != Some(router);
+        let model_changed = routed_model.as_deref() != model;
+        let legacy_route = effective_provider.is_some_and(|recorded| recorded != router);
+
+        if let Some(path) = path {
+            let rollout_provider_changed = rollout_provider != Some(router);
+            let rollout_model_changed = legacy_route
+                && routed_model
+                    .as_deref()
+                    .is_some_and(|target| route.as_ref().and_then(|(_, recorded)| recorded.as_deref()) != Some(target));
+            if rollout_provider_changed || rollout_model_changed {
+                match rewrite_rollout_route(
+                    Path::new(path),
+                    router,
+                    legacy_route.then_some(routed_model.as_deref()).flatten(),
+                ) {
+                    Ok(true) => rollouts += 1,
+                    Ok(false) => {}
+                    Err(error) => log::warn!("rollout {path} not migrated: {error}"),
                 }
-                Err(error) => log::warn!("rollout {path} not migrated: {error}"),
             }
         }
-        ids.push(id.replace('\'', "''"));
+
+        if !provider_changed && !model_changed {
+            continue;
+        }
+        let id = id.replace('\'', "''");
+        let model_sql =
+            routed_model.map(|value| format!("'{}'", value.replace('\'', "''"))).unwrap_or_else(|| "NULL".into());
+        sqlite(&db, &format!("UPDATE threads SET model_provider = '{router}', model = {model_sql} WHERE id = '{id}'"))?;
+        threads += 1;
     }
-    if ids.is_empty() {
-        return Ok(RouterMigration { threads: 0, rollouts });
-    }
-    let quoted: Vec<String> = ids.iter().map(|id| format!("'{id}'")).collect();
-    sqlite(&db, &format!("UPDATE threads SET model_provider = '{router}' WHERE id IN ({})", quoted.join(",")))?;
-    log::info!("thread router migration: {} threads, {rollouts} rollouts", ids.len());
-    Ok(RouterMigration { threads: ids.len() as u64, rollouts })
+    log::info!("thread router migration: {threads} threads, {rollouts} rollouts");
+    Ok(RouterMigration { threads, rollouts })
 }
 
 /// Points the Codex engine at another provider (top-level `model_provider` in config.toml).
@@ -349,5 +470,114 @@ mod tests {
     fn rejects_short_or_unsafe_ids() {
         assert!(session_origin("short".into()).is_err());
         assert!(session_origin("../../etc/passwd".into()).is_err());
+    }
+
+    #[test]
+    fn finds_archived_rollouts_for_repair() {
+        let home = std::env::temp_dir().join(format!("alwith-archive-test-{}", std::process::id()));
+        let archived = home.join("archived_sessions");
+        std::fs::create_dir_all(&archived).unwrap();
+        let rollout = archived.join("rollout-2026-12-07T13-52-53-test-session.jsonl");
+        std::fs::write(&rollout, "{}\n").unwrap();
+
+        assert_eq!(find_session_rollout(&home, "test-session"), Some(rollout));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn routes_only_bare_gateway_models() {
+        assert_eq!(
+            routed_model_for_provider(Some("deepseek-v4-pro"), Some("deepseek"), "alwith").as_deref(),
+            Some("deepseek/deepseek-v4-pro")
+        );
+        assert_eq!(
+            routed_model_for_provider(Some("gpt-6-astra"), Some("openai"), "alwith").as_deref(),
+            Some("gpt-6-astra")
+        );
+        assert_eq!(
+            routed_model_for_provider(Some("gateway:qwen:qwen3.8-flash"), Some("qwen"), "alwith").as_deref(),
+            Some("gateway:qwen:qwen3.8-flash")
+        );
+        assert_eq!(
+            routed_model_for_provider(Some("hakimi/claude-opus-5-5"), Some("hakimi"), "alwith").as_deref(),
+            Some("hakimi/claude-opus-5-5")
+        );
+    }
+
+    #[test]
+    fn rewrites_rollout_route_without_touching_history() {
+        let directory = std::env::temp_dir().join(format!("alwith-router-test-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("rollout-test.jsonl");
+        let history = r#"{"type":"response_item","payload":{"type":"message"}}"#;
+        std::fs::write(
+            &path,
+            format!(
+                "{{\"type\":\"session_meta\",\"payload\":{{\"model_provider\":\"deepseek\",\"model\":\"deepseek-v4-pro\"}}}}\n{history}\n"
+            ),
+        )
+        .unwrap();
+
+        assert!(rewrite_rollout_route(&path, "alwith", Some("deepseek/deepseek-v4-pro")).unwrap());
+        let rewritten = std::fs::read_to_string(&path).unwrap();
+        let first: serde_json::Value = serde_json::from_str(rewritten.lines().next().unwrap()).unwrap();
+        assert_eq!(first.pointer("/payload/model_provider").and_then(|value| value.as_str()), Some("alwith"));
+        assert_eq!(first.pointer("/payload/model").and_then(|value| value.as_str()), Some("deepseek/deepseek-v4-pro"));
+        assert_eq!(rewritten.lines().nth(1), Some(history));
+        assert!(path.with_extension("jsonl.bak-router").exists());
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn migrates_legacy_threads_without_changing_their_ids() {
+        let home = std::env::temp_dir().join(format!("alwith-router-db-test-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let db = home.join("state_5.sqlite");
+        let deepseek = home.join("deepseek.jsonl");
+        let openai = home.join("openai.jsonl");
+        let partial = home.join("partial.jsonl");
+        for (path, provider, model) in [
+            (&deepseek, "deepseek", "deepseek-v4-pro"),
+            (&openai, "openai", "gpt-6-astra"),
+            (&partial, "hakimi", "claude-opus-5-5"),
+        ] {
+            std::fs::write(
+                path,
+                format!(
+                    "{{\"type\":\"session_meta\",\"payload\":{{\"model_provider\":\"{provider}\",\"model\":\"{model}\"}}}}\n{{\"type\":\"response_item\",\"payload\":{{\"type\":\"message\"}}}}\n"
+                ),
+            )
+            .unwrap();
+        }
+        sqlite(
+            &db,
+            &format!(
+                "CREATE TABLE threads (id TEXT PRIMARY KEY, model TEXT, model_provider TEXT, rollout_path TEXT);\
+                 INSERT INTO threads VALUES ('deepseek-id', 'deepseek-v4-pro', 'deepseek', '{}');\
+                 INSERT INTO threads VALUES ('openai-id', 'gpt-6-astra', 'openai', '{}');\
+                 INSERT INTO threads VALUES ('partial-id', 'claude-opus-5-5', 'alwith', '{}');",
+                deepseek.display(),
+                openai.display(),
+                partial.display()
+            ),
+        )
+        .unwrap();
+
+        let migration = migrate_threads_at(&home).unwrap();
+        assert_eq!(migration.threads, 3);
+        assert_eq!(migration.rollouts, 3);
+
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_str(&sqlite(&db, "SELECT id, model, model_provider FROM threads ORDER BY id").unwrap())
+                .unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].pointer("/model").and_then(|value| value.as_str()), Some("deepseek/deepseek-v4-pro"));
+        assert_eq!(rows[0].pointer("/model_provider").and_then(|value| value.as_str()), Some("alwith"));
+        assert_eq!(rows[1].pointer("/model").and_then(|value| value.as_str()), Some("gpt-6-astra"));
+        assert_eq!(rows[2].pointer("/model").and_then(|value| value.as_str()), Some("hakimi/claude-opus-5-5"));
+        assert_eq!(rows[2].pointer("/model_provider").and_then(|value| value.as_str()), Some("alwith"));
+
+        std::fs::remove_dir_all(home).unwrap();
     }
 }

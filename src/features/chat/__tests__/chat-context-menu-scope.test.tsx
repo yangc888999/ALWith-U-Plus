@@ -53,19 +53,19 @@ function renderChat(withReply = false): HTMLElement {
 test("the transcript keeps its own text menu", () => {
   const message = renderChat()
   // fireEvent returns false when a handler called preventDefault — i.e. the menu took the click.
-  expect(fireEvent.contextMenu(message)).toBe(false)
+  expect(fireEvent.contextMenu(message, { button: 2 })).toBe(false)
 })
 
 test("right-clicking a waiting user message offers recall", () => {
   const message = renderChat()
-  fireEvent.contextMenu(message)
+  fireEvent.contextMenu(message, { button: 2 })
   fireEvent.click(screen.getByRole("menuitem", { name: "Recall message" }))
   expect(screen.getByRole("dialog", { name: "Recall message" })).toBeInTheDocument()
 })
 
 test("right-clicking a message whose reply started shows the model-busy toast", () => {
   const message = renderChat(true)
-  fireEvent.contextMenu(message)
+  fireEvent.contextMenu(message, { button: 2 })
   fireEvent.click(screen.getByRole("menuitem", { name: "Recall message" }))
   expect(toast.error).toHaveBeenCalledWith("The model is responding; this message can no longer be recalled.")
   expect(screen.queryByRole("dialog", { name: "Recall message" })).toBeNull()
@@ -80,7 +80,7 @@ test("right-clicks in the app chrome are left to that surface", () => {
     surface.className = className
     surface.textContent = "chrome"
     document.body.append(surface)
-    expect(fireEvent.contextMenu(surface)).toBe(true)
+    expect(fireEvent.contextMenu(surface, { button: 2 })).toBe(true)
     surface.remove()
   }
 })

@@ -90,9 +90,7 @@ function displayStatus(record: RunRecord): DisplayStatus {
 /** Localize a known engine error, but keep an unrecognized audit message verbatim. */
 function readableRunError(error: string): string {
   const described = describeError(error)
-  return described.startsWith("操作没有完成：") || described.startsWith("That did not finish：")
-    ? error
-    : described
+  return described.startsWith("操作没有完成：") || described.startsWith("That did not finish：") ? error : described
 }
 
 function statusKey(status: DisplayStatus): string {
@@ -137,7 +135,9 @@ function briefOf(
     if (summary !== "" && !ENGINE_STOP_TOKENS.test(summary)) return summary
     return record.taskName?.trim() || t("automation.ranOk")
   }
-  const text = readableRunError(record.error ?? record.summary ?? "").replace(/\s+/g, " ").trim()
+  const text = readableRunError(record.error ?? record.summary ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
   return text === "" ? "—" : text
 }
 
@@ -206,12 +206,7 @@ export function RunRecords() {
                   aria-expanded={open}
                   className="flex w-full items-center gap-2 px-3 py-2 text-start hover:bg-foreground/[0.03]"
                 >
-                  <span
-                    className={cn(
-                      "size-1.5 shrink-0 rounded-full",
-                      STATUS_DOT[displayStatus(record)]
-                    )}
-                  />
+                  <span className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT[displayStatus(record)])} />
                   <span className="w-24 shrink-0 text-[11px] text-muted-foreground tabular-nums">
                     {formatWhen(record.startedAt)}
                   </span>
@@ -220,12 +215,7 @@ export function RunRecords() {
                       ? t("automation.runNowWaiting")
                       : briefOf(record, t("automation.runNowRunning"), t)}
                   </span>
-                  <span
-                    className={cn(
-                      "shrink-0 text-[11px]",
-                      STATUS_TEXT[displayStatus(record)]
-                    )}
-                  >
+                  <span className={cn("shrink-0 text-[11px]", STATUS_TEXT[displayStatus(record)])}>
                     {t(statusKey(displayStatus(record)))}
                   </span>
                   <ChevronRightIcon
@@ -285,6 +275,12 @@ export function RunRecords() {
                           {record.alertDelivery.error ? ` · ${record.alertDelivery.error}` : ""}
                         </p>
                       </div>
+                    )}
+                    {record.scriptDelivered === true && (
+                      <p className="flex items-center gap-2 text-muted-foreground">
+                        <span className="size-1.5 shrink-0 rounded-full bg-sky-500" aria-hidden="true" />
+                        {t("automation.runScriptDelivered")}
+                      </p>
                     )}
                     {record.deliveries !== undefined && record.deliveries.length > 0 && (
                       <div>

@@ -51,6 +51,7 @@ beforeAll(() => initI18n("en"))
 
 beforeEach(() => {
   vi.clearAllMocks()
+  window.localStorage.clear()
   host.listeners = []
   host.listener = undefined
   host.status.mockResolvedValue({ installed: false, signedIn: false, authType: null })
@@ -131,6 +132,36 @@ test("a signed-in Antigravity account renders the live quota window", async () =
   expect(await screen.findByText("7 days")).toBeVisible()
   expect(screen.getByText("90% remaining")).toBeVisible()
   expect(screen.getByText(/Resets/)).toBeVisible()
+})
+
+test("a cached quota snapshot paints before the status response arrives", async () => {
+  let resolveStatus: ((value: unknown) => void) | undefined
+  host.status.mockReturnValue(new Promise((resolve) => (resolveStatus = resolve)))
+  window.localStorage.setItem(
+    "alwith.antigravity.usage.v1",
+    JSON.stringify({
+      usage: {
+        status: "ready",
+        limits: [
+          {
+            group: "Gemini Models",
+            label: "7 days",
+            resetsAt: Date.UTC(2026, 11, 10, 15, 38),
+            remainingPercent: 90
+          }
+        ]
+      },
+      updatedAt: Date.UTC(2026, 11, 8, 8, 0)
+    })
+  )
+
+  render(<AntigravityPlanCard />)
+  expect(await screen.findByText("7 days")).toBeVisible()
+  expect(screen.getByText("90% remaining")).toBeVisible()
+  expect(screen.getByRole("button", { name: "Refresh quota" })).toBeDisabled()
+
+  act(() => resolveStatus?.({ installed: true, signedIn: true, authType: "oauth-personal" }))
+  await waitFor(() => expect(host.status).toHaveBeenCalledOnce())
 })
 
 test("a refused account is marked blocked and can be rechecked without signing out", async () => {

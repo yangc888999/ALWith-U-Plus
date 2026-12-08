@@ -1678,9 +1678,26 @@ async fn reconcile_target(
             };
             let bearer_meta = if claude_oauth { Value::Null } else { json!(bearer_token) };
             if !already {
-                let result = client.acp_request(agent_id, "providers/set", json!({"providerId":"openai", "apiType":api_type, "baseUrl":route_base, "headers":headers,
-                    "_meta":{"codex":{"id":runtime_id,"runtimeId":crate::bridge::ROUTER_ID,"name":name,"mode":"catalog","bearerToken":bearer_meta,"config":config}, "alwith":{"models":models}}}), None, None)
-                    .await;
+                let params = json!({"providerId":"openai", "apiType":api_type, "baseUrl":route_base, "headers":headers,
+                    "_meta":{"codex":{"id":runtime_id,"runtimeId":crate::bridge::ROUTER_ID,"name":name,"mode":"catalog","bearerToken":bearer_meta,"config":config}, "alwith":{"models":models}}});
+                // Startup can reach the provider catalogue before the adapter's ACP v2 connection
+                // has finished `initialize`. That is a race, not a bad provider: the first five
+                // gateways used to be dropped with "must be initialized before providers/set",
+                // leaving their models visible in the picker but unconfigured in the engine.
+                let mut attempt = 0;
+                let result = loop {
+                    match client.acp_request(agent_id, "providers/set", params.clone(), None, None).await {
+                        Err(error)
+                            if attempt < 100
+                                && (error.data.as_ref().and_then(Value::as_str).is_some_and(|data| data.contains("must be initialized"))
+                                    || error.message.contains("agent is not owned by this connection")) =>
+                        {
+                            attempt += 1;
+                            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                        }
+                        other => break other,
+                    }
+                };
                 if let Err(error) = result {
                     record_application_error(id, "apply", &error, &mut pending, &mut failures);
                     continue;
@@ -2233,9 +2250,10 @@ fn record_application_error(
     let busy = error.code == -32600
         && error.message == "Invalid request: Wait for affected sessions to finish before changing their provider";
     log::warn!(
-        "Provider catalog: provider={id} operation={operation} code={} waiting_for_sessions={busy} message={}",
+        "Provider catalog: provider={id} operation={operation} code={} waiting_for_sessions={busy} message={} data={}",
         error.code,
-        error.message
+        error.message,
+        error.data.as_ref().map(|value| value.to_string()).unwrap_or_default()
     );
     if busy {
         *pending = true;

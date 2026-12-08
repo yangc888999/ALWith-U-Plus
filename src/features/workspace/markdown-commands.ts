@@ -8,7 +8,7 @@
  * rectangle from the caret position, so a plain cursor works. All ProseMirror APIs come through
  * the `@milkdown/prose/*` subpaths to keep a single module instance.
  */
-import { commandsCtx, editorViewCtx, type Editor } from "@milkdown/core"
+import { commandsCtx, type Editor, editorViewCtx } from "@milkdown/core"
 import {
   blockquoteSchema,
   bulletListSchema,
@@ -24,6 +24,7 @@ import type { EditorState } from "@milkdown/prose/state"
 import { deleteColumn, deleteRow, deleteTable, isInTable, rowIsHeader, selectedRect } from "@milkdown/prose/tables"
 import { $command, $useKeymap } from "@milkdown/utils"
 
+import { textStyleType } from "./markdown-text-style"
 import { underlineType } from "./markdown-underline"
 
 /**
@@ -56,8 +57,22 @@ function inListItem(state: EditorState, listItem: ProseNode["type"]): boolean {
 }
 
 /** Toggle underline on the selection (Mod-u). */
-export const toggleUnderlineCommand = $command("ToggleUnderline", (ctx) => () =>
-  toggleMark(underlineType(ctx))
+export const toggleUnderlineCommand = $command("ToggleUnderline", (ctx) => () => toggleMark(underlineType(ctx)))
+
+/** Apply a font size / color span to the selected text. */
+export const setTextStyleCommand = $command(
+  "SetTextStyle",
+  (ctx) => (attrs?: { fontSize?: string; color?: string }) => (state, dispatch) => {
+    const type = textStyleType(ctx)
+    const { from, to } = state.selection
+    if (from >= to) return false
+    const current = state.selection.$from.marks().find((mark) => mark.type === type)?.attrs ?? {}
+    const mark = type.create({ ...current, ...(attrs ?? {}) })
+    if (dispatch) {
+      dispatch(state.tr.removeMark(from, to, type).addMark(from, to, mark).scrollIntoView())
+    }
+    return true
+  }
 )
 
 /** Blockquote is a toggle: lift out when already quoted, wrap otherwise. */
@@ -106,10 +121,14 @@ export const indentCommand = $command("WysiwygIndent", (ctx) => () => {
     if (inListItem(state, listItem)) return sink(state, dispatch, view)
     if (!dispatch) return wrap(state)
     let wrapped: EditorState | null = null
-    const ok = wrap(state, (tr) => {
-      wrapped = state.apply(tr)
-      dispatch(tr)
-    }, view)
+    const ok = wrap(
+      state,
+      (tr) => {
+        wrapped = state.apply(tr)
+        dispatch(tr)
+      },
+      view
+    )
     if (!ok || wrapped === null) return false
     sink(wrapped, dispatch, view)
     return true
@@ -191,6 +210,7 @@ export const wysiwygKeymap = $useKeymap("alwithWysiwyg", {
 /** All custom command plugins the wrapper installs, in load order. */
 export const wysiwygMarkdownCommands = [
   toggleUnderlineCommand,
+  setTextStyleCommand,
   toggleBlockquoteCommand,
   toggleBulletListCommand,
   toggleOrderedListCommand,

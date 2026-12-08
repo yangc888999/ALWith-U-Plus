@@ -40,7 +40,7 @@ test("About shows the installed app and executable versions instead of the ACP a
       expect(view.getByText("0.159.2")).toBeDefined()
       expect(view.getByText("Claude")).toBeDefined()
       expect(view.getByText("codex-acp-v2 0.7.98")).toBeDefined()
-      expect(view.getByText("Antigravity ACP")).toBeDefined()
+      expect(view.getByText("agy_acp_server")).toBeDefined()
       expect(view.getByText("1.5.2")).toBeDefined()
     })
     expect(view.queryByText("Codex 0.7.4")).toBeNull()

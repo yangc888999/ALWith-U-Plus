@@ -10,6 +10,7 @@ import {
   DEFAULT_USD_TO_CNY,
   DEFAULT_UTC_OFFSET,
   DEFAULT_VENDOR_SOURCES,
+  displayModelName,
   findPrice,
   guessVendor,
   isPeak,
@@ -18,11 +19,10 @@ import {
   migratePriceState,
   modelMatchKey,
   modelPriceKey,
-  parseOpenRouterPrices,
   parseNonWorkdays,
+  parseOpenRouterPrices,
   parseVendorPrices,
-  parseWindows,
-  displayModelName
+  parseWindows
 } from "../price-store"
 
 const deepseek = DEFAULT_PRICES.find((price) => price.model === "deepseek-flash")!
@@ -74,7 +74,7 @@ describe("non-workday calendar", () => {
 
 describe("built-in snapshot", () => {
   test("merges peak/off-peak rows and keeps native currencies", () => {
-    expect(new Set(DEFAULT_PRICES.map((price) => price.vendor)).size).toBe(10)
+    expect(new Set(DEFAULT_PRICES.map((price) => price.vendor)).size).toBe(11)
     const v4 = DEFAULT_PRICES.find((price) => price.model === "deepseek-v4-pro")!
     expect(v4.currency).toBe("CNY")
     expect(v4.offPeak).not.toBeNull()
@@ -132,7 +132,9 @@ describe("costOf", () => {
     const placeholder = { ...gpt, model: "moonshotai/kimi-k3", input: 0, cached: 0, output: 0, offPeak: null }
     expect(costOf(bucket("2026-11-03", 5, "kimi-k3", 1_000_000), [placeholder], 7.2, 8)).toBeNull()
     // Filling any one price makes it a real (cheap) model again. The bucket only carries input.
-    expect(costOf(bucket("2026-11-03", 5, "kimi-k3", 1_000_000), [{ ...placeholder, input: 1 }], 7.2, 8)).toBeGreaterThan(0)
+    expect(
+      costOf(bucket("2026-11-03", 5, "kimi-k3", 1_000_000), [{ ...placeholder, input: 1 }], 7.2, 8)
+    ).toBeGreaterThan(0)
   })
 
   test("an explicitly free model costs zero instead of counting as unpriced", () => {
@@ -188,11 +190,11 @@ describe("parseVendorPrices", () => {
   const deepseekHtml = [
     '<tr><td colspan="3" style="text-align:center">模型</td><td>deepseek-flash<sup>(1)</sup></td><td>deepseek-v4-pro</td></tr>',
     '<tr><td rowspan="2">百万tokens输入<br>（缓存命中）</td><td>空闲时段</td><td>0.02元</td><td>0.15元</td></tr>',
-    '<tr><td>高峰时段</td><td>0.04元</td><td>0.30元</td></tr>',
+    "<tr><td>高峰时段</td><td>0.04元</td><td>0.30元</td></tr>",
     '<tr><td rowspan="2">百万tokens输入<br>（缓存未命中）</td><td>空闲时段</td><td>1元</td><td>4.5元</td></tr>',
-    '<tr><td>高峰时段</td><td>2元</td><td>9.0元</td></tr>',
+    "<tr><td>高峰时段</td><td>2元</td><td>9.0元</td></tr>",
     '<tr><td rowspan="2">百万tokens输出</td><td>空闲时段</td><td>4元</td><td>13.5元</td></tr>',
-    '<tr><td>高峰时段</td><td>8元</td><td>27.0元</td></tr>'
+    "<tr><td>高峰时段</td><td>8元</td><td>27.0元</td></tr>"
   ].join("")
 
   test("DeepSeek regex pulls the two peak-price rows", () => {
@@ -351,7 +353,9 @@ describe("model id matching", () => {
     expect(costOf(bucket("2026-11-13", 3, "deepseek-V4.1-flash", 1000), [inserted], 7.2, 8)).toBeNull()
     // The id matches regardless of the dot/dash spelling the transcript used.
     expect(matchesModel(inserted, "deepseek-v4-1-flash")).toBe(true)
-    expect(costOf(bucket("2026-11-13", 3, "deepseek-V4.1-flash", 1_000_000), [{ ...inserted, input: 2 }], 7.2, 8)).toBe(2)
+    expect(costOf(bucket("2026-11-13", 3, "deepseek-V4.1-flash", 1_000_000), [{ ...inserted, input: 2 }], 7.2, 8)).toBe(
+      2
+    )
   })
 
   test("a renamed row still matches on its id", () => {
@@ -372,7 +376,8 @@ describe("model id matching", () => {
   })
 
   test("custom gateway ids use the Finture vendor and bare model name", () => {
-    const id = "custom-637573746f6d5f616c776974685f656e74657270726973655f61363936363261613965643062613732663735656635313166383663366132643965636438616561613634356565373636333230613832303734396461333439/deepseek-V4.1-flash"
+    const id =
+      "custom-637573746f6d5f616c776974685f656e74657270726973655f61363936363261613965643062613732663735656635313166383663366132643965636438616561613634356565373636333230613832303734396461333439/deepseek-V4.1-flash"
     expect(customModelName(id)).toBe("deepseek-V4.1-flash")
     expect(customModelVendor(id)).toBe("Finture")
     expect(displayModelName(id)).toBe("deepseek-V4.1-flash")
@@ -393,7 +398,14 @@ describe("model id matching", () => {
 describe("mergeVendorAliases", () => {
   test("a duplicate Qwen card folds into 千问 Qwen and keeps the priced row", () => {
     const prices = [
-      { ...blankPrice("千问 Qwen"), model: "qwen3.8-max", input: 12, cached: 1.5, output: 36, currency: "CNY" as const },
+      {
+        ...blankPrice("千问 Qwen"),
+        model: "qwen3.8-max",
+        input: 12,
+        cached: 1.5,
+        output: 36,
+        currency: "CNY" as const
+      },
       // The auto-add path used to mint this second card from the provider catalog's "Qwen" name.
       { ...blankPrice("Qwen"), model: "qwen4-max-preview", input: 0, cached: 0, output: 0 },
       // Same folded id under both spellings: the priced row survives, the empty one drops.
@@ -414,7 +426,10 @@ describe("mergeVendorAliases", () => {
 
   test("a custom vendor with its own source is not folded away", () => {
     const prices = [{ ...blankPrice("某网关"), model: "gateway-model", input: 1, cached: 0, output: 1 }]
-    const sources = { ...DEFAULT_VENDOR_SOURCES, 某网关: { url: "https://example.com/prices", regex: "", currency: "USD" as const } }
+    const sources = {
+      ...DEFAULT_VENDOR_SOURCES,
+      某网关: { url: "https://example.com/prices", regex: "", currency: "USD" as const }
+    }
     const merged = mergeVendorAliases(prices, sources)
     expect(merged.prices[0].vendor).toBe("某网关")
     expect(merged.sources["某网关"].url).toBe("https://example.com/prices")

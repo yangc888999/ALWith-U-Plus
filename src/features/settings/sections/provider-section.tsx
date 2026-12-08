@@ -38,8 +38,8 @@ import {
   SelectTrigger,
   SelectValue
 } from "@/components/alwith-ui/select"
-import { MimoLogo } from "@/components/icons/mimo-logo"
 import { AntigravityLogo } from "@/components/icons/antigravity-logo"
+import { MimoLogo } from "@/components/icons/mimo-logo"
 import { ProviderMark } from "@/components/provider-mark"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -60,6 +60,7 @@ import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
+import { syncAntigravityModels } from "@/features/antigravity/model-sync"
 import { LEGACY_ENTERPRISE_PROVIDER_ID } from "@/features/auth/enterprise-providers"
 import { type FreeModelProfile, freeModelProfiles } from "@/features/providers/free-model-capability"
 import {
@@ -67,6 +68,7 @@ import {
   getCachedFreeModels,
   getNewFreeModelIds,
   getPendingNewFreeModelIds,
+  getRetiredFreeModels,
   isFreeModelId,
   subscribeFreeModels
 } from "@/features/providers/free-model-watch"
@@ -114,9 +116,10 @@ import { useProviders } from "@/lib/use-providers"
 import { cn } from "@/lib/utils"
 
 import { COMPANY_PROVIDER_TAB, CompanyProviderCard } from "./company-provider-card"
-import { AntigravityProviderCard } from "./antigravity-provider-card"
+import { ComponentStatusPill } from "./component-card-parts"
 import { MembershipSection } from "./membership-section"
 import { ModelSection } from "./model-section"
+import { MODEL_TABLE_GRID, MODEL_TABLE_MIN_WIDTH } from "./model-table-layout"
 import { ProviderReliabilitySettings } from "./provider-reliability"
 import { ProviderUsageBlock } from "./provider-usage"
 import { SettingsCard } from "./shared"
@@ -141,6 +144,18 @@ function hasProviderQuota(providerId: string): boolean {
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * Antigravity runs on the official ACP account, not a locally configured endpoint. The catalog is
+ * still presented by the shared provider card so the tab reads exactly like every other provider:
+ * only the connection block and catalog mutations are hidden.
+ */
+const ANTIGRAVITY_PROVIDER: Provider = {
+  id: "google-antigravity",
+  name: "Antigravity",
+  logo: AntigravityLogo,
+  models: []
 }
 
 /** A save rejected because the local revision lagged the store. In a single window this is a
@@ -185,9 +200,6 @@ function isRecoverableApplyError(error: string): boolean {
  * reorder/selection handle. A scroll container owns the responsive fallback, rather than
  * wrapping fields underneath each other and making a model ID disappear from its own column.
  */
-const MODEL_TABLE_GRID =
-  "grid grid-cols-[1.25rem_minmax(14rem,1fr)_7rem_3rem_3.25rem_2.5rem] items-center gap-x-3"
-const MODEL_TABLE_MIN_WIDTH = "min-w-[38rem]"
 
 const PLACEHOLDER_MODEL_ID = "model-id"
 const PLACEHOLDER_MODEL_LABEL = "My Model"
@@ -271,6 +283,7 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
   const { t } = useTranslation()
   const snapshot = useProviders()
   const cachedFreeModels = useSyncExternalStore(subscribeFreeModels, getCachedFreeModels, getCachedFreeModels)
+  const retiredFreeModels = useSyncExternalStore(subscribeFreeModels, getRetiredFreeModels, getRetiredFreeModels)
   // 免费模型的能力画像：只在目录真的换了对象时重算，否则每次渲染都会给出新 Map，把整张表
   // 重新挂一遍。推荐位也在这一步定下来（见 `free-model-capability.ts`）。
   const freeProfiles = useMemo(() => freeModelProfiles(cachedFreeModels), [cachedFreeModels])
@@ -285,6 +298,7 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
   const nativeModels = useSettingsNativeModels()
   const keys = snapshot?.providers ?? {}
   const [busy, setBusy] = useState<string | null>(null)
+  const [antigravityModelsBusy, setAntigravityModelsBusy] = useState(false)
   // Opening Settings lands on the provider that owns the current default model. Keeping the last
   // browsed provider instead meant "默认模型 DeepSeek, 但亮着 Kimi" -- the panel under the pills was
   // editing a provider the user never chose. The stored value is now only the fallback for a
@@ -466,6 +480,31 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
     }
   }
 
+  const refreshAntigravityModels = async (): Promise<void> => {
+    if (antigravityModelsBusy) return
+    setAntigravityModelsBusy(true)
+    toast.info(t("provider.antigravitySyncing"))
+    try {
+      const result = await syncAntigravityModels(true)
+      await loadProviders()
+      if (result.ok) {
+        if (!result.cached) toast.success(t("provider.antigravitySynced", { count: result.count }))
+      } else if (result.code === "timeout") {
+        toast.error(t("provider.antigravitySyncTimeout"))
+      } else if (result.code === "unavailable") {
+        toast.error(t("provider.antigravitySyncUnavailable"))
+      } else {
+        console.warn("[antigravity] model sync failed", result.message)
+        toast.error(t("provider.antigravitySyncFailed"))
+      }
+    } catch (error) {
+      console.warn("[antigravity] model sync threw", error)
+      toast.error(t("provider.antigravitySyncFailed"))
+    } finally {
+      setAntigravityModelsBusy(false)
+    }
+  }
+
   const activeBuiltIn = PROVIDERS.find((provider) => provider.id === activeId) ?? null
   // Antigravity is an app-managed local route. It is displayed by MembershipSection above and must
   // never fall through to the editable custom-provider form: that form writes a config the local
@@ -605,12 +644,35 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
                 ))}
                 {readOnlyMembershipProviders.map((provider) => (
                   <div key={provider.id} hidden={activeId !== provider.id} className="pb-3">
-                    <AntigravityProviderCard
-                      provider={provider}
+                    <ProviderRow
+                      provider={ANTIGRAVITY_PROVIDER}
+                      hideConnection
+                      readOnlyCatalog
+                      headerHint={t("provider.antigravityModelsHint", { count: provider.models.length })}
+                      headerBadge={<ComponentStatusPill ok label={t("provider.antigravityConnected")} />}
+                      modelsFootnote={t("provider.antigravityOverrideHint")}
+                      modelsAction={
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={busy !== null || antigravityModelsBusy}
+                          onClick={() => void refreshAntigravityModels()}
+                        >
+                          {antigravityModelsBusy ? (
+                            <Spinner data-icon="inline-start" />
+                          ) : (
+                            <RefreshCwIcon className="size-4" />
+                          )}
+                          {t("provider.syncModels")}
+                        </Button>
+                      }
+                      saved={null}
                       revision={snapshot.revision}
                       busy={busy !== null}
-                      onSaveModels={(revision, nextModels) =>
-                        saveBuiltIn(revision, { id: provider.id, name: provider.name }, nextModels, "save")
+                      models={provider.models}
+                      onSave={async () => null}
+                      onSaveModels={(revision, nextModels, reason) =>
+                        saveBuiltIn(revision, { id: provider.id, name: provider.name }, nextModels, reason)
                       }
                     />
                   </div>
@@ -629,7 +691,7 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
                         provider.id === "openrouter"
                           ? mergeDiscoveredModels(
                               providerRowModels(snapshot, provider, nativeModels),
-                              cachedFreeModels.map((model) => ({
+                              [...cachedFreeModels, ...retiredFreeModels].map((model) => ({
                                 label: typeof model.name === "string" && model.name !== "" ? model.name : model.id,
                                 api_id: model.id,
                                 ...(typeof model.context_length === "number" && model.context_length > 0
@@ -640,7 +702,7 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
                             ).models
                           : providerRowModels(snapshot, provider, nativeModels)
                       }
-                      retired={provider.native === true ? [] : []}
+                      retired={provider.id === "openrouter" ? retiredFreeModels.map((model) => model.id) : []}
                       onSave={(revision, key) => save(revision, provider, key)}
                       onSaveModels={(revision, nextModels, reason) =>
                         saveBuiltIn(revision, provider, nextModels, reason)
@@ -898,7 +960,7 @@ function effortChoices(row: ModelRow): string[] {
   return [...new Set([...EFFORT_LEVELS, ...effortLevels(row)])]
 }
 
-export function ModelEffortSelect({
+function ModelEffortSelect({
   levels,
   value,
   onChange,
@@ -1127,7 +1189,13 @@ export function ProviderRow({
   testResult,
   onTest,
   onDiscover = discoverProviderModels,
-  connectionDefaultOpen = true
+  connectionDefaultOpen = true,
+  hideConnection = false,
+  readOnlyCatalog = false,
+  headerHint,
+  headerBadge,
+  modelsFootnote,
+  modelsAction
 }: {
   provider: Provider
   /** Runs on the Codex sign-in: no connection section, no key, no per-model speed test. */
@@ -1158,6 +1226,18 @@ export function ProviderRow({
   onDiscover?: (input: ProviderDiscoveryInput) => Promise<CustomModel[]>
   /** Settings mounts this collapsed; the standalone component keeps fields visible for tests. */
   connectionDefaultOpen?: boolean
+  /** Membership-owned connection: hide the key, base URL, close switch and connection tests. */
+  hideConnection?: boolean
+  /** Account-issued catalog: model ids, Effort ladders and removals stay with the account. */
+  readOnlyCatalog?: boolean
+  /** Overrides the status line under the provider name. */
+  headerHint?: ReactNode
+  /** Extra status shown beside the provider name, e.g. the ACP connection pill. */
+  headerBadge?: ReactNode
+  /** Replaces the default hint under the model table. */
+  modelsFootnote?: ReactNode
+  /** Extra toolbar action beside the model count, e.g. the account catalog refresh. */
+  modelsAction?: ReactNode
 }) {
   const { t } = useTranslation()
   const retiredIds = new Set(retired)
@@ -1670,17 +1750,19 @@ export function ProviderRow({
         <div className="min-w-0 flex-1">
           <h3 className="text-sm font-medium">{provider.name}</h3>
           <div className="mt-0.5 text-xs text-muted-foreground">
-            {native
-              ? t("provider.nativeActive", { count: modelRows.length })
-              : configured
-                ? t("provider.active", { name: provider.name, count: modelRows.length })
-                : // A closed provider still holds its key, so "未配置" would send the user off to
-                  // re-enter a key that is already on disk.
-                  saved?.disabled === true
-                  ? t("provider.closedState")
-                  : t("provider.inactive")}
+            {headerHint ??
+              (native
+                ? t("provider.nativeActive", { count: modelRows.length })
+                : configured
+                  ? t("provider.active", { name: provider.name, count: modelRows.length })
+                  : // A closed provider still holds its key, so "未配置" would send the user off to
+                    // re-enter a key that is already on disk.
+                    saved?.disabled === true
+                    ? t("provider.closedState")
+                    : t("provider.inactive"))}
           </div>
         </div>
+        {headerBadge && <div className="shrink-0">{headerBadge}</div>}
         {provider.regions && (
           <Select value={region} onValueChange={(value) => setRegion(value ?? provider.regions?.[0]?.id)}>
             <SelectTrigger className="w-32" aria-label={t("provider.region")}>
@@ -1698,7 +1780,7 @@ export function ProviderRow({
           </Select>
         )}
       </div>
-      {!native && (
+      {!hideConnection && !native && (
         <>
           <Separator />
           <section className="space-y-4" aria-labelledby={`${provider.id}-connection`}>
@@ -1845,7 +1927,7 @@ export function ProviderRow({
           </section>
         </>
       )}
-      {native && (
+      {!hideConnection && native && (
         <>
           <Separator />
           {/* Mirrors a normal provider's connection settings: no save button, the token and
@@ -1941,26 +2023,32 @@ export function ProviderRow({
           {/* Wraps instead of overflowing: the row now carries four controls and used to push
               "save models" past the panel edge on a narrow settings column. */}
           <div className="flex flex-wrap items-center gap-2">
+            {modelsAction}
             {/* Native (OpenAI) has no stored key of its own — it signs in through Codex — so its
-                list is refreshed with a key the user pastes into a dialog. */}
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy || syncingModels || promptBusy || (!native && !configured)}
-              title={!native && !configured ? t("provider.saveBeforeSync") : t("provider.syncModelsDescription")}
-              onClick={() => (native ? void syncNativeInline() : void syncBuiltInModels())}
-            >
-              {syncingModels || promptBusy ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <RefreshCwIcon className="size-4" />
-              )}
-              {t("provider.syncModels")}
-            </Button>
-            <Button variant="outline" size="sm" disabled={busy} onClick={addRow}>
-              <PlusIcon className="size-4" />
-              {t("provider.addModel")}
-            </Button>
+                list is refreshed with a key the user pastes into a dialog. An account-issued
+                catalog (Antigravity) has no endpoint to call, so both actions are hidden. */}
+            {!readOnlyCatalog && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy || syncingModels || promptBusy || (!native && !configured)}
+                title={!native && !configured ? t("provider.saveBeforeSync") : t("provider.syncModelsDescription")}
+                onClick={() => (native ? void syncNativeInline() : void syncBuiltInModels())}
+              >
+                {syncingModels || promptBusy ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <RefreshCwIcon className="size-4" />
+                )}
+                {t("provider.syncModels")}
+              </Button>
+            )}
+            {!readOnlyCatalog && (
+              <Button variant="outline" size="sm" disabled={busy} onClick={addRow}>
+                <PlusIcon className="size-4" />
+                {t("provider.addModel")}
+              </Button>
+            )}
             {modelsDirty && (
               <Button size="sm" disabled={busy} onClick={() => void submitModels()}>
                 {busy && <Spinner data-icon="inline-start" />}
@@ -2052,29 +2140,33 @@ export function ProviderRow({
               >
                 {t("provider.bulkDisable")}
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 px-2 text-[11px] text-destructive hover:text-destructive"
-                disabled={selectedKeys.size === 0}
-                onClick={bulkDelete}
-              >
-                {t("provider.bulkDelete")}
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 px-2 text-[11px] text-destructive hover:text-destructive"
-                disabled={selectedKeys.size === 0 || selectedKeys.size >= modelRows.length}
-                title={t("provider.invertDeleteHint", { count: selectedKeys.size })}
-                onClick={bulkDeleteInverted}
-              >
-                {t("provider.invertDelete")}
-              </Button>
+              {!readOnlyCatalog && (
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-[11px] text-destructive hover:text-destructive"
+                    disabled={selectedKeys.size === 0}
+                    onClick={bulkDelete}
+                  >
+                    {t("provider.bulkDelete")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-[11px] text-destructive hover:text-destructive"
+                    disabled={selectedKeys.size === 0 || selectedKeys.size >= modelRows.length}
+                    title={t("provider.invertDeleteHint", { count: selectedKeys.size })}
+                    onClick={bulkDeleteInverted}
+                  >
+                    {t("provider.invertDelete")}
+                  </Button>
+                </>
+              )}
             </div>
           </div>
         )}
-        {!native && !configured && (
+        {!hideConnection && !native && !configured && (
           <p className="text-xs leading-relaxed text-amber-600 dark:text-amber-400" role="status">
             {t("provider.saveBeforeSync")}
           </p>
@@ -2083,7 +2175,7 @@ export function ProviderRow({
             the same decision. Off means nothing calls this provider until it is turned on again.
             Native providers have no credential to close — the account sign-in already decides —
             so the switch would only point at a key field that does not exist. */}
-        {!native && (
+        {!hideConnection && !native && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/40 bg-muted/20 px-3 py-2">
             <div className="min-w-0">
               <p className="text-xs font-medium">{t("provider.enableProvider")}</p>
@@ -2203,7 +2295,7 @@ export function ProviderRow({
                       render={
                         <button
                           type="button"
-                          className="flex min-w-0 w-full items-center gap-1.5 p-0 py-0.5 text-start"
+                          className="flex w-full min-w-0 items-center gap-1.5 p-0 py-0.5 text-start"
                         />
                       }
                     >
@@ -2297,9 +2389,7 @@ export function ProviderRow({
                         </Button>
                       ) : (
                         // Keep the delete button in the last column and show “no acceleration”.
-                        <span className="justify-self-center text-center text-xs text-muted-foreground">
-                          -
-                        </span>
+                        <span className="justify-self-center text-center text-xs text-muted-foreground">-</span>
                       )}
                       <div className="justify-self-center">
                         <Switch
@@ -2312,10 +2402,10 @@ export function ProviderRow({
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        className="justify-self-center text-muted-foreground transition-colors hover:text-destructive"
-                        aria-label={t("provider.removeModel")}
-                        title={t("provider.removeModel")}
-                        disabled={busy}
+                        className="justify-self-center text-muted-foreground transition-colors hover:text-destructive disabled:opacity-45"
+                        aria-label={readOnlyCatalog ? t("provider.readOnlyModelManaged") : t("provider.removeModel")}
+                        title={readOnlyCatalog ? t("provider.readOnlyModelManaged") : t("provider.removeModel")}
+                        disabled={busy || readOnlyCatalog}
                         onClick={() => removeRow(row.key)}
                       >
                         <Trash2Icon className="size-4" />
@@ -2338,10 +2428,14 @@ export function ProviderRow({
                         <Input
                           value={row.api_id}
                           spellCheck={false}
-                          className="font-mono text-xs"
+                          readOnly={readOnlyCatalog}
+                          className={cn("font-mono text-xs", readOnlyCatalog && "opacity-60")}
                           placeholder={t("provider.modelIdPlaceholder")}
                           aria-label={`${t("provider.modelId")} ${index + 1}`}
-                          onChange={(event) => editRow(row.key, { api_id: event.target.value })}
+                          aria-readonly={readOnlyCatalog || undefined}
+                          onChange={(event) => {
+                            if (!readOnlyCatalog) editRow(row.key, { api_id: event.target.value })
+                          }}
                         />
                       </label>
                     </div>
@@ -2361,8 +2455,9 @@ export function ProviderRow({
                                 type="button"
                                 aria-pressed={selected}
                                 aria-label={level}
+                                disabled={readOnlyCatalog}
                                 className={cn(
-                                  "rounded-full border px-2 py-0.5 text-xs transition-colors",
+                                  "rounded-full border px-2 py-0.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50",
                                   selected
                                     ? "border-transparent bg-primary text-primary-foreground"
                                     : "border-border text-muted-foreground hover:text-foreground"
@@ -2386,9 +2481,14 @@ export function ProviderRow({
                             inputMode="numeric"
                             min={1}
                             value={row.contextWindow}
+                            readOnly={readOnlyCatalog}
                             placeholder={t("provider.modelContextPlaceholder")}
                             aria-label={`${t("provider.modelContext")} ${index + 1}`}
-                            onChange={(event) => editRow(row.key, { contextWindow: event.target.value })}
+                            aria-readonly={readOnlyCatalog || undefined}
+                            className={readOnlyCatalog ? "opacity-60" : undefined}
+                            onChange={(event) => {
+                              if (!readOnlyCatalog) editRow(row.key, { contextWindow: event.target.value })
+                            }}
                           />
                         </label>
                         <div className="grid gap-2">
@@ -2404,11 +2504,12 @@ export function ProviderRow({
                                   type="button"
                                   aria-pressed={selected}
                                   aria-label={level}
+                                  disabled={readOnlyCatalog}
                                   // The name alone ("xhigh", "max") says nothing about what it costs,
                                   // so the same wording used by 默认模型 is available on hover.
                                   title={t(`defaultModel.effortLevels.${level}`, { defaultValue: "" })}
                                   className={cn(
-                                    "rounded-full border px-2 py-0.5 text-xs transition-colors",
+                                    "rounded-full border px-2 py-0.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50",
                                     selected
                                       ? "border-transparent bg-primary text-primary-foreground"
                                       : "border-border text-muted-foreground hover:text-foreground"
@@ -2439,7 +2540,10 @@ export function ProviderRow({
               </div>
             ))}
           </div>
-          {!native && <p className="text-xs leading-relaxed text-muted-foreground">{t("provider.modelContextHint")}</p>}
+          {modelsFootnote ??
+            (!native ? (
+              <p className="text-xs leading-relaxed text-muted-foreground">{t("provider.modelContextHint")}</p>
+            ) : null)}
         </div>
         {modelsError !== null && (
           <p className="text-xs text-destructive" role="alert">
@@ -2451,7 +2555,7 @@ export function ProviderRow({
       </section>
       {/* 保存配置 now lives under 连接设置. Only test/result stay at the bottom, so a long model
           table can no longer push the save action out of view. */}
-      {!native && (
+      {!hideConnection && !native && (
         <ProviderActions
           busy={busy}
           canTest={!canSave}
@@ -2844,133 +2948,133 @@ export function CustomProviderEditor({
           // model edits in place and writes back to the JSON, so the two surfaces cannot drift.
           <div className="overflow-x-auto pb-1">
             <div className={cn("space-y-2", MODEL_TABLE_MIN_WIDTH)}>
-            {previewModels.length > 0 && (
-              <div
-                className={cn(
-                  "border-b border-border/50 px-2.5 pb-2 text-[11px] font-medium text-muted-foreground",
-                  MODEL_TABLE_GRID
-                )}
-              >
-                <span aria-hidden="true" />
-                <span className="whitespace-nowrap">{t("provider.columnName")}</span>
-                <span className="whitespace-nowrap">{t("provider.columnEffort")}</span>
-                <span className="text-center whitespace-nowrap">{t("provider.columnFast")}</span>
-                <span className="text-center whitespace-nowrap">{t("provider.columnEnabled")}</span>
-                <span className="text-center whitespace-nowrap">{t("provider.columnDelete")}</span>
-              </div>
-            )}
-            <div ref={customListRef} className="space-y-2">
-              {previewModels.map((model) => (
+              {previewModels.length > 0 && (
                 <div
-                  key={model.api_id}
                   className={cn(
-                    "rounded-xl border px-2.5 py-2",
-                    MODEL_TABLE_GRID,
-                    model.enabled === false && "opacity-60",
-                    dragModelId === model.api_id && "opacity-70 ring-2 ring-primary/40"
+                    "border-b border-border/50 px-2.5 pb-2 text-[11px] font-medium text-muted-foreground",
+                    MODEL_TABLE_GRID
                   )}
                 >
-                  <span
-                    role="button"
-                    tabIndex={-1}
-                    aria-label={t("provider.dragModel")}
-                    title={t("provider.dragModel")}
-                    className="cursor-grab touch-none justify-self-center text-muted-foreground opacity-60 transition-opacity select-none hover:opacity-100 active:cursor-grabbing"
-                    onPointerDown={(event) => {
-                      event.preventDefault()
-                      event.currentTarget.setPointerCapture(event.pointerId)
-                      setDragModelId(model.api_id)
-                    }}
-                    onPointerMove={(event) => {
-                      if (dragModelId === null) return
-                      moveDraggedModel(event.clientY)
-                    }}
-                    onPointerUp={(event) => {
-                      event.currentTarget.releasePointerCapture(event.pointerId)
-                      setDragModelId(null)
-                    }}
-                    onPointerCancel={() => setDragModelId(null)}
-                  >
-                    <GripVerticalIcon className="size-3.5" aria-hidden="true" />
-                  </span>
-                  <span className="flex min-w-0 flex-col">
-                    <span className="min-w-0 truncate text-sm leading-4">{model.label}</span>
-                    <span className="sr-only">{model.api_id}</span>
-                  </span>
-                  <div className="contents">
-                    <Select
-                      value={model.defaultReasoningLevel ?? ""}
-                      onValueChange={(value: string | null) =>
-                        editPreviewModel(model.api_id, { defaultReasoningLevel: value ?? "" })
-                      }
-                    >
-                      <SelectTrigger
-                        className="h-8 w-full min-w-0 text-xs"
-                        aria-label={t("provider.modelDefaultEffort")}
-                        title={t("provider.modelDefaultEffortHint")}
-                        disabled={(model.reasoningLevels ?? []).length === 0}
-                      >
-                        <SelectValue placeholder={t("provider.modelEffortAuto")} />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="">{t("provider.modelEffortAuto")}</SelectItem>
-                        {(model.reasoningLevels ?? []).map((level) => (
-                          <SelectItem key={level} value={level}>
-                            {level}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      className={cn(
-                        "justify-self-center",
-                        fastModels.includes(model.api_id) ? "text-emerald-500" : "text-muted-foreground"
-                      )}
-                      aria-label={t("provider.modelFastMode")}
-                      aria-pressed={fastModels.includes(model.api_id)}
-                      title={t("provider.modelFastModeHint")}
-                      onClick={() =>
-                        setFastModels((current) => {
-                          const next = current.includes(model.api_id)
-                            ? current.filter((item) => item !== model.api_id)
-                            : [...current, model.api_id]
-                          setModelFastMode(gatewayModelId(id, model.api_id), next.includes(model.api_id))
-                          return next
-                        })
-                      }
-                    >
-                      <Zap
-                        className="size-4"
-                        fill={fastModels.includes(model.api_id) ? "currentColor" : "none"}
-                        aria-hidden="true"
-                      />
-                    </Button>
-                    <div className="justify-self-center">
-                      <Switch
-                        aria-label={t("provider.modelEnabled")}
-                        title={t("provider.modelEnabled")}
-                        checked={model.enabled !== false}
-                        onCheckedChange={(next) => editPreviewModel(model.api_id, { enabled: next })}
-                      />
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="shrink-0 justify-self-center text-muted-foreground transition-colors hover:text-destructive"
-                      aria-label={t("provider.removeModelFromList")}
-                      title={t("provider.removeModelFromList")}
-                      disabled={busy || syncing}
-                      onClick={() => toggleDiscovered(model)}
-                    >
-                      <Trash2Icon className="size-4" />
-                    </Button>
-                  </div>
+                  <span aria-hidden="true" />
+                  <span className="whitespace-nowrap">{t("provider.columnName")}</span>
+                  <span className="whitespace-nowrap">{t("provider.columnEffort")}</span>
+                  <span className="text-center whitespace-nowrap">{t("provider.columnFast")}</span>
+                  <span className="text-center whitespace-nowrap">{t("provider.columnEnabled")}</span>
+                  <span className="text-center whitespace-nowrap">{t("provider.columnDelete")}</span>
                 </div>
-              ))}
-            </div>
+              )}
+              <div ref={customListRef} className="space-y-2">
+                {previewModels.map((model) => (
+                  <div
+                    key={model.api_id}
+                    className={cn(
+                      "rounded-xl border px-2.5 py-2",
+                      MODEL_TABLE_GRID,
+                      model.enabled === false && "opacity-60",
+                      dragModelId === model.api_id && "opacity-70 ring-2 ring-primary/40"
+                    )}
+                  >
+                    <span
+                      role="button"
+                      tabIndex={-1}
+                      aria-label={t("provider.dragModel")}
+                      title={t("provider.dragModel")}
+                      className="cursor-grab touch-none justify-self-center text-muted-foreground opacity-60 transition-opacity select-none hover:opacity-100 active:cursor-grabbing"
+                      onPointerDown={(event) => {
+                        event.preventDefault()
+                        event.currentTarget.setPointerCapture(event.pointerId)
+                        setDragModelId(model.api_id)
+                      }}
+                      onPointerMove={(event) => {
+                        if (dragModelId === null) return
+                        moveDraggedModel(event.clientY)
+                      }}
+                      onPointerUp={(event) => {
+                        event.currentTarget.releasePointerCapture(event.pointerId)
+                        setDragModelId(null)
+                      }}
+                      onPointerCancel={() => setDragModelId(null)}
+                    >
+                      <GripVerticalIcon className="size-3.5" aria-hidden="true" />
+                    </span>
+                    <span className="flex min-w-0 flex-col">
+                      <span className="min-w-0 truncate text-sm leading-4">{model.label}</span>
+                      <span className="sr-only">{model.api_id}</span>
+                    </span>
+                    <div className="contents">
+                      <Select
+                        value={model.defaultReasoningLevel ?? ""}
+                        onValueChange={(value: string | null) =>
+                          editPreviewModel(model.api_id, { defaultReasoningLevel: value ?? "" })
+                        }
+                      >
+                        <SelectTrigger
+                          className="h-8 w-full min-w-0 text-xs"
+                          aria-label={t("provider.modelDefaultEffort")}
+                          title={t("provider.modelDefaultEffortHint")}
+                          disabled={(model.reasoningLevels ?? []).length === 0}
+                        >
+                          <SelectValue placeholder={t("provider.modelEffortAuto")} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="">{t("provider.modelEffortAuto")}</SelectItem>
+                          {(model.reasoningLevels ?? []).map((level) => (
+                            <SelectItem key={level} value={level}>
+                              {level}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className={cn(
+                          "justify-self-center",
+                          fastModels.includes(model.api_id) ? "text-emerald-500" : "text-muted-foreground"
+                        )}
+                        aria-label={t("provider.modelFastMode")}
+                        aria-pressed={fastModels.includes(model.api_id)}
+                        title={t("provider.modelFastModeHint")}
+                        onClick={() =>
+                          setFastModels((current) => {
+                            const next = current.includes(model.api_id)
+                              ? current.filter((item) => item !== model.api_id)
+                              : [...current, model.api_id]
+                            setModelFastMode(gatewayModelId(id, model.api_id), next.includes(model.api_id))
+                            return next
+                          })
+                        }
+                      >
+                        <Zap
+                          className="size-4"
+                          fill={fastModels.includes(model.api_id) ? "currentColor" : "none"}
+                          aria-hidden="true"
+                        />
+                      </Button>
+                      <div className="justify-self-center">
+                        <Switch
+                          aria-label={t("provider.modelEnabled")}
+                          title={t("provider.modelEnabled")}
+                          checked={model.enabled !== false}
+                          onCheckedChange={(next) => editPreviewModel(model.api_id, { enabled: next })}
+                        />
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="shrink-0 justify-self-center text-muted-foreground transition-colors hover:text-destructive"
+                        aria-label={t("provider.removeModelFromList")}
+                        title={t("provider.removeModelFromList")}
+                        disabled={busy || syncing}
+                        onClick={() => toggleDiscovered(model)}
+                      >
+                        <Trash2Icon className="size-4" />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         )}

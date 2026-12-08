@@ -74,6 +74,8 @@ export type WysiwygCommand =
   | "deleteRow"
   | "deleteColumn"
   | "deleteImage"
+  | "foreColor"
+  | "fontSize"
 
 /** Translated toolbar strings; resolved once by the host so the bridge script stays locale-free. */
 export interface WysiwygLabels {
@@ -92,6 +94,9 @@ export interface WysiwygLabels {
   deleteRow: string
   deleteColumn: string
   deleteImage: string
+  /** Optional formatting controls; hosts that do not provide them keep the original toolbar. */
+  textColor?: string
+  fontSize?: string
   editHtml: string
   finishEditHtml: string
   /** HTML-only: leaving edit mode writes the draft to disk. Markdown keeps its own Save path. */

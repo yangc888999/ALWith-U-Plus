@@ -210,7 +210,9 @@
   animation: file-workspace-tree-spin 0.9s linear infinite;
 }
 @keyframes file-workspace-tree-spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 .file-workspace-tree-body {
   min-height: 0;
@@ -386,6 +388,22 @@
   width: 15px;
   height: 15px;
 }
+.file-workspace-editor .alwith-wysiwyg-toolbar .alwith-wysiwyg-font-control,
+.file-workspace-editor .alwith-wysiwyg-toolbar .alwith-wysiwyg-color-control {
+  height: 24px;
+  border: 1px solid color-mix(in oklab, var(--foreground) 12%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.file-workspace-editor .alwith-wysiwyg-toolbar .alwith-wysiwyg-font-control {
+  padding-inline: 4px;
+}
+.file-workspace-editor .alwith-wysiwyg-toolbar .alwith-wysiwyg-color-control {
+  width: 26px;
+  padding: 2px;
+}
 .file-workspace-editor .alwith-wysiwyg-toolbar .alwith-markdown-action.alwith-toolbar-btn--primary {
   height: 28px;
   min-height: 28px;
@@ -395,6 +413,20 @@
 }
 .file-workspace-editor .alwith-editor-toolbar {
   min-width: 0;
+}
+
+/* Preview is a reading surface first. Keep the compact action row that owns the 编辑 button,
+   but hide the breadcrumb and the formatting toolbar until the reader enters edit mode. */
+.file-workspace-editor
+  .alwith-editor:has(.alwith-editor-content .alwith-markdown-readonly)
+  > .alwith-editor-toolbar
+  .alwith-editor-breadcrumbs,
+.file-workspace-editor
+  .alwith-editor:has(.alwith-editor-content .alwith-preview-html iframe:not([data-alwith-html-editing="true"]))
+  > .alwith-editor-toolbar
+  .alwith-editor-breadcrumbs,
+.file-workspace-editor .alwith-wysiwyg-toolbar[data-editing="false"] {
+  display: none;
 }
 /* The package renders Preview / Source as a toggle group and fills the selected icon with
    `--muted`. In the compact preview chrome that reads as an unexplained grey square. Keep the

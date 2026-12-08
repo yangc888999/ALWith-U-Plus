@@ -100,8 +100,18 @@ function exact(value: number, locale: string): string {
   return new Intl.NumberFormat(locale).format(value)
 }
 
-function usageVendor(model: string, provider: string): string {
-  return customModelVendor(model) ?? provider
+export function usageVendor(model: string, provider: string): string {
+  const custom = customModelVendor(model)
+  if (custom !== null) return custom
+  // Antigravity membership bundles Gemini and the Claude/GPT family under one provider id. The
+  // usage page is read to answer "where did my tokens go", so split it the same way the official
+  // plan does instead of showing one undifferentiated Antigravity bucket.
+  if (provider === "google-antigravity") {
+    const name = displayModelName(model).toLowerCase()
+    if (name.includes("gemini")) return "Gemini"
+    if (name.includes("claude") || name.includes("gpt")) return "GPT & Claude"
+  }
+  return provider
 }
 
 /** The day before a `yyyy-MM-dd` key, for naming the previous comparison window. */
@@ -198,7 +208,12 @@ function Stat({
         )}
       </div>
       <div className="mt-0.5 flex flex-wrap items-end gap-x-2 gap-y-1">
-        <div data-usage-stat-value="" className="min-w-0 text-lg leading-6 font-semibold break-words tabular-nums [overflow-wrap:anywhere]">{value}</div>
+        <div
+          data-usage-stat-value=""
+          className="min-w-0 text-lg leading-6 font-semibold [overflow-wrap:anywhere] break-words tabular-nums"
+        >
+          {value}
+        </div>
         {spark !== undefined && (
           <Spark values={spark} className="mb-1 h-4 w-12 shrink-0 text-[var(--settings-accent)]" />
         )}
@@ -1087,7 +1102,11 @@ export function UsageSection({
               value={externalEnabled ? usageScope : "internal"}
               onValueChange={(value) => setUsageScope(value as UsageScopeFilter)}
             >
-              <SelectTrigger size="sm" aria-label={t("usageReport.scopeLabel")} className="min-w-[7.5rem] max-w-[13rem]">
+              <SelectTrigger
+                size="sm"
+                aria-label={t("usageReport.scopeLabel")}
+                className="max-w-[13rem] min-w-[7.5rem]"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -1101,7 +1120,7 @@ export function UsageSection({
               value={range}
               onValueChange={(value) => setRange(value as Range)}
             >
-              <SelectTrigger size="sm" aria-label={t("usageReport.rangeLabel")} className="min-w-[8rem] max-w-[12rem]">
+              <SelectTrigger size="sm" aria-label={t("usageReport.rangeLabel")} className="max-w-[12rem] min-w-[8rem]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -1164,7 +1183,10 @@ export function UsageSection({
             )}
           </div>
         ) : (
-          <div data-usage-stats="" className="grid grid-cols-1 gap-x-4 gap-y-3 py-3 @min-[22rem]/settings-card:grid-cols-2 @min-[38rem]/settings-card:grid-cols-3">
+          <div
+            data-usage-stats=""
+            className="grid grid-cols-1 gap-x-4 gap-y-3 py-3 @min-[22rem]/settings-card:grid-cols-2 @min-[38rem]/settings-card:grid-cols-3"
+          >
             <Stat
               label={t("usageReport.tokens")}
               value={formatTokens(view.totals.tokens, locale)}
@@ -1286,7 +1308,7 @@ export function UsageSection({
                   value={groupBy}
                   onValueChange={(value) => setGroupBy(value as GroupBy)}
                 >
-                  <SelectTrigger size="sm" aria-label={t("usageReport.group")} className="min-w-[6rem] max-w-[10rem]">
+                  <SelectTrigger size="sm" aria-label={t("usageReport.group")} className="max-w-[10rem] min-w-[6rem]">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1306,7 +1328,11 @@ export function UsageSection({
                   value={metric}
                   onValueChange={(value) => setMetric(value as Metric)}
                 >
-                  <SelectTrigger size="sm" aria-label={t("usageReport.metric")} className="min-w-[6.5rem] max-w-[10rem]">
+                  <SelectTrigger
+                    size="sm"
+                    aria-label={t("usageReport.metric")}
+                    className="max-w-[10rem] min-w-[6.5rem]"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1322,7 +1348,7 @@ export function UsageSection({
                   value={String(top)}
                   onValueChange={(value) => setTop(Number(value))}
                 >
-                  <SelectTrigger size="sm" aria-label={t("usageReport.top")} className="min-w-[4.5rem] max-w-[7rem]">
+                  <SelectTrigger size="sm" aria-label={t("usageReport.top")} className="max-w-[7rem] min-w-[4.5rem]">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1452,7 +1478,11 @@ export function UsageSection({
                   value={String(monthSpan)}
                   onValueChange={(value) => setMonthSpan(Number(value) as 3 | 6 | 12)}
                 >
-                  <SelectTrigger size="sm" aria-label={t("usageReport.monthSpan")} className="min-w-[5.5rem] max-w-[8rem]">
+                  <SelectTrigger
+                    size="sm"
+                    aria-label={t("usageReport.monthSpan")}
+                    className="max-w-[8rem] min-w-[5.5rem]"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1468,7 +1498,11 @@ export function UsageSection({
                   value={anchorMonth}
                   onValueChange={(value) => value !== null && setAnchorMonth(value)}
                 >
-                  <SelectTrigger size="sm" aria-label={t("usageReport.monthAnchor")} className="min-w-[7rem] max-w-[11rem]">
+                  <SelectTrigger
+                    size="sm"
+                    aria-label={t("usageReport.monthAnchor")}
+                    className="max-w-[11rem] min-w-[7rem]"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -1529,7 +1563,11 @@ export function UsageSection({
               <div className="mt-2 flex items-center justify-end gap-1 text-[10px] text-muted-foreground">
                 <span>{t("usageReport.less")}</span>
                 {HEAT_TIERS.map((color, index) => (
-                  <span key={index} className="size-[10px] rounded-[2px] ring-1 ring-foreground/10 ring-inset" style={{ backgroundColor: color }} />
+                  <span
+                    key={index}
+                    className="size-[10px] rounded-[2px] ring-1 ring-foreground/10 ring-inset"
+                    style={{ backgroundColor: color }}
+                  />
                 ))}
                 <span>{t("usageReport.more")}</span>
               </div>
@@ -1545,7 +1583,11 @@ export function UsageSection({
                 value={heatRange}
                 onValueChange={(value) => value !== null && setHeatRange(value as HeatRange)}
               >
-                <SelectTrigger size="sm" aria-label={t("usageReport.hourHeatmap")} className="min-w-[7rem] max-w-[11rem]">
+                <SelectTrigger
+                  size="sm"
+                  aria-label={t("usageReport.hourHeatmap")}
+                  className="max-w-[11rem] min-w-[7rem]"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -1628,7 +1670,11 @@ export function UsageSection({
                     value={detailVendor}
                     onValueChange={(value) => setDetailVendor(value ?? "")}
                   >
-                    <SelectTrigger size="sm" aria-label={t("usageReport.filterVendor")} className="min-w-[7.5rem] max-w-[13rem]">
+                    <SelectTrigger
+                      size="sm"
+                      aria-label={t("usageReport.filterVendor")}
+                      className="max-w-[13rem] min-w-[7.5rem]"
+                    >
                       <SelectValue placeholder={t("usageReport.filterVendor")} />
                     </SelectTrigger>
                     <SelectContent>
@@ -1648,7 +1694,11 @@ export function UsageSection({
                     value={detailModel}
                     onValueChange={(value) => setDetailModel(value ?? "")}
                   >
-                    <SelectTrigger size="sm" aria-label={t("usageReport.filterModel")} className="min-w-[8rem] max-w-[16rem]">
+                    <SelectTrigger
+                      size="sm"
+                      aria-label={t("usageReport.filterModel")}
+                      className="max-w-[16rem] min-w-[8rem]"
+                    >
                       <SelectValue placeholder={t("usageReport.filterModel")} />
                     </SelectTrigger>
                     <SelectContent>

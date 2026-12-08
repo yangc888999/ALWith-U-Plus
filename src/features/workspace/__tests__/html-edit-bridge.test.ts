@@ -13,12 +13,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
 import { HTML_EDIT_BRIDGE_ID, HTML_EDIT_BRIDGE_SOURCE, htmlEditBridgeScript } from "../html-edit-bridge"
-import {
-  EMPTY_FORMAT_STATE,
-  HTML_EDIT_FRAME_SOURCE,
-  HTML_EDIT_HOST_SOURCE,
-  type FormatState
-} from "../wysiwyg-types"
+import { EMPTY_FORMAT_STATE, type FormatState, HTML_EDIT_FRAME_SOURCE, HTML_EDIT_HOST_SOURCE } from "../wysiwyg-types"
 
 const NONCE = "qa-bridge-nonce"
 
@@ -86,7 +81,12 @@ function mountBridge(html: string): Bridge {
 
   const send = (type: string, payload: Record<string, unknown> = {}): void => {
     const EventCtor = (view as Window & { MessageEvent: typeof MessageEvent }).MessageEvent
-    view.dispatchEvent(new EventCtor("message", { data: { source: HTML_EDIT_HOST_SOURCE, type, nonce: NONCE, ...payload }, source: host }))
+    view.dispatchEvent(
+      new EventCtor("message", {
+        data: { source: HTML_EDIT_HOST_SOURCE, type, nonce: NONCE, ...payload },
+        source: host
+      })
+    )
   }
   const place = (selector: string, index: number, collapse: boolean): void => {
     const element = doc.querySelectorAll(selector)[index]
@@ -134,6 +134,22 @@ afterEach(() => {
 const TABLE =
   "<table><tbody><tr><td>a</td><td>b</td><td>c</td></tr><tr><td>1</td><td>2</td><td>3</td></tr><tr><td>4</td><td>5</td><td>6</td></tr></tbody></table>"
 
+test("font size and color commands write real CSS spans around the selection", () => {
+  const bridge = mountBridge("<!DOCTYPE html><html><body><p>Hello</p></body></html>")
+
+  bridge.select("p")
+  bridge.send("command", { command: "fontSize", value: "16px" })
+  vi.runAllTimers()
+  expect(bridge.doc.querySelector("p span")?.getAttribute("style")).toContain("font-size: 16px")
+
+  bridge.select("p span")
+  bridge.send("command", { command: "foreColor", value: "#ff0000" })
+  vi.runAllTimers()
+  const styles = [...bridge.doc.querySelectorAll("p span")].map((span) => span.getAttribute("style") ?? "")
+  expect(styles.some((style) => style.includes("color: rgb(255, 0, 0)") || style.includes("color: #ff0000"))).toBe(true)
+  expect(styles.some((style) => style.includes("font-size: 16px"))).toBe(true)
+})
+
 test("the shipped bridge runs, announces readiness and guards against double injection", () => {
   const bridge = mountBridge("<!DOCTYPE html><html><body><p>hi</p></body></html>")
   expect(bridge.last("ready")?.editable).toBe(true)
@@ -175,10 +191,16 @@ test("a host message with a foreign nonce or source never enters edit mode", () 
   const bridge = mountBridge("<!DOCTYPE html><html><body><p>hi</p></body></html>")
   const EventCtor = (bridge.view as Window & { MessageEvent: typeof MessageEvent }).MessageEvent
   bridge.view.dispatchEvent(
-    new EventCtor("message", { data: { source: HTML_EDIT_HOST_SOURCE, type: "set-mode", nonce: "wrong", editing: true }, source: bridge.host })
+    new EventCtor("message", {
+      data: { source: HTML_EDIT_HOST_SOURCE, type: "set-mode", nonce: "wrong", editing: true },
+      source: bridge.host
+    })
   )
   bridge.view.dispatchEvent(
-    new EventCtor("message", { data: { source: "alwith-preview", type: "set-mode", nonce: NONCE, editing: true }, source: bridge.host })
+    new EventCtor("message", {
+      data: { source: "alwith-preview", type: "set-mode", nonce: NONCE, editing: true },
+      source: bridge.host
+    })
   )
   expect(bridge.doc.body.contentEditable).not.toBe("true")
 })
@@ -209,7 +231,9 @@ test("deleting the caret's column removes it from every row and undo restores al
 })
 
 test("the last row / last column removes the whole table, and undo brings it back", () => {
-  const single = mountBridge("<!DOCTYPE html><html><body><table><tbody><tr><td>only</td></tr></tbody></table></body></html>")
+  const single = mountBridge(
+    "<!DOCTYPE html><html><body><table><tbody><tr><td>only</td></tr></tbody></table></body></html>"
+  )
   single.send("set-mode", { editing: true })
   single.caret("td")
   single.send("command", { command: "deleteRow" })
@@ -302,7 +326,7 @@ test("Cmd+S inside the frame flushes immediately", () => {
 
 test("the shipped serializer strips every injected artifact", () => {
   const source =
-    '<!DOCTYPE html><html><head><title>T</title>' +
+    "<!DOCTYPE html><html><head><title>T</title>" +
     '<script src="/token/__alwith-menu.js"></script>' +
     "<script>window.__alwithPreviewMenu=true</script>" +
     '<script data-alwith-bridge="drive">window.__driveBridge=true</script>' +

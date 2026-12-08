@@ -3,11 +3,6 @@
   "name": "Antigravity",
   "models": [
     {
-      "id": "gemini-4-argon",
-      "label": "Gemini 4 Argon",
-      "contextWindow": 512000
-    },
-    {
       "id": "gemini-4-neon",
       "label": "Gemini 4 Neon",
       "contextWindow": 512000
@@ -31,28 +26,9 @@
       "id": "claude-sonnet-5-5",
       "label": "Claude Sonnet 5.5",
       "contextWindow": 1000000
-    },
-    {
-      "id": "gemini-pro-orchestrator-neon",
-      "label": "Orchestrator (Neon)",
-      "contextWindow": 512000
-    },
-    {
-      "id": "gemini-pro-orchestrator-carbon",
-      "label": "Orchestrator (Carbon)",
-      "contextWindow": 512000
-    },
-    {
-      "id": "gemini-pro-orchestrator-argon",
-      "label": "Orchestrator (Argon)",
-      "contextWindow": 512000
     }
   ],
-  "efforts": [
-    "low",
-    "medium",
-    "high"
-  ],
+  "efforts": ["low", "medium", "high"],
   "defaultEffort": "high",
   "contextWindow": 512000
 }

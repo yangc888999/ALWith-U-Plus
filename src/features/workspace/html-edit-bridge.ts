@@ -106,6 +106,30 @@ export const HTML_EDIT_BRIDGE_SOURCE = String.raw`
     return true;
   }
 
+  /** Wrap the selected text in a span carrying one CSS declaration. */
+  function styleSelection(property, value) {
+    var selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return false;
+    var safe = String(value || "").trim();
+    if (!/^(?:[0-9.]+(?:px|pt|em|rem|%)|#[0-9a-f]{3,8}|rgba?\([^)]*\)|[a-z]+)$/i.test(safe)) return false;
+    var range = selection.getRangeAt(0);
+    var wrapper = document.createElement("span");
+    if (property === "fontSize") wrapper.style.fontSize = safe;
+    else if (property === "color") wrapper.style.color = safe;
+    else return false;
+    try { range.surroundContents(wrapper); }
+    catch (error) {
+      var fragment = range.extractContents();
+      wrapper.appendChild(fragment);
+      range.insertNode(wrapper);
+    }
+    selection.removeAllRanges();
+    var next = document.createRange();
+    next.selectNodeContents(wrapper);
+    selection.addRange(next);
+    return true;
+  }
+
   function removable(node) {
     var parent = node.parentNode;
     var next = node.nextSibling;
@@ -292,7 +316,7 @@ export const HTML_EDIT_BRIDGE_SOURCE = String.raw`
     reportState();
   }
 
-  function runCommand(command) {
+  function runCommand(command, value) {
     var deletion = null;
     var changed = false;
     switch (command) {
@@ -313,6 +337,8 @@ export const HTML_EDIT_BRIDGE_SOURCE = String.raw`
       case "deleteImage":
         if (selectedImage) { deletion = { kind: "image", undo: removable(selectedImage) }; selectedImage.remove(); selectImage(null); changed = true; }
         break;
+      case "foreColor": changed = styleSelection("color", value); break;
+      case "fontSize": changed = styleSelection("fontSize", value); break;
     }
     if (deletion) pendingUndo = deletion.undo;
     if (changed) scheduleFlush();
@@ -359,7 +385,7 @@ export const HTML_EDIT_BRIDGE_SOURCE = String.raw`
     if (data.type === "init") { if (NONCE === null) NONCE = data.nonce; post("ready", { editable: !!body() }); return; }
     if (NONCE === null || data.nonce !== NONCE) return;
     if (data.type === "set-mode") setEditing(!!data.editing);
-    else if (data.type === "command") runCommand(data.command);
+    else if (data.type === "command") runCommand(data.command, data.value);
     else if (data.type === "flush") flush();
     else if (data.type === "undo") undoPending();
   });

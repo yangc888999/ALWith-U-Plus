@@ -1186,20 +1186,26 @@ fn forward_routed(mut request: tiny_http::Request) -> Result<(), String> {
     // All three model spellings go through one parser. A malformed `gateway:` value must never be
     // mistaken for a native id, because that is how an external model once reached ChatGPT.
     let identity = ModelIdentity::parse(&selection);
-    let (gateway, upstream_model) = if let Some(gateway) = header_gateway {
-        (gateway, selection.clone())
-    } else {
-        match &identity {
-            ModelIdentity::Gateway { gateway_id, model_id, .. } => (gateway_id.clone(), model_id.clone()),
-            ModelIdentity::Native { model } => {
-                // An alias may point at one of Codex's own models as well. The backend validates the
-                // name it receives, so the resolved model has to replace the alias id here too.
-                // `native:` is the Claude-era adapter's transport marker for a GPT model selected
-                // while a gateway is active; ChatGPT must never receive that prefix.
+    // A model selection with an explicit `gateway:<vendor>:` prefix is authoritative. The
+    // transport header names the adapter's current provider entry, which can lag behind a model
+    // switch (for example `hakimi` selected while the header still says `openrouter`). Only a
+    // bare model id needs the header to identify its route.
+    let (gateway, upstream_model) = match &identity {
+        ModelIdentity::Gateway { gateway_id, model_id, .. } => (gateway_id.clone(), model_id.clone()),
+        ModelIdentity::Native { model } => {
+            // `native:` is an explicit request for ChatGPT. A stale gateway header must not turn
+            // a GPT selection into a vendor request. A bare model with no prefix still uses the
+            // header for the Claude-era per-provider transport.
+            if selection.starts_with("native:") || header_gateway.is_none() {
                 parsed["model"] = Value::String(model.clone());
                 return forward_chatgpt(request, &parsed);
             }
-            ModelIdentity::Invalid(_) => {
+            (header_gateway.expect("checked above"), model.clone())
+        }
+        ModelIdentity::Invalid(_) => {
+            if let Some(gateway) = header_gateway {
+                (gateway, selection.clone())
+            } else {
                 let body = json!({"error":{
                     "message":"model_route_required: gateway model names need a provider route",
                     "type":"model_route_required"
@@ -1225,7 +1231,11 @@ fn forward_routed(mut request: tiny_http::Request) -> Result<(), String> {
     }
     if route.protocol == RouteProtocol::Antigravity {
         log::info!("bridge: routed model={selection} gateway={gateway} upstream=local-google-acp");
-        return crate::antigravity::respond_to_turn(APP_HANDLE.get(), request, &upstream_model, &parsed);
+        // The shared `/alwith/responses` route is reached by the local Codex engine; that engine's
+        // provider entry does not always carry the Antigravity bearer header. The route itself is
+        // the trust boundary here, while a direct call to the Antigravity endpoint still needs the
+        // exact token.
+        return crate::antigravity::respond_to_turn(APP_HANDLE.get(), request, &upstream_model, &parsed, true);
     }
     let dropped = strip_web_search_tools(&mut parsed);
     if dropped > 0 {
@@ -2934,6 +2944,41 @@ mod tests {
         unregister_route(gateway);
     }
     use super::*;
+
+    #[test]
+    fn header_routed_gateway_strips_the_internal_selection_for_upstream() {
+        let gateway = "header-probe";
+        let upstream = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let upstream_addr = upstream.server_addr().to_ip().unwrap();
+        register_router_route(gateway, &format!("http://{upstream_addr}/v1"), "probe-secret", false);
+        let relay = std::thread::spawn(move || {
+            let mut request = upstream.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+            let mut body = String::new();
+            request.as_reader().read_to_string(&mut body).unwrap();
+            let body: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(body["model"], "vendor/model");
+            request.respond(tiny_http::Response::from_string("ok").with_status_code(200)).unwrap();
+        });
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let address = server.server_addr().to_ip().unwrap();
+        let client = std::thread::spawn(move || {
+            reqwest::blocking::Client::new()
+                .post(format!("http://{address}/{gateway}/responses"))
+                .header("x-alwith-gateway", gateway)
+                .json(&serde_json::json!({
+                    "model": format!("gateway:{gateway}:vendor/model"),
+                    "input": []
+                }))
+                .send()
+                .unwrap()
+                .status()
+                .as_u16()
+        });
+        handle(server.recv_timeout(Duration::from_secs(5)).unwrap().unwrap()).unwrap();
+        assert_eq!(client.join().unwrap(), 200);
+        relay.join().unwrap();
+        unregister_router_route(gateway);
+    }
 
     #[test]
     fn a_thread_pinned_to_a_retired_provider_reaches_the_shared_router() {

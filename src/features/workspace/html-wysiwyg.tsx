@@ -57,8 +57,8 @@ import {
 } from "@/components/ui/dialog"
 
 import { Toolbar, ToolbarButton, type ToolbarItem } from "./components/Toolbar"
-import { WorkspacePreviewActionsContext } from "./context"
 import { writeConflictDraft } from "./conflict-draft"
+import { WorkspacePreviewActionsContext } from "./context"
 import { htmlEditBridgeScript } from "./html-edit-bridge"
 import { acceptFrameMessage, hostMessage, mintNonce, postToFrame } from "./html-edit-protocol"
 import type { HtmlPreviewHostControl } from "./html-preview"
@@ -556,9 +556,12 @@ function HtmlToolbar({
     })
   }
 
-  const runCommand = (command: WysiwygCommand): void => {
+  const runCommand = (command: WysiwygCommand, value?: string): void => {
     if (!editingRef.current || nonceRef.current === null) return
-    postToFrame(frame(), hostMessage({ type: "command", nonce: nonceRef.current, command }))
+    postToFrame(
+      frame(),
+      hostMessage({ type: "command", nonce: nonceRef.current, command, ...(value === undefined ? {} : { value }) })
+    )
     if (DELETION_COMMANDS.has(command)) {
       // Structural DOM deletion is not on the frame's undo stack: offer a one-shot restore.
       toast(options.labels.htmlDeleted, {
@@ -670,7 +673,7 @@ function HtmlToolbar({
   const editDisabled = blocked && !editing
   // HTML persists the draft with an explicit flush, so the mode button can honestly say 保存.
   // Markdown has its own controller Save path and keeps 完成 instead (see markdown-wysiwyg).
-  const editLabel = editing ? labels.saveHtml ?? labels.finishEditHtml : labels.editHtml
+  const editLabel = editing ? (labels.saveHtml ?? labels.finishEditHtml) : labels.editHtml
   // Leave edit mode without flushing the last buffer: debounced edits are already on disk.
   const cancelEditing = (): void => {
     if (nonceRef.current === null) return
@@ -726,7 +729,45 @@ function HtmlToolbar({
       disabled: disabled || (spec.requires !== undefined && !state[spec.requires]),
       separator: spec.separator,
       onClick: () => runCommand(spec.command)
-    }))
+    })),
+    {
+      key: "font-size",
+      separator: true,
+      disabled,
+      node: (
+        <select
+          className="alwith-wysiwyg-font-control"
+          aria-label={labels.fontSize ?? "Font size"}
+          title={labels.fontSize ?? "Font size"}
+          disabled={disabled}
+          defaultValue=""
+          onChange={(event) => runCommand("fontSize", event.currentTarget.value)}
+        >
+          <option value="" disabled>
+            {labels.fontSize ?? "Font size"}
+          </option>
+          <option value="12px">12 px</option>
+          <option value="14px">14 px</option>
+          <option value="16px">16 px</option>
+          <option value="20px">20 px</option>
+        </select>
+      )
+    },
+    {
+      key: "text-color",
+      disabled,
+      node: (
+        <input
+          className="alwith-wysiwyg-color-control"
+          type="color"
+          aria-label={labels.textColor ?? "Text color"}
+          title={labels.textColor ?? "Text color"}
+          disabled={disabled}
+          defaultValue="#d4d4d4"
+          onChange={(event) => runCommand("foreColor", event.currentTarget.value)}
+        />
+      )
+    }
   ]
   const slot = useContext(WorkspacePreviewActionsContext)?.target ?? null
   const toolbarItems = slot === null ? [...modeItems, ...formatItems] : formatItems
@@ -736,7 +777,9 @@ function HtmlToolbar({
       <Toolbar ariaLabel="HTML formatting" items={toolbarItems} editing={editing} />
       {slot !== null &&
         createPortal(
-          modeItems.map(({ key, separator: _separator, ...props }) => <ToolbarButton key={key} {...props} />),
+          modeItems.map(({ key, separator: _separator, ...props }) =>
+            "node" in props ? null : <ToolbarButton key={key} {...props} />
+          ),
           slot
         )}
       <Dialog open={conflict !== null} onOpenChange={(open) => !open && setConflict(null)}>

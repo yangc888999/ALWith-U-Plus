@@ -42,6 +42,16 @@ export const commands = {
    */
   readAutomationManifest: (args: { cwd: string; runId: string }): Promise<string> =>
     __t3Invoke<string>("read_automation_manifest", args),
+  /**
+   *  Lists the images the model produced for this run in `.alwith/automation/<runId>/`.
+   *
+   *  Unvalidated delivery has no result manifest, so the directory itself is the contract: every
+   *  regular PNG/JPEG/WebP inside it belongs to this run. The path is rebuilt here from the
+   *  workspace and the validated run id, links are ignored, and the same size limits as the manifest
+   *  path apply.
+   */
+  automationRunImages: (args: { cwd: string; runId: string }): Promise<string[]> =>
+    __t3Invoke<string[]>("automation_run_images", args),
   projectMemoryEnsure: (args: { root: string }): Promise<boolean> => __t3Invoke<boolean>("project_memory_ensure", args),
   projectMemoryAppend: (args: { root: string; block: string }): Promise<null> =>
     __t3Invoke<null>("project_memory_append", args),
@@ -120,8 +130,8 @@ export const commands = {
   antigravityStatus: (): Promise<AntigravityStatus_Serialize> =>
     __t3Invoke<AntigravityStatus_Serialize>("antigravity_status"),
   /**
-   *  Version of the ACP runtime that the next turn will use. The installed CLI updates on Google's
-   *  cadence; showing the bundled fallback's version after it has been replaced would mislead 关于.
+   *  The bundled ACP's version. This intentionally reports the stable runtime identity rather than
+   *  the raw build string: 关于 should show `agy_acp_server 1.5.2`, not a Google build changelist.
    */
   antigravityVersion: (): Promise<string> => __t3Invoke<string>("antigravity_version"),
   antigravityStart: (): Promise<null> => __t3Invoke<null>("antigravity_start"),
@@ -595,6 +605,15 @@ export const commands = {
       model: string | null
     } | null>("session_origin", args),
   /**
+   *  The model recorded by the first `turn_context` in a rollout.
+   *
+   *  A transcript whose later turns were switched across vendors may only be replayable on the
+   *  model that created it. The app uses this to open the same thread before switching it back to
+   *  the reader's current model.
+   */
+  sessionFirstModel: (args: { sessionId: string }): Promise<string | null> =>
+    __t3Invoke<string | null>("session_first_model", args),
+  /**
    *  Removes the `reasoning` items from a session's rollout so its history can be replayed by a
    *  different provider.
    *
@@ -607,16 +626,16 @@ export const commands = {
   repairSessionRollout: (args: { sessionId: string }): Promise<number> =>
     __t3Invoke<number>("repair_session_rollout", args),
   /**
-   *  Moves every thread written before the shared router onto it.
+   *  Moves every thread written before the shared router onto it, in place.
    *
-   *  A thread records the provider it was born on and codex refuses to resume it anywhere else; the
-   *  adapter's only remedy is restarting the whole app-server, which aborts whatever other chats are
-   *  streaming ("内核正在切换厂商，这次请求被打断了"). Rewriting the record once — rollout
-   *  `session_meta` plus the state DB row — lets those chats open on the router with no restart, so
-   *  switching between vendors stops costing someone else's turn.
+   *  A thread records the provider it was born on and codex refuses to resume it anywhere else. The
+   *  old remedy was forking the thread, which changed its id and added a sidebar row. Rewriting the
+   *  provider in both records keeps the same thread id, title and list position. Gateway models are
+   *  converted to routed slugs first so the shared provider can still identify their vendor.
    *
-   *  Runs before the runtime starts. The state DB is copied once to `state_5.sqlite.bak-router` and
-   *  each rollout keeps a `.jsonl.bak-router`; a missing or locked DB is a no-op, not a failure.
+   *  This runs synchronously from Tauri setup, before the Codex runtime can open the state DB. The
+   *  DB is copied once to `state_5.sqlite.bak-router` and each changed rollout keeps a
+   *  `.jsonl.bak-router`; a missing or locked DB is a no-op, not a failure.
    */
   migrateThreadsToRouter: (): Promise<RouterMigration> => __t3Invoke<RouterMigration>("migrate_threads_to_router"),
   onlineBiCredentialsSave: (args: {
@@ -905,6 +924,7 @@ export type CommandErrors = {
   automationPromptWrite: string
   automationPromptRead: string
   readAutomationManifest: string
+  automationRunImages: string
   projectMemoryEnsure: string
   projectMemoryAppend: string
   projectMemorySnapshot: string
@@ -1054,6 +1074,7 @@ export type CommandErrors = {
   pickRoleDocument: string
   skillDocumentRead: string
   sessionOrigin: string
+  sessionFirstModel: string
   repairSessionRollout: string
   migrateThreadsToRouter: string
   onlineBiCredentialsSave: string

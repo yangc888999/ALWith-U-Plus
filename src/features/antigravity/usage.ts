@@ -1,10 +1,26 @@
-type AntigravityLimit = {
+export type AntigravityLimit = {
   group: string | null
   label: string
   resetsAt: number | null
 } & ({ remainingPercent: number } | { remainingUnits: number })
 
 export type AntigravityUsage = { status: "ready"; limits: AntigravityLimit[] } | { status: "error" | "unavailable" }
+
+/**
+ * The ACP report can name a model family per limit. Collapse those headings into the two buckets
+ * Antigravity's own plan exposes: Gemini, and the Claude/GPT family. Unknown headings stay as-is.
+ */
+export function groupAntigravityLimits(limits: AntigravityLimit[]): Array<[string, AntigravityLimit[]]> {
+  const groups = new Map<string, AntigravityLimit[]>()
+  for (const limit of limits) {
+    const raw = (limit.group ?? "").trim()
+    const name = /gemini/i.test(raw) ? "Gemini" : /(claude|gpt)/i.test(raw) ? "GPT & Claude" : raw
+    const bucket = groups.get(name)
+    if (bucket === undefined) groups.set(name, [limit])
+    else bucket.push(limit)
+  }
+  return [...groups.entries()]
+}
 
 export function parseAntigravityUsage(report: string): AntigravityUsage {
   const [, section] = report.split(/^### Quota Limits\s*$/m, 2)

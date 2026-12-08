@@ -164,7 +164,8 @@
     "automationHint": "每个定时任务对应一条固定监控，历次运行结果和总结都累积在这条监控里",
     "automationShowAll": "显示其余 {{count}} 条",
     "automationRuns": "定时任务",
-    "account": "账户"
+    "account": "账户",
+    "foreground": "前台"
   },
   "newProject": {
     "title": "创建个人项目",
@@ -303,6 +304,7 @@
     "clearContextConfirm": "重新开始对话？新对话不会带入当前会话的消息。",
     "previewContext": "正在引用 {{name}}",
     "modelSwitched": "模型切换成功",
+    "modelSwitchFailed": "切换模型失败，请重试",
     "pendingModelBusy": "本轮还在收尾，切换会在它结束后自动生效。",
     "modelSwitchNotApplied": "引擎没有切换到 {{model}}。请确认当前模型后再发送。",
     "pendingModelFailed": "这个模型一直没能切过去：这条会话拒绝更换它。请新建一条会话后再选。",
@@ -703,7 +705,8 @@
     "modelFallbackApplied": "这条会话原来用的账号模型已失效，已自动切换到「{{to}}」。历史记录仍在，直接发送即可。",
     "modelFallbackManual": "自动切换模型没有成功。请在下方选择器里挑一个模型，再点一次发送；历史记录不会丢。",
     "orchestrationModelReplaced": "分工的{{role}}已经下线，已改用「{{to}}」。要继续用原模型，请先把它加回可用模型。",
-    "selectionComment": "评论"
+    "selectionComment": "评论",
+    "providerQuotaFallback": "{{from}} 额度已用尽，已切换到 {{to}}"
   },
   "composer": {
     "mode": "权限",
@@ -909,7 +912,7 @@
     "codexCli": "Codex CLI",
     "claude": "Claude",
     "claudeAdapterValue": "codex-acp-v2 {{version}}",
-    "antigravityAcp": "Antigravity ACP",
+    "antigravityAcp": "agy_acp_server",
     "licenses": "内置 OpenAI Codex CLI(Apache-2.0)与 codex-acp-v2(Apache-2.0)。与 OpenAI 无关联。",
     "editor": "编辑器",
     "voice": "语音",
@@ -1545,6 +1548,7 @@
     "columnDelete": "删除",
     "modelDefaultEffortAuto": "自动（按模型家族推断）",
     "removeModel": "删除模型",
+    "readOnlyModelManaged": "账号下发的模型不能删除，可改名、排序或禁用。",
     "builtInModelLocked": "内置模型不可移除",
     "cannotRemoveLastModel": "至少需保留一个模型，无法继续删除。",
     "modelsEmpty": "至少保留一个模型。",
@@ -1676,7 +1680,16 @@
     "saveButtonHint": "保存 API Key、接口地址与区域等配置（不会改动模型列表）",
     "companyDisplayName": "显示名称",
     "companyDisplayNameSave": "保存",
-    "companyDisplayNameSaved": "显示名称已保存"
+    "companyDisplayNameSaved": "显示名称已保存",
+    "antigravityConnected": "官方 ACP 已连接",
+    "antigravityModelsHint": "该账号可用模型 {{count}} 个。",
+    "antigravitySyncing": "正在更新 Antigravity 模型列表…",
+    "antigravitySynced": "Antigravity 模型列表已更新（{{count}} 个）",
+    "antigravitySyncTimeout": "读取 Antigravity 模型列表超时，请重试。",
+    "antigravitySyncUnavailable": "Antigravity 组件未安装或账号未登录。",
+    "antigravitySyncFailed": "更新 Antigravity 模型列表失败，请重试。",
+    "antigravityOverrideHint": "该账号下发的模型名称、上下文窗口和 Effort 档位由官方 ACP 管理。",
+    "companyModelManaged": "由公司统一管理"
   },
   "defaultModel": {
     "title": "默认会话模型",
@@ -2341,7 +2354,9 @@
     "markdownOverwriteDraft": "用本地草稿覆盖",
     "markdownKeepDraft": "继续保留草稿",
     "markdownDraftCopySaved": "草稿已保存",
-    "markdownDraftCopyFailed": "草稿保存失败"
+    "markdownDraftCopyFailed": "草稿保存失败",
+    "textColor": "字体颜色",
+    "expand": "展开"
   },
   "voice": {
     "configureKey": "请配置 API Key",
@@ -2640,7 +2655,8 @@
     "lookupUnavailable": "云盘暂时无法查询；正在网页中打开",
     "notLocal": "该文件不在本地，正在网页中打开",
     "blockConflictCopies": "拦截云盘冲突文件",
-    "blockConflictCopiesHint": "隐藏文件名里带「冲突副本」的条目，文件树和搜索都不再显示。只影响显示：文件本身、上传下载和别人的同步都不受影响，关掉开关就全部回来。"
+    "blockConflictCopiesHint": "隐藏文件名里带「冲突副本」的条目，文件树和搜索都不再显示。只影响显示：文件本身、上传下载和别人的同步都不受影响，关掉开关就全部回来。",
+    "confirmTitle": "确认操作"
   },
   "versionGuard": {
     "title": "防止旧版本覆盖本地文件",
@@ -3142,7 +3158,36 @@
     "larkAddTarget": "添加对象",
     "larkCliMissing": "这台机器还没装飞书 CLI，推送发不出去。装好之后重新打开这个窗口就生效。",
     "larkCliInstall": "去安装",
-    "larkOpenComponent": "打开组件页"
+    "larkOpenComponent": "打开组件页",
+    "lastRun": "上次：{{status}} · {{when}}",
+    "deleteConfirmWithRuns": "确定删除「{{name}}」？该任务的 {{count}} 条运行记录也会一起删除。",
+    "noMatch": "没有匹配的定时任务",
+    "noMatchHint": "换个关键词或清除筛选条件",
+    "clearFilters": "清除筛选",
+    "runStatusDeliveryFailed": "推送异常",
+    "runStatusAlertFailed": "告警未送达",
+    "runBriefDeliveryFailed": "生成完成，但飞书推送异常：{{reason}}",
+    "runBriefAlertFailed": "生成完成，但异常告警未送达本人",
+    "runScriptDelivered": "任务脚本已自行发送（应用没有投递回执）",
+    "runInconsistentDelivery": "记录不一致：本轮状态为失败，但已有群推送回执。请确认是否发生了部分推送。",
+    "larkDeliveryModeLabel": "发送方式",
+    "larkDeliveryApp": "由应用发送并验收",
+    "larkDeliveryAppHint": "运行结束后由应用读取成果、检查内容并发送到所选对象。",
+    "larkDeliveryScript": "由任务脚本自行发送",
+    "larkDeliveryScriptHint": "任务提示词自行调用飞书 CLI；应用只保留异常私聊，不验收、不代发。",
+    "larkScriptPath": "发送脚本路径",
+    "larkScriptPick": "选择脚本",
+    "larkScriptOpen": "打开",
+    "larkScriptPathPlaceholder": "留空则使用任务提示词作为发送脚本",
+    "larkScriptPathHint": "脚本接收任务提示词和本轮成果，自行决定发送内容；相对路径按任务工作区解析。",
+    "larkScriptFallback": "未指定脚本，将使用 {{path}}",
+    "larkScriptInlinePrompt": "提示词内联发送说明",
+    "larkScriptEditPrompt": "编辑提示词",
+    "larkScriptSendWarning": "脚本模式不会生成应用投递回执，也不会做成果验收；发送失败只通过异常私聊提醒。",
+    "larkValidate": "成果验收",
+    "larkValidateHint": "应用会检查结果清单、必含章节与图片后再发送。",
+    "larkValidateOffHint": "跳过成果验收，直接把本轮最后一条正文发送到飞书。",
+    "intervalValue": "{{minutes}} 分钟"
   },
   "support": {
     "larkTitle": "飞书 CLI",

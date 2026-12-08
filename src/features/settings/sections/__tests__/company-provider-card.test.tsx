@@ -77,6 +77,17 @@ test("a signed-in company account lists the models it issued and keeps effort ed
   expect(view.queryByTestId("company-model-display-name")).toBeNull()
 })
 
+test("the company model table uses the shared layout with a filter and locked actions", async () => {
+  const view = render(<CompanyProviderCard provider={provider} />)
+  await waitFor(() => expect(view.getByTestId("company-provider-state").textContent).toBe("provider.companySignedInAs"))
+  expect(view.getByPlaceholderText("provider.filterPlaceholder")).toBeTruthy()
+  expect(view.getByText("provider.showCount")).toBeTruthy()
+  expect(view.getByText("provider.columnName")).toBeTruthy()
+  expect(view.getAllByRole("button", { name: "provider.companyModelManaged" }).length).toBeGreaterThan(0)
+  fireEvent.change(view.getByPlaceholderText("provider.filterPlaceholder"), { target: { value: "no-such-model" } })
+  expect(view.getByText("provider.noMatches")).toBeTruthy()
+})
+
 test("a fresh gateway login reads as signed in even while the account service still says expired", async () => {
   // The regression this pins: the record lags every gateway login, so consulting it as a second
   // opinion vetoed a session the native layer had renewed seconds earlier — 未登录 with working

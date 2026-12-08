@@ -30,7 +30,6 @@ import { useStartupSilent, useStartupStalled } from "@/lib/use-startup-silent"
 import { cn } from "@/lib/utils"
 
 import { ChatActionsMenu } from "./chat-actions-menu"
-import { focusComposer, SelectionMenu } from "./selection-menu"
 import { ChatMemoryButton } from "./chat-edge-actions"
 import { ChatHeader } from "./chat-header"
 import { ChatHostProvider } from "./chat-host"
@@ -39,6 +38,7 @@ import { ModelEntry } from "./composer/model-entry"
 import { selectSessionModel } from "./composer/select-session-model"
 import { FilePreviewModal } from "./dialogs/file-preview-modal"
 import { chooseFolder, DraftProjectPicker } from "./draft-project-picker"
+import { focusComposer, SelectionMenu } from "./selection-menu"
 import { greetingKey, greetingPeriod, welcomeName, welcomeSubtitleKey } from "./welcome-greeting"
 import { recentProjectsFrom } from "./welcome-projects"
 
@@ -156,7 +156,7 @@ export function DraftChat({
   // Temporary chats live in the quick-chat folder: no project may be picked from here.
   const [preparing, setPreparing] = useState(true)
   const [error, setError] = useState<unknown>(null)
-  const displayDirectory = error === null ? cwd ?? session?.cwd ?? null : session?.cwd ?? cwd
+  const displayDirectory = error === null ? (cwd ?? session?.cwd ?? null) : (session?.cwd ?? cwd)
   const temporaryChat = isTemporaryChatDir(session?.cwd ?? cwd)
   const workProjectSelected = !temporaryChat
   const [surface, setSurface] = useState<"chat" | "work">(startSurface)
@@ -200,10 +200,7 @@ export function DraftChat({
       mounted.current = false
     }
   }, [])
-  const projects = useMemo(
-    () => recentProjectsFrom(sessionRows, Infinity, isTemporaryChatDir),
-    [sessionRows]
-  )
+  const projects = useMemo(() => recentProjectsFrom(sessionRows, Infinity, isTemporaryChatDir), [sessionRows])
   const recentProjects = useMemo(() => projects.map((project) => project.cwd), [projects])
   const recentProjectItems = projects.slice(0, 4)
   const profile = useDisplayProfile()
@@ -246,10 +243,7 @@ export function DraftChat({
     const pending = (async (): Promise<string | null> => {
       // Path normalization and the engine connection are independent; awaiting them serially
       // added their latencies to every new chat before a session row could appear.
-      const [directory] = await Promise.all([
-        invoke<string>("draft_directory", { cwd }),
-        client.connect()
-      ])
+      const [directory] = await Promise.all([invoke<string>("draft_directory", { cwd }), client.connect()])
       if (!active) return null
       const current = currentId.current
       // Normalizing the default directory may rerun this effect after the first
@@ -296,9 +290,12 @@ export function DraftChat({
           if (Date.now() < recoveryDeadline.current) {
             const count = ++startupRecoveryAttempts.current
             setPreparing(true)
-            window.setTimeout(() => {
-              if (active) setAttempt((value) => value + 1)
-            }, Math.min(250 * 2 ** Math.min(count - 1, 4), 1200))
+            window.setTimeout(
+              () => {
+                if (active) setAttempt((value) => value + 1)
+              },
+              Math.min(250 * 2 ** Math.min(count - 1, 4), 1200)
+            )
             return
           }
         }
@@ -384,11 +381,7 @@ export function DraftChat({
           <ChatMemoryButton
             className="ms-auto"
             sessionId={id ?? DRAFT_SESSION_ID}
-            onSend={
-              error === null && connection === "ready"
-                ? (text) => send([{ type: "text", text }])
-                : undefined
-            }
+            onSend={error === null && connection === "ready" ? (text) => send([{ type: "text", text }]) : undefined}
           />
         )}
       </div>
@@ -444,7 +437,7 @@ export function DraftChat({
                       role="tab"
                       aria-selected={surface === mode}
                       className={cn(
-                        "inline-flex h-10 w-full items-center justify-center rounded-full text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        "inline-flex h-10 w-full items-center justify-center rounded-full text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                         surface === mode
                           ? "bg-background text-foreground shadow-sm ring-1 ring-border/70"
                           : "text-muted-foreground hover:text-foreground"
@@ -487,18 +480,11 @@ export function DraftChat({
                     failure={error}
                     connected={connection === "ready"}
                     onChange={(value) => {
-                      // A conversation that already started keeps its stream: park the choice for the
-                      // next turn instead of re-preparing a draft, which would swap the surface out
-                      // from under a running first turn. `null` is the picker's "native default" and
-                      // only ever comes from the pre-session picker, which has no config option to write.
-                      const started =
-                        session !== null &&
-                        value !== null &&
-                        (session.items.length > 0 ||
-                          session.state !== "idle" ||
-                          client.state.runStates[session.id]?.state === "running" ||
-                          client.state.draftSessions[session.id] === undefined)
-                      if (started) {
+                      // A prepared draft already owns a real ACP session. Changing its model must
+                      // write that session's config in place; re-preparing would create another
+                      // draft id and make a model switch look like a new conversation. `null` is
+                      // the pre-session picker's native default and has no config option to write.
+                      if (session !== null && value !== null) {
                         void selectSessionModel(session.id, value)
                         return
                       }
@@ -511,12 +497,7 @@ export function DraftChat({
                     }}
                   />
                 }
-                disabled={
-                  session === null ||
-                  preparing ||
-                  error !== null ||
-                  connection !== "ready"
-                }
+                disabled={session === null || preparing || error !== null || connection !== "ready"}
                 onSubmit={runOperation ? (prompt, accept) => runOperation(() => send(prompt, accept)) : send}
                 onHandOff={onVoiceHandoff}
               />
@@ -524,12 +505,18 @@ export function DraftChat({
             {/* 启动静默期（引擎还没 ready）里只说「正在启动」：这段时间的失败是冷启动 / config 自愈的
                 过程态，红卡一闪再消失就是用户说的"启动就报错"。静默窗结束仍失败才走下面的错误卡。 */}
             {stalled && (
-              <div className="mt-3 flex w-full max-w-3xl justify-center px-2 text-xs text-muted-foreground" role="status">
+              <div
+                className="mt-3 flex w-full max-w-3xl justify-center px-2 text-xs text-muted-foreground"
+                role="status"
+              >
                 {t("connection.connecting")}
               </div>
             )}
             {!silent && !preparing && (error !== null || connection !== "ready") && (
-              <div className="mt-3 flex w-full max-w-3xl flex-wrap items-center justify-center gap-2 px-2 text-sm" role="status">
+              <div
+                className="mt-3 flex w-full max-w-3xl flex-wrap items-center justify-center gap-2 px-2 text-sm"
+                role="status"
+              >
                 <span>{error !== null ? describeError(error) : t("connection.disconnected")}</span>
                 <Button
                   variant="outline"
@@ -569,7 +556,7 @@ export function DraftChat({
                     <button
                       key={item.cwd}
                       type="button"
-                      className="group flex min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-background/45 px-3 py-2.5 text-left transition-colors hover:border-border hover:bg-muted/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="group flex min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-background/45 px-3 py-2.5 text-left transition-colors hover:border-border hover:bg-muted/55 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                       title={item.cwd}
                       onClick={() => {
                         if (onOpenProject !== undefined) {

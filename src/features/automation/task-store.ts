@@ -219,6 +219,9 @@ function coerceTask(raw: unknown): ScheduledTask | null {
     effort: typeof value.effort === "string" ? value.effort : "",
     fastMode: value.fastMode === true,
     larkNotify: value.larkNotify === true,
+    larkScriptSend: value.larkScriptSend === true,
+    larkValidate: value.larkValidate !== false,
+    larkScriptPath: typeof value.larkScriptPath === "string" ? value.larkScriptPath : "",
     larkTargets: coerceTargets(value.larkTargets),
     larkMessageFormat: isLarkMessageFormat(value.larkMessageFormat) ? value.larkMessageFormat : "markdown",
     // 旧快照（没有 monitorSessionId 字段）里的任务默认存的是 user，而普通 CLI 登录不含
@@ -279,6 +282,7 @@ function coerceRun(raw: unknown): RunRecord | null {
     sessionId: typeof value.sessionId === "string" ? value.sessionId : null,
     error: typeof value.error === "string" ? value.error : null,
     needsAuth: value.needsAuth === true,
+    scriptDelivered: value.scriptDelivered === true,
     deliveries,
     imagePaths: Array.isArray(value.imagePaths)
       ? value.imagePaths.filter((path): path is string => typeof path === "string")
@@ -718,7 +722,8 @@ export function startAutomationRun(request: AutomationRunRequest): RunRecord {
     status: "running",
     summary: "",
     sessionId: null,
-    error: null
+    error: null,
+    ...(request.larkScriptSend === true ? { scriptDelivered: true } : {})
   }
   commit({
     ...snapshot,

@@ -4,7 +4,7 @@
 
 import { isTauri } from "@tauri-apps/api/core"
 import { open as openDialog } from "@tauri-apps/plugin-dialog"
-import { CircleAlertIcon, FileTextIcon, FolderOpenIcon, LockIcon, ShieldCheckIcon } from "lucide-react"
+import { CheckIcon, CircleAlertIcon, FileTextIcon, FolderOpenIcon, LockIcon, ShieldCheckIcon } from "lucide-react"
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -63,6 +63,9 @@ export const DEFAULT_TASK_DRAFT: TaskDraft = {
   effort: "",
   fastMode: false,
   larkNotify: false,
+  larkScriptSend: false,
+  larkValidate: true,
+  larkScriptPath: "",
   larkTargets: [],
   larkMessageFormat: "markdown",
   larkIdentity: "bot",
@@ -132,6 +135,9 @@ function draftFromTask(task: ScheduledTask | null): TaskDraft {
     effort: task.effort,
     fastMode: task.fastMode,
     larkNotify: task.larkNotify,
+    larkScriptSend: task.larkScriptSend === true,
+    larkValidate: task.larkValidate !== false,
+    larkScriptPath: task.larkScriptPath ?? "",
     larkTargets: task.larkTargets,
     larkMessageFormat: task.larkMessageFormat ?? "markdown",
     larkIdentity: task.larkIdentity,
@@ -273,36 +279,39 @@ export function NewTaskDialog({
     }
   }, [open, form.promptFile, task?.prompt])
 
-  const persistPrompt = useCallback(async (cwd: string, path: string, content: string): Promise<boolean> => {
-    if (!isTauri() || path === "") return true
-    if (content.trim() === "") {
-      setPromptSaveState("error")
-      setPromptSaveError(t("automation.promptFileEmpty"))
-      return false
-    }
-    const sequence = ++promptSaveSequence.current
-    setPromptSaveState("saving")
-    setPromptSaveError(null)
-    const write = promptSaveChain.current.then(() => commands.automationPromptWrite({ cwd, path, content }))
-    promptSaveChain.current = write.then(
-      () => undefined,
-      () => undefined
-    )
-    try {
-      await write
-      if (sequence === promptSaveSequence.current) {
-        savedPrompt.current = content
-        setPromptSaveState(promptPreviewRef.current === content ? "saved" : "dirty")
-      }
-      return true
-    } catch (cause) {
-      if (sequence === promptSaveSequence.current) {
+  const persistPrompt = useCallback(
+    async (cwd: string, path: string, content: string): Promise<boolean> => {
+      if (!isTauri() || path === "") return true
+      if (content.trim() === "") {
         setPromptSaveState("error")
-        setPromptSaveError(t("automation.promptFileSaveFailed", { message: describeError(cause) }))
+        setPromptSaveError(t("automation.promptFileEmpty"))
+        return false
       }
-      return false
-    }
-  }, [t])
+      const sequence = ++promptSaveSequence.current
+      setPromptSaveState("saving")
+      setPromptSaveError(null)
+      const write = promptSaveChain.current.then(() => commands.automationPromptWrite({ cwd, path, content }))
+      promptSaveChain.current = write.then(
+        () => undefined,
+        () => undefined
+      )
+      try {
+        await write
+        if (sequence === promptSaveSequence.current) {
+          savedPrompt.current = content
+          setPromptSaveState(promptPreviewRef.current === content ? "saved" : "dirty")
+        }
+        return true
+      } catch (cause) {
+        if (sequence === promptSaveSequence.current) {
+          setPromptSaveState("error")
+          setPromptSaveError(t("automation.promptFileSaveFailed", { message: describeError(cause) }))
+        }
+        return false
+      }
+    },
+    [t]
+  )
 
   // Editing the preview writes through to the Markdown file. The task keeps a path, so this is the
   // same file every run will read; a short debounce avoids one disk write per keystroke.
@@ -417,7 +426,8 @@ export function NewTaskDialog({
   const effortDisabled = !pinned || effortOptions.length === 0
   // Keep the submit button clickable when the folder or prompt file is missing: pressing it opens
   // the required-field reminder instead of leaving the reader with a dead disabled button.
-  const canSubmit = form.name.trim() !== "" && (!form.larkNotify || form.larkTargets.length > 0)
+  const canSubmit =
+    form.name.trim() !== "" && (!form.larkNotify || form.larkScriptSend === true || form.larkTargets.length > 0)
   const workspaceLocked = (executed || task?.folderLocked === true) && form.cwd.trim() !== ""
   const promptFileName = relativePromptPath(form.promptFile, form.cwd)
   const promptEditorHint =
@@ -442,6 +452,33 @@ export function NewTaskDialog({
       : reminder === "prompt"
         ? t("automation.promptFileRequiredDesc")
         : t("automation.promptFileUnreadableDesc")
+
+  /** Script mode only needs the path for display and editing; execution still follows the prompt. */
+  const pickScript = async (): Promise<void> => {
+    if (!isTauri()) return
+    try {
+      const picked = await openDialog({
+        multiple: false,
+        directory: false,
+        defaultPath: (form.larkScriptPath ?? "").trim() || form.cwd.trim() || undefined
+      })
+      if (typeof picked === "string" && picked !== "") patch({ larkScriptPath: picked })
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
+    }
+  }
+  const openScript = (): void => {
+    const path = (form.larkScriptPath ?? "").trim()
+    if (path === "") return
+    void openExternal(path).catch((error: unknown) =>
+      toast.error(error instanceof Error ? error.message : String(error))
+    )
+  }
+  const focusPrompt = (): void => {
+    const editor = document.getElementById("automation-prompt-file")
+    editor?.scrollIntoView({ block: "center", behavior: "smooth" })
+    window.setTimeout(() => editor?.focus(), 250)
+  }
 
   /** Pick the working directory through the OS dialog: hand-typed absolute paths are easy to get
    *  wrong and cannot be validated without touching the filesystem. */
@@ -833,243 +870,372 @@ export function NewTaskDialog({
             </FormSection>
 
             <FormSection title={t("automation.sectionDelivery")} description={t("automation.sectionAdvancedHint")}>
-              <div className="rounded-lg border border-border/60 bg-muted/20 px-4 py-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <span className="text-sm font-medium text-foreground">{t("automation.fieldLark")}</span>
-                    <p className="mt-0.5 text-xs leading-4 text-muted-foreground">{t("automation.larkOffHint")}</p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <span className="text-[11px] text-muted-foreground">{t("automation.larkBroadcast")}</span>
-                    <Switch
-                      id="automation-lark-push"
-                      checked={form.larkNotify}
-                      // 没装 CLI 只锁「开」这个方向：老任务本来就开着推送，必须留一条关掉的路。
-                      disabled={cliAvailable === false && !form.larkNotify}
-                      onCheckedChange={(checked) => patch({ larkNotify: checked })}
-                      aria-label={t("automation.larkBroadcast")}
-                    />
-                  </div>
-                </div>
-                {/* 没装 CLI：这条链路根本走不通。给一句实话 + 一个直接跳到组件安装页的入口，
-                  而不是让人对着一个永远发不出去的开关猜（2026-11-08）。 */}
-                {cliAvailable === false && (
-                  <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md bg-amber-500/10 px-3 py-2">
-                    <p className="min-w-0 flex-1 text-[11px] leading-4 text-amber-600">
-                      {t("automation.larkCliMissing")}
-                    </p>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-6 shrink-0 bg-background px-2 text-[11px]"
-                      onClick={() => onOpenExtensions?.()}
-                    >
-                      {t("automation.larkCliInstall")}
-                    </Button>
-                  </div>
-                )}
-                {form.larkNotify && (
-                  <div className="mt-3 space-y-3 border-t border-border/50 pt-3">
-                    <div className="space-y-3 rounded-lg border border-border/60 bg-muted/20 p-3">
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <ControlField
-                          label={t("automation.larkDeliveryMode")}
-                          htmlFor="automation-lark-delivery-mode"
-                          hint={t(
-                            form.larkDeliveryMode === "artifact"
-                              ? "automation.larkDeliveryArtifactHint"
-                              : "automation.larkDeliverySummaryHint"
-                          )}
-                        >
-                          <select
-                            id="automation-lark-delivery-mode"
-                            className={selectClass}
-                            value={form.larkDeliveryMode ?? "summary"}
-                            onChange={(event) =>
-                              patch({ larkDeliveryMode: event.target.value === "artifact" ? "artifact" : "summary" })
-                            }
-                          >
-                            <option value="artifact">{t("automation.larkDeliveryArtifact")}</option>
-                            <option value="summary">{t("automation.larkDeliverySummary")}</option>
-                          </select>
-                        </ControlField>
-                        <ControlField
-                          label={t("automation.fieldLarkFormat")}
-                          htmlFor="automation-lark-format"
-                          hint={t(
-                            form.larkMessageFormat === "text"
-                              ? "automation.larkFormatTextHint"
-                              : "automation.larkFormatHint"
-                          )}
-                        >
-                          <select
-                            id="automation-lark-format"
-                            className={selectClass}
-                            value={form.larkMessageFormat ?? "markdown"}
-                            onChange={(event) =>
-                              patch({ larkMessageFormat: event.target.value === "text" ? "text" : "markdown" })
-                            }
-                          >
-                            <option value="markdown">{t("automation.larkFormatMarkdown")}</option>
-                            <option value="text">{t("automation.larkFormatText")}</option>
-                          </select>
-                        </ControlField>
-                      </div>
-                      <p className="text-[11px] leading-4 text-muted-foreground">
-                        {t("automation.deliveryChoiceIndependent")}
-                      </p>
-                    </div>
-                    {form.larkDeliveryMode === "artifact" && (
-                      <div className="rounded-md border border-border/50 bg-background/40 p-3">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <label
-                              htmlFor="automation-lark-require-images"
-                              className="text-xs font-medium text-foreground"
-                            >
-                              {t("automation.larkRequireImages")}
-                            </label>
-                            <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
-                              {t("automation.larkRequireImagesHint")}
-                            </p>
-                          </div>
-                          <Switch
-                            id="automation-lark-require-images"
-                            checked={form.larkRequireImages ?? false}
-                            onCheckedChange={(checked) => patch({ larkRequireImages: checked })}
-                            aria-label={t("automation.larkRequireImages")}
-                          />
-                        </div>
-                      </div>
+              <div className="space-y-2">
+                <span className="text-xs font-medium text-foreground/80">{t("automation.larkDeliveryModeLabel")}</span>
+                <div
+                  role="radiogroup"
+                  aria-label={t("automation.larkDeliveryModeLabel")}
+                  className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={form.larkScriptSend !== true}
+                    onClick={() => patch({ larkScriptSend: false })}
+                    className={cn(
+                      "rounded-lg border px-3 py-2.5 text-start transition-colors",
+                      form.larkScriptSend !== true
+                        ? "border-primary/50 bg-primary/10"
+                        : "border-border/60 hover:bg-muted/40"
                     )}
-                    <ControlField
-                      label={t("automation.larkRequiredSections")}
-                      htmlFor="automation-lark-required-sections"
-                      hint={t("automation.larkRequiredSectionsHint")}
-                    >
-                      <Textarea
-                        id="automation-lark-required-sections"
-                        aria-label={t("automation.larkRequiredSections")}
-                        className="min-h-20 resize-y"
-                        value={form.larkRequiredSections ?? ""}
-                        onChange={(event) => patch({ larkRequiredSections: event.target.value })}
+                  >
+                    <span className="flex items-center justify-between gap-2 text-sm font-medium">
+                      {t("automation.larkDeliveryApp")}
+                      {form.larkScriptSend !== true && <CheckIcon className="size-4 text-primary" />}
+                    </span>
+                    <span className="mt-0.5 block text-[11px] leading-4 text-muted-foreground">
+                      {t("automation.larkDeliveryAppHint")}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={form.larkScriptSend === true}
+                    onClick={() => patch({ larkScriptSend: true })}
+                    className={cn(
+                      "rounded-lg border px-3 py-2.5 text-start transition-colors",
+                      form.larkScriptSend === true
+                        ? "border-primary/50 bg-primary/10"
+                        : "border-border/60 hover:bg-muted/40"
+                    )}
+                  >
+                    <span className="flex items-center justify-between gap-2 text-sm font-medium">
+                      {t("automation.larkDeliveryScript")}
+                      {form.larkScriptSend === true && <CheckIcon className="size-4 text-primary" />}
+                    </span>
+                    <span className="mt-0.5 block text-[11px] leading-4 text-muted-foreground">
+                      {t("automation.larkDeliveryScriptHint")}
+                    </span>
+                  </button>
+                </div>
+              </div>
+              {form.larkScriptSend === true && (
+                <div className="space-y-3 rounded-lg border border-border/60 bg-muted/20 px-4 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-medium text-foreground">{t("automation.larkScriptPath")}</span>
+                    <div className="flex items-center gap-2">
+                      <Button type="button" variant="outline" size="sm" onClick={() => void pickScript()}>
+                        {t("automation.larkScriptPick")}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={(form.larkScriptPath ?? "").trim() === ""}
+                        onClick={openScript}
+                      >
+                        {t("automation.larkScriptOpen")}
+                      </Button>
+                    </div>
+                  </div>
+                  <Input
+                    value={form.larkScriptPath ?? ""}
+                    onChange={(event) => patch({ larkScriptPath: event.target.value })}
+                    placeholder={t("automation.larkScriptPathPlaceholder")}
+                    aria-label={t("automation.larkScriptPath")}
+                    spellCheck={false}
+                  />
+                  <p className="text-[11px] leading-4 text-muted-foreground">{t("automation.larkScriptPathHint")}</p>
+                  {(form.larkScriptPath ?? "").trim() === "" && (
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] leading-4 text-muted-foreground">
+                      <span className="min-w-0 flex-1">
+                        {t("automation.larkScriptFallback", {
+                          path: form.promptFile.trim() || t("automation.larkScriptInlinePrompt")
+                        })}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="link"
+                        size="sm"
+                        className="h-auto p-0 text-[11px]"
+                        onClick={focusPrompt}
+                      >
+                        {t("automation.larkScriptEditPrompt")}
+                      </Button>
+                    </div>
+                  )}
+                  <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] leading-4 text-amber-700 dark:text-amber-300">
+                    {t("automation.larkScriptSendWarning")}
+                  </p>
+                </div>
+              )}
+              {!form.larkScriptSend && (
+                <div className="rounded-lg border border-border/60 bg-muted/20 px-4 py-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <span className="text-sm font-medium text-foreground">{t("automation.fieldLark")}</span>
+                      <p className="mt-0.5 text-xs leading-4 text-muted-foreground">{t("automation.larkOffHint")}</p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="text-[11px] text-muted-foreground">{t("automation.larkBroadcast")}</span>
+                      <Switch
+                        id="automation-lark-push"
+                        checked={form.larkNotify}
+                        // 没装 CLI 只锁「开」这个方向：老任务本来就开着推送，必须留一条关掉的路。
+                        disabled={cliAvailable === false && !form.larkNotify}
+                        onCheckedChange={(checked) => patch({ larkNotify: checked })}
+                        aria-label={t("automation.larkBroadcast")}
                       />
-                    </ControlField>
-                    <p className="text-[11px] leading-4 text-muted-foreground">{t("automation.larkSafetyHint")}</p>
-                    {/* 读不到本人不是错误：机器人身份发群聊根本不需要本人登录。所以只在
+                    </div>
+                  </div>
+                  {form.larkNotify && (
+                    <div className="mt-3 flex items-start justify-between gap-3 rounded-md border border-border/50 bg-background/40 px-3 py-2">
+                      <div className="min-w-0">
+                        <span className="text-xs font-medium text-foreground">{t("automation.larkValidate")}</span>
+                        <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+                          {t("automation.larkValidateHint")}
+                        </p>
+                      </div>
+                      <Switch
+                        checked={form.larkValidate !== false}
+                        onCheckedChange={(checked) => patch({ larkValidate: checked })}
+                        aria-label={t("automation.larkValidate")}
+                      />
+                    </div>
+                  )}
+                  {/* 没装 CLI：这条链路根本走不通。给一句实话 + 一个直接跳到组件安装页的入口，
+                  而不是让人对着一个永远发不出去的开关猜（2026-11-08）。 */}
+                  {cliAvailable === false && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md bg-amber-500/10 px-3 py-2">
+                      <p className="min-w-0 flex-1 text-[11px] leading-4 text-amber-600">
+                        {t("automation.larkCliMissing")}
+                      </p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-6 shrink-0 bg-background px-2 text-[11px]"
+                        onClick={() => onOpenExtensions?.()}
+                      >
+                        {t("automation.larkCliInstall")}
+                      </Button>
+                    </div>
+                  )}
+                  {form.larkNotify && (
+                    <div className="mt-3 space-y-3 border-t border-border/50 pt-3">
+                      <div className="space-y-3 rounded-lg border border-border/60 bg-muted/20 p-3">
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <ControlField
+                            label={t("automation.larkDeliveryMode")}
+                            htmlFor="automation-lark-delivery-mode"
+                            hint={t(
+                              form.larkDeliveryMode === "artifact"
+                                ? "automation.larkDeliveryArtifactHint"
+                                : "automation.larkDeliverySummaryHint"
+                            )}
+                          >
+                            <select
+                              id="automation-lark-delivery-mode"
+                              className={selectClass}
+                              value={form.larkDeliveryMode ?? "summary"}
+                              onChange={(event) =>
+                                patch({ larkDeliveryMode: event.target.value === "artifact" ? "artifact" : "summary" })
+                              }
+                            >
+                              <option value="artifact">{t("automation.larkDeliveryArtifact")}</option>
+                              <option value="summary">{t("automation.larkDeliverySummary")}</option>
+                            </select>
+                          </ControlField>
+                          <ControlField
+                            label={t("automation.fieldLarkFormat")}
+                            htmlFor="automation-lark-format"
+                            hint={t(
+                              form.larkMessageFormat === "text"
+                                ? "automation.larkFormatTextHint"
+                                : "automation.larkFormatHint"
+                            )}
+                          >
+                            <select
+                              id="automation-lark-format"
+                              className={selectClass}
+                              value={form.larkMessageFormat ?? "markdown"}
+                              onChange={(event) =>
+                                patch({ larkMessageFormat: event.target.value === "text" ? "text" : "markdown" })
+                              }
+                            >
+                              <option value="markdown">{t("automation.larkFormatMarkdown")}</option>
+                              <option value="text">{t("automation.larkFormatText")}</option>
+                            </select>
+                          </ControlField>
+                        </div>
+                        <p className="text-[11px] leading-4 text-muted-foreground">
+                          {t("automation.deliveryChoiceIndependent")}
+                        </p>
+                      </div>
+                      {form.larkValidate !== false && form.larkDeliveryMode === "artifact" && (
+                        <div className="rounded-md border border-border/50 bg-background/40 p-3">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <label
+                                htmlFor="automation-lark-require-images"
+                                className="text-xs font-medium text-foreground"
+                              >
+                                {t("automation.larkRequireImages")}
+                              </label>
+                              <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+                                {t("automation.larkRequireImagesHint")}
+                              </p>
+                            </div>
+                            <Switch
+                              id="automation-lark-require-images"
+                              checked={form.larkRequireImages ?? false}
+                              onCheckedChange={(checked) => patch({ larkRequireImages: checked })}
+                              aria-label={t("automation.larkRequireImages")}
+                            />
+                          </div>
+                        </div>
+                      )}
+                      {form.larkValidate !== false && (
+                        <ControlField
+                          label={t("automation.larkRequiredSections")}
+                          htmlFor="automation-lark-required-sections"
+                          hint={t("automation.larkRequiredSectionsHint")}
+                        >
+                          <Textarea
+                            id="automation-lark-required-sections"
+                            aria-label={t("automation.larkRequiredSections")}
+                            className="min-h-20 resize-y"
+                            value={form.larkRequiredSections ?? ""}
+                            onChange={(event) => patch({ larkRequiredSections: event.target.value })}
+                          />
+                        </ControlField>
+                      )}
+                      <p className="text-[11px] leading-4 text-muted-foreground">{t("automation.larkSafetyHint")}</p>
+                      {form.larkValidate === false && (
+                        <p className="text-[11px] leading-4 text-muted-foreground">
+                          {t("automation.larkValidateOffHint")}
+                        </p>
+                      )}
+                      {/* 读不到本人不是错误：机器人身份发群聊根本不需要本人登录。所以只在
                       「检查完了 + 没本人 + 一个收件人都没加」时给一句低调提示，不用黄色告警；
                       装好了 CLI 只是没登录时，顺手给个去组件页登录的入口。 */}
-                    {authChecked && selfTarget === null && form.larkTargets.length === 0 && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="min-w-0 flex-1 text-[11px] leading-4 text-muted-foreground">
-                          {t("automation.larkAuthMissing")}
-                        </p>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="h-6 shrink-0 px-2 text-[11px]"
-                          onClick={() => onOpenExtensions?.()}
+                      {authChecked && selfTarget === null && form.larkTargets.length === 0 && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="min-w-0 flex-1 text-[11px] leading-4 text-muted-foreground">
+                            {t("automation.larkAuthMissing")}
+                          </p>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-6 shrink-0 px-2 text-[11px]"
+                            onClick={() => onOpenExtensions?.()}
+                          >
+                            {t("automation.larkOpenComponent")}
+                          </Button>
+                        </div>
+                      )}
+                      <div className="space-y-2">
+                        <span className="text-xs font-medium text-foreground/80">
+                          {t("automation.fieldLarkIdentity")}
+                        </span>
+                        <div
+                          role="group"
+                          aria-label={t("automation.fieldLarkIdentity")}
+                          className="overflow-hidden rounded-md border border-input bg-background/60 dark:bg-input/20"
                         >
-                          {t("automation.larkOpenComponent")}
-                        </Button>
-                      </div>
-                    )}
-                    <div className="space-y-2">
-                      <span className="text-xs font-medium text-foreground/80">
-                        {t("automation.fieldLarkIdentity")}
-                      </span>
-                      <div
-                        role="group"
-                        aria-label={t("automation.fieldLarkIdentity")}
-                        className="overflow-hidden rounded-md border border-input bg-background/60 dark:bg-input/20"
-                      >
-                        <div className="flex items-center justify-between gap-3 px-3 py-2">
-                          <span className="text-xs font-medium text-foreground">{t("automation.larkIdentityBot")}</span>
-                          <Switch
-                            checked={form.larkIdentity === "bot"}
-                            onCheckedChange={(checked) => {
-                              if (checked) patch({ larkIdentity: "bot" })
-                            }}
-                            aria-label={t("automation.larkIdentityBot")}
-                          />
-                        </div>
-                        <div className="flex items-center justify-between gap-3 border-t border-border/50 px-3 py-2">
-                          <span className="flex min-w-0 items-center gap-1.5">
+                          <div className="flex items-center justify-between gap-3 px-3 py-2">
                             <span className="text-xs font-medium text-foreground">
-                              {t("automation.larkIdentityUser")}
+                              {t("automation.larkIdentityBot")}
                             </span>
-                            <Tooltip>
-                              <TooltipTrigger
-                                render={
-                                  <button
-                                    type="button"
-                                    aria-label={t("automation.larkUserPermissionHint")}
-                                    className="flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
-                                  >
-                                    <CircleAlertIcon className="size-3.5" aria-hidden="true" />
-                                  </button>
+                            <Switch
+                              checked={form.larkIdentity === "bot"}
+                              onCheckedChange={(checked) => {
+                                if (checked) patch({ larkIdentity: "bot" })
+                              }}
+                              aria-label={t("automation.larkIdentityBot")}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between gap-3 border-t border-border/50 px-3 py-2">
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <span className="text-xs font-medium text-foreground">
+                                {t("automation.larkIdentityUser")}
+                              </span>
+                              <Tooltip>
+                                <TooltipTrigger
+                                  render={
+                                    <button
+                                      type="button"
+                                      aria-label={t("automation.larkUserPermissionHint")}
+                                      className="flex size-4 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
+                                    >
+                                      <CircleAlertIcon className="size-3.5" aria-hidden="true" />
+                                    </button>
+                                  }
+                                />
+                                <TooltipContent className="max-w-64 text-balance">
+                                  {t("automation.larkUserPermissionHint")}
+                                </TooltipContent>
+                              </Tooltip>
+                            </span>
+                            <Switch
+                              checked={form.larkIdentity === "user"}
+                              disabled={cliAvailable === false}
+                              onCheckedChange={(checked) => {
+                                if (!checked) {
+                                  patch({ larkIdentity: "bot" })
+                                  return
                                 }
-                              />
-                              <TooltipContent className="max-w-64 text-balance">
-                                {t("automation.larkUserPermissionHint")}
-                              </TooltipContent>
-                            </Tooltip>
-                          </span>
+                                setUserPermissionOpen(true)
+                              }}
+                              aria-label={t("automation.larkIdentityUser")}
+                            />
+                          </div>
+                        </div>
+                        <p className="text-[11px] leading-4 text-muted-foreground">
+                          {t("automation.larkIdentityHint")}
+                        </p>
+                      </div>
+                      {selfTarget !== null && (
+                        <div className="flex items-center justify-between gap-3 rounded-md border border-border/50 bg-background/60 px-3 py-2">
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-medium text-foreground">
+                              {t("automation.larkSelfSend")}
+                            </div>
+                            <div className="truncate text-[11px] text-muted-foreground">
+                              {t("automation.larkSelfSendHint", { name: selfTarget.name })}
+                            </div>
+                          </div>
                           <Switch
-                            checked={form.larkIdentity === "user"}
-                            disabled={cliAvailable === false}
-                            onCheckedChange={(checked) => {
-                              if (!checked) {
-                                patch({ larkIdentity: "bot" })
-                                return
-                              }
-                              setUserPermissionOpen(true)
-                            }}
-                            aria-label={t("automation.larkIdentityUser")}
+                            checked={form.larkTargets.some((entry) => entry.id === selfTarget.id)}
+                            onCheckedChange={(checked) =>
+                              patch({
+                                larkTargets: checked
+                                  ? [selfTarget, ...form.larkTargets.filter((entry) => entry.id !== selfTarget.id)]
+                                  : form.larkTargets.filter((entry) => entry.id !== selfTarget.id)
+                              })
+                            }
+                            aria-label={t("automation.larkSelfSend")}
                           />
                         </div>
-                      </div>
-                      <p className="text-[11px] leading-4 text-muted-foreground">{t("automation.larkIdentityHint")}</p>
-                    </div>
-                    {selfTarget !== null && (
-                      <div className="flex items-center justify-between gap-3 rounded-md border border-border/50 bg-background/60 px-3 py-2">
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-medium text-foreground">
-                            {t("automation.larkSelfSend")}
-                          </div>
-                          <div className="truncate text-[11px] text-muted-foreground">
-                            {t("automation.larkSelfSendHint", { name: selfTarget.name })}
-                          </div>
-                        </div>
-                        <Switch
-                          checked={form.larkTargets.some((entry) => entry.id === selfTarget.id)}
-                          onCheckedChange={(checked) =>
-                            patch({
-                              larkTargets: checked
-                                ? [selfTarget, ...form.larkTargets.filter((entry) => entry.id !== selfTarget.id)]
-                                : form.larkTargets.filter((entry) => entry.id !== selfTarget.id)
-                            })
-                          }
-                          aria-label={t("automation.larkSelfSend")}
+                      )}
+                      <div className="flex flex-col gap-1.5">
+                        <span className="text-xs font-medium text-foreground/80">
+                          {t("automation.fieldLarkTargets")}
+                        </span>
+                        <LarkTargetPicker
+                          targets={form.larkTargets}
+                          onChange={(next) => patch({ larkTargets: next })}
+                          disabled={!open}
                         />
+                        <p className="text-[11px] leading-4 text-muted-foreground">
+                          {form.larkTargets.length === 0 ? t("automation.larkNoTarget") : t("automation.larkHint")}
+                        </p>
                       </div>
-                    )}
-                    <div className="flex flex-col gap-1.5">
-                      <span className="text-xs font-medium text-foreground/80">{t("automation.fieldLarkTargets")}</span>
-                      <LarkTargetPicker
-                        targets={form.larkTargets}
-                        onChange={(next) => patch({ larkTargets: next })}
-                        disabled={!open}
-                      />
-                      <p className="text-[11px] leading-4 text-muted-foreground">
-                        {form.larkTargets.length === 0 ? t("automation.larkNoTarget") : t("automation.larkHint")}
-                      </p>
                     </div>
-                  </div>
-                )}
-              </div>
+                  )}
+                </div>
+              )}
               <div className="space-y-2 rounded-lg border border-border/60 bg-muted/20 px-4 py-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">

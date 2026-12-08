@@ -96,8 +96,8 @@ import { useTheme } from "@/components/theme-provider"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   ChatContextMenu,
-  type ContextMenuTarget,
   contextMenuMessageId,
+  type ContextMenuTarget,
   selectionRectOf
 } from "@/features/chat/chat-context-menu"
 import { ChatDirectoryContext } from "@/features/chat/file-actions"
@@ -127,12 +127,7 @@ import {
 } from "./online-bi"
 import { OnlineBiNativeView } from "./online-bi-embed"
 import { usePreviewExtension } from "./preview-extension"
-import {
-  applyCommentsVisibility,
-  commentsSeen,
-  markCommentsSeen,
-  openCommentsColumn
-} from "./preview-resources"
+import { applyCommentsVisibility, commentsSeen, markCommentsSeen, openCommentsColumn } from "./preview-resources"
 import { PreviewSurface } from "./preview-surface"
 import { createResilientWriteFileSystem } from "./resilient-write-fs"
 import { WorkspaceButton } from "./workspace-button"
@@ -200,7 +195,8 @@ function TreeRefreshMenuItem({
   const refresh = (): void => {
     if (snapshot.loading) return
     setRefreshed(false)
-    void controller.refresh()
+    void controller
+      .refresh()
       .then(() => setRefreshed(true))
       .catch(onError)
   }
@@ -1026,7 +1022,10 @@ export function FileWorkspace({
       if (
         !data ||
         data.source !== "alwith-preview" ||
-        (data.type !== "selection" && data.type !== "context-menu" && data.type !== "annotations" && data.type !== "annotations-hidden")
+        (data.type !== "selection" &&
+          data.type !== "context-menu" &&
+          data.type !== "annotations" &&
+          data.type !== "annotations-hidden")
       )
         return
       const editor = previewEditorRef.current
@@ -1225,6 +1224,8 @@ export function FileWorkspace({
       bold: translateRef.current("workspace.bold"),
       italic: translateRef.current("workspace.italic"),
       underline: translateRef.current("workspace.underline"),
+      textColor: translateRef.current("workspace.textColor"),
+      fontSize: translateRef.current("workspace.fontSize"),
       strikethrough: translateRef.current("workspace.strikethrough"),
       blockquote: translateRef.current("workspace.blockquote"),
       bulletList: translateRef.current("workspace.bulletList"),
@@ -2130,9 +2131,7 @@ export function FileWorkspace({
                 data-comment-unread={commentUnread ? "true" : "false"}
                 className={cn(
                   "absolute -end-1 -top-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[9px] leading-none font-semibold tabular-nums",
-                  commentUnread
-                    ? "bg-destructive text-destructive-foreground"
-                    : "bg-muted text-muted-foreground"
+                  commentUnread ? "text-destructive-foreground bg-destructive" : "bg-muted text-muted-foreground"
                 )}
               >
                 {commentTotal > 99 ? "99+" : commentTotal}

@@ -72,7 +72,9 @@ function useMinuteTick(): void {
 
 function scheduleLabel(task: ScheduledTask, t: Translate): string {
   const repeat = t(`automation.repeat.${task.repeat}`)
-  return task.repeat === "interval" ? `${repeat} · ${task.intervalMinutes}min` : `${repeat} ${task.time}`
+  return task.repeat === "interval"
+    ? `${repeat} · ${t("automation.intervalValue", { minutes: task.intervalMinutes })}`
+    : `${repeat} ${task.time}`
 }
 
 function nextRunLabel(task: ScheduledTask, t: Translate): string {
@@ -177,6 +179,8 @@ export function AutomationSection({ onOpenExtensions }: { onOpenExtensions: () =
       effort: task.effort,
       fastMode: task.fastMode,
       larkNotify: task.larkNotify,
+      larkScriptSend: task.larkScriptSend === true,
+      larkValidate: task.larkValidate !== false,
       larkTargets: task.larkTargets,
       larkMessageFormat: task.larkMessageFormat ?? "markdown",
       larkIdentity: task.larkIdentity,
@@ -367,9 +371,17 @@ function lastRunDisplay(run: RunRecord): { labelKey: string; dot: string; classN
     }
   }
   if (run.status === "no_content") {
-    return { labelKey: "automation.runStatusNoContent", dot: "bg-muted-foreground/60", className: "text-muted-foreground" }
+    return {
+      labelKey: "automation.runStatusNoContent",
+      dot: "bg-muted-foreground/60",
+      className: "text-muted-foreground"
+    }
   }
-  return { labelKey: "automation.runStatusSuccess", dot: "bg-emerald-500", className: "text-emerald-700 dark:text-emerald-300" }
+  return {
+    labelKey: "automation.runStatusSuccess",
+    dot: "bg-emerald-500",
+    className: "text-emerald-700 dark:text-emerald-300"
+  }
 }
 
 function TabButton({

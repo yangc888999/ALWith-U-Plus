@@ -50,7 +50,14 @@ vi.mock("react-i18next", () => ({
 }))
 
 import { blankPrice, usePriceStore } from "../../price-store"
-import { UsageSection } from "../usage-section"
+import { UsageSection, usageVendor } from "../usage-section"
+
+test("Antigravity usage splits Gemini from the Claude/GPT family", () => {
+  expect(usageVendor("gemini-4-neon", "google-antigravity")).toBe("Gemini")
+  expect(usageVendor("claude-opus-5-5", "google-antigravity")).toBe("GPT & Claude")
+  expect(usageVendor("gpt-5.6-terra", "google-antigravity")).toBe("GPT & Claude")
+  expect(usageVendor("deepseek-v4", "deepseek")).toBe("deepseek")
+})
 
 const today = dayKey(new Date())
 const yesterday = dayKey(new Date(Date.now() - 86_400_000))

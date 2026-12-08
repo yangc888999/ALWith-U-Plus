@@ -164,7 +164,8 @@
     "automationHint": "Each scheduled task owns one fixed monitor; every run's result and summary accumulate in it",
     "automationShowAll": "Show the other {{count}}",
     "automationRuns": "Scheduled tasks",
-    "account": "Account"
+    "account": "Account",
+    "foreground": "Foreground"
   },
   "newProject": {
     "title": "Create a personal project",
@@ -303,6 +304,7 @@
     "clearContextConfirm": "Start a fresh conversation? It won't include messages from this one.",
     "previewContext": "Referring to {{name}}",
     "modelSwitched": "Model switched",
+    "modelSwitchFailed": "Could not switch models. Try again.",
     "pendingModelBusy": "This turn is still wrapping up; the switch lands as soon as it ends.",
     "modelSwitchNotApplied": "The engine did not switch to {{model}}. Check the selected model before sending.",
     "pendingModelFailed": "This model never took effect: the conversation refuses the switch. Start a new conversation and pick it there.",
@@ -703,7 +705,8 @@
     "modelFallbackApplied": "This chat's account model is unavailable; switched to “{{to}}”. History is intact — just send again.",
     "modelFallbackManual": "Automatic model switch failed. Pick a model below and send again — history is intact.",
     "orchestrationModelReplaced": "The {{role}} model is no longer available; switched to “{{to}}”.",
-    "selectionComment": "Comment"
+    "selectionComment": "Comment",
+    "providerQuotaFallback": "{{from}} is out of quota; switched to {{to}}"
   },
   "composer": {
     "mode": "Permissions",
@@ -914,7 +917,7 @@
     "codexCli": "Codex CLI",
     "claude": "Claude",
     "claudeAdapterValue": "codex-acp-v2 {{version}}",
-    "antigravityAcp": "Antigravity ACP",
+    "antigravityAcp": "agy_acp_server",
     "licenses": "Bundles the OpenAI Codex CLI (Apache-2.0) and codex-acp-v2 (Apache-2.0). Not affiliated with OpenAI.",
     "editor": "Editor",
     "voice": "Voice",
@@ -1545,6 +1548,7 @@
     "columnDelete": "Delete",
     "modelDefaultEffortAuto": "Auto (inherited from model family)",
     "removeModel": "Remove model",
+    "readOnlyModelManaged": "Account-issued models cannot be removed. Rename, reorder or disable them instead.",
     "builtInModelLocked": "Built-in models cannot be removed",
     "cannotRemoveLastModel": "At least one model must remain; cannot delete the last one.",
     "modelsEmpty": "Keep at least one model.",
@@ -1676,7 +1680,16 @@
     "saveButtonHint": "Saves the API key, base URL and region for this provider (not the model list)",
     "companyDisplayName": "Display name",
     "companyDisplayNameSave": "Save",
-    "companyDisplayNameSaved": "Display name saved"
+    "companyDisplayNameSaved": "Display name saved",
+    "antigravityConnected": "Official ACP connected",
+    "antigravityModelsHint": "{{count}} models available from this account.",
+    "antigravitySyncing": "Updating the Antigravity model list…",
+    "antigravitySynced": "Antigravity model list updated ({{count}} models).",
+    "antigravitySyncTimeout": "Reading the Antigravity model list timed out. Try again.",
+    "antigravitySyncUnavailable": "The Antigravity component is not installed or the account is not signed in.",
+    "antigravitySyncFailed": "Could not update the Antigravity model list. Try again.",
+    "antigravityOverrideHint": "Names, context windows and effort levels for account-issued models are managed by the official ACP.",
+    "companyModelManaged": "Managed by your organization"
   },
   "defaultModel": {
     "title": "Default chat model",
@@ -2341,7 +2354,9 @@
     "markdownOverwriteDraft": "Overwrite with draft",
     "markdownKeepDraft": "Keep editing draft",
     "markdownDraftCopySaved": "Draft saved",
-    "markdownDraftCopyFailed": "Draft save failed"
+    "markdownDraftCopyFailed": "Draft save failed",
+    "textColor": "Text color",
+    "expand": "Expand"
   },
   "voice": {
     "configureKey": "Please configure an API Key",
@@ -2640,7 +2655,8 @@
     "lookupUnavailable": "Drive lookup is unavailable; opening the file on the web",
     "notLocal": "This file is not available locally; opening it on the web",
     "blockConflictCopies": "Filter Drive conflict copies",
-    "blockConflictCopiesHint": "Hides entries whose name carries a conflict-copy marker from the file tree and search. Display only: the files, uploads, downloads and everyone else's sync are untouched, and switching this off brings them all back."
+    "blockConflictCopiesHint": "Hides entries whose name carries a conflict-copy marker from the file tree and search. Display only: the files, uploads, downloads and everyone else's sync are untouched, and switching this off brings them all back.",
+    "confirmTitle": "Confirm action"
   },
   "versionGuard": {
     "title": "Stop old versions overwriting local files",
@@ -3142,7 +3158,36 @@
     "larkAddTarget": "Add recipient",
     "larkCliMissing": "The Lark CLI is not installed on this machine, so nothing can be sent. Install it, then reopen this dialog.",
     "larkCliInstall": "Install",
-    "larkOpenComponent": "Open components"
+    "larkOpenComponent": "Open components",
+    "lastRun": "Last: {{status}} · {{when}}",
+    "deleteConfirmWithRuns": "Delete \"{{name}}\"? Its {{count}} run record(s) will be deleted too.",
+    "noMatch": "No matching scheduled tasks",
+    "noMatchHint": "Try another keyword or clear the filters",
+    "clearFilters": "Clear filters",
+    "runStatusDeliveryFailed": "Delivery failed",
+    "runStatusAlertFailed": "Alert not delivered",
+    "runBriefDeliveryFailed": "Generated, but Lark delivery failed: {{reason}}",
+    "runBriefAlertFailed": "Generated, but the failure alert did not reach you",
+    "runScriptDelivered": "The task script sent its own message (no app delivery receipt)",
+    "runInconsistentDelivery": "Inconsistent record: this run is marked failed but has a group receipt. Check whether a partial delivery occurred.",
+    "larkDeliveryModeLabel": "Delivery method",
+    "larkDeliveryApp": "Deliver and validate in the app",
+    "larkDeliveryAppHint": "After the run, the app reads the result, validates it and sends it to the selected targets.",
+    "larkDeliveryScript": "Send from the task script",
+    "larkDeliveryScriptHint": "The prompt calls the Lark CLI itself; the app keeps only failure alerts and does not validate or deliver.",
+    "larkScriptPath": "Sender script path",
+    "larkScriptPick": "Choose script",
+    "larkScriptOpen": "Open",
+    "larkScriptPathPlaceholder": "Leave empty to use the task prompt as the sender script",
+    "larkScriptPathHint": "The script receives the prompt and this run result and decides what to send. Relative paths resolve from the task workspace.",
+    "larkScriptFallback": "No script selected; using {{path}}",
+    "larkScriptInlinePrompt": "the inline prompt",
+    "larkScriptEditPrompt": "Edit prompt",
+    "larkScriptSendWarning": "Script mode produces no app delivery receipt or result validation; only failure alerts report send errors.",
+    "larkValidate": "Validate result",
+    "larkValidateHint": "The app checks the result manifest, required sections and images before sending.",
+    "larkValidateOffHint": "Skip validation and send this run’s last text to Lark directly.",
+    "intervalValue": "{{minutes}} min"
   },
   "support": {
     "larkTitle": "Lark CLI",
