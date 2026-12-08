@@ -164,12 +164,12 @@ export type ClientOptions = BaseClientOptions & {
   /** Resolve a slot selection against the host's applied provider configuration. */
   resolveModel?: (model: string | null, purpose: "session" | "draft") => Promise<string | null>
   /**
-   * The effort a brand-new conversation starts on, or null for the model's own default.
+   * The effort a brand-new conversation starts on, or null to follow the model's own default.
    *
-   * Applied once when the session is created, before the surface confirms the selection, so the
-   * value is persisted with it. Existing conversations keep their own saved effort.
+   * The model id lets a preference scoped to the configured default model apply only to that
+   * model; another draft model must not inherit it. Applied once when the session is created.
    */
-  defaultEffort?: () => string | null
+  defaultEffort?: (model: string | null) => string | null
   /**
    * The model a brand-new conversation starts on, or null when the user configured none.
    *
@@ -1265,10 +1265,26 @@ export class CodexClient extends CodexAcpClient<AppState> {
       }))
     }
     this.noteModel(this.session(id))
-    // The default effort lands before the caller confirms the selection, so it is persisted with
-    // it instead of being overwritten by the model's own default a tick later.
-    await this.applyDefaultEffort(id)
-    await this.applyDefaultFastMode(id)
+    try {
+      // The model hint is normally honoured by the engine at creation time. If it was not (an
+      // older adapter, a gateway whose catalog was still warming), repair through the same public
+      // entry so a new chat cannot silently open on the previous model. The owner matters: a
+      // draft in the floating window must not confirm into the main window's saved selection.
+      if (model !== null && this.holds(id)) {
+        const actual = selectedModel(this.session(id).configOptions)
+        if (actual === null || actual !== model) await this.switchSessionModel(id, model, owner ?? "main")
+      }
+      // The default effort lands before the caller confirms the selection, so it is persisted with
+      // it instead of being overwritten by the model's own default a tick later.
+      await this.applyDefaultEffort(id)
+      await this.applyDefaultFastMode(id)
+    } catch (error) {
+      // The session was already created by the engine. Leaving it behind would make every retry
+      // add another sidebar row (or another floating draft), so remove the empty one we own.
+      if (owner === null) await super.delete(id).catch(() => {})
+      else await super.discardDraft(id).catch(() => {})
+      throw error
+    }
     return id
   }
 
@@ -1288,7 +1304,10 @@ export class CodexClient extends CodexAcpClient<AppState> {
     // for a model that publishes no level of its own. Without a fallback the agent's global config
     // (~/.codex/config.toml `model_reasoning_effort`, often "low" left by another app) silently
     // overrode every model default, so a catalog saying "max" still opened on Low.
-    const effort = this.modelDefaultEffort(id) ?? this.defaultEffortOption?.() ?? null
+    const model = selectedModel(this.session(id).configOptions)
+    // An explicit choice in 「默认会话模型」 outranks the per-model row for that same model; for any
+    // other draft model the callback returns null and the model's own ladder decides.
+    const effort = this.defaultEffortOption?.(model) ?? this.modelDefaultEffort(id) ?? null
     if (effort === null) return
     const session = this.session(id)
     if (this.selectedEffort(session.configOptions) === effort) return
@@ -2115,6 +2134,20 @@ export class CodexClient extends CodexAcpClient<AppState> {
     return next
   }
 
+  /**
+   * The single public entry for switching an existing session's model.
+   *
+   * UI surfaces must call this (or `selectSessionModel`, which delegates here) instead of writing
+   * `setConfig("model")` themselves. The override below still owns the busy/park/retry policy and
+   * every internal role/automation/restore path converges on `writeModelSelection`.
+   */
+  async switchSessionModel(id: string, model: string, owner: DraftOwner = "main"): Promise<void> {
+    // Keep the ordinary UI call shape (`id, model`) intact; only a draft in the floating window
+    // needs the owner to keep confirmation scoped to that surface.
+    if (owner === "main") await this.setConfig(id, "model", model)
+    else await this.setConfig(id, "model", model, owner)
+  }
+
   override setConfig(id: string, configId: string, value: string | boolean, owner: DraftOwner = "main"): Promise<void> {
     if (this.retractingSessions.has(id)) return Promise.reject(new Error(i18n.t("chat.recallBusy")))
     const session = this.state.sessions[id]
@@ -2188,9 +2221,10 @@ export class CodexClient extends CodexAcpClient<AppState> {
     id: string,
     configId: string,
     value: string | boolean,
-    owner: DraftOwner,
+    owner: DraftOwner | "automation",
     retry = false
   ): Promise<void> {
+    if (this.retractingSessions.has(id)) return Promise.reject(new Error(i18n.t("chat.recallBusy")))
     // The composer reports reasoning effort under the common name `effort`, but the Codex agent serves
     // it as `reasoning_effort` (category `thought_level`). Writing `effort` is rejected and the pin is
     // silently lost, so the model keeps its own default — exactly the "I picked an effort but it ran
@@ -2376,6 +2410,9 @@ export class CodexClient extends CodexAcpClient<AppState> {
     requested: string,
     options: { clearPending: boolean; settleDefaults: boolean }
   ): Promise<void> {
+    // Every model write, including role/automation/restore, observes the recall in flight. The
+    // user-facing setConfig already guards this, but the direct commit core used to skip it.
+    if (this.retractingSessions.has(id)) throw new Error(i18n.t("chat.recallBusy"))
     await super.setConfig(id, "model", value)
     const actual = this.holds(id) ? selectedModel(this.session(id).configOptions) : null
     if (actual === null || canonicalModelSelection(actual) !== canonicalModelSelection(value))
@@ -4164,14 +4201,26 @@ export class CodexClient extends CodexAcpClient<AppState> {
       label: "规划模型" | "执行模型",
       role: { model: string; effort: string | null; fastMode?: boolean }
     ): { model: string; effort: string | null; fastMode: boolean } => {
-      const model = catalog.find((entry) => entry.id === role.model)
-      if (model === undefined) throw new Error(`${label}“${role.model}”不在当前会话的模型列表中`)
-      if (role.effort !== null) {
+      // A role can be saved in 设置 with a model this session's catalog does not publish. Fall
+      // back in memory here; do not persist from a validator: if the other role later fails
+      // validation, a prompt that never ran must not rewrite the saved split.
+      let model = catalog.find((entry) => entry.id === role.model)
+      let effort = role.effort
+      if (model === undefined) {
+        const vendor = modelVendor(role.model)
+        model =
+          catalog.find((entry) => entry.id !== role.model && modelVendor(entry.id) === vendor) ??
+          catalog.find((entry) => entry.id === current) ??
+          catalog[0]
+        if (model === undefined) throw new Error(`${label}“${role.model}”不在当前会话的模型列表中`)
+        effort = null
+      }
+      if (effort !== null) {
         // Only a model that publishes its own ladder can carry a pinned effort.
         if (!hasUsableEffortCatalog(model)) throw new Error(`${label}“${model.id}”没有可用的 Effort 目录`)
-        if (!model.efforts.includes(role.effort)) throw new Error(`${label}“${model.id}”不支持 Effort“${role.effort}”`)
+        if (!model.efforts.includes(effort)) throw new Error(`${label}“${model.id}”不支持 Effort“${effort}”`)
       }
-      return { model: model.id, effort: role.effort, fastMode: role.fastMode === true }
+      return { model: model.id, effort, fastMode: role.fastMode === true }
     }
 
     return {
@@ -4335,7 +4384,12 @@ export class CodexClient extends CodexAcpClient<AppState> {
     // Roles use the same model-write core as the composer and automation. They do not clear a
     // reader's parked choice or settle user defaults: the role writes its own effort immediately
     // afterwards.
-    await this.writeModelSelection(id, model, model, { clearPending: false, settleDefaults: false })
+    this.configOwners.set(`${id}:model`, "automation")
+    try {
+      await this.writeModelSelection(id, model, model, { clearPending: false, settleDefaults: false })
+    } finally {
+      this.configOwners.delete(`${id}:model`)
+    }
   }
 
   /** Writes one selection's effort under the config id the adapter exposes, then reads it back. */
@@ -4788,6 +4842,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
    * together with that whitelist entry, not on its own.
    */
   async resumeAccountModel(id: string, model: string | null): Promise<void> {
+    if (this.retractingSessions.has(id)) throw new Error(i18n.t("chat.recallBusy"))
     const session = this.session(id)
     if (!this.state.accountModelRecovery[id]) throw new Error("Account model recovery is not required")
     const revision = this.accountRevocations.get(id) ?? 0
@@ -5330,10 +5385,25 @@ export class CodexClient extends CodexAcpClient<AppState> {
       // resolving and writing it on this same thread is sufficient; forking here would change the
       // thread id and add a sidebar row.
       if (modelDiffers) {
-        const resolved = await this.withTimeout(this.resolveModel(saved.model as string), 15_000, "resolveModel")
+        let resolved = await this.withTimeout(this.resolveModel(saved.model as string), 15_000, "resolveModel")
         const latest = this.holds(session.id) ? this.session(session.id) : session
+        // The saved id may have disappeared from this session's catalog. Repair it before the
+        // focused write core sees it; otherwise restore fails silently and effort/fast never land.
+        if (resolved !== null && !resolved.includes(":")) {
+          const known = modelValues(latest.configOptions)
+          if (known.length > 0 && !known.includes(resolved)) {
+            const sibling = fallbackModel(latest.configOptions, resolved)
+            if (sibling !== null) {
+              resolved = sibling
+              toast.info(i18n.t("chat.modelNotInCatalog", { from: saved.model, to: sibling }))
+            }
+          }
+        }
         if (resolved !== null && resolved !== selectedModel(latest.configOptions)) {
-          await this.writeConfig(session.id, "model", resolved, owner)
+          // Use the policy core, not the raw commit: an unsupported saved id must fall back, and a
+          // turn that is still settling must park instead of failing the whole restore. Automation
+          // ownership keeps this background repair out of `confirmModel`'s user-confirmation state.
+          await this.writeConfig(session.id, "model", resolved, "automation")
           if (this.state.pendingModels[session.id] !== undefined) return
         }
         // 切模型会重置 effort 阶梯与 fast-mode 开关；让出一次事件循环，等切后 config options 落到

@@ -242,9 +242,10 @@ test("Gateway and native picks use the same model setter and conversation id", (
   }
 })
 
-test("the picker confirms an accepted choice while the running session keeps its confirmed model", async () => {
+test("the picker reports a parked choice while the running session keeps its confirmed model", async () => {
   const option = { ...modelOption, currentValue: "gpt-6.2-sol", options: [] }
   const session = sessionWith([option], { attached: true, state: "running" })
+  const pendingToast = vi.spyOn(toast, "info")
   const success = vi.spyOn(toast, "success")
   const failure = vi.spyOn(toast, "error")
   const write = vi.spyOn(client, "setConfig").mockImplementation(async (id, _config, value) => {
@@ -253,7 +254,8 @@ test("the picker confirms an accepted choice while the running session keeps its
   const view = render(<ModelEntry surface="session" session={session} />)
   try {
     fireEvent.click(view.getByText("DeepSeek"))
-    await waitFor(() => expect(success).toHaveBeenCalledWith("Model switched", expect.anything()))
+    await waitFor(() => expect(pendingToast).toHaveBeenCalledWith(expect.stringContaining("wrapping up"), expect.anything()))
+    expect(success).not.toHaveBeenCalled()
     expect(view.container.querySelector("[title]")?.getAttribute("title")).toMatch(/deepseek/i)
     expect(option.currentValue).toBe("gpt-6.2-sol")
     expect(view.queryByRole("status")).toBeNull()
@@ -262,10 +264,11 @@ test("the picker confirms an accepted choice while the running session keeps its
     write.mockRejectedValueOnce(new Error("Refused"))
     fireEvent.click(view.getByText("DeepSeek"))
     await waitFor(() => expect(failure).toHaveBeenCalled())
-    expect(success).toHaveBeenCalledTimes(1)
+    expect(success).not.toHaveBeenCalled()
   } finally {
     view.unmount()
     write.mockRestore()
+    pendingToast.mockRestore()
     success.mockRestore()
     failure.mockRestore()
     client.store.setState({ pendingModels: {} })

@@ -1977,9 +1977,10 @@ const MAX_RETRY_GAP: Duration = Duration::from_secs(10);
 /// The switch promises "keep trying until it works", so nothing counts attempts. This window is the
 /// only thing that ends the loop, and it exists because each retry pins a bridge worker out of six:
 /// an upstream that is down all afternoon must eventually hand the turn back as a visible failure
-/// instead of holding a slot until the process exits. It matches the stream's whole-request ceiling,
-/// so a request never outlives the clock the UI already reasons about.
-const GATEWAY_RETRY_WINDOW: Duration = Duration::from_secs(2 * 60);
+/// instead of holding a slot until the process exits. It is slightly longer than three 60-second
+/// header waits plus both backoffs, so the third attempt is reachable; otherwise the time gate would
+/// silently reduce the advertised 3-attempt budget to 2.
+const GATEWAY_RETRY_WINDOW: Duration = Duration::from_secs(200);
 
 /// Transport attempts a **gateway** route is allowed.
 ///

@@ -3173,7 +3173,7 @@ test("a late refusal cannot retire the same slug on the newly selected gateway o
   expect(client.session(id).configOptions.find((option) => option.configId === "model")?.currentValue).toBe(after)
 })
 
-test("a new conversation starts on the model row's default effort", async () => {
+test("an explicit default effort outranks the model row for the configured default model", async () => {
   const models: ReasoningModelFixture[] = [
     { id: "gpt-6.1-sol", groupId: "chatgpt", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
     { id: "deepseek-flash", groupId: "deepseek", efforts: ["low", "high"], defaultEffort: "low" }
@@ -3183,19 +3183,43 @@ test("a new conversation starts on the model row's default effort", async () => 
     undefined,
     { defaultEffort: () => "high" }
   )
-  // 设置 → 可用模型 owns the per-model level; the global choice only covers models that publish
-  // none of their own. The engine opened on its own "low", so the row's medium is written once.
+  // 「默认会话模型」 explicitly picked high for this model; it must beat the row's medium. The
+  // engine opened on its own "low", so exactly one high write is expected.
   const draft = await client.prepareDraft("main", "/tmp/default-effort")
-  await until(() => client.effortOf(draft) === "medium")
-  expect(client.effortOf(draft)).toBe("medium")
+  await until(() => client.effortOf(draft) === "high")
+  expect(client.effortOf(draft)).toBe("high")
   // The write went through the agent under the id it actually serves, and it was persisted with
   // the selection rather than racing the confirmation.
   expect(fake.events.filter((event) => event.type === "config").map((event) => event.request)).toEqual([
-    { configId: "reasoning_effort", sessionId: draft, type: "id", value: "medium" }
+    { configId: "reasoning_effort", sessionId: draft, type: "id", value: "high" }
   ])
   // An explicit pick still overrides the default for that conversation.
   await client.setConfig(draft, "effort", "low")
   expect(client.effortOf(draft)).toBe("low")
+})
+
+test("a draft model other than the configured default does not inherit its effort", async () => {
+  const models: ReasoningModelFixture[] = [
+    { id: "gpt-6.1-sol", groupId: "chatgpt", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+    { id: "deepseek-flash", groupId: "deepseek", efforts: ["low", "high"], defaultEffort: "low" }
+  ]
+  const { client } = await make(
+    (fake) => configureReasoningModels(fake, models, "gpt-6.1-sol", "low"),
+    undefined,
+    { defaultEffort: (model) => (model === "gpt-6.1-sol" ? "high" : null) }
+  )
+  const owners: string[] = []
+  const off = client.onConfirmedModel((owner) => owners.push(owner))
+  const draft = await client.prepareDraft("chat", "/tmp/default-effort-other-model", "deepseek-flash")
+  off()
+  await until(() => client.effortOf(draft) === "low")
+  expect(client.effortOf(draft)).toBe("low")
+  expect(client.session(draft).configOptions.find((option) => option.configId === "model")?.currentValue).toBe(
+    "deepseek-flash"
+  )
+  // The adapter ignored the creation hint, so the repair wrote through the public switch; it must
+  // not confirm the main window's saved selection for a model only this draft chose.
+  expect(owners.every((owner) => owner === "chat")).toBe(true)
 })
 
 test("a default effort the model does not publish is skipped", async () => {
@@ -4118,6 +4142,33 @@ test("orchestration applies each role pair and restores the main conversation", 
     setOrchestration(id, null)
     setPendingPlan(id, null)
     vi.unstubAllGlobals()
+  }
+})
+
+test("orchestration falls back from a role model this session's catalog no longer lists", async () => {
+  const models: ReasoningModelFixture[] = [
+    { id: "main-native", groupId: "chatgpt", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+    { id: "planner-native", groupId: "chatgpt", efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+    { id: "worker-native", groupId: "chatgpt", efforts: ["low", "medium", "high"], defaultEffort: "low" }
+  ]
+  const { client, fake } = await make((fake) => configureReasoningModels(fake, models, "main-native", "medium"))
+  const id = await client.newSession("/tmp/orchestrated-missing-role")
+  setOrchestration(id, {
+    planner: { model: "retired-native", effort: null },
+    worker: { model: "worker-native", effort: null }
+  })
+  try {
+    // Before the repair moved ahead of resolution this threw from `orchestrationRoles` and the
+    // prompt never reached the planner: a role saved in settings but absent from this session's
+    // picker killed the split before it could fall back.
+    await client.prompt(id, [{ type: "text", text: "build the report" }])
+    expect(fake.prompts.some((text) => text.includes("分工模式·规划"))).toBe(true)
+    // Validation is not a place to persist: the saved split keeps the missing id until the user
+    // changes it, but this turn still ran on a live sibling instead of throwing.
+    expect(orchestrationFor(id)?.planner.model).toBe("retired-native")
+  } finally {
+    setOrchestration(id, null)
+    setPendingPlan(id, null)
   }
 })
 

@@ -10,6 +10,7 @@ import { macProjectPaths } from "@/agent/project-path"
 import { commands } from "@/bindings"
 import { computerRuntimeEnv } from "@/features/computer/runtime-config"
 import { computerContextRevision, hostSessionContext, prepareComputerTools } from "@/features/computer/session-context"
+import { defaultModelChoice } from "@/lib/default-model"
 import { RemoteChatClient } from "@/lib/chat-window-client"
 import { DesktopCodexClient } from "@/lib/desktop-client"
 import { isMac } from "@/lib/platform"
@@ -51,6 +52,12 @@ export const client =
           // configured a default in settings; the option was defined but never supplied here.
           const snapshot = getProviderSnapshot()
           return snapshot === null ? null : defaultModelFallback(snapshot)
+        },
+        // The settings default is a preference until the session is created. Scope its effort to
+        // the configured model so a different draft model does not inherit the wrong level.
+        defaultEffort: (model) => {
+          const choice = defaultModelChoice()
+          return choice !== null && model !== null && choice.model === model ? choice.effort : null
         },
         sessionContext: hostSessionContext,
         sessionContextRevision: computerContextRevision,
