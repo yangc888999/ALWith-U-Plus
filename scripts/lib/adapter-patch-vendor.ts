@@ -1,5 +1,5 @@
 /**
- * Local fixes that must survive the Claude-enabled adapter bundle (0.7.98).
+ * Local fixes that must survive the Claude-enabled adapter bundle.
  *
  * The pinned npm adapter (0.7.39) is patched by `adapter-patch.ts`. The vendor bundle is a much
  * newer adapter used only for its adapter-owned Claude subscription flow, so the original anchors
@@ -175,7 +175,7 @@ function replayEntrySize(value) {
   // user never made. Keep the first user message as the fallback title instead.
   // Codex hides the ChatGPT account from every provider but the built-in `openai`, while this
   // app runs every gateway through one shared provider. The 0.7.39 adapter had a native account
-  // fallback for exactly this; 0.7.98 dropped it, so GPT login status stayed "signed out" even
+  // fallback for exactly this; the newer bundle dropped it, so GPT login status stayed "signed out" even
   // though `~/.codex/auth.json` was valid. Ask a throwaway `model_provider="openai"` engine for
   // the account and usage, and fall back to reading the local auth file if that engine cannot
   // start. Cache the answer because settings and usage poll it.
@@ -342,7 +342,7 @@ class AppServerClient {
   }`
   )
 
-  // The old shared-router sidebar listed sessions from every provider and source. The 0.7.98
+  // The old shared-router sidebar listed sessions from every provider and source. The newer
   // native `session/list` filters by the current model provider and by a state-db-only view, so
   // chats written under another gateway vanished or the list stalled. Match the old catalog:
   // all providers, every Codex source, and the regular thread list.
@@ -462,7 +462,8 @@ function encodeModelConfigOption(option) {
   // thread could display a selected Gemini model while the next turn still authenticated against
   // ChatGPT. Only an ordinary reopen (no requested selection) is allowed to keep the historical
   // provider binding.
-  if (!source.includes('const modelProvider = typeof selection === "string"')) {
+  const runtimeRouting = source.includes("runtimeIdForGateway")
+  if (!runtimeRouting && !source.includes('const modelProvider = typeof selection === "string"')) {
     replace(
       "        modelProvider: persisted?.modelProvider ?? gatewayId ?? await this.getResumeModelProvider()",
       `        modelProvider: typeof selection === "string"
@@ -476,33 +477,37 @@ function encodeModelConfigOption(option) {
   // appeared to switch in the picker but prompts still ran on the old model. Force the existing
   // safe rebind path whenever the requested model changes; it waits for idle and verifies the
   // resumed thread before publishing the config update.
+  // 0.7.102 owns the same-provider model switch through `thread/settings/update` already, but the
+  // prompt still has to carry the newly selected routed model. Keep one implementation that reads
+  // the runtime id the same way in both bundles.
   replace(
     "    if (params.configId === MODEL_CONFIG_ID) {\n      const value = this.stringConfigValue(params);\n      if (sessionState.availableModels.some((model) => model.id === value))\n        await this.rebindSessionProvider(sessionState, value);\n    }",
     `    if (params.configId === MODEL_CONFIG_ID) {
-      const encoded = this.stringConfigValue(params);
-      const value = decodeGatewayConfigValue(encoded);
-      if (value !== encoded)
-        params = { ...params, value };
+      const value = this.stringConfigValue(params);
       if (sessionState.availableModels.some((model) => model.id === value)) {
         const catalog = this.codexAcpClient.providerCatalog;
-        const target = catalog.runtimeIdFor(value);
-        const current = catalog.hasGateway(sessionState.authProvider)
-          ? catalog.runtimeIdForGateway(sessionState.authProvider)
-          : sessionState.authProvider;
+        const target = typeof catalog.runtimeIdFor === "function" ? catalog.runtimeIdFor(value) : null;
+        const current = typeof catalog.hasRuntime === "function" && catalog.hasRuntime(sessionState.authProvider)
+          ? sessionState.authProvider
+          : typeof catalog.hasGateway === "function" && catalog.hasGateway(sessionState.authProvider)
+            ? catalog.runtimeIdForGateway(sessionState.authProvider)
+            : sessionState.authProvider;
         if (target !== null && target === current) {
-          // Every gateway shares one runtime provider. Rebinding that same runtime unloads and
-          // resumes the thread; a refused resume closes the chat ("会话已终止"). The settings
-          // update persists the model in place and the next turn already carries it.
+          // Every gateway shares one runtime provider. Rebinding that runtime would unload and
+          // resume the thread, and a refused resume closes the chat ("会话已终止"). Persist the
+          // model on the thread instead; the next turn already carries it.
           if (typeof this.codexAcpClient.appServerClient.threadSettingsUpdate === "function") {
             try {
               await this.codexAcpClient.appServerClient.threadSettingsUpdate({
                 threadId: sessionState.sessionId,
-                model: catalog.upstreamModel(value)
+                model: value
               });
             } catch { /* the per-turn model selection still applies */ }
           }
         } else if (target !== null) {
           await this.rebindSessionProvider(sessionState, value, true);
+        } else {
+          await this.rebindSessionProvider(sessionState, value);
         }
       }
     }`

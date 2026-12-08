@@ -30,6 +30,7 @@ import { $ } from "bun"
 
 import manifest from "../package.json"
 import { patchAdapter } from "./lib/adapter-patch"
+import { patchRuntimeRouting } from "./lib/adapter-patch-runtime"
 import { patchVendorAdapter } from "./lib/adapter-patch-vendor"
 import { bridgeSource, stageBridge } from "./lib/bridge-artifact"
 import { stageComputer } from "./lib/computer-artifact"
@@ -194,13 +195,14 @@ const adapterDestination = join(adapterDirectory, "codex-acp-v2.mjs")
 // The vendor bundle carries the adapter-owned Claude subscription flow (OAuth + usage) that the
 // pinned npm build does not. It stays a runtime-only replacement so the client protocol and every
 // existing gateway keep their current versions. ALWITH_ADAPTER_VENDOR still overrides it.
-const vendorAdapter = join(root, "vendor/codex-acp-v2-0.7.98.mjs")
+const vendorAdapterVersion = "0.7.102"
+const vendorAdapter = join(root, `vendor/codex-acp-v2-${vendorAdapterVersion}.mjs`)
 const adapterVendor =
-  process.env.ALWITH_ADAPTER_VENDOR ?? (existsSync(vendorAdapter) ? "vendor/codex-acp-v2-0.7.98.mjs" : undefined)
+  process.env.ALWITH_ADAPTER_VENDOR ?? (existsSync(vendorAdapter) ? `vendor/codex-acp-v2-${vendorAdapterVersion}.mjs` : undefined)
 await Bun.write(
   adapterDestination,
   adapterVendor
-    ? patchVendorAdapter(readFileSync(join(root, adapterVendor), "utf8"))
+    ? patchVendorAdapter(patchRuntimeRouting(readFileSync(join(root, adapterVendor), "utf8")))
     : patchAdapter(readFileSync(adapterEntry, "utf8"))
 )
 const bootstrapBuild = await Bun.build({
@@ -238,7 +240,7 @@ if (triple === nativeTriple && !adapterVendor) {
     `@nyssance/codex-acp-v2 ${adapterPackage.version}`
   )
 }
-console.log(`codex-acp-v2 ${adapterPackage.version} -> ${adapterDestination}`)
+console.log(`codex-acp-v2 ${adapterVendor ? vendorAdapterVersion : adapterPackage.version} -> ${adapterDestination}`)
 
 // alwith-runtime is the closed ALwith Runtime, shipped as npm platform packages (@alwith/runtime).
 //   RUNTIME_PATH=<file>      an explicit binary for this triple

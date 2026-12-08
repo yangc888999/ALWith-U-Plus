@@ -51,12 +51,25 @@ export function startModelProbe() {
     received: (marker: string) => seen.has(marker),
     assertModel(marker: string, expected: string, effort?: string, fast?: boolean, ultra = false, gateway?: string | null) {
       const turns = seen.get(marker)
-      if (!turns?.length || turns.some((turn) => (turn.model.startsWith("native:") ? turn.model.slice("native:".length) : turn.model) !== expected ||
-        (effort !== undefined && turn.reasoning?.effort !== effort) || (ultra && !turn.delegation) ||
-        (fast !== undefined && (turn.service_tier === "priority" || turn.service_tier === "fast") !== fast) ||
-        (gateway !== undefined && turn.gateway !== gateway)))
+      const bare = (model: string) => model.startsWith("native:") ? model.slice("native:".length) : model
+      // Every gateway shares one Codex provider, so the route travels in the model name
+      // (`gateway:<id>:<model>`) and the transport header is only a fallback. Title and
+      // suggestion requests carry the same prompt on another model; they are not the turn
+      // under test, so only the routed turns are compared.
+      const relevant = (turns ?? []).filter((turn) => {
+        const model = bare(turn.model)
+        return model === expected || model === `gateway:${gateway}:${expected}`
+      })
+      if (!relevant.length || relevant.some((turn) => {
+        const model = bare(turn.model)
+        const routed = model === `gateway:${gateway}:${expected}`
+        return (!routed && model !== expected) ||
+          (effort !== undefined && turn.reasoning?.effort !== effort) || (ultra && !turn.delegation) ||
+          (fast !== undefined && (turn.service_tier === "priority" || turn.service_tier === "fast") !== fast) ||
+          (gateway !== undefined && gateway !== null && !routed && turn.gateway !== gateway)
+      }))
         throw new Error(`Expected ${expected} effort=${effort} fast=${fast} gateway=${gateway}, received ${JSON.stringify(turns ?? [])}`)
-      console.log("wire:", JSON.stringify(turns.at(-1)))
+      console.log("wire:", JSON.stringify(relevant.at(-1)))
     },
     close: () => server.stop(true)
   }

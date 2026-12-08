@@ -103,7 +103,7 @@ async function verifyModelSwitch(
   port: ProcessRuntimeClient | WebSocketRuntimeClient,
   probe?: ReturnType<typeof startModelProbe>
 ): Promise<void> {
-  const id = await client.newSession(directory)
+  let id = await client.newSession(directory)
   try {
     const options = client.session(id).configOptions
     const current = selectedModelId(options)

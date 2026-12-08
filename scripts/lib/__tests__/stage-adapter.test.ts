@@ -5,6 +5,7 @@ import { dirname, join } from "node:path"
 
 import providers from "../../../src/lib/provider-catalog.json"
 import { patchAdapter } from "../adapter-patch"
+import { patchRuntimeRouting } from "../adapter-patch-runtime"
 import { patchVendorAdapter } from "../adapter-patch-vendor"
 import { stageDriveNative } from "../drive-artifact"
 import { codexSidecars } from "../toolchain"
@@ -34,9 +35,9 @@ test("the staged toolchain runs with explicit resources outside the executable d
     }
   )
   expect(stage.exitCode, stage.stderr.toString()).toBe(0)
-  const vendor = join(import.meta.dir, "../../../vendor/codex-acp-v2-0.7.98.mjs")
+  const vendor = join(import.meta.dir, "../../../vendor/codex-acp-v2-0.7.102.mjs")
   const expectedAdapter = existsSync(vendor)
-    ? patchVendorAdapter(readFileSync(vendor, "utf8"))
+    ? patchVendorAdapter(patchRuntimeRouting(readFileSync(vendor, "utf8")))
     : patchAdapter(readFileSync(join(import.meta.dir, "../../../node_modules/@nyssance/codex-acp-v2/dist/index.js"), "utf8"))
   expect(readFileSync(join(import.meta.dir, "../../../src-tauri/resources/adapter/codex-acp-v2.mjs"))).toEqual(
     Buffer.from(expectedAdapter)

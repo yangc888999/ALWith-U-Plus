@@ -2,10 +2,11 @@ import { expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { patchRuntimeRouting } from "../adapter-patch-runtime"
 import { patchVendorAdapter } from "../adapter-patch-vendor"
 
-const source = readFileSync(join(import.meta.dir, "../../../vendor/codex-acp-v2-0.7.98.mjs"), "utf8")
-const patched = patchVendorAdapter(source)
+const source = readFileSync(join(import.meta.dir, "../../../vendor/codex-acp-v2-0.7.102.mjs"), "utf8")
+const patched = patchVendorAdapter(patchRuntimeRouting(source))
 
 function method(start: string, end: string, dependencies: Record<string, unknown> = {}) {
   const from = patched.indexOf(start)
@@ -38,16 +39,13 @@ test("the vendor adapter keeps local retract, plugin compaction and bounded repl
   expect(patched).toContain("function encodeGatewayConfigValue(value)")
   expect(patched).toContain('return `gateway:~${Buffer.from(gateway, "utf8").toString("base64url")}~${model}`;')
   expect(patched).toContain("function decodeGatewayConfigValue(value)")
-  expect(patched).toContain("const value = decodeGatewayConfigValue(encoded);")
-  expect(patched).toContain("params = { ...params, value };")
   expect(patched).toContain("await this.codexAcpClient.appServerClient.threadSettingsUpdate")
   expect(patched).toContain("const hinted = request._meta?.alwith?.model;")
   expect(patched).toContain(
     'const requested = request.configOptions?.find((entry) => entry.configId === MODEL_CONFIG_ID)?.value ?? (typeof hinted === "string" ? hinted : undefined);'
   )
-  expect(patched).toContain('const modelProvider = typeof selection === "string"')
   expect(patched).toContain("runtimeIdForGateway(gatewayId)")
-  expect(patched).toContain("A routed selection can outlive the gateway's current model catalog")
+  expect(patched).toContain("A routed selection can outlive the gateway's current catalog")
 })
 
 test("the vendor patch fails closed when its anchors move", () => {
@@ -86,18 +84,19 @@ test("a fresh draft routes its _meta model hint through the selected gateway", a
       },
       selectionProvider: (value: string) => (value === selected ? "gemini" : null),
       runtimeIdForGateway: () => "alwith",
-      nativeModel: (value: string) => value
+      nativeModel: (value: string) => value,
+      normalizeRoutedModel: (value: string) => value
     },
     getResumeModelProvider: async () => "openai"
   }
 
   await expect(sessionRoute.call(owner, { _meta: { alwith: { model: selected } } })).resolves.toEqual({
     catalog: true,
-    model: "gemini-3.5-flash",
+    model: selected,
     gatewayId: "gemini",
     modelProvider: "alwith"
   })
-  expect(routed).toEqual([selected, selected])
+  expect(routed).toEqual([selected])
 })
 
 test("an explicit Gemini switch overrides a legacy ChatGPT thread provider", async () => {
@@ -109,7 +108,8 @@ test("an explicit Gemini switch overrides a legacy ChatGPT thread provider", asy
       upstreamModel: () => "gemini-3.5-flash",
       selectionProvider: (value: string) => (value === selected ? "gemini" : null),
       runtimeIdForGateway: () => "alwith",
-      nativeModel: (value: string) => value
+      nativeModel: (value: string) => value,
+      normalizeRoutedModel: (value: string) => value
     },
     codexClient: {
       threadRead: async () => ({ thread: { model: "gpt-6.1-sol", modelProvider: "openai" } })
@@ -124,7 +124,7 @@ test("an explicit Gemini switch overrides a legacy ChatGPT thread provider", asy
     })
   ).resolves.toEqual({
     catalog: true,
-    model: "gemini-3.5-flash",
+    model: selected,
     gatewayId: "gemini",
     modelProvider: "alwith"
   })

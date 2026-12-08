@@ -6332,13 +6332,14 @@ import {
 } from "fs";
 import { basename as basename3, dirname as dirname3, join as join42 } from "path";
 import { renameSync } from "fs";
+import { createHash as createHash4, randomUUID as randomUUID2 } from "crypto";
 import { createRequire as createRequire2 } from "module";
 import { createHmac, randomBytes as randomBytes2 } from "crypto";
 import { createHmac as createHmac2, randomBytes as randomBytes22 } from "crypto";
-import { createHash as createHash5, createHmac as createHmac3, randomBytes as randomBytes4, timingSafeEqual } from "crypto";
+import { createHash as createHash6, createHmac as createHmac3, randomBytes as randomBytes4, timingSafeEqual } from "crypto";
 import { chmodSync as chmodSync2, readFileSync, writeFileSync as writeFileSync2 } from "fs";
 import { join as join6 } from "path";
-import { createHash as createHash4, randomBytes as randomBytes3 } from "crypto";
+import { createHash as createHash5, randomBytes as randomBytes3 } from "crypto";
 import { isIP } from "net";
 import { join as join5 } from "path";
 import { isIP as isIP2 } from "net";
@@ -6360,7 +6361,7 @@ import {
   unlinkSync as unlinkSync2,
   writeSync
 } from "fs";
-import { createHash as createHash6, randomBytes as randomBytes5 } from "crypto";
+import { createHash as createHash7, randomBytes as randomBytes5 } from "crypto";
 import { dirname as dirname4, join as join7 } from "path";
 import { constants as constants3, zstdCompressSync, zstdDecompressSync } from "zlib";
 import { opendirSync as opendirSync2, lstatSync as lstatSync3, unlinkSync as unlinkSync3 } from "fs";
@@ -6895,6 +6896,274 @@ function createToolCallIdAllocator() {
       return rawToWire.get(rawId);
     }
   };
+}
+function durationSeconds(tail, allowBareSeconds) {
+  let rest = tail.trimStart();
+  if (allowBareSeconds && rest.startsWith("~"))
+    rest = rest.slice(1).trimStart();
+  let seconds = 0;
+  let components = 0;
+  while (true) {
+    const component = COMPONENT.exec(rest);
+    if (!component) {
+      if (components !== 0 || !allowBareSeconds)
+        return;
+      const bare = /^(\d+(?:\.\d+)?)(?![\w.:+-])(?=\s*(?:$|[.,;!?)\]}]))/.exec(rest);
+      if (!bare)
+        return;
+      seconds = Number(bare[1]);
+      break;
+    }
+    const unit = UNIT_SECONDS[component[2].toLowerCase()];
+    if (unit === undefined)
+      return;
+    seconds += Number(component[1]) * unit;
+    if (!Number.isFinite(seconds) || ++components > MAX_COMPONENTS)
+      return;
+    rest = rest.slice(component[0].length);
+    const separator = SEPARATOR.exec(rest)[0];
+    const next = rest.slice(separator.length);
+    if (next.startsWith("~"))
+      return;
+    if (!/^[+-]?(?:\d|\.\d)/.test(next))
+      break;
+    rest = next;
+  }
+  const rounded = Math.ceil(seconds);
+  return Number.isSafeInteger(rounded) && rounded > 0 ? rounded : undefined;
+}
+function parseRetryAfterFromMessage(message) {
+  const hints = /\b(try\s+again\s+in|retry[- ]after|resets?\s+in)\s*:?\s*/gi;
+  let result;
+  for (const hint of message.matchAll(hints)) {
+    const seconds = durationSeconds(message.slice(hint.index + hint[0].length), /^retry[- ]after$/i.test(hint[1]));
+    if (seconds !== undefined)
+      result = Math.max(result ?? 0, seconds);
+  }
+  return result;
+}
+function formatRetryAfterAdvice(message) {
+  const seconds = parseRetryAfterFromMessage(message);
+  if (seconds === undefined)
+    return;
+  const advice = `Please try again in ${seconds}s.`;
+  if (message.startsWith(advice))
+    return message;
+  const detail = /try\s+again\s+in/i.test(message) ? `Provider detail: ${message}` : message;
+  return `${advice} ${detail}`;
+}
+function record2(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function isMetaMusePlanRefusal(status, payload) {
+  if (status !== 403 || !record2(payload) || !record2(payload.error))
+    return false;
+  const error = payload.error;
+  if (typeof error.message !== "string" || error.message.length > MAX_REFUSAL_CHARS)
+    return false;
+  if (error.type != null && (typeof error.type !== "string" || !PERMISSION_TYPES.has(error.type)))
+    return false;
+  if (error.code != null && (typeof error.code !== "string" || !PERMISSION_CODES.has(error.code)))
+    return false;
+  return PLAN_REFUSAL.test(error.message.trim());
+}
+function isMetaMusePlanFailure(status, message) {
+  if (status !== 403 || typeof message !== "string" || message.length > MAX_REFUSAL_CHARS)
+    return false;
+  let text = message.trim();
+  if (text === META_MUSE_PLAN_REFUSAL_MESSAGE)
+    return true;
+  const prefix = `Provider error ${status}: `;
+  if (text.startsWith(prefix))
+    text = text.slice(prefix.length).trim();
+  if (text === META_MUSE_PLAN_REFUSAL_MESSAGE)
+    return true;
+  try {
+    const payload = JSON.parse(text);
+    if (isMetaMusePlanRefusal(status, payload))
+      return true;
+    if (record2(payload) && record2(payload.error) && payload.error.message === META_MUSE_PLAN_REFUSAL_MESSAGE)
+      return true;
+  } catch {}
+  return PLAN_REFUSAL.test(text);
+}
+function isCyberPolicyCode(code) {
+  return code === CYBER_POLICY_ERROR_CODE;
+}
+function cyberPolicyErrorType(type) {
+  const trimmed = typeof type === "string" ? type.trim() : "";
+  return trimmed || CYBER_POLICY_ERROR_CODE;
+}
+function isCyberPolicyMessage(text) {
+  const lower = text.toLowerCase();
+  if (/"code"\s*:\s*"cyber_policy"/.test(lower))
+    return true;
+  if (/\bcode\s*[:=]\s*["']?cyber_policy\b/.test(lower))
+    return true;
+  if (lower.includes("high-risk cybersecurity"))
+    return true;
+  if (lower.includes("high-risk cyber activity") || lower.includes("high-risk cyber "))
+    return true;
+  if (lower.includes("possible cybersecurity risk"))
+    return true;
+  if (lower.includes("flagged") && lower.includes("cybersecurity"))
+    return true;
+  if (lower.includes("flagged") && lower.includes("cyber activity"))
+    return true;
+  return false;
+}
+function isTerminalRefusalCode(code) {
+  return typeof code === "string" && TERMINAL_REFUSAL_CODES.has(code);
+}
+function isSubscriptionGateMessage(text) {
+  return text.includes("requires a subscription") || text.includes("requires subscription") || text.includes("subscription required") || text.includes("upgrade for access") || text.includes("upgrade to pro") || text.includes("pro subscription") || text.includes("ollama.com/upgrade") || text.includes("upgrade") && text.includes("subscription");
+}
+function isLocalAclHardeningMessage(text) {
+  const secretPathHardening = text.includes("secret path") && (text.includes("acl") || text.includes("harden") || text.includes("permission") || text.includes("access denied") || text.includes("inheritance"));
+  return text.includes("icacls") || text.includes("acl hardening") || text.includes("ntfs") || secretPathHardening || text.includes("inheritance:r") || /\bwindows\b.*\bacl\b/.test(text) || text.includes("/grant:r");
+}
+function isAuthenticationMessage(text) {
+  const accessDeniedWithCredentialCue = (text.includes("access denied") || text.includes("accessdeniedexception")) && (text.includes("authentication") || text.includes("credential") || text.includes("api key") || text.includes("token") || text.includes("signature"));
+  return text.includes("authentication failed") || text.includes("authentication") || text.includes("invalid_api_key") || text.includes("invalid api key") || text.includes("invalid token") || text.includes("unauthorizedexception") || text.includes("unrecognizedclientexception") || text.includes("unrecognizedclient") || text.includes("expired token") || text.includes("expiredtoken") || text.includes("unauthenticated") || text.includes("unauthorized") || accessDeniedWithCredentialCue;
+}
+function isPermissionMessage(text) {
+  return text.includes("permission_denied") || text.includes("permission denied") || text.includes("forbidden") || text.includes("access denied") || text.includes("accessdeniedexception") || text.includes("not allowed to use") || text.includes("model access");
+}
+function isLocationUnsupportedMessage(text) {
+  const lower = text.toLowerCase();
+  return LOCATION_UNSUPPORTED_PATTERNS.some((needle) => lower.includes(needle));
+}
+function isClientClosedMessage(text) {
+  const lower = text.toLowerCase();
+  return lower.includes("client closed request") || lower.includes("client cancelled request") || lower.includes("client canceled request") || lower.includes("request canceled by client") || lower.includes("request cancelled by client");
+}
+function classifyError(status, type, message) {
+  const text = message.toLowerCase();
+  if (type === SPEND_LEDGER_STORAGE_UNAVAILABLE_CODE) {
+    return { message, type: "server_error", code: SPEND_LEDGER_STORAGE_UNAVAILABLE_CODE };
+  }
+  if (type === "previous_response_not_found") {
+    return { message, type: "invalid_request_error", code: "previous_response_not_found" };
+  }
+  if (type === "client_cancelled") {
+    return { message, type: "client_cancelled", code: "client_cancelled" };
+  }
+  if (status === 499 || type === "client_closed_request" || isClientClosedMessage(text)) {
+    return { message, type: "invalid_request_error", code: "client_closed_request" };
+  }
+  if (type === CYBER_POLICY_ERROR_CODE || isCyberPolicyMessage(text)) {
+    return { message, type: CYBER_POLICY_ERROR_CODE, code: CYBER_POLICY_ERROR_CODE };
+  }
+  if (type === "input_admission_refused") {
+    return { message, type: "invalid_request_error", code: "input_admission_refused" };
+  }
+  if (type === "inbound_body_too_large") {
+    return { message, type: "invalid_request_error", code: "inbound_body_too_large" };
+  }
+  if (text.includes("context_length_exceeded") || text.includes("context window") || text.includes("context length") || text.includes("maximum context") || text.includes("too many tokens") || status === 400 && /\binput token count(?:\s*\([\d,]+\))?\s+exceeds\s+the maximum number of tokens allowed\b/.test(text)) {
+    return { message, type: "invalid_request_error", code: "context_length_exceeded" };
+  }
+  if (text.includes("cursor resource limit exceeded")) {
+    return { message, type: "invalid_request_error", code: "tool_catalog_too_large" };
+  }
+  if (text.includes("cursor context limit exceeded")) {
+    return { message, type: "invalid_request_error", code: "context_length_exceeded" };
+  }
+  if (text.includes("cursor rate limit exceeded")) {
+    return { message, type: "rate_limit_error", code: "rate_limit_exceeded" };
+  }
+  if (text.includes("insufficient_quota") || text.includes("exceeded your current quota") || text.includes("quota exhausted") || text.includes("quota has been exhausted") || text.includes("account quota exceeded") || text.includes("monthly quota exceeded") || text.includes("weekly quota exceeded") || text.includes("daily quota exceeded")) {
+    return { message, type: "insufficient_quota", code: "insufficient_quota" };
+  }
+  if (type === SEND_BUDGET_EXHAUSTED_CODE) {
+    return { message, type: "rate_limit_error", code: SEND_BUDGET_EXHAUSTED_CODE };
+  }
+  if (status === 429 || text.includes("rate limit") || text.includes("rate limited") || text.includes("too many requests") || text.includes("resource_exhausted") || text.includes("resource exhausted") || text.includes("throttlingexception") || text.includes("throttling")) {
+    return { message, type: "rate_limit_error", code: "rate_limit_exceeded" };
+  }
+  if (type === "origin_rejected") {
+    return { message, type: "invalid_request_error", code: "origin_rejected" };
+  }
+  if (status === 503 && isLocalAclHardeningMessage(text)) {
+    return { message, type: "server_error", code: "upstream_server_error" };
+  }
+  if (status === 401 || type === "authentication_error" || isAuthenticationMessage(text)) {
+    return { message, type: "authentication_error", code: "invalid_api_key" };
+  }
+  if (isMetaMusePlanFailure(status, message)) {
+    return { message: META_MUSE_PLAN_REFUSAL_MESSAGE, type: "permission_error", code: "subscription_required" };
+  }
+  if (type === "PERMISSION_DENIED" || text.includes("permission_denied")) {
+    return { message, type: "permission_error", code: "permission_denied" };
+  }
+  if (status < 500 && (type === "location_not_supported" || isLocationUnsupportedMessage(text))) {
+    return { message, type: "permission_error", code: "location_not_supported" };
+  }
+  if ((status === 403 || type === "permission_error") && isSubscriptionGateMessage(text)) {
+    return { message, type: "permission_error", code: "subscription_required" };
+  }
+  if (status === 403 || type === "permission_error" || isPermissionMessage(text)) {
+    return { message, type: "permission_error", code: "permission_denied" };
+  }
+  if (status === 503 || text.includes("overloaded") || text.includes("server is busy") || text.includes("temporarily unavailable")) {
+    return { message, type: "server_error", code: "server_is_overloaded" };
+  }
+  if (text.includes("validationexception") || text.includes("invalid request") || text.includes("model unavailable") || text.includes("model not found") || text.includes("unsupported model") || text.includes("profile arn") || text.includes("wrong region") || text.includes("invalid region")) {
+    return { message, type: "invalid_request_error", code: "invalid_request_error" };
+  }
+  if (status >= 500) {
+    return { message, type: "server_error", code: "upstream_server_error" };
+  }
+  if (status === 400 || type === "invalid_request_error") {
+    return { message, type: "invalid_request_error", code: "invalid_request_error" };
+  }
+  return { message, type, code: type || null };
+}
+function inferHttpStatusFromAdapterMessage(message) {
+  const lower = message.toLowerCase();
+  if (isClientClosedMessage(lower))
+    return 499;
+  if (isCyberPolicyMessage(lower))
+    return 400;
+  if (lower.includes("cursor resource limit exceeded"))
+    return 400;
+  if (lower.includes("cursor context limit exceeded"))
+    return 400;
+  if (lower.includes("resource_exhausted") || lower.includes("resource exhausted") || lower.includes("rate limit") || lower.includes("too many requests") || lower.includes("throttling"))
+    return 429;
+  if (isLocalAclHardeningMessage(lower))
+    return 503;
+  if (isAuthenticationMessage(lower))
+    return 401;
+  if (isLocationUnsupportedMessage(lower))
+    return 403;
+  if (isSubscriptionGateMessage(lower) || isPermissionMessage(lower))
+    return 403;
+  if (lower.includes("failed_precondition") || lower.includes("failed precondition"))
+    return 400;
+  if (lower.includes("malformed upstream"))
+    return 502;
+  if (lower.includes("unavailable") || lower.includes("overloaded") || lower.includes("temporarily") || lower.includes("server is busy"))
+    return 503;
+  if (lower.includes("invalid") || lower.includes("not found") || lower.includes("unsupported") || lower.includes("malformed") || lower.includes("unimplemented"))
+    return 400;
+  if (lower.includes("timed out") || lower.includes("timeout") || lower.includes("etimedout") || lower.includes("deadline"))
+    return 504;
+  return 502;
+}
+function adapterFailureFromMessage(message) {
+  const httpStatus = inferHttpStatusFromAdapterMessage(message);
+  let finalMessage = message;
+  const retryAfterSeconds = parseRetryAfterFromMessage(message);
+  if (retryAfterSeconds && !/please try again in /i.test(message)) {
+    finalMessage = `${message} Please try again in ${retryAfterSeconds}s.`;
+  }
+  const errorType = httpStatus === 499 ? "client_closed_request" : httpStatus === 429 ? "rate_limit_error" : httpStatus === 401 ? "authentication_error" : httpStatus === 403 ? "permission_error" : httpStatus === 503 || httpStatus === 504 ? "server_error" : httpStatus === 400 ? "invalid_request_error" : "upstream_error";
+  const error = classifyError(httpStatus, errorType, finalMessage);
+  if (httpStatus === 429 && error.type === "rate_limit_error" && ["rate_limit_exceeded", "slow_down"].includes(error.code ?? "")) {
+    error.message = formatRetryAfterAdvice(message) ?? error.message;
+  }
+  return { httpStatus, error };
 }
 function foldForMatching(value, decodeEscapes = true) {
   if (!/[^\x00-\x7f]/.test(value) && (!decodeEscapes || !/[\\%&]/.test(value))) {
@@ -8261,6 +8530,13 @@ function debugDroppedFrame(adapter, payload) {
     return;
   emitDebugLine(`[ocx:frame-drop] ${adapter}: dropped malformed upstream frame (payload redacted, bytes=${payload.length})`);
 }
+function reportResponseServedModel(response, model) {
+  if (model === undefined || model === null)
+    return;
+  try {
+    sinks.get(response)?.(model);
+  } catch {}
+}
 function isAddrInUse(err) {
   if (!err || typeof err !== "object")
     return false;
@@ -8874,6 +9150,74 @@ function foldPlatformCase(path) {
 function samePathIgnoringPlatformCase(a, b) {
   return foldPlatformCase(a) === foldPlatformCase(b);
 }
+function trimWindowsText(value) {
+  return value.replace(/^\uFEFF/, "").trim();
+}
+function currentWindowsLocale() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().locale;
+  } catch {
+    return "en-US";
+  }
+}
+function decodeStrict(buffer, encoding) {
+  try {
+    return trimWindowsText(new TextDecoder(encoding, { fatal: true }).decode(buffer));
+  } catch {
+    return null;
+  }
+}
+function decodeUtf16Be(buffer) {
+  const payloadLength = buffer.length - 2;
+  const swapped = Buffer.alloc(payloadLength - payloadLength % 2);
+  for (let i = 2;i + 1 < buffer.length; i += 2) {
+    swapped[i - 2] = buffer[i + 1];
+    swapped[i - 1] = buffer[i];
+  }
+  return trimWindowsText(swapped.toString("utf16le"));
+}
+function legacyEncodingForLocale(locale) {
+  const parts = locale.trim().split(/[-_]/);
+  const language = parts[0]?.toLowerCase();
+  if (language === "ko")
+    return "euc-kr";
+  if (language === "ja")
+    return "shift_jis";
+  if (language === "zh")
+    return traditionalChineseRegion(parts) ? "big5" : "gbk";
+  if (language && WINDOWS_1252_LANGUAGES.has(language))
+    return "windows-1252";
+  return null;
+}
+function traditionalChineseRegion(parts) {
+  return parts.slice(1).some((part) => {
+    const tag = part.toLowerCase();
+    return tag === "hant" || tag === "tw" || tag === "hk" || tag === "mo";
+  });
+}
+function decodeWindowsTextBytes(buffer, options = {}) {
+  if (buffer.length === 0)
+    return "";
+  const bomUtf16Le = buffer.length >= 2 && buffer[0] === 255 && buffer[1] === 254;
+  const bomUtf16Be = buffer.length >= 2 && buffer[0] === 254 && buffer[1] === 255;
+  const looksUtf16Le = buffer.length >= 4 && buffer[1] === 0 && buffer[3] === 0 && buffer[0] !== 0;
+  if (bomUtf16Le || looksUtf16Le) {
+    return trimWindowsText(Buffer.from(buffer).toString("utf16le"));
+  }
+  if (bomUtf16Be)
+    return decodeUtf16Be(buffer);
+  const utf8 = decodeStrict(buffer, "utf-8");
+  if (utf8 !== null)
+    return utf8;
+  const locale = options.locale ?? currentWindowsLocale();
+  const legacyEncoding = legacyEncodingForLocale(locale);
+  if (legacyEncoding !== null) {
+    const legacy = decodeStrict(buffer, legacyEncoding);
+    if (legacy !== null)
+      return legacy;
+  }
+  return trimWindowsText(new TextDecoder("utf-8").decode(buffer));
+}
 function loadGetSystemDirectoryW() {
   if (getSystemDirectoryWFn !== undefined)
     return getSystemDirectoryWFn;
@@ -9182,74 +9526,6 @@ function verifyWindowsEntriesAcl(entries, timeoutMs) {
   } catch {
     return false;
   }
-}
-function trimWindowsText(value) {
-  return value.replace(/^\uFEFF/, "").trim();
-}
-function currentWindowsLocale() {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().locale;
-  } catch {
-    return "en-US";
-  }
-}
-function decodeStrict(buffer, encoding) {
-  try {
-    return trimWindowsText(new TextDecoder(encoding, { fatal: true }).decode(buffer));
-  } catch {
-    return null;
-  }
-}
-function decodeUtf16Be(buffer) {
-  const payloadLength = buffer.length - 2;
-  const swapped = Buffer.alloc(payloadLength - payloadLength % 2);
-  for (let i = 2;i + 1 < buffer.length; i += 2) {
-    swapped[i - 2] = buffer[i + 1];
-    swapped[i - 1] = buffer[i];
-  }
-  return trimWindowsText(swapped.toString("utf16le"));
-}
-function legacyEncodingForLocale(locale) {
-  const parts = locale.trim().split(/[-_]/);
-  const language = parts[0]?.toLowerCase();
-  if (language === "ko")
-    return "euc-kr";
-  if (language === "ja")
-    return "shift_jis";
-  if (language === "zh")
-    return traditionalChineseRegion(parts) ? "big5" : "gbk";
-  if (language && WINDOWS_1252_LANGUAGES.has(language))
-    return "windows-1252";
-  return null;
-}
-function traditionalChineseRegion(parts) {
-  return parts.slice(1).some((part) => {
-    const tag = part.toLowerCase();
-    return tag === "hant" || tag === "tw" || tag === "hk" || tag === "mo";
-  });
-}
-function decodeWindowsTextBytes(buffer, options = {}) {
-  if (buffer.length === 0)
-    return "";
-  const bomUtf16Le = buffer.length >= 2 && buffer[0] === 255 && buffer[1] === 254;
-  const bomUtf16Be = buffer.length >= 2 && buffer[0] === 254 && buffer[1] === 255;
-  const looksUtf16Le = buffer.length >= 4 && buffer[1] === 0 && buffer[3] === 0 && buffer[0] !== 0;
-  if (bomUtf16Le || looksUtf16Le) {
-    return trimWindowsText(Buffer.from(buffer).toString("utf16le"));
-  }
-  if (bomUtf16Be)
-    return decodeUtf16Be(buffer);
-  const utf8 = decodeStrict(buffer, "utf-8");
-  if (utf8 !== null)
-    return utf8;
-  const locale = options.locale ?? currentWindowsLocale();
-  const legacyEncoding = legacyEncodingForLocale(locale);
-  if (legacyEncoding !== null) {
-    const legacy = decodeStrict(buffer, legacyEncoding);
-    if (legacy !== null)
-      return legacy;
-  }
-  return trimWindowsText(new TextDecoder("utf-8").decode(buffer));
 }
 function lookupError(detail) {
   return new Error(`Windows effective-account token lookup ${detail}.`);
@@ -10587,6 +10863,13 @@ function parseDataUrl(url) {
     return null;
   return { mediaType: m[1], base64: m[2] };
 }
+function evictionCount(needed, available, options) {
+  if (needed <= 0)
+    return 0;
+  if (!options.stableHistory)
+    return needed;
+  return Math.min(available, Math.ceil(needed / STABLE_IMAGE_EVICTION_BLOCK) * STABLE_IMAGE_EVICTION_BLOCK);
+}
 function u16be(b, o) {
   return b[o] << 8 | b[o + 1];
 }
@@ -10715,7 +10998,7 @@ function cacheControlOf(ref) {
 function textify(ref, text) {
   ref.container[ref.index] = { type: "text", text, ...cacheControlOf(ref) };
 }
-function enforceAnthropicImageLimits(messages) {
+function enforceAnthropicImageLimits(messages, options = {}) {
   const refs = collectImageRefs(messages);
   if (refs.length === 0)
     return;
@@ -10750,11 +11033,13 @@ function enforceAnthropicImageLimits(messages) {
     }
   }
   if (live.size > MAX_IMAGES_PER_REQUEST) {
+    let remaining = evictionCount(live.size - MAX_IMAGES_PER_REQUEST, live.size, options);
     for (const i of [...live]) {
-      if (live.size <= MAX_IMAGES_PER_REQUEST)
+      if (remaining <= 0)
         break;
       textify(refs[i], OMITTED_TEXT);
       live.delete(i);
+      remaining--;
     }
   }
   let base64Sum = 0;
@@ -10966,6 +11251,7 @@ async function normalizeImageTargets(targets, options = {}) {
   const budget = options.budget ?? TOTAL_IMAGE_BASE64_BUDGET;
   const overflowAction = options.overflowAction ?? "none";
   const processLimit = options.processLimit ?? Number.POSITIVE_INFINITY;
+  const demotionTarget = Math.min(budget, options.demotionTarget ?? budget);
   const abortSignal = options.abortSignal;
   const n = targets.length;
   const process2 = async (b64, pos, mediaType) => {
@@ -11055,7 +11341,8 @@ async function normalizeImageTargets(targets, options = {}) {
   for (const e of entries)
     if (e)
       sum += e.size;
-  while (sum > budget) {
+  const demoteTo = sum > budget ? demotionTarget : budget;
+  while (sum > demoteTo) {
     const entry = entries.find((e) => e !== null && !e.done);
     if (!entry)
       break;
@@ -11110,7 +11397,13 @@ async function normalizeAnthropicImages(messages, options = {}) {
     replace: (data, mediaType) => replaceImage(ref, data, mediaType),
     drop: (note) => textify2(ref, note)
   }));
-  await normalizeImageTargets(targets, { ...options, processLimit: 100, overflowAction: "none" });
+  const { stableHistory, ...normalizeOptions } = options;
+  await normalizeImageTargets(targets, {
+    ...normalizeOptions,
+    processLimit: 100,
+    overflowAction: "none",
+    ...stableHistory ? { demotionTarget: Math.floor(TOTAL_IMAGE_BASE64_BUDGET * STABLE_IMAGE_DEMOTION_RATIO) } : {}
+  });
 }
 function isRecord3(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -12155,276 +12448,14 @@ async function atomicWriteFileAsync(path, content, io, testSeam) {
     releaseAcl?.();
   }
 }
-function durationSeconds(tail, allowBareSeconds) {
-  let rest = tail.trimStart();
-  if (allowBareSeconds && rest.startsWith("~"))
-    rest = rest.slice(1).trimStart();
-  let seconds = 0;
-  let components = 0;
-  while (true) {
-    const component = COMPONENT.exec(rest);
-    if (!component) {
-      if (components !== 0 || !allowBareSeconds)
-        return;
-      const bare = /^(\d+(?:\.\d+)?)(?![\w.:+-])(?=\s*(?:$|[.,;!?)\]}]))/.exec(rest);
-      if (!bare)
-        return;
-      seconds = Number(bare[1]);
-      break;
-    }
-    const unit = UNIT_SECONDS[component[2].toLowerCase()];
-    if (unit === undefined)
-      return;
-    seconds += Number(component[1]) * unit;
-    if (!Number.isFinite(seconds) || ++components > MAX_COMPONENTS)
-      return;
-    rest = rest.slice(component[0].length);
-    const separator = SEPARATOR.exec(rest)[0];
-    const next = rest.slice(separator.length);
-    if (next.startsWith("~"))
-      return;
-    if (!/^[+-]?(?:\d|\.\d)/.test(next))
-      break;
-    rest = next;
-  }
-  const rounded = Math.ceil(seconds);
-  return Number.isSafeInteger(rounded) && rounded > 0 ? rounded : undefined;
-}
-function parseRetryAfterFromMessage(message) {
-  const hints = /\b(try\s+again\s+in|retry[- ]after|resets?\s+in)\s*:?\s*/gi;
-  let result;
-  for (const hint of message.matchAll(hints)) {
-    const seconds = durationSeconds(message.slice(hint.index + hint[0].length), /^retry[- ]after$/i.test(hint[1]));
-    if (seconds !== undefined)
-      result = Math.max(result ?? 0, seconds);
-  }
-  return result;
-}
-function formatRetryAfterAdvice(message) {
-  const seconds = parseRetryAfterFromMessage(message);
-  if (seconds === undefined)
-    return;
-  const advice = `Please try again in ${seconds}s.`;
-  if (message.startsWith(advice))
-    return message;
-  const detail = /try\s+again\s+in/i.test(message) ? `Provider detail: ${message}` : message;
-  return `${advice} ${detail}`;
-}
-function record2(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function isMetaMusePlanRefusal(status, payload) {
-  if (status !== 403 || !record2(payload) || !record2(payload.error))
-    return false;
-  const error = payload.error;
-  if (typeof error.message !== "string" || error.message.length > MAX_REFUSAL_CHARS)
-    return false;
-  if (error.type != null && (typeof error.type !== "string" || !PERMISSION_TYPES.has(error.type)))
-    return false;
-  if (error.code != null && (typeof error.code !== "string" || !PERMISSION_CODES.has(error.code)))
-    return false;
-  return PLAN_REFUSAL.test(error.message.trim());
-}
-function isMetaMusePlanFailure(status, message) {
-  if (status !== 403 || typeof message !== "string" || message.length > MAX_REFUSAL_CHARS)
-    return false;
-  let text = message.trim();
-  if (text === META_MUSE_PLAN_REFUSAL_MESSAGE)
-    return true;
-  const prefix = `Provider error ${status}: `;
-  if (text.startsWith(prefix))
-    text = text.slice(prefix.length).trim();
-  if (text === META_MUSE_PLAN_REFUSAL_MESSAGE)
-    return true;
-  try {
-    const payload = JSON.parse(text);
-    if (isMetaMusePlanRefusal(status, payload))
-      return true;
-    if (record2(payload) && record2(payload.error) && payload.error.message === META_MUSE_PLAN_REFUSAL_MESSAGE)
-      return true;
-  } catch {}
-  return PLAN_REFUSAL.test(text);
-}
-function isCyberPolicyCode(code) {
-  return code === CYBER_POLICY_ERROR_CODE;
-}
-function cyberPolicyErrorType(type) {
-  const trimmed = typeof type === "string" ? type.trim() : "";
-  return trimmed || CYBER_POLICY_ERROR_CODE;
-}
-function isCyberPolicyMessage(text) {
-  const lower = text.toLowerCase();
-  if (/"code"\s*:\s*"cyber_policy"/.test(lower))
-    return true;
-  if (/\bcode\s*[:=]\s*["']?cyber_policy\b/.test(lower))
-    return true;
-  if (lower.includes("high-risk cybersecurity"))
-    return true;
-  if (lower.includes("high-risk cyber activity") || lower.includes("high-risk cyber "))
-    return true;
-  if (lower.includes("possible cybersecurity risk"))
-    return true;
-  if (lower.includes("flagged") && lower.includes("cybersecurity"))
-    return true;
-  if (lower.includes("flagged") && lower.includes("cyber activity"))
-    return true;
-  return false;
-}
-function isTerminalRefusalCode(code) {
-  return typeof code === "string" && TERMINAL_REFUSAL_CODES.has(code);
-}
-function isSubscriptionGateMessage(text) {
-  return text.includes("requires a subscription") || text.includes("requires subscription") || text.includes("subscription required") || text.includes("upgrade for access") || text.includes("upgrade to pro") || text.includes("pro subscription") || text.includes("ollama.com/upgrade") || text.includes("upgrade") && text.includes("subscription");
-}
-function isLocalAclHardeningMessage(text) {
-  const secretPathHardening = text.includes("secret path") && (text.includes("acl") || text.includes("harden") || text.includes("permission") || text.includes("access denied") || text.includes("inheritance"));
-  return text.includes("icacls") || text.includes("acl hardening") || text.includes("ntfs") || secretPathHardening || text.includes("inheritance:r") || /\bwindows\b.*\bacl\b/.test(text) || text.includes("/grant:r");
-}
-function isAuthenticationMessage(text) {
-  const accessDeniedWithCredentialCue = (text.includes("access denied") || text.includes("accessdeniedexception")) && (text.includes("authentication") || text.includes("credential") || text.includes("api key") || text.includes("token") || text.includes("signature"));
-  return text.includes("authentication failed") || text.includes("authentication") || text.includes("invalid_api_key") || text.includes("invalid api key") || text.includes("invalid token") || text.includes("unauthorizedexception") || text.includes("unrecognizedclientexception") || text.includes("unrecognizedclient") || text.includes("expired token") || text.includes("expiredtoken") || text.includes("unauthenticated") || text.includes("unauthorized") || accessDeniedWithCredentialCue;
-}
-function isPermissionMessage(text) {
-  return text.includes("permission_denied") || text.includes("permission denied") || text.includes("forbidden") || text.includes("access denied") || text.includes("accessdeniedexception") || text.includes("not allowed to use") || text.includes("model access");
-}
-function isLocationUnsupportedMessage(text) {
-  const lower = text.toLowerCase();
-  return LOCATION_UNSUPPORTED_PATTERNS.some((needle) => lower.includes(needle));
-}
-function isClientClosedMessage(text) {
-  const lower = text.toLowerCase();
-  return lower.includes("client closed request") || lower.includes("client cancelled request") || lower.includes("client canceled request") || lower.includes("request canceled by client") || lower.includes("request cancelled by client");
-}
-function classifyError(status, type, message) {
-  const text = message.toLowerCase();
-  if (type === SPEND_LEDGER_STORAGE_UNAVAILABLE_CODE) {
-    return { message, type: "server_error", code: SPEND_LEDGER_STORAGE_UNAVAILABLE_CODE };
-  }
-  if (type === "previous_response_not_found") {
-    return { message, type: "invalid_request_error", code: "previous_response_not_found" };
-  }
-  if (type === "client_cancelled") {
-    return { message, type: "client_cancelled", code: "client_cancelled" };
-  }
-  if (status === 499 || type === "client_closed_request" || isClientClosedMessage(text)) {
-    return { message, type: "invalid_request_error", code: "client_closed_request" };
-  }
-  if (type === CYBER_POLICY_ERROR_CODE || isCyberPolicyMessage(text)) {
-    return { message, type: CYBER_POLICY_ERROR_CODE, code: CYBER_POLICY_ERROR_CODE };
-  }
-  if (type === "input_admission_refused") {
-    return { message, type: "invalid_request_error", code: "input_admission_refused" };
-  }
-  if (type === "inbound_body_too_large") {
-    return { message, type: "invalid_request_error", code: "inbound_body_too_large" };
-  }
-  if (text.includes("context_length_exceeded") || text.includes("context window") || text.includes("context length") || text.includes("maximum context") || text.includes("too many tokens") || status === 400 && /\binput token count(?:\s*\([\d,]+\))?\s+exceeds\s+the maximum number of tokens allowed\b/.test(text)) {
-    return { message, type: "invalid_request_error", code: "context_length_exceeded" };
-  }
-  if (text.includes("cursor resource limit exceeded")) {
-    return { message, type: "invalid_request_error", code: "tool_catalog_too_large" };
-  }
-  if (text.includes("cursor context limit exceeded")) {
-    return { message, type: "invalid_request_error", code: "context_length_exceeded" };
-  }
-  if (text.includes("cursor rate limit exceeded")) {
-    return { message, type: "rate_limit_error", code: "rate_limit_exceeded" };
-  }
-  if (text.includes("insufficient_quota") || text.includes("exceeded your current quota") || text.includes("quota exhausted") || text.includes("quota has been exhausted") || text.includes("account quota exceeded") || text.includes("monthly quota exceeded") || text.includes("weekly quota exceeded") || text.includes("daily quota exceeded")) {
-    return { message, type: "insufficient_quota", code: "insufficient_quota" };
-  }
-  if (type === SEND_BUDGET_EXHAUSTED_CODE) {
-    return { message, type: "rate_limit_error", code: SEND_BUDGET_EXHAUSTED_CODE };
-  }
-  if (status === 429 || text.includes("rate limit") || text.includes("rate limited") || text.includes("too many requests") || text.includes("resource_exhausted") || text.includes("resource exhausted") || text.includes("throttlingexception") || text.includes("throttling")) {
-    return { message, type: "rate_limit_error", code: "rate_limit_exceeded" };
-  }
-  if (type === "origin_rejected") {
-    return { message, type: "invalid_request_error", code: "origin_rejected" };
-  }
-  if (status === 503 && isLocalAclHardeningMessage(text)) {
-    return { message, type: "server_error", code: "upstream_server_error" };
-  }
-  if (status === 401 || type === "authentication_error" || isAuthenticationMessage(text)) {
-    return { message, type: "authentication_error", code: "invalid_api_key" };
-  }
-  if (isMetaMusePlanFailure(status, message)) {
-    return { message: META_MUSE_PLAN_REFUSAL_MESSAGE, type: "permission_error", code: "subscription_required" };
-  }
-  if (type === "PERMISSION_DENIED" || text.includes("permission_denied")) {
-    return { message, type: "permission_error", code: "permission_denied" };
-  }
-  if (status < 500 && (type === "location_not_supported" || isLocationUnsupportedMessage(text))) {
-    return { message, type: "permission_error", code: "location_not_supported" };
-  }
-  if ((status === 403 || type === "permission_error") && isSubscriptionGateMessage(text)) {
-    return { message, type: "permission_error", code: "subscription_required" };
-  }
-  if (status === 403 || type === "permission_error" || isPermissionMessage(text)) {
-    return { message, type: "permission_error", code: "permission_denied" };
-  }
-  if (status === 503 || text.includes("overloaded") || text.includes("server is busy") || text.includes("temporarily unavailable")) {
-    return { message, type: "server_error", code: "server_is_overloaded" };
-  }
-  if (text.includes("validationexception") || text.includes("invalid request") || text.includes("model unavailable") || text.includes("model not found") || text.includes("unsupported model") || text.includes("profile arn") || text.includes("wrong region") || text.includes("invalid region")) {
-    return { message, type: "invalid_request_error", code: "invalid_request_error" };
-  }
-  if (status >= 500) {
-    return { message, type: "server_error", code: "upstream_server_error" };
-  }
-  if (status === 400 || type === "invalid_request_error") {
-    return { message, type: "invalid_request_error", code: "invalid_request_error" };
-  }
-  return { message, type, code: type || null };
-}
-function inferHttpStatusFromAdapterMessage(message) {
-  const lower = message.toLowerCase();
-  if (isClientClosedMessage(lower))
-    return 499;
-  if (isCyberPolicyMessage(lower))
-    return 400;
-  if (lower.includes("cursor resource limit exceeded"))
-    return 400;
-  if (lower.includes("cursor context limit exceeded"))
-    return 400;
-  if (lower.includes("resource_exhausted") || lower.includes("resource exhausted") || lower.includes("rate limit") || lower.includes("too many requests") || lower.includes("throttling"))
-    return 429;
-  if (isLocalAclHardeningMessage(lower))
-    return 503;
-  if (isAuthenticationMessage(lower))
-    return 401;
-  if (isLocationUnsupportedMessage(lower))
-    return 403;
-  if (isSubscriptionGateMessage(lower) || isPermissionMessage(lower))
-    return 403;
-  if (lower.includes("failed_precondition") || lower.includes("failed precondition"))
-    return 400;
-  if (lower.includes("malformed upstream"))
-    return 502;
-  if (lower.includes("unavailable") || lower.includes("overloaded") || lower.includes("temporarily") || lower.includes("server is busy"))
-    return 503;
-  if (lower.includes("invalid") || lower.includes("not found") || lower.includes("unsupported") || lower.includes("malformed") || lower.includes("unimplemented"))
-    return 400;
-  if (lower.includes("timed out") || lower.includes("timeout") || lower.includes("etimedout") || lower.includes("deadline"))
-    return 504;
-  return 502;
-}
-function adapterFailureFromMessage(message) {
-  const httpStatus = inferHttpStatusFromAdapterMessage(message);
-  let finalMessage = message;
-  const retryAfterSeconds = parseRetryAfterFromMessage(message);
-  if (retryAfterSeconds && !/please try again in /i.test(message)) {
-    finalMessage = `${message} Please try again in ${retryAfterSeconds}s.`;
-  }
-  const errorType = httpStatus === 499 ? "client_closed_request" : httpStatus === 429 ? "rate_limit_error" : httpStatus === 401 ? "authentication_error" : httpStatus === 403 ? "permission_error" : httpStatus === 503 || httpStatus === 504 ? "server_error" : httpStatus === 400 ? "invalid_request_error" : "upstream_error";
-  const error = classifyError(httpStatus, errorType, finalMessage);
-  if (httpStatus === 429 && error.type === "rate_limit_error" && ["rate_limit_exceeded", "slow_down"].includes(error.code ?? "")) {
-    error.message = formatRetryAfterAdvice(message) ?? error.message;
-  }
-  return { httpStatus, error };
+function scopeDigest(...parts) {
+  return createHash4("sha256").update(parts.join("\x00")).digest("hex").slice(0, 32);
 }
 function decisionQuotaSinkActive() {
   return sink !== undefined;
+}
+function encodeRoutedModelId(id) {
+  return id.includes("/") ? id.replaceAll("/", SLUG_ALIAS_SEPARATOR) : id;
 }
 function isReasoningEffortOmitted(wireEffort) {
   return wireEffort === REASONING_EFFORT_OMIT_SENTINEL;
@@ -12485,6 +12516,9 @@ function isValidModelDiscoveryModelId(value) {
     return false;
   const normalized = value.trim();
   return Boolean(normalized) && normalized === value && normalized.length <= MODEL_DISCOVERY_MAX_MODEL_ID_LENGTH && !MODEL_DISCOVERY_MODEL_ID_CONTROL_CHARS.test(normalized);
+}
+function isConcreteCodexDaybreakModelId(value) {
+  return isValidModelDiscoveryModelId(value) && /^gpt-\d+(?:[.-][a-z0-9]+)*$/.test(value) && !value.endsWith("-latest");
 }
 function parseClaudeBase(raw) {
   const anthropic = /^claude-(fable|haiku|opus|sonnet)-(\d+(?:[.-]\d+)*)$/.exec(raw);
@@ -12666,12 +12700,6 @@ function cursorModelReasoningEfforts(models = CURSOR_STATIC_MODELS) {
     model.supportsReasoningEffort === true ? cursorModelEffortLadder(model.id) ?? [] : []
   ]));
 }
-function isPlainRecord2(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value))
-    return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
 function isCanonicalOpenRouterTarget(baseUrl) {
   try {
     const url = new URL(baseUrl);
@@ -12680,7 +12708,13 @@ function isCanonicalOpenRouterTarget(baseUrl) {
     return false;
   }
 }
-function routingPreferenceError(value, field) {
+function isPlainRecord2(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+function openRouterRoutingPreferenceError(value, field) {
   if (!isPlainRecord2(value))
     return `${field} must be a plain object`;
   const unknown = Object.keys(value).find((key) => !ROUTING_KEYS.has(key));
@@ -12723,7 +12757,7 @@ function openRouterRoutingConfigError(provider) {
     return "OpenRouter routing preferences require the canonical https://openrouter.ai/api/v1 baseUrl";
   }
   if (hasDefault) {
-    const error = routingPreferenceError(provider.openRouterRouting, "openRouterRouting");
+    const error = openRouterRoutingPreferenceError(provider.openRouterRouting, "openRouterRouting");
     if (error)
       return error;
   }
@@ -12735,7 +12769,7 @@ function openRouterRoutingConfigError(provider) {
       if (!modelId.trim() || modelId !== modelId.trim()) {
         return "modelOpenRouterRouting keys must be nonblank trimmed model ids";
       }
-      const error = routingPreferenceError(preference, `modelOpenRouterRouting.${modelId}`);
+      const error = openRouterRoutingPreferenceError(preference, `modelOpenRouterRouting.${modelId}`);
       if (error)
         return error;
     }
@@ -14429,9 +14463,10 @@ function createAnthropicAdapter(provider, cacheRetention) {
         applyAgentRouterLanguageFraming(messages);
       await normalizeAnthropicImages(messages, {
         tierBias: incoming?.imageTierBias ?? 0,
-        abortSignal: incoming?.abortSignal
+        abortSignal: incoming?.abortSignal,
+        stableHistory: provider.anthropicStableImageHistory === true
       });
-      enforceAnthropicImageLimits(messages);
+      enforceAnthropicImageLimits(messages, { stableHistory: provider.anthropicStableImageHistory === true });
       const converted = toolsToAnthropicFormat(parsed, toolNames);
       const tools = withAnthropicServerTools(converted, parsed, serverToolPlan.declared);
       const configuredMaxOut = modelRecordValue(provider.modelMaxOutputTokens, parsed.modelId) ?? provider.defaultMaxOutputTokens;
@@ -14592,6 +14627,9 @@ function createAnthropicAdapter(provider, cacheRetention) {
         body: JSON.stringify(body),
         tierLog: createAdapterTierMetadata(parsed.options.tierObservation, parsed.options.tierDecision, fastSpeed ? "anthropic-speed" : null, fastSpeed?.value ?? null)
       };
+      if (request.tierLog && fastSpeed?.value === "fast" && new URL(url).href === "https://api.anthropic.com/v1/messages") {
+        request.tierLog.outcome.firstPartyAnthropicFast = true;
+      }
       captureAnthropicRejectionPayloads(request, body, incoming?.translatorBudget);
       if (advisorCredential)
         hostedAdvisorCredentials.set(request, advisorCredential);
@@ -14666,6 +14704,7 @@ function createAnthropicAdapter(provider, cacheRetention) {
           switch (record.event || data.type) {
             case "message_start": {
               const message = data.message;
+              reportResponseServedModel(response, message?.model);
               pendingUsage = mergeAnthropicUsage(pendingUsage, message?.usage);
               observeAnthropicSpeed(message?.usage, tierMetadata);
               break;
@@ -14880,6 +14919,7 @@ function createAnthropicAdapter(provider, cacheRetention) {
         }];
       }
       const json = parsed;
+      reportResponseServedModel(response, json.model);
       const responseBytes = Buffer.byteLength(JSON.stringify(json), "utf8");
       budget.chargeRetained(responseBytes, { kind: "retained_collectors" });
       try {
@@ -14959,6 +14999,23 @@ function createAnthropicAdapter(provider, cacheRetention) {
       }
     }
   }, () => progressUpdates);
+}
+function isDirectAnthropicDestination(baseUrl) {
+  try {
+    return new URL(baseUrl).hostname === "api.anthropic.com";
+  } catch {
+    return false;
+  }
+}
+function withAnthropicModelOutputCaps(provider) {
+  if (provider.adapter !== "anthropic" || provider.defaultMaxOutputTokens !== undefined)
+    return provider;
+  const [modelMaxOutputTokens] = mapFill(CLAUDE_MODEL_OUTPUT_CAPS, provider.modelMaxOutputTokens);
+  return {
+    ...provider,
+    ...modelMaxOutputTokens ? { modelMaxOutputTokens } : {},
+    ...isDirectAnthropicDestination(provider.baseUrl) ? { defaultMaxOutputTokens: ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS } : {}
+  };
 }
 function utcMs(day, monthName, year, hour, minute, second) {
   const month = MONTHS.get(monthName.toLowerCase());
@@ -19178,9 +19235,6 @@ function resolveDshAccountMessagesUrl(baseUrl) {
   }
   throw new Error(`Untrusted dsh-account destination path: "${parsed.pathname}". Expected /anthropic/v1/messages.`);
 }
-function encodeRoutedModelId(id) {
-  return id.includes("/") ? id.replaceAll("/", SLUG_ALIAS_SEPARATOR) : id;
-}
 function providerForwardClientHeadersConfigError(value) {
   if (value === undefined)
     return null;
@@ -19206,6 +19260,9 @@ function providerForwardClientHeadersConfigError(value) {
     seen.add(name);
   }
   return null;
+}
+function isCanonicalCodexLoginConfig(name, provider) {
+  return name === "openai" && provider.adapter === "openai-responses" && provider.authMode === "forward" && typeof provider.baseUrl === "string" && provider.baseUrl.replace(/\/+$/, "") === CODEX_FORWARD_BASE_URL;
 }
 function pinnedReasoningEffortConfigError(value, allowClear = false) {
   if (value === undefined || allowClear && (value === null || value === ""))
@@ -19694,6 +19751,34 @@ function mergeModelCapabilities(current, patch) {
     }
   return Object.keys(next).length ? next : undefined;
 }
+function modelCapabilityProbesConfigError(value) {
+  if (value === undefined)
+    return null;
+  if (!capabilityRecord(value))
+    return "modelCapabilityProbes must be a plain object";
+  if (Object.keys(value).length > MODEL_DISCOVERY_MAX_MODELS)
+    return "modelCapabilityProbes has too many models";
+  for (const [id, row] of Object.entries(value)) {
+    if (!isValidModelDiscoveryModelId(id) || ["__proto__", "prototype", "constructor"].includes(id)) {
+      return "modelCapabilityProbes keys must be exact non-reserved model ids";
+    }
+    if (!capabilityRecord(row))
+      return "modelCapabilityProbes rows must be plain objects";
+    if (Object.keys(row).some((key) => key !== "probedAt" && !PROBE_AXES.includes(key))) {
+      return "modelCapabilityProbes contains an unknown field";
+    }
+    if (typeof row.probedAt !== "string" || !PROBED_AT_PATTERN.test(row.probedAt) || Number.isNaN(Date.parse(row.probedAt))) {
+      return "modelCapabilityProbes probedAt must be an ISO 8601 UTC timestamp";
+    }
+    for (const axis of PROBE_AXES) {
+      if (Object.hasOwn(row, axis) && row[axis] !== true)
+        return `modelCapabilityProbes ${axis} must be true`;
+    }
+    if (!PROBE_AXES.some((axis) => row[axis] === true))
+      return "modelCapabilityProbes rows must name at least one probed axis";
+  }
+  return null;
+}
 function isValidCreditPriceBound(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= MAX_CREDIT_PRICE_USD;
 }
@@ -19704,7 +19789,7 @@ function isSelectableCodexPoolAccount(account) {
   return !account.isMain && isValidCodexAccountId(account.id);
 }
 function fallbackCodexAccountLogLabel(accountId) {
-  return `p${createHash4("sha256").update(accountId).digest("hex").slice(0, 6)}`;
+  return `p${createHash5("sha256").update(accountId).digest("hex").slice(0, 6)}`;
 }
 function codexAccountLogLabel(account) {
   return CODEX_ACCOUNT_LOG_LABEL_RE.test(account.logLabel ?? "") ? account.logLabel : fallbackCodexAccountLogLabel(account.id);
@@ -19725,6 +19810,9 @@ function codexAccountProviders(accounts) {
     }
   }
   return mapping;
+}
+function isValidPriceMultiplier(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1000;
 }
 function aliasTemplateError(template) {
   if (typeof template !== "string" || !template.trim())
@@ -20242,6 +20330,11 @@ function providerModelCostsConfigError(value, field = "modelCosts") {
   }
   return null;
 }
+function priceMultiplierConfigError(value, field = "priceMultiplier") {
+  if (value === undefined)
+    return null;
+  return isValidPriceMultiplier(value) ? null : `${field} must be a finite number greater than 0 and at most 1000`;
+}
 function modelPreferHostedToolsConfigError(value, field, providerName, provider) {
   if (value === undefined)
     return null;
@@ -20388,6 +20481,15 @@ function normalizeJevSessionPin(value) {
   if (typeof ttlMs !== "number" || !Number.isSafeInteger(ttlMs) || ttlMs < JEV_SESSION_PIN_TTL_MIN_MS || ttlMs > JEV_SESSION_PIN_TTL_MAX_MS)
     return;
   return effort === "per-turn" ? { ttlMs, effort } : { ttlMs };
+}
+function isComboSpeedTiers(value) {
+  if (!Array.isArray(value) || value.length > COMBO_SPEED_TIERS.length)
+    return false;
+  for (const tier of value) {
+    if (tier !== "fast" && tier !== "ultrafast")
+      return false;
+  }
+  return new Set(value).size === value.length;
 }
 function preservesPhysicalComboProvider(config) {
   return Object.hasOwn(config.providers, COMBO_NAMESPACE) && Object.keys(config.combos ?? {}).length === 0;
@@ -20593,6 +20695,9 @@ function comboConfigIssues(id, raw, providers, options = {}) {
   if (body.capabilityPolicy !== undefined && body.capabilityPolicy !== "intersection" && body.capabilityPolicy !== "union") {
     issues.push({ path: ["capabilityPolicy"], message: 'capabilityPolicy must be "intersection" or "union"' });
   }
+  if (body.contextWindowPolicy !== undefined && body.contextWindowPolicy !== "min" && body.contextWindowPolicy !== "max") {
+    issues.push({ path: ["contextWindowPolicy"], message: 'contextWindowPolicy must be "min" or "max"' });
+  }
   if (body.onUnservable !== undefined && body.onUnservable !== "degrade" && body.onUnservable !== "reject") {
     issues.push({ path: ["onUnservable"], message: 'onUnservable must be "degrade" or "reject"' });
   }
@@ -20788,6 +20893,12 @@ function comboConfigIssues(id, raw, providers, options = {}) {
           }
         }
       }
+    }
+    if (target.speedTiers !== undefined && !isComboSpeedTiers(target.speedTiers)) {
+      issues.push({
+        path: ["targets", i, "speedTiers"],
+        message: `targets[${i}].speedTiers must be an array containing only unique fast or ultrafast values`
+      });
     }
     if (target.lastResort !== undefined && typeof target.lastResort !== "boolean") {
       issues.push({
@@ -21445,7 +21556,7 @@ function isCanonicalVercelGatewayTarget(baseUrl) {
     return false;
   }
 }
-function routingPreferenceError2(value, field) {
+function routingPreferenceError(value, field) {
   if (!isPlainRecord4(value))
     return `${field} must be a plain object`;
   const unknown = Object.keys(value).find((key) => !ROUTING_KEYS2.has(key));
@@ -21490,7 +21601,7 @@ function vercelGatewayRoutingConfigError(provider) {
     return "Vercel AI Gateway routing preferences require the canonical https://ai-gateway.vercel.sh/v1 baseUrl";
   }
   if (hasDefault) {
-    const error = routingPreferenceError2(provider.vercelGatewayRouting, "vercelGatewayRouting");
+    const error = routingPreferenceError(provider.vercelGatewayRouting, "vercelGatewayRouting");
     if (error)
       return error;
   }
@@ -21503,7 +21614,7 @@ function vercelGatewayRoutingConfigError(provider) {
         return "modelVercelGatewayRouting keys must be nonblank trimmed model ids";
       }
       const sanitizedModel = sanitizeLogMetadataString(modelId) ?? "model";
-      const error = routingPreferenceError2(preference, `modelVercelGatewayRouting.${sanitizedModel}`);
+      const error = routingPreferenceError(preference, `modelVercelGatewayRouting.${sanitizedModel}`);
       if (error)
         return error;
     }
@@ -23581,7 +23692,7 @@ function responseSpillDirectory(dir = getConfigDir()) {
   return join7(dir, RESPONSE_SPILL_DIR_NAME);
 }
 function sha256(value) {
-  return createHash6("sha256").update(value).digest("hex");
+  return createHash7("sha256").update(value).digest("hex");
 }
 function sanitizeResponseId(responseId) {
   const visible = responseId.normalize("NFC").replace(/[^A-Za-z0-9._-]/g, "_").replace(/_+/g, "_").slice(0, 80);
@@ -24680,7 +24791,7 @@ function extractHostedWebSearch(tools) {
   if (!Array.isArray(tools))
     return;
   for (const t of tools) {
-    if (t && typeof t === "object" && t.type === "web_search") {
+    if (t && typeof t === "object" && typeof t.type === "string" && HOSTED_WEB_SEARCH_TYPES.has(t.type)) {
       return t;
     }
   }
@@ -25656,6 +25767,114 @@ function nameDestinationContent(content, modelId) {
   });
   return changed ? parts : content;
 }
+function appendShellPiece(pieces, piece) {
+  if (piece.length === 0)
+    return;
+  if (pieces.length > 0 && !pieces[pieces.length - 1].endsWith(`
+`))
+    pieces.push(`
+`);
+  pieces.push(piece);
+}
+function shellChunkText(chunk) {
+  const pieces = [];
+  if (typeof chunk.stdout === "string")
+    appendShellPiece(pieces, chunk.stdout);
+  if (typeof chunk.stderr === "string")
+    appendShellPiece(pieces, chunk.stderr);
+  const outcome = chunk.outcome;
+  if (isObj2(outcome)) {
+    if (outcome.type === "timeout")
+      appendShellPiece(pieces, "[timeout]");
+    else if (outcome.type === "exit" && typeof outcome.exit_code === "number")
+      appendShellPiece(pieces, `[exit ${outcome.exit_code}]`);
+  }
+  return pieces.join("");
+}
+function shellCallOutputContent(output) {
+  if (!Array.isArray(output))
+    return outputToToolResultContent(output);
+  const chunks = [];
+  let structured = false;
+  for (const raw of output) {
+    if (!isObj2(raw))
+      continue;
+    if (!("stdout" in raw) && !("stderr" in raw) && !("outcome" in raw))
+      continue;
+    structured = true;
+    const text = shellChunkText(raw);
+    if (text.length > 0)
+      chunks.push(text);
+  }
+  return structured ? chunks.join(`
+`) : outputToToolResultContent(output);
+}
+function assistantReplayTextParts(content) {
+  if (typeof content === "string")
+    return content.length > 0 ? [{ type: "text", text: content }] : [];
+  return content.map((part) => {
+    switch (part.type) {
+      case "text":
+        return part;
+      case "audio":
+        return { type: "text", text: part.text };
+      case "image":
+        return { type: "text", text: "[image]" };
+      case "video":
+        return { type: "text", text: "[video]" };
+      case "document":
+        return { type: "text", text: part.filename ? `[document: ${part.filename}]` : "[document]" };
+      default: {
+        const exhaustive = part;
+        return exhaustive;
+      }
+    }
+  });
+}
+function namedShellKind(tool) {
+  if (!isObj2(tool))
+    return;
+  if (tool.type === "function" && (tool.name === "shell" || isObj2(tool.function) && tool.function.name === "shell"))
+    return "function";
+  if (tool.type === "custom" && tool.name === "shell")
+    return "custom";
+  return;
+}
+function shellReplayKind(tools) {
+  if (!Array.isArray(tools))
+    return "text";
+  let custom = false;
+  const consider = (tool) => {
+    const kind = namedShellKind(tool);
+    if (kind === "function")
+      return true;
+    if (kind === "custom")
+      custom = true;
+    if (isObj2(tool) && tool.type === "namespace" && tool.name === "functions" && Array.isArray(tool.tools)) {
+      for (const inner of tool.tools)
+        if (consider(inner))
+          return true;
+    }
+    return false;
+  };
+  for (const tool of tools)
+    if (consider(tool))
+      return "function";
+  return custom ? "custom" : "text";
+}
+function shellCatalog(bodyTools, items) {
+  const catalog = Array.isArray(bodyTools) ? [...bodyTools] : [];
+  if (!Array.isArray(items))
+    return catalog;
+  for (const item of items) {
+    if (!isObj2(item))
+      continue;
+    if ((item.type === "additional_tools" || item.type === "tool_search_output") && Array.isArray(item.tools)) {
+      catalog.push(...item.tools);
+    }
+  }
+  return catalog;
+}
 function parseRequest(body, parseOptions) {
   const replayCacheScope = parseOptions?.replayCacheScope;
   const replayedInputPrefixLength = previousResponseReplayPrefixLength(body);
@@ -25680,6 +25899,15 @@ function parseRequest(body, parseOptions) {
     }
     return holder;
   };
+  let pendingToolCalls = 0;
+  const appendToolCall = (call) => {
+    assistantHolderWithReasoning().content.push(call);
+    pendingToolCalls++;
+  };
+  const appendNonAssistant = (message) => {
+    messages.push(message);
+    pendingToolCalls = message.role === "toolResult" ? Math.max(0, pendingToolCalls - 1) : 0;
+  };
   const preservePendingReplay = () => {
     const replay = pendingReasoning.filter((entry) => entry.envelopeSigned || entry.part.redacted?.length);
     if (replay.length > 0) {
@@ -25702,9 +25930,10 @@ function parseRequest(body, parseOptions) {
   if (typeof data.input === "string") {
     if (data.previous_response_id)
       continuationConversationMessageIndex = messages.length;
-    messages.push({ role: "user", content: data.input, timestamp: now });
+    appendNonAssistant({ role: "user", content: data.input, timestamp: now });
   } else if (data.input) {
     const inputItems = webSearchReplay?.items ?? data.input;
+    const shellReplay = shellReplayKind(shellCatalog(data.tools, inputItems));
     for (let itemIndex = 0;itemIndex < inputItems.length; itemIndex++) {
       const item = inputItems[itemIndex];
       const inputIndex = webSearchReplay?.sourceIndexes[itemIndex] ?? itemIndex;
@@ -25748,13 +25977,14 @@ function parseRequest(body, parseOptions) {
           const retained = decodeRetainedCompaction(encrypted);
           if (!retained)
             throw new Error("Invalid OpenCodex retained compaction envelope");
-          messages.push({ role: "user", content: `${SUMMARY_PREFIX}
+          appendNonAssistant({ role: "user", content: `${SUMMARY_PREFIX}
 
 ${retained.summary}`, timestamp: now });
-          messages.push(...retained.reasoning.map((content) => ({ role: "user", content, timestamp: now })));
+          for (const content of retained.reasoning)
+            appendNonAssistant({ role: "user", content, timestamp: now });
           continue;
         }
-        messages.push({
+        appendNonAssistant({
           role: "user",
           content: compactionItemToText(typeof encrypted === "string" ? encrypted : undefined),
           timestamp: now
@@ -25766,7 +25996,7 @@ ${retained.summary}`, timestamp: now });
         const content = inputContentParts(agentMessage.content);
         const hasContent = typeof content === "string" ? content.trim().length > 0 : content.length > 0;
         pendingReasoning.length = 0;
-        messages.push({
+        appendNonAssistant({
           role: "user",
           content: hasContent ? content : "(sub-agent message received)",
           timestamp: now
@@ -25788,7 +26018,7 @@ ${retained.summary}`, timestamp: now });
           case "developer": {
             pendingReasoning.length = 0;
             const content = inputContentParts(msg.content);
-            messages.push({
+            appendNonAssistant({
               role: msg.role,
               content: msg.role === "developer" ? nameDestinationContent(content, data.model) : content,
               timestamp: now
@@ -25873,7 +26103,7 @@ ${part.thinking}`
         const providerMetadata = providerMetadataFromResponsesFunctionCall(call) ?? (typeof call.call_id === "string" ? replayThoughtSignatureMetadata(call.call_id, replayCacheScope) : undefined);
         if (providerMetadata)
           toolCall.providerMetadata = providerMetadata;
-        assistantHolderWithReasoning().content.push(toolCall);
+        appendToolCall(toolCall);
         continue;
       }
       if (effectiveType === "custom_tool_call") {
@@ -25889,7 +26119,7 @@ ${part.thinking}`
           ...customNamespace ? { namespace: customNamespace } : {},
           ...remembered ? { providerMetadata: remembered } : {}
         };
-        assistantHolderWithReasoning().content.push(toolCall);
+        appendToolCall(toolCall);
         continue;
       }
       if (effectiveType === "local_shell_call") {
@@ -25898,7 +26128,7 @@ ${part.thinking}`
         if (callId) {
           const command = Array.isArray(call.action?.command) ? call.action.command : [];
           const remembered = replayThoughtSignatureMetadata(callId, replayCacheScope);
-          assistantHolderWithReasoning().content.push({
+          appendToolCall({
             type: "toolCall",
             id: callId,
             name: "shell",
@@ -25906,6 +26136,32 @@ ${part.thinking}`
             ...remembered ? { providerMetadata: remembered } : {}
           });
         }
+        continue;
+      }
+      if (effectiveType === "shell_call") {
+        const call = item;
+        const callId = call.call_id ?? call.id;
+        const listed = Array.isArray(call.action?.commands) ? call.action.commands : Array.isArray(call.action?.command) ? call.action.command : [];
+        if (shellReplay !== "text" && callId) {
+          const commandText = listed.filter((part) => typeof part === "string" && part.length > 0).join(`
+`);
+          const remembered = replayThoughtSignatureMetadata(callId, replayCacheScope);
+          appendToolCall({
+            type: "toolCall",
+            id: callId,
+            name: "shell",
+            arguments: shellReplay === "custom" ? { input: commandText } : listed.length > 0 ? { command: listed } : {},
+            ...shellReplay === "custom" ? { customWireName: "shell" } : {},
+            ...remembered ? { providerMetadata: remembered } : {}
+          });
+          continue;
+        }
+        const text = listed.filter((part) => typeof part === "string" && part.length > 0).join(`
+`);
+        if (text.length > 0)
+          assistantHolderWithReasoning().content.push({ type: "text", text });
+        else if (pendingReasoning.length > 0)
+          assistantHolderWithReasoning();
         continue;
       }
       if (effectiveType === "web_search_call") {
@@ -25916,7 +26172,7 @@ ${part.thinking}`
         const call = item;
         const callId = call.call_id ?? call.id ?? "";
         const remembered = callId ? replayThoughtSignatureMetadata(callId, replayCacheScope) : undefined;
-        assistantHolderWithReasoning().content.push({
+        appendToolCall({
           type: "toolCall",
           id: callId,
           name: "tool_search",
@@ -25942,7 +26198,7 @@ ${part.thinking}`
           }
         }
         const failed = typeof out.status === "string" && out.status !== "completed" && out.status !== "success";
-        messages.push({
+        appendNonAssistant({
           role: "toolResult",
           toolCallId: out.call_id ?? "",
           toolName: "tool_search",
@@ -25952,22 +26208,47 @@ ${part.thinking}`
         });
         continue;
       }
-      if (effectiveType === "function_call_output") {
+      if (effectiveType === "function_call_output" || effectiveType === "shell_call_output" || effectiveType === "local_shell_call_output") {
+        if (effectiveType === "shell_call_output" && shellReplay === "text") {
+          pendingReasoning.length = 0;
+          const content = shellCallOutputContent(item.output);
+          if (content.length > 0 && pendingToolCalls > 0) {
+            assistantHolderWithReasoning().content.push(...assistantReplayTextParts(content));
+          } else if (content.length > 0) {
+            appendNonAssistant({ role: "user", content, timestamp: now });
+          }
+          continue;
+        }
         if (externalTaskInput !== undefined) {
           pendingReasoning.length = 0;
-          messages.push({ role: "user", content: externalTaskInput, timestamp: now });
+          appendNonAssistant({ role: "user", content: externalTaskInput, timestamp: now });
           continue;
         }
         const output = item;
+        if (effectiveType === "local_shell_call_output") {
+          const callId = typeof output.call_id === "string" ? output.call_id : "";
+          if (!findToolById(messages, callId).name) {
+            pendingReasoning.length = 0;
+            const rendered = outputToToolResultContent(output.output);
+            const label = `[tool output for ${callId || "unknown call"}]`;
+            appendNonAssistant({
+              role: "user",
+              content: typeof rendered === "string" ? rendered.length > 0 ? label + `
+` + rendered : label : [{ type: "text", text: label }, ...rendered],
+              timestamp: now
+            });
+            continue;
+          }
+        }
         attachPendingReasoningToCallOwner(messages, output.call_id, pendingReasoning);
         pendingReasoning.length = 0;
         const toolInfo = findToolById(messages, output.call_id);
-        messages.push({
+        appendNonAssistant({
           role: "toolResult",
           toolCallId: output.call_id,
           toolName: toolInfo.name,
           toolNamespace: toolInfo.namespace,
-          content: outputToToolResultContent(output.output),
+          content: effectiveType === "shell_call_output" ? shellCallOutputContent(output.output) : outputToToolResultContent(output.output),
           isError: false,
           timestamp: now,
           ...toolOutputContainsEncryptedContent(output.output) ? { containsEncryptedContent: true } : {}
@@ -25979,7 +26260,7 @@ ${part.thinking}`
         attachPendingReasoningToCallOwner(messages, output.call_id, pendingReasoning);
         pendingReasoning.length = 0;
         const toolInfo = findToolById(messages, output.call_id);
-        messages.push({
+        appendNonAssistant({
           role: "toolResult",
           toolCallId: output.call_id,
           toolName: toolInfo.name,
@@ -26382,8 +26663,8 @@ var __esm2 = (fn, res, err) => () => {
   if (err)
     throw err[0];
   return res;
-}, CLAUDE_KEYCHAIN_SERVICE = "Claude Code-credentials", CLAUDE_KEYCHAIN_TIMEOUT_MS = 5000, CLAUDE_KEYCHAIN_PROBE_TIMEOUT_MS = 1500, CLAUDE_KEYCHAIN_BACKOFF_MS = 60000, READ_ARGS, PROBE_ARGS, ITEM_NOT_FOUND = 44, MAX_STDOUT_BYTES, claudeKeychainReader, init_claude_keychain_read, init_local_token_detect, requests, responses, policies, owner = (parsed) => parsed._reasoningReplayScope ?? parsed, LEGACY_SHELL_BRIDGE_TOOL_NAMES, CODE_MODE_HELPER_TOOL_NAMES, CODE_MODE_EXEC_TOOL_NAME = "exec", CODE_MODE_HELPER_WIRE_NAMES, NAMESPACED_BARE_ALIAS_EXCLUDED_NAMES, OPENCODE_GO_BASE_URL = "https://opencode.ai/zen/go/v1", OPENCODE_GO_MODEL_WIRES, OPENCODE_GO_LEGACY_NAME_PINS, OPENCODE_GO_RESPONSES_DEFAULTS, UPSTREAM_HTTP_VERSION_VALUES, REASONING_SUMMARY_DELIVERY_VALUES, THINKING_DISPLAY_VALUES, MODEL_ADAPTER_OVERRIDE_ALLOWED, WIRE_ADAPTER_PIN_PREFIXES, CREDENTIAL_PINNED_ADAPTERS, OCX_VIDEO_APIS, PROVIDER_WEB_SEARCH_BRIDGE_BACKENDS, ADAPTIVE_THINKING_FAMILY_MINIMUMS, SAMPLING_REJECTION_FAMILY_MINIMUMS, MAX_TOOL_CALL_ID_LENGTH = 64, TOOL_CALL_ID_HASH_WIDTH = 8, CONFORMING_TOOL_CALL_ID, CONTEXT_VERDICT_STATUSES, CONTEXT_SUBJECT, CONTEXT_NOUN, CONTEXT_AUX, CONTEXT_STATE_LINK, CONTEXT_WINDOW_TOO_LONG_VERDICT, CONTEXT_WINDOW_POSITION_VERDICT, CONTEXT_WINDOW_STATE_VERDICTS, CONTEXT_PARAM_NAMES = "messages|input|input_text|input_tokens|prompt|contents?|max_tokens|max_completion_tokens|max_output_tokens", CONTEXT_PARAM, PARAMETER_VALIDATION_CODES, PARAMETER_VALIDATION_MARKERS, CAPACITY_AMBIGUOUS_PREDICATES, NEGATOR, CLAUSE_BREAK, NEGATION_ASIDE, NEGATION_ASIDE_PATTERN, labels, schemes, clientModels, COLON_CONFUSABLES, INVISIBLE_FORMAT, NAMED_ENTITY_PLACEHOLDER = "\x01", SEPARATOR_ENTITIES, LETTER_CONFUSABLES, REDACTED_SECRET = "[REDACTED]", HUB_RELAY_TOKEN_PATTERN, OPEN_CODEX_CREDENTIAL_PATTERN, CREDENTIAL_HEADER_LABEL_RAW = "copilot[_-]?session[_-]?token|session[_-]?token|sessionToken|x-openai-agent-assertion|x-api-key|x-opencodex-api-key|x-goog-api-key|x-amz-security-token|x-dsh-auth-token|api[_-]?key|apiKey|exa[_-]?api[_-]?key|exaApiKey|access[_-]?token|accessToken|refresh[_-]?token|refreshToken|id[_-]?token|client[_-]?secret|clientSecret|authorization|proxy-authorization|cookie|set-cookie|password|secret|token", CREDENTIAL_HEADER_LABEL, COLON_LABELLED_CREDENTIAL, OTHER_FRAMED_CREDENTIALS, XML_TAG_NAME, XML_CREDENTIAL_ATTRIBUTE, SECRET_VALUE_PATTERNS, JWT_SEGMENT_CHAR, nonReplayableResponses, sameTargetRetryHolds, replayRefusalResponses, UPSTREAM_NO_RESPONSE_CODE = "upstream_no_response", UPSTREAM_CLOSED_BEFORE_RESPONSE_CODE = "upstream_closed_before_response", UPSTREAM_RESET_REPLAY_REFUSED_CODE = "upstream_reset_replay_refused", NON_REPLAYABLE_UPSTREAM_CODES, REPLAY_REFUSED_STATUS = 429, REPLAY_REFUSED_STATUS_RETRYABLE = 502, replayRefusalRetryable = false, REPLAY_REFUSAL_NO_RETRY_HEADER = "x-should-retry", REPLAY_REFUSAL_NO_RETRY_VALUE = "false", pacedRetryResponses, paced, TRANSLATOR_MAX_CALL_ARGUMENT_BYTES, TRANSLATOR_MAX_TURN_BYTES, TRANSLATOR_MAX_SSE_EVENT_BYTES, CURSOR_MAX_CONNECT_FRAME_BYTES, CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES, CURSOR_TRANSPORT_MAX_BUFFERED_BYTES, CURSOR_TRANSPORT_RESUME_BYTES, TranslatorBudgetExceededError, retainedEventOwnership, liveBudgets, aggregateCurrentBytes = 0, aggregateActiveCalls = 0, aggregateHighWaterBytes = 0, aggregateOverflows = 0, enabled, terminals, pending, owners, issued, messages, RESPONSE_SERVICE_TIERS, TIERS, SERVICE_TIER_ADAPTERS, FAST_WIRE_ADAPTERS, DEFAULT_SERVICE_TIER_FAST_WIRE, ANTHROPIC_FAST_MODE_BETA = "fast-mode-2026-02-01", RETAINED_TRUNCATION_MARKER = `
-\u2026[truncated by opencodex]`, passive, DEFAULT_APP_OWNED_MEMORY_BUDGET_BYTES, APP_OWNED_WORST_CASE_PINNED_BYTES, MIN_APP_OWNED_MEMORY_BUDGET_MB = 64, MAX_APP_OWNED_MEMORY_BUDGET_MB = 4096, CATEGORY_ORDER, WARN_INTERVAL_MS = 60000, ZERO_RETAINED_SNAPSHOT, ZERO_OBSERVED_SNAPSHOT, retainedStores, observedBuffers, budgetBytes, lastSaturationWarningAt, enforcementCounters, isEnforcing = false, MAX_LINES = 2000, MAX_DEBUG_SUBSCRIBERS = 64, MAX_DEBUG_LINE_BYTES, buffer, listeners, subscriberGate, nextSeq = 1, bufferBytes = 0, DEBUG_ENV, LEGACY_DEBUG_ENV, runtimeOverride, DEFAULT_TIMEOUT = 300000, DEFAULT_HOSTNAME = "localhost", DEFAULT_BIND_HOSTNAME = "127.0.0.1", CALLBACK_PATH = "/callback", SUCCESS_HTML, BOUNDED_BODY_MAX_BYTES = 65536, BOUNDED_BODY_TIMEOUT_MS = 5000, TOTAL_TIMEOUT, INACTIVITY_TIMEOUT, bufferGrowthsForTests = 0, decodeFailures, CLAUDE_CLI_VERSION = "2.1.321", CLAUDE_CLI_USER_AGENT, CLAUDE_CLI_SDK_PACKAGE_VERSION = "0.128.0", CLAUDE_CLI_RUNTIME_VERSION = "v26.12.1", knownPlans, PROFILE_URL = "https://api.anthropic.com/api/oauth/profile", PROFILE_TIMEOUT_MS = 1e4, PROFILE_MAX_BYTES = 65536, ORGANIZATION_UUID_RE, resolveAnthropicAccountIdentity = async (access, signal) => {
+}, CLAUDE_KEYCHAIN_SERVICE = "Claude Code-credentials", CLAUDE_KEYCHAIN_TIMEOUT_MS = 5000, CLAUDE_KEYCHAIN_PROBE_TIMEOUT_MS = 1500, CLAUDE_KEYCHAIN_BACKOFF_MS = 60000, READ_ARGS, PROBE_ARGS, ITEM_NOT_FOUND = 44, MAX_STDOUT_BYTES, claudeKeychainReader, init_claude_keychain_read, init_local_token_detect, requests, responses, policies, owner = (parsed) => parsed._reasoningReplayScope ?? parsed, LEGACY_SHELL_BRIDGE_TOOL_NAMES, CODE_MODE_HELPER_TOOL_NAMES, CODE_MODE_EXEC_TOOL_NAME = "exec", CODE_MODE_HELPER_WIRE_NAMES, NAMESPACED_BARE_ALIAS_EXCLUDED_NAMES, OPENCODE_GO_BASE_URL = "https://opencode.ai/zen/go/v1", OPENCODE_GO_MODEL_WIRES, OPENCODE_GO_LEGACY_NAME_PINS, OPENCODE_GO_RESPONSES_DEFAULTS, UPSTREAM_HTTP_VERSION_VALUES, REASONING_SUMMARY_DELIVERY_VALUES, THINKING_DISPLAY_VALUES, MODEL_ADAPTER_OVERRIDE_ALLOWED, WIRE_ADAPTER_PIN_PREFIXES, CREDENTIAL_PINNED_ADAPTERS, OCX_VIDEO_APIS, PROVIDER_WEB_SEARCH_BRIDGE_BACKENDS, ADAPTIVE_THINKING_FAMILY_MINIMUMS, SAMPLING_REJECTION_FAMILY_MINIMUMS, MAX_TOOL_CALL_ID_LENGTH = 64, TOOL_CALL_ID_HASH_WIDTH = 8, CONFORMING_TOOL_CALL_ID, CONTEXT_VERDICT_STATUSES, CONTEXT_SUBJECT, CONTEXT_NOUN, CONTEXT_AUX, CONTEXT_STATE_LINK, CONTEXT_WINDOW_TOO_LONG_VERDICT, CONTEXT_WINDOW_POSITION_VERDICT, CONTEXT_WINDOW_STATE_VERDICTS, CONTEXT_PARAM_NAMES = "messages|input|input_text|input_tokens|prompt|contents?|max_tokens|max_completion_tokens|max_output_tokens", CONTEXT_PARAM, PARAMETER_VALIDATION_CODES, PARAMETER_VALIDATION_MARKERS, CAPACITY_AMBIGUOUS_PREDICATES, NEGATOR, CLAUSE_BREAK, NEGATION_ASIDE, NEGATION_ASIDE_PATTERN, labels, schemes, clientModels, UNIT_SECONDS, COMPONENT, SEPARATOR, MAX_COMPONENTS = 16, MAX_REFUSAL_CHARS, PLAN_REFUSAL, PERMISSION_TYPES, PERMISSION_CODES, META_MUSE_PLAN_REFUSAL_MESSAGE = "Meta rejected this request because the configured key is billed to a Muse Code subscription, and Meta restricts Muse Code subscription keys to the Muse Code client. This is a plan restriction on a valid credential, not an expired one, so a new login cannot lift it. Use a pay-as-you-go Meta API key with the meta-model provider instead (export it as META_MODEL_API_KEY); OpenCodex cannot serve this request with a Muse Code subscription key.", SEND_BUDGET_EXHAUSTED_CODE = "request_send_budget_exhausted", SPEND_LEDGER_STORAGE_UNAVAILABLE_CODE = "spend_ledger_storage_unavailable", UNDECLARED_TOOL_CALL_ERROR_CODE = "undeclared_tool_call", REQUIRED_TOOL_CONTRACT_CODE = "required_tool_contract_unsatisfied", MODEL_NOT_IN_PLAN_CODE = "model_not_in_plan", verifiedPlanRefusalResponses, undeclaredToolGuardRefusals, CYBER_POLICY_ERROR_CODE = "cyber_policy", CYBER_POLICY_FALLBACK_MESSAGE = "Request blocked by the upstream cybersecurity policy.", TERMINAL_REFUSAL_CODES, LOCATION_UNSUPPORTED_PATTERNS, COLON_CONFUSABLES, INVISIBLE_FORMAT, NAMED_ENTITY_PLACEHOLDER = "\x01", SEPARATOR_ENTITIES, LETTER_CONFUSABLES, REDACTED_SECRET = "[REDACTED]", HUB_RELAY_TOKEN_PATTERN, OPEN_CODEX_CREDENTIAL_PATTERN, CREDENTIAL_HEADER_LABEL_RAW = "copilot[_-]?session[_-]?token|session[_-]?token|sessionToken|x-openai-agent-assertion|x-api-key|x-opencodex-api-key|x-goog-api-key|x-amz-security-token|x-dsh-auth-token|api[_-]?key|apiKey|exa[_-]?api[_-]?key|exaApiKey|access[_-]?token|accessToken|refresh[_-]?token|refreshToken|id[_-]?token|client[_-]?secret|clientSecret|authorization|proxy-authorization|cookie|set-cookie|password|secret|token", CREDENTIAL_HEADER_LABEL, COLON_LABELLED_CREDENTIAL, OTHER_FRAMED_CREDENTIALS, XML_TAG_NAME, XML_CREDENTIAL_ATTRIBUTE, SECRET_VALUE_PATTERNS, JWT_SEGMENT_CHAR, nonReplayableResponses, sameTargetRetryHolds, authoritativePreOutputRefusals, replayRefusalResponses, UPSTREAM_NO_RESPONSE_CODE = "upstream_no_response", UPSTREAM_CLOSED_BEFORE_RESPONSE_CODE = "upstream_closed_before_response", UPSTREAM_RESET_REPLAY_REFUSED_CODE = "upstream_reset_replay_refused", NON_REPLAYABLE_UPSTREAM_CODES, REPLAY_REFUSED_STATUS = 429, REPLAY_REFUSED_STATUS_RETRYABLE = 502, replayRefusalRetryable = false, REPLAY_REFUSAL_NO_RETRY_HEADER = "x-should-retry", REPLAY_REFUSAL_NO_RETRY_VALUE = "false", pacedRetryResponses, paced, TRANSLATOR_MAX_CALL_ARGUMENT_BYTES, TRANSLATOR_MAX_TURN_BYTES, TRANSLATOR_MAX_SSE_EVENT_BYTES, CURSOR_MAX_CONNECT_FRAME_BYTES, CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES, CURSOR_TRANSPORT_MAX_BUFFERED_BYTES, CURSOR_TRANSPORT_RESUME_BYTES, TranslatorBudgetExceededError, retainedEventOwnership, liveBudgets, aggregateCurrentBytes = 0, aggregateActiveCalls = 0, aggregateHighWaterBytes = 0, aggregateOverflows = 0, enabled, terminals, pending, owners, issued, messages, RESPONSE_SERVICE_TIERS, TIERS, SERVICE_TIER_ADAPTERS, FAST_WIRE_ADAPTERS, DEFAULT_SERVICE_TIER_FAST_WIRE, ANTHROPIC_FAST_MODE_BETA = "fast-mode-2026-02-01", RETAINED_TRUNCATION_MARKER = `
+\u2026[truncated by opencodex]`, passive, DEFAULT_APP_OWNED_MEMORY_BUDGET_BYTES, APP_OWNED_WORST_CASE_PINNED_BYTES, MIN_APP_OWNED_MEMORY_BUDGET_MB = 64, MAX_APP_OWNED_MEMORY_BUDGET_MB = 4096, CATEGORY_ORDER, WARN_INTERVAL_MS = 60000, ZERO_RETAINED_SNAPSHOT, ZERO_OBSERVED_SNAPSHOT, retainedStores, observedBuffers, budgetBytes, lastSaturationWarningAt, enforcementCounters, isEnforcing = false, MAX_LINES = 2000, MAX_DEBUG_SUBSCRIBERS = 64, MAX_DEBUG_LINE_BYTES, buffer, listeners, subscriberGate, nextSeq = 1, bufferBytes = 0, DEBUG_ENV, LEGACY_DEBUG_ENV, runtimeOverride, sinks, DEFAULT_TIMEOUT = 300000, DEFAULT_HOSTNAME = "localhost", DEFAULT_BIND_HOSTNAME = "127.0.0.1", CALLBACK_PATH = "/callback", SUCCESS_HTML, BOUNDED_BODY_MAX_BYTES = 65536, BOUNDED_BODY_TIMEOUT_MS = 5000, TOTAL_TIMEOUT, INACTIVITY_TIMEOUT, bufferGrowthsForTests = 0, decodeFailures, CLAUDE_CLI_VERSION = "2.1.321", CLAUDE_CLI_USER_AGENT, CLAUDE_CLI_SDK_PACKAGE_VERSION = "0.128.0", CLAUDE_CLI_RUNTIME_VERSION = "v26.12.1", knownPlans, PROFILE_URL = "https://api.anthropic.com/api/oauth/profile", PROFILE_TIMEOUT_MS = 1e4, PROFILE_MAX_BYTES = 65536, ORGANIZATION_UUID_RE, resolveAnthropicAccountIdentity = async (access, signal) => {
   if (!access || signal?.aborted)
     return;
   const deadline = AbortSignal.timeout(PROFILE_TIMEOUT_MS);
@@ -26432,13 +26713,13 @@ var __esm2 = (fn, res, err) => () => {
 }, MAX_RESPONSE_HEADER_BYTES, MAX_BODY_SLICE_BYTES, MAX_DECODED_BODY_BYTES, CRLF, HEADER_END, OUTBOUND_PROXY_ENV_KEYS, PROXY_ENV_KEYS, startupOutboundProxyConfigured, REDIRECT_STATUSES, scheduleDeadline = (callback, milliseconds) => {
   const timer = setTimeout(callback, milliseconds);
   return () => clearTimeout(timer);
-}, SUBPROCESS_KILL_GRACE_MS = 2000, GUARD_ENV = "OCX_TEST_HOME_GUARD", REAL_HOME_ENV = "OCX_REAL_HOME", REAL_CLAUDE_CONFIG_DIR_ENV = "OCX_REAL_CLAUDE_CONFIG_DIR", REAL_HOME, PROTECTED_HOME, PROTECTED_CODEX_HOME, REAL_CLAUDE_CONFIG_DIRS, PROTECTED_CLAUDE_TREES, PROTECTED_LAUNCH_AGENTS, BUN_TEST_FILE, PROTECTED_TREES, PROTECTED_REAL_HOME, LEXICAL_REAL_HOME, WindowsSystemDirectoryFfiUnavailableError, getSystemDirectoryWFn, trustedSystemDirectoryResolverForTests = null, elevationExeOverridesForTests = null, OCX_ELEVATED_STAGING_UNREADABLE = 14, ELEVATION_OUTPUT_LIMIT, READ_STAGED_TASK_XML, WINDOWS_OWNER_ACL_TIMEOUT_MS = 5000, SID, ADMINISTRATORS = "S-1-5-32-544", PRIVILEGED_GRANTEES, PRIVATE_DACL_FLAGS = 4100, FULL_CONTROL = 2032127, TRUSTED_INSTALLER = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", TRUSTED_WRITE_SIDS, TRUSTED_ANCESTOR_OWNERS, STICKY_OWNERS, READ_MASK, CREATE_MASK, INHERIT_ONLY_ACE = 8, ACL_SCRIPT, ENCODED_ACL_SCRIPT, ACL_ENV_PATH_LIMIT = 16, ownerAclRunner, ownerAclAsyncRunner, WINDOWS_1252_LANGUAGES, TOKEN_QUERY = 8, TOKEN_USER_INFORMATION_CLASS = 1, TOKEN_USER_BUFFER_BYTES = 256, TOKEN_USER_HEADER_BYTES = 16, MAX_SID_STRING_CODE_UNITS = 256, SID_PATTERN, WORKER_BUNDLES, MAX_ACCOUNT_CODE_UNITS = 32768, timing, nativeLookup, SID_PATTERN2, IDENTITY_EXPRESSION = "$identity=[System.Security.Principal.WindowsIdentity]::GetCurrent();$identity.User.Value;$identity.Name", DEFAULT_WINDOWS_ARM64_POWERSHELL, POWERSHELL_ARGS, principalRunner, asyncPrincipalRunner, principalLocaleForTests, defaultNativeLookups, nativeLookups, defaultAsyncCallers = 0, cachedIdentity = null, asyncLookupInFlight = null, syntheticPrincipalForTests = null, hardenedDirectories, verifiedRuntimeDirectories, hardenedPaths, hardenedStageDirectories, hardenedStagePaths, timedOutPaths, TIMEOUT_MEMO_REARM_MS, ASYNC_ICACLS_BELT_MARGIN_MS = 250, pendingAsyncIcaclsReaps, activeAsyncAclWork, scheduleAsyncIcaclsBelt = (callback, milliseconds) => {
+}, SUBPROCESS_KILL_GRACE_MS = 2000, GUARD_ENV = "OCX_TEST_HOME_GUARD", REAL_HOME_ENV = "OCX_REAL_HOME", REAL_CLAUDE_CONFIG_DIR_ENV = "OCX_REAL_CLAUDE_CONFIG_DIR", REAL_HOME, PROTECTED_HOME, PROTECTED_CODEX_HOME, REAL_CLAUDE_CONFIG_DIRS, PROTECTED_CLAUDE_TREES, PROTECTED_LAUNCH_AGENTS, BUN_TEST_FILE, PROTECTED_TREES, PROTECTED_REAL_HOME, LEXICAL_REAL_HOME, WINDOWS_1252_LANGUAGES, WindowsSystemDirectoryFfiUnavailableError, getSystemDirectoryWFn, trustedSystemDirectoryResolverForTests = null, elevationExeOverridesForTests = null, OCX_ELEVATED_STAGING_UNREADABLE = 14, ELEVATION_OUTPUT_LIMIT, READ_STAGED_TASK_XML, WINDOWS_OWNER_ACL_TIMEOUT_MS = 5000, SID, ADMINISTRATORS = "S-1-5-32-544", PRIVILEGED_GRANTEES, PRIVATE_DACL_FLAGS = 4100, FULL_CONTROL = 2032127, TRUSTED_INSTALLER = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", TRUSTED_WRITE_SIDS, TRUSTED_ANCESTOR_OWNERS, STICKY_OWNERS, READ_MASK, CREATE_MASK, INHERIT_ONLY_ACE = 8, ACL_SCRIPT, ENCODED_ACL_SCRIPT, ACL_ENV_PATH_LIMIT = 16, ownerAclRunner, ownerAclAsyncRunner, TOKEN_QUERY = 8, TOKEN_USER_INFORMATION_CLASS = 1, TOKEN_USER_BUFFER_BYTES = 256, TOKEN_USER_HEADER_BYTES = 16, MAX_SID_STRING_CODE_UNITS = 256, SID_PATTERN, WORKER_BUNDLES, MAX_ACCOUNT_CODE_UNITS = 32768, timing, nativeLookup, SID_PATTERN2, IDENTITY_EXPRESSION = "$identity=[System.Security.Principal.WindowsIdentity]::GetCurrent();$identity.User.Value;$identity.Name", DEFAULT_WINDOWS_ARM64_POWERSHELL, POWERSHELL_ARGS, principalRunner, asyncPrincipalRunner, principalLocaleForTests, defaultNativeLookups, nativeLookups, defaultAsyncCallers = 0, cachedIdentity = null, asyncLookupInFlight = null, syntheticPrincipalForTests = null, hardenedDirectories, verifiedRuntimeDirectories, hardenedPaths, hardenedStageDirectories, hardenedStagePaths, timedOutPaths, TIMEOUT_MEMO_REARM_MS, ASYNC_ICACLS_BELT_MARGIN_MS = 250, pendingAsyncIcaclsReaps, activeAsyncAclWork, scheduleAsyncIcaclsBelt = (callback, milliseconds) => {
   const timer = setTimeout(callback, milliseconds);
   return () => clearTimeout(timer);
 }, asyncIcaclsBeltScheduler, defaultStatReader = (path) => {
   const s = statSync(path, { bigint: true });
   return { dev: s.dev, ino: s.ino, ctimeNs: s.ctimeNs };
-}, statReader, SUBSTITUTED_DIAGNOSTIC = "ACL hardening could not be attributed \u2014 the file at this path changed during hardening", HARDEN_DEADLINE_DEFAULT_MS = 30000, HARDEN_DEADLINE_MIN_MS = 1000, HARDEN_DEADLINE_MAX_MS = 60000, combinedRestrictionStep = "/inheritance:r /remove:g", ICACLS_STEPS, ALLOWED_SPAWN_ERROR_CODES, WindowsSecretAclSettleTimeoutError, icaclsRunner, asyncIcaclsRunner, platformOverride = null, nowFn, RUNNER_FAILURE_STAGES, BROAD_SIDS, inFlight, resolvedConfigDirCache = null, configDirHardeningFlights, CLIENT_ID, AUTHORIZE_URL = "https://claude.ai/oauth/authorize", TOKEN_URL = "https://api.anthropic.com/v1/oauth/token", CALLBACK_PORT = 54545, CALLBACK_PATH2 = "/callback", REFRESH_PROFILE_TIMEOUT_MS = 2000, SCOPES = "org:create_api_key user:profile user:inference", ANTHROPIC_CODE_REDIRECT_URI = "https://platform.claude.com/oauth/code/callback", CODE_MODE_TIMEOUT_MS, ANTHROPIC_OAUTH_BETA = "claude-code-20250219,oauth-2025-04-20", CLAUDE_CODE_SYSTEM_INSTRUCTION = "You are a Claude agent, built on Anthropic's Claude Agent SDK.", CLAUDE_TOOL_PREFIX = "custom_", ANTHROPIC_BUILTIN_TOOLS, AnthropicTokenError, AnthropicOAuthFlow, MANY_IMAGE_THRESHOLD = 20, MANY_IMAGE_MAX_DIMENSION = 2000, ABSOLUTE_MAX_DIMENSION = 8000, MAX_IMAGES_PER_REQUEST = 100, MAX_IMAGE_BASE64_LENGTH, TOTAL_IMAGE_BASE64_BUDGET, OMITTED_TEXT = "[image omitted: Anthropic request exceeded the 20-image limit for large images; older screenshots were dropped]", OVERSIZED_TEXT = "[image omitted: exceeds Anthropic's 8000px per-side limit]", PER_IMAGE_TOO_LARGE_TEXT = "[image omitted: exceeds Anthropic's 5MB per-image limit]", BYTE_BUDGET_TEXT = "[image omitted: total image payload exceeded Anthropic's 32MB request limit; older screenshots were dropped]", KiB = 1024, MiB, TIER_SPECS, TERMINAL_POS, TIER0_COUNT = 6, TIER1_COUNT = 14, MAX_INPUT_BASE64_LENGTH, IMAGE_NORMALIZE_CONCURRENCY = 4, MAX_INPUT_PIXELS = 16000000, PASSTHROUGH_MEDIA, IMAGE_NORMALIZE_CACHE_MAX_BYTES, CACHE_MAX_ENTRIES = 4096, CACHE_MAX_ENTRY_BYTES, DEFAULT_CACHE_LIMITS, cacheEncoder, cache, cacheLimits, cacheBytes = 0, cacheMetadataBytes = 0, cacheSentinelEntries = 0, encodeCalls = 0, POSITION_STORE_MAX_ENTRIES = 4096, MAX_CANONICAL_MEDIA_TYPE_LENGTH = 127, MEDIA_TYPE_PATTERN, emittedPositions, positionBytes = 0, bunImageEncode = async (input, spec, quality) => {
+}, statReader, SUBSTITUTED_DIAGNOSTIC = "ACL hardening could not be attributed \u2014 the file at this path changed during hardening", HARDEN_DEADLINE_DEFAULT_MS = 30000, HARDEN_DEADLINE_MIN_MS = 1000, HARDEN_DEADLINE_MAX_MS = 60000, combinedRestrictionStep = "/inheritance:r /remove:g", ICACLS_STEPS, ALLOWED_SPAWN_ERROR_CODES, WindowsSecretAclSettleTimeoutError, icaclsRunner, asyncIcaclsRunner, platformOverride = null, nowFn, RUNNER_FAILURE_STAGES, BROAD_SIDS, inFlight, resolvedConfigDirCache = null, configDirHardeningFlights, CLIENT_ID, AUTHORIZE_URL = "https://claude.ai/oauth/authorize", TOKEN_URL = "https://api.anthropic.com/v1/oauth/token", CALLBACK_PORT = 54545, CALLBACK_PATH2 = "/callback", REFRESH_PROFILE_TIMEOUT_MS = 2000, SCOPES = "org:create_api_key user:profile user:inference", ANTHROPIC_CODE_REDIRECT_URI = "https://platform.claude.com/oauth/code/callback", CODE_MODE_TIMEOUT_MS, ANTHROPIC_OAUTH_BETA = "claude-code-20250219,oauth-2025-04-20", CLAUDE_CODE_SYSTEM_INSTRUCTION = "You are a Claude agent, built on Anthropic's Claude Agent SDK.", CLAUDE_TOOL_PREFIX = "custom_", ANTHROPIC_BUILTIN_TOOLS, AnthropicTokenError, AnthropicOAuthFlow, MANY_IMAGE_THRESHOLD = 20, MANY_IMAGE_MAX_DIMENSION = 2000, ABSOLUTE_MAX_DIMENSION = 8000, MAX_IMAGES_PER_REQUEST = 100, MAX_IMAGE_BASE64_LENGTH, TOTAL_IMAGE_BASE64_BUDGET, STABLE_IMAGE_EVICTION_BLOCK = 20, OMITTED_TEXT = "[image omitted: Anthropic request exceeded the 20-image limit for large images; older screenshots were dropped]", OVERSIZED_TEXT = "[image omitted: exceeds Anthropic's 8000px per-side limit]", PER_IMAGE_TOO_LARGE_TEXT = "[image omitted: exceeds Anthropic's 5MB per-image limit]", BYTE_BUDGET_TEXT = "[image omitted: total image payload exceeded Anthropic's 32MB request limit; older screenshots were dropped]", KiB = 1024, MiB, TIER_SPECS, TERMINAL_POS, TIER0_COUNT = 6, TIER1_COUNT = 14, MAX_INPUT_BASE64_LENGTH, IMAGE_NORMALIZE_CONCURRENCY = 4, MAX_INPUT_PIXELS = 16000000, PASSTHROUGH_MEDIA, IMAGE_NORMALIZE_CACHE_MAX_BYTES, CACHE_MAX_ENTRIES = 4096, CACHE_MAX_ENTRY_BYTES, DEFAULT_CACHE_LIMITS, cacheEncoder, cache, cacheLimits, cacheBytes = 0, cacheMetadataBytes = 0, cacheSentinelEntries = 0, encodeCalls = 0, POSITION_STORE_MAX_ENTRIES = 4096, MAX_CANONICAL_MEDIA_TYPE_LENGTH = 127, MEDIA_TYPE_PATTERN, emittedPositions, positionBytes = 0, bunImageEncode = async (input, spec, quality) => {
   const image = new Bun.Image(input);
   const meta = await image.metadata();
   const w = typeof meta.width === "number" ? meta.width : 0;
@@ -26462,7 +26743,7 @@ var __esm2 = (fn, res, err) => () => {
     throw new Error("image dimensions exceed the safe decode limit");
   }
   await image.resize(1, 1).jpeg({ quality: 1 }).toBuffer();
-}, IMAGE_DECODE_PROCESS_CONCURRENCY, activeImageDecodes = 0, imageDecodeWaiters, UNDECODABLE_TEXT = "[image omitted: undecodable or corrupt image data]", BOMB_TEXT = "[image omitted: image too large to process safely]", OVERFLOW_DROP_TEXT = "[image omitted: total image payload exceeded the provider request budget; older images were dropped]", SUPPORTED_STRING_FORMATS, OPENAI_STRICT_STRING_FORMATS, OPENAI_STRICT_COMMON_KEYWORDS, OPENAI_STRICT_OBJECT_KEYWORDS, OPENAI_STRICT_STRING_KEYWORDS, OPENAI_STRICT_NUMBER_KEYWORDS, OPENAI_STRICT_ARRAY_KEYWORDS, OPENAI_STRICT_TYPES, OPENAI_FINE_TUNED_UNSUPPORTED_KEYWORDS, SCHEMA_NAME_BAG_KEYS, SCHEMA_LITERAL_VALUE_KEYS, PRESERVED_PATTERN_SUBTREES, LOCAL_REF_PREFIX = "#/", COMPOSITION_KEYS, ROOT_COMPOSITION_EXPANSION_LIMIT = 4096, MAX_INLINED_SCHEMA_BYTES, ROOT_COMPOSITION_LIMIT_MESSAGE = "tool input schema reference expansion exceeded the supported limit", builtConjunctions, CODEX_GPT5_IDENTITY_RE, NEUTRAL_IDENTITY_LINE = "You are a coding agent. Do not claim to be GPT-5 or to be made by OpenAI.", ROUTED_IDENTITY_RE, NEUTRAL_IDENTITY_RE, CLAUDE_CODE_HEADERS, CODE_MODE_RESULT_ECHO_SENTENCE = "Nothing in the isolate is echoed automatically: a bare trailing `await tools.<name>(...)` or final expression value is DISCARDED, and the cell reports empty output. Pass anything you need to read to `text(...)` (or `notify(...)`) in the same cell \u2014 for example `text(JSON.stringify(await tools.exec_command({cmd: 'ls'})))` \u2014 and treat an empty result as your own missing `text(...)` call rather than a failed command or lost context.", CODE_MODE_HOST_CONTRACT_SENTENCE = 'Host contract for the nested helpers: `tools.apply_patch(patch)` takes exactly one string, never an object such as `{input: ...}`; the patch text opens with the bare marker line `*** Begin Patch` and closes with the bare marker line `*** End Patch`, written without a code fence, prose, or extra asterisks on those lines (blank lines or indentation around the markers are tolerated; a decorated or missing marker is rejected). The isolate has no `import`, `require`, or module loader; use the globals the exec tool description lists (for example `tools`, `text`, `notify`, `store`/`load`, `ALL_TOOLS`). For a command that may outlive `yield_time_ms`, let `tools.exec_command` return a `session_id` and poll it on later calls with `tools.write_stdin({session_id, chars: ""})` instead of blocking a shell in a sleep loop.', CODEX_RESPONSES_DISPLAY_NAMESPACES, CODEX_CODE_MODE_EXEC_ALIASES, NEIGHBOR_AGENT_TOOL_NAMES, CODEX_UNIFIED_EXEC_TOOL_NAME = "exec", CODEX_SHELL_BRIDGE_TOOL_NAMES, OCX_REASONING_PREFIX = "ocxr1:", counters, MAX_RETRIES = 2, NATIVE_ATTRIBUTES, NATIVE_REPARSE, ELEVATED_UNINSTALL_REFUSAL, UNKNOWN_ELEVATION_UNINSTALL_REFUSAL, CONFIG_UNINSTALL_MANIFEST = ".opencodex-uninstall.json", METADATA_MAX_BYTES, INITIAL_OWNED_PATHS, RECOVERY_RESERVE_PATHS, RECOVERY_RESERVE_BYTES, ownershipCache, lockedManifestIdentity, warnedFullManifest, expiredCreationWait, MANIFEST_TEMP_PATTERN, TOMBSTONE_RESERVE_BYTES = 64, TOMBSTONED_MANIFEST_MAX_BYTES, atomicSequence = 0, aclDestinations, windowsHardeningOverride = null, AtomicWriteResidualTempError, AtomicWriteSecretResidualError, UNIT_SECONDS, COMPONENT, SEPARATOR, MAX_COMPONENTS = 16, MAX_REFUSAL_CHARS, PLAN_REFUSAL, PERMISSION_TYPES, PERMISSION_CODES, META_MUSE_PLAN_REFUSAL_MESSAGE = "Meta rejected this request because the configured key is billed to a Muse Code subscription, and Meta restricts Muse Code subscription keys to the Muse Code client. This is a plan restriction on a valid credential, not an expired one, so a new login cannot lift it. Use a pay-as-you-go Meta API key with the meta-model provider instead (export it as META_MODEL_API_KEY); OpenCodex cannot serve this request with a Muse Code subscription key.", SEND_BUDGET_EXHAUSTED_CODE = "request_send_budget_exhausted", SPEND_LEDGER_STORAGE_UNAVAILABLE_CODE = "spend_ledger_storage_unavailable", UNDECLARED_TOOL_CALL_ERROR_CODE = "undeclared_tool_call", REQUIRED_TOOL_CONTRACT_CODE = "required_tool_contract_unsatisfied", MODEL_NOT_IN_PLAN_CODE = "model_not_in_plan", verifiedPlanRefusalResponses, undeclaredToolGuardRefusals, CYBER_POLICY_ERROR_CODE = "cyber_policy", CYBER_POLICY_FALLBACK_MESSAGE = "Request blocked by the upstream cybersecurity policy.", TERMINAL_REFUSAL_CODES, LOCATION_UNSUPPORTED_PATTERNS, held, MAX_BOUNDED_READ_BYTES, READ_CHUNK_BYTES, decoder, observers, decoder2, sink, NATIVE_DAYBREAK_BLUE_MODEL = "gpt-daybreak-blue-latest", NATIVE_GPT6_ASTRA_MODEL = "gpt-6-astra", NATIVE_GPT6_SOL_MODEL = "gpt-6-sol", NATIVE_GPT6_LUNA_MODEL = "gpt-6-luna", NATIVE_GPT61_SOL_MODEL = "gpt-6.1-sol", NATIVE_GPT61_TERRA_MODEL = "gpt-6.1-terra", NATIVE_GPT62_SOL_MODEL = "gpt-6.2-sol", NATIVE_GPT62_ASTRA_MODEL = "gpt-6.2-astra", NATIVE_GPT6_ASTRA_MINOR_MODEL = "gpt-6-astra-minor", NATIVE_GPT6_CONTEXT, NATIVE_GPT61_SOL_CONTEXT, NATIVE_GPT61_TERRA_CONTEXT, ACCOUNT_GATED_NATIVE_OPENAI_MODELS, NATIVE_OPENAI_CAPABILITY_SOURCES, selfDescribedNativeModels, NATIVE_OPENAI_CAPABILITY_ALIAS_MODELS, NATIVE_OPENAI_ALIAS_PRESENTATION, BUILT_IN_NATIVE_OPENAI_MODELS, NATIVE_OPENAI_MODELS, SUPPORTED_NATIVE_OPENAI_SLUGS, configuredNativeSlugs, discoveredNativeRows, RETIRED_NATIVE_OPENAI_MODELS, NATIVE_MAIN_DRAIN_SENTINEL_MODELS, ROSTER_SUCCESSORS, SUCCESSOR_IDS, ROSTER_V3_SUCCESSORS, ROSTER_V4_SUCCESSORS, warnedProxyConfigDiscards, nodeRequire, resolvedCache, warnedAccounts, passiveProofs, CACHE_TTL_MS, SUPPORT_TTL_MS, supportEvidence, EFFORT_COMPATIBLE_CODES, EFFORT_COMPATIBLE_TYPES, EFFORT_PARAM_NAMES, KNOWN_NON_EFFORT_PARAMS, GENERIC_PARAM_WORDS, EFFORT_RUNGS, DIAGNOSTIC_NOISE_WORDS, EFFORT_ENUMERATION_FILLER, STRUCTURAL_EFFORT_WORDS, SUBJECT_FOLLOWING_VERBS, CODEX_REASONING_LEVELS, CODEX_REASONING_ORDER, CODEX_REASONING_SET, REASONING_EFFORT_OMIT_SENTINEL = "__omit__", KIRO_MODELS, KIRO_MODEL_CONTEXT_WINDOWS, KIRO_REASONING_EFFORTS, KIRO_MODEL_REASONING_EFFORTS, DSH_ACCOUNT_MODELS, DSH_ACCOUNT_DEFAULT_MODEL = "deepseek-flash", DSH_ACCOUNT_MODEL_CONTEXT_WINDOWS, DSH_ACCOUNT_MODEL_INPUT_MODALITIES, DSH_ACCOUNT_MODEL_MAX_OUTPUT_TOKENS, DSH_ACCOUNT_REASONING_EFFORTS, DSH_ACCOUNT_MODEL_REASONING_EFFORTS, DSH_ACCOUNT_MODEL_DISPLAY_NAMES, WINDSURF_VERSION_STRING, CLOUD_CHAT_CLIENT_VERSION, inFlight2, CATALOG_TTL_MS, IMAGE_BLIND_UIDS, NAME_BAGS, SCHEMA_CHILDREN, AGENTROUTER_LANGUAGE_PREAMBLE = "[Instruction: Process the user request below and respond in the appropriate language.]", XAI_VARIANT_MERGE_KEYS, ZEN_SCHEMA_MAP_KEYS, ZEN_DROPPED_SCHEMA_KEYS, MOONSHOT_SCHEMA_HOSTNAMES, VOLCENGINE_ARK_HOSTNAMES, MOONSHOT_MAX_INLINED_SCHEMA_BYTES, MOONSHOT_DATA_VALUED_KEYWORDS, DATA_KEYS, SCHEMA_MAP_KEYS, ANNOTATION_KEYS, MAX_FRAME_LEN, MAX_SIGNATURE_TYPE_BYTES, sessionCache, SAFE_CONNECT_CODES, EXECUTOR_PHYSICAL_SEND_RECEIPT, receiptExecutors, supportExecutors, responseProvenance, pacers, defaultRuntime, DEVIN_MODEL_CONTEXT_WINDOWS, EFFORT_TOKENS, REASONING_RUNG_TOKENS, familyCache, DEVIN_MODEL_EFFORTS, DEVIN_DEFAULT_EFFORTS, MODEL_DISCOVERY_MAX_RESPONSE_BYTES, MODEL_DISCOVERY_MAX_MODELS = 2000, MODEL_DISCOVERY_MAX_MODEL_ID_LENGTH = 1024, MODEL_DISCOVERY_MODEL_ID_CONTROL_CHARS, CLAUDE_LEVELS, VERSION_FIRST_CANONICAL_BASES, K = 1000, CONTEXT_200K, CONTEXT_256K, CONTEXT_272K, CONTEXT_500K, CONTEXT_1M, CONTEXT_GEMINI = 1048576, CONTEXT_MUSE = 1048576, FULL, T = "thinking-then-effort", E = "effort-then-thinking", CURSOR_CAPABILITIES, REAL_1M_WIRE_IDS, liveCursorMaxModeBases, liveCursorClaudeWireIdentities, liveCursorMaxModeBasesByScope, liveCursorClaudeWireIdentitiesByScope, liveCursorRosterScopesByProvider, DEFAULT_MODEL_CACHE_TTL_MS, cache2, providerCacheGenerations, modelCacheEncoder, failureAt, discoveryStatus, liveModelCounts, providerCacheRevisions, publishedDiscoveryGenerations, RESERVED_PROVIDER_NAMES, PROVIDER_NAME_PATTERN, GEMINI_FLASH_CURRENT = "gemini-3.8-flash", GEMINI_ARGON = "gemini-4-argon", CLAUDE_OPUS_55 = "claude-opus-5-5", CLAUDE_SONNET_55 = "claude-sonnet-5-5", GEMINI_FLASH_PREVIOUS = "gemini-3.7-flash", GEMINI_RETIRED_FLASH_TARGET_WIRE_ID = "gemini-3.7-flash-tiered", RETIRED_FLASH_TIERS, ANTIGRAVITY_PICKER_MODEL_BY_WIRE_ID, ANTIGRAVITY_WIRE_IDS_BY_PICKER_MODEL, ANTIGRAVITY_DISCOVERY_EFFORTS, ANTIGRAVITY_MODEL_EFFORTS, ANTIGRAVITY_EFFORT_WIRE_MAP, ANTIGRAVITY_SUFFIX_TIER_MODELS, ANTIGRAVITY_THOUGHT_LEVEL_REQUIRED_SUFFIX_MODELS, ANTIGRAVITY_DEFAULT_EFFORT, ANTIGRAVITY_THINKING_LEVELS, ANTIGRAVITY_ABOVE_HIGH_EFFORTS, ANTIGRAVITY_VISIBLE_MODEL_ALIASES, ANTIGRAVITY_COMPATIBILITY_MODEL_ALIASES, ANTIGRAVITY_MODEL_ALIASES, ANTIGRAVITY_MODELS, ANTIGRAVITY_KNOWN_PICKER_MODELS, ANTIGRAVITY_WIRE_MODEL_CONTEXT_WINDOWS, ANTIGRAVITY_MODEL_CONTEXT_WINDOWS, ANTIGRAVITY_MODEL_INPUT_MODALITIES, discoveredWireModelsByBaseUrl, ANTIGRAVITY_USAGE_BASE_BY_ID, CURSOR_MODEL_EFFORT_TIERS, CANONICAL_EFFORT_SUFFIXES, CANONICAL_CODEX_EFFORT_ORDER, CURSOR_THINKING_FAMILIES, CURSOR_THINKING_MODEL_IDS, CURSOR_PICKER_EFFORT_ORDER, CURSOR_DEFAULT_CONTEXT_WINDOW = 128000, CURSOR_DEFAULT_INPUT_MODALITIES, CONTEXT_1M2 = 1e6, CONTEXT_GEMINI2 = 1048576, CONTEXT_272K2 = 272000, CONTEXT_262K = 262144, CONTEXT_256K2 = 256000, CONTEXT_200K2 = 200000, observedCursorContextWindows, CURSOR_AUTO_MODEL_ID = "auto", CURSOR_ROUTING_LEVELS, CURSOR_ROUTER_MODEL_IDS, CURSOR_NO_VISION_MODELS, CURSOR_ULTRA_1M_MODEL_IDS, CURSOR_KNOWN_UNCALLABLE_MODEL_IDS, CURSOR_PRODUCT_MODELS, CURSOR_REAL_ID_EXCEPTIONS, CURSOR_ROUTER_DISPLAY_NAMES, CURSOR_STATIC_MODELS, COMMAND_CODE_MODEL_EFFORTS, COMMAND_CODE_MODEL_REASONING_EFFORTS, refreshedEfforts, rejectedEfforts, PROFILE_PAGE_MAX_BYTES, PROFILE_EFFORTS, COMMAND_CODE_DECISION_MODEL_ID_FRAGMENT = "typesafe/jev", ENCODED_DECISION_MODEL_ID_FRAGMENT = "typesafe-jev", COMMAND_CODE_DECISION_MODEL_DISCOVERY_FILTER, COMMAND_CODE_SYSTEMONE_ENDPOINT = "https://api.commandcode.ai/provider/v1/systemone", COMMAND_CODE_DECISION_MODEL_MESSAGE, ROUTING_KEYS, MAX_PROVIDER_SLUGS = 64, M365_COPILOT_WEB_URL = "https://copilot.cloud.microsoft/chat/", M365_COPILOT_BASE_URL = "https://substrate.office.com/m365Copilot", M365_COPILOT_MODEL_TONES, M365_COPILOT_MODELS, M365_COPILOT_PAID_TONES, ANTHROPIC_MODELS, ANTHROPIC_MODEL_CONTEXT_WINDOWS, ANTHROPIC_MODEL_INPUT_MODALITIES, ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS = 64000, ANTHROPIC_MODEL_MAX_OUTPUT_TOKENS, ANTHROPIC_REASONING_EFFORTS, ANTHROPIC_MODEL_REASONING_EFFORTS, ZAI_GLM_53_MODELS, ZAI_GLM_52_MODELS, ZAI_GLM_54_MODELS, ZAI_GLM_5X_MODELS, ZAI_GLM_53_CONTRACT_MODELS, ZAI_GLM_5X_NATIVE_VISION_MODELS, ZAI_CODING_PLAN_MODELS, BIGMODEL_RESPONSES_MODELS, GOOGLE_GEMINI_API_MODELS, ZAI_GLM_5X_SIDECAR_VISION_MODELS, ZAI_GLM_5X_INPUT_MODALITIES, ZAI_GLM_52_REASONING_EFFORTS, ZAI_GLM_53_REASONING_EFFORTS, ZAI_GLM_5X_REASONING_EFFORTS, MINIMAX_M31_FLASH = "MiniMax-M3.1-Flash", MINIMAX_MODELS, MINIMAX_MODELS_BEFORE_M31, MINIMAX_REASONING_SPLIT_MODELS, MINIMAX_MODEL_CONTEXT_WINDOWS, MINIMAX_MODEL_INPUT_MODALITIES, MINIMAX_M3_REASONING_EFFORTS, MINIMAX_M31_REASONING_EFFORTS, MINIMAX_M31_DEFAULT_REASONING_EFFORT = "max", MINIMAX_M3_REASONING_EFFORT_MAP, OPENAI_GPT56_MODELS, OPENAI_GPT56_PRO_MODELS, OPENAI_API_GPT56_CONTEXT_WINDOW = 1050000, OPENAI_API_GPT56_CONTEXT_WINDOWS, OPENAI_API_GPT56_MAX_INPUT_TOKENS, OPENAI_API_GPT56_VIRTUAL_MODELS, OPENAI_API_GPT56_REASONING_EFFORTS, OPENAI_GPT6_MODELS, META_MUSE_REASONING_EFFORTS, META_MUSE_REASONING_EFFORT_MAP, META_MUSE_CODE_REASONING_EFFORTS, META_MUSE_CODE_REASONING_EFFORT_MAP, META_MUSE_CONTEXT_WINDOW = 1048576, META_MUSE_MODELS, META_MUSE_WONDER_MODEL = "muse-wonder-1.0", META_MODEL_API_MODELS, META_MODEL_API_REASONING_EFFORTS, META_MODEL_API_REASONING_EFFORT_MAPS, OPENAI_DAYBREAK_MODELS, OPENAI_DAYBREAK_CONTEXT_WINDOWS, OPENAI_DAYBREAK_MAX_INPUT_TOKENS, OPENAI_DAYBREAK_REASONING_EFFORTS, OPENROUTER_GPT56_MODELS, XAI_MODELS, OPENROUTER_GPT56_CONTEXT_WINDOW = 1050000, OPENROUTER_GPT56_CONTEXT_WINDOWS, THINKING_TOGGLE_EFFORTS, THINKING_TOGGLE_MAP, OPENCODE_GO_THINKING_TOGGLE_MODELS, ZHIPU_BIGMODEL_TEXT_MODELS, ZHIPU_BIGMODEL_MODELS, ZHIPU_BIGMODEL_INPUT_MODALITIES, ZHIPU_BIGMODEL_THINKING_TOGGLE_MODELS, THINKING_BUDGET_EFFORTS, QWEN38_REASONING_EFFORTS, QWEN4_MAX = "qwen4-max", QWEN4_MAX_REASONING_EFFORTS, THINKING_BUDGET_MODELS, OPENCODE_GO_THINKING_BUDGET_MODELS, DEEPSEEK_V4_LEGACY_MODELS, DEEPSEEK_NATIVE_THINKING_MODELS, DEEPSEEK_GATEWAY_THINKING_MODELS, DEEPSEEK_VISION_PREVIEW_MODEL = "deepseek-v4-flash-vision-exp", COMMAND_CODE_IMAGE_MODELS, COMMAND_CODE_MIMO_CONTEXT_WINDOWS, COMMAND_CODE_TEXT_ONLY_MODELS, COMMAND_CODE_MODEL_INPUT_MODALITIES, OPENCODE_ZEN_FREE_DEEPSEEK_MODELS, OPENCODE_ZEN_TEXT_ONLY_MODELS, OPENCODE_ZEN_IMAGE_MODELS, DEEPSEEK_FLASH_THINKING_EFFORTS, DEEPSEEK_PRO_THINKING_EFFORTS, DEEPSEEK_PRO_REASONING_MAP, DEEPSEEK_FLASH_REASONING_MAP, isDeepseekFlashModel = (modelId) => modelId.toLowerCase().includes("flash"), deepseekThinkingEffortsFor = (modelId) => isDeepseekFlashModel(modelId) ? DEEPSEEK_FLASH_THINKING_EFFORTS : DEEPSEEK_PRO_THINKING_EFFORTS, deepseekReasoningMapFor = (modelId) => isDeepseekFlashModel(modelId) ? DEEPSEEK_FLASH_REASONING_MAP : DEEPSEEK_PRO_REASONING_MAP, ALIBABA_TOKEN_PLAN_MODELS_BEFORE_QWEN4, ALIBABA_TOKEN_PLAN_MODELS, ALIBABA_TOKEN_PLAN_QWEN_MODELS, ALIBABA_TOKEN_PLAN_INPUT_MODALITIES, ALIBABA_INTL_TOKEN_PLAN_MODELS, ALIBABA_INTL_TOKEN_PLAN_QWEN_MODELS, TENCENT_CODING_PLAN_MODELS, VOLCENGINE_ARK_MODELS, VOLCENGINE_DOUBAO_THINKING_MODELS, VOLCENGINE_CODING_PLAN_MODELS, VOLCENGINE_AGENT_PLAN_MODELS, VOLCENGINE_PLAN_INPUT_MODALITIES, VOLCENGINE_PLAN_TEXT_ONLY_MODELS, ALIBABA_INTL_TOKEN_PLAN_INPUT_MODALITIES, QWEN38_FAMILY, ALIBABA_TOKEN_PLAN_CONTEXT_WINDOWS, ALIBABA_TOKEN_PLAN_MAX_OUTPUT_TOKENS, ALIBABA_TOKEN_PLAN_BEIJING_INPUT_MODALITIES, ALIBABA_TOKEN_PLAN_BEIJING_CONTEXT_WINDOWS, ALIBABA_TOKEN_PLAN_BEIJING_MAX_OUTPUT_TOKENS, ALIBABA_TOKEN_PLAN_NO_VISION, ALIBABA_TOKEN_PLAN_PRESERVE_REASONING, KIMI_K3_STANDARD_CONTEXT_WINDOW = 262144, KIMI_K3_1M_CONTEXT_WINDOW = 1048576, KIMI_CODING_K3_MODELS, KIMI_CODING_K31_MODELS, KIMI_CODING_K28_MODELS, KIMI_CODING_LIVE_MODELS, KIMI_CODING_ADJUSTABLE_THINKING_MODELS, KIMI_LEGACY_API_MODELS, KIMI_API_K31_MODELS, KIMI_API_K3_SERIES_MODELS, KIMI_API_MODELS, KIMI_THINKING_MODELS, KIMI_CODING_NO_REASONING_MODELS, KIMI_API_NO_REASONING_MODELS, KIMI_CODING_K3_REASONING_EFFORTS, KIMI_CODING_K3_REASONING_EFFORT_MAP, KIMI_CODING_REASONING_EFFORTS, KIMI_CODING_DEFAULT_REASONING_EFFORTS, KIMI_CODING_REASONING_EFFORT_MAPS, KIMI_API_REASONING_EFFORTS, KIMI_API_DEFAULT_REASONING_EFFORTS, KIMI_API_K31_REASONING_EFFORT_MAP, KIMI_API_REASONING_EFFORT_MAPS, KIMI_LOCKED_PARAMETER_MODELS, KIMI_AUTO_TOOL_CHOICE_ONLY_MODELS, KIMI_API_MODEL_CONTEXT_WINDOWS, KIMI_API_VIDEO_INPUT_MODELS, KIMI_API_MODEL_INPUT_MODALITIES, NVIDIA_NIM_KIMI_THINKING_MODELS, NVIDIA_NIM_KIMI_MODELS, NVIDIA_NIM_VISION_MODELS, NVIDIA_NIM_VISION_INPUT_MODALITIES, NVIDIA_NIM_NO_VISION_MODELS, KIMI_CODING_MODEL_CONTEXT_WINDOWS, KIMI_CODING_MODEL_INPUT_MODALITIES, NEURALWATT_FAMILIES, NEURALWATT_FIXED_SAMPLING_MODELS, NEURALWATT_MODEL_HINTS, BASETEN_FULL_REASONING_EFFORTS, BASETEN_MODEL_REASONING_EFFORTS, BASETEN_MODEL_REASONING_EFFORT_MAP, BASETEN_MODEL_DEFAULT_REASONING_EFFORTS, BASETEN_MODEL_INPUT_MODALITIES, DIGITALOCEAN_CHAT_COMPLETION_MODELS, SCALEWAY_SERVERLESS_CHAT_MODELS, SCALEWAY_MODEL_INPUT_MODALITIES, UMANS_MODELS, UMANS_REASONING_EFFORTS, UMANS_GLM_REASONING_EFFORTS, UMANS_GLM_53_REASONING_EFFORTS, UMANS_TEXT_ONLY_MODELS, UMANS_MODEL_CONTEXT_WINDOWS, UMANS_MODEL_INPUT_MODALITIES, CLINE_PASS_MODELS, ORCAROUTER_MODEL_DISCOVERY, ORCAROUTER_MODELS, ORCAROUTER_MODEL_REASONING_EFFORTS, CLINE_PASS_MODEL_CONTEXT_WINDOWS, CLINE_PASS_IMAGE_MODELS, CLINE_PASS_MODALITY_KNOWN_MODELS, CLINE_PASS_TEXT_ONLY_MODELS, CLINE_PASS_MODEL_INPUT_MODALITIES, OPPER_MODELS, OPPER_MODEL_CONTEXT_WINDOWS, OPPER_MODEL_MAX_OUTPUT_TOKENS, OPPER_TEXT_ONLY_MODELS, OPPER_MODEL_INPUT_MODALITIES, STEP_CLI_MODELS, STEP_CLI_MODEL_CONTEXT_WINDOWS, STEP_CLI_NO_VISION_MODELS, STEP_CLI_REASONING_EFFORTS, AISTUPIDLEVEL_ROUTING_MODES, AISTUPIDLEVEL_MODEL_CONTEXT_WINDOWS, AISTUPIDLEVEL_MODEL_MAX_OUTPUT_TOKENS, AISTUPIDLEVEL_MODEL_INPUT_MODALITIES, STEPFUN_MODELS, STEPFUN_MODEL_CONTEXT_WINDOWS, STEPFUN_MODEL_INPUT_MODALITIES, STEPFUN_NO_VISION_MODELS, STEPFUN_REASONING_EFFORTS, MORPH_ULTRA_MODELS, MORPH_ULTRA_CONTEXT_WINDOW = 1048576, MORPH_ULTRA_MODEL_CONTEXT_WINDOWS, MORPH_ULTRA_MODEL_INPUT_MODALITIES, MORPH_ULTRA_REASONING_EFFORTS, MORPH_ULTRA_REASONING_EFFORT_MAPS, ABLITERATEDLLM_MODELS, ABLITERATEDLLM_MODEL_CONTEXT_WINDOWS, ABLITERATEDLLM_TEXT_ONLY_MODELS, ABLITERATEDLLM_MODEL_INPUT_MODALITIES, ANTHROPIC_FAST_WIRE, ANTHROPIC_FAST_MODELS, GEMINI_MODEL_REASONING_EFFORTS, GEMINI_MODEL_DEFAULT_REASONING_EFFORTS, ANTHROPIC_FAST_TIER_DESCRIPTION = "Claude fast mode: faster output at 2x price; needs usage credits (subscription) or fast-mode access (API)", PROVIDER_REGISTRY_CORE, QWEN_CLOUD_TOKEN_PLAN_BASE_URL = "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1", QWEN_CLOUD_PAYG_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1", QWEN_CLOUD_BASE_URL_CHOICES, ALIBABA_INTL_TOKEN_PLAN_BASE_URL = "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", ALIBABA_INTL_PAYG_BASE_URL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", ALIBABA_INTL_BASE_URL_CHOICES, ALIBABA_CODING_INTL_BASE_URL = "https://coding-intl.dashscope.aliyuncs.com/v1", ALIBABA_CODING_CN_BASE_URL = "https://coding.dashscope.aliyuncs.com/v1", ALIBABA_CODING_BASE_URL_CHOICES, MOONSHOT_INTL_BASE_URL = "https://api.moonshot.ai/v1", MOONSHOT_CN_BASE_URL = "https://api.moonshot.cn/v1", MOONSHOT_BASE_URL_CHOICES, MIMO_THINKING_MODELS, MIMO_THINKING_CAPABILITIES, CODEBUDDY_GLOBAL_MODELS, CODEBUDDY_CN_MODELS, CODEBUDDY_REASONING_EFFORTS, CODEBUDDY_GLOBAL_MODEL_CONTEXT_WINDOWS, CODEBUDDY_GLOBAL_MODEL_MAX_OUTPUT_TOKENS, CODEBUDDY_GLOBAL_MODEL_REASONING_EFFORTS, CODEBUDDY_GLOBAL_MODEL_DEFAULT_REASONING_EFFORTS, CODEBUDDY_CN_MODEL_CONTEXT_WINDOWS, CODEBUDDY_CN_MODEL_MAX_OUTPUT_TOKENS, CODEBUDDY_CN_MODEL_REASONING_EFFORTS, CODEBUDDY_CN_MODEL_DEFAULT_REASONING_EFFORTS, CODEBUDDY_CN_NO_VISION_MODELS, QODER_GLOBAL_MODELS, QODER_CN_MODELS, QODER_REASONING_EFFORTS, AGY_ACP_DEFAULT_MODEL = "gemini-3.8-flash", AGY_ACP_SEED_MODELS, PROVIDER_REGISTRY_EXTENDED, PROVIDER_REGISTRY, REASONING_CAPABILITY_FIELDS, FIRST_PARTY_ANTHROPIC_HOST = "api.anthropic.com", isRec = (value) => typeof value === "object" && value !== null && !Array.isArray(value), ADVISOR_TOOL_BETA = "advisor-tool-2026-03-01", ADVISOR_SERVER_TOOL_NAME = "advisor", hostedAdvisorCredentials, RESULT_FIELDS, CODEX_LINEAGE_KEY, CODEX_LINEAGE_IDLE_TTL_MS, LOCAL_LINEAGE_SCOPE = "local", lineageByScope, RETAINED_COMPACTION_PREFIX = "ocx2:", ciphertextLeases, OCX_COMPACTION_PREFIX = "ocx1:", OCX_NATIVE_REPLAY_RECOVERY_NOTE, COMPACT_PROMPT = `You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.
+}, IMAGE_DECODE_PROCESS_CONCURRENCY, activeImageDecodes = 0, imageDecodeWaiters, UNDECODABLE_TEXT = "[image omitted: undecodable or corrupt image data]", STABLE_IMAGE_DEMOTION_RATIO = 0.8, BOMB_TEXT = "[image omitted: image too large to process safely]", OVERFLOW_DROP_TEXT = "[image omitted: total image payload exceeded the provider request budget; older images were dropped]", SUPPORTED_STRING_FORMATS, OPENAI_STRICT_STRING_FORMATS, OPENAI_STRICT_COMMON_KEYWORDS, OPENAI_STRICT_OBJECT_KEYWORDS, OPENAI_STRICT_STRING_KEYWORDS, OPENAI_STRICT_NUMBER_KEYWORDS, OPENAI_STRICT_ARRAY_KEYWORDS, OPENAI_STRICT_TYPES, OPENAI_FINE_TUNED_UNSUPPORTED_KEYWORDS, SCHEMA_NAME_BAG_KEYS, SCHEMA_LITERAL_VALUE_KEYS, PRESERVED_PATTERN_SUBTREES, LOCAL_REF_PREFIX = "#/", COMPOSITION_KEYS, ROOT_COMPOSITION_EXPANSION_LIMIT = 4096, MAX_INLINED_SCHEMA_BYTES, ROOT_COMPOSITION_LIMIT_MESSAGE = "tool input schema reference expansion exceeded the supported limit", builtConjunctions, CODEX_GPT5_IDENTITY_RE, NEUTRAL_IDENTITY_LINE = "You are a coding agent. Do not claim to be GPT-5 or to be made by OpenAI.", ROUTED_IDENTITY_RE, NEUTRAL_IDENTITY_RE, CLAUDE_CODE_HEADERS, CODE_MODE_RESULT_ECHO_SENTENCE = "Nothing in the isolate is echoed automatically: a bare trailing `await tools.<name>(...)` or final expression value is DISCARDED, and the cell reports empty output. Pass anything you need to read to `text(...)` (or `notify(...)`) in the same cell \u2014 for example `text(JSON.stringify(await tools.exec_command({cmd: 'ls'})))` \u2014 and treat an empty result as your own missing `text(...)` call rather than a failed command or lost context.", CODE_MODE_HOST_CONTRACT_SENTENCE = 'Host contract for the nested helpers: `tools.apply_patch(patch)` takes exactly one string, never an object such as `{input: ...}`; the patch text opens with the bare marker line `*** Begin Patch` and closes with the bare marker line `*** End Patch`, written without a code fence, prose, or extra asterisks on those lines (blank lines or indentation around the markers are tolerated; a decorated or missing marker is rejected). The isolate has no `import`, `require`, or module loader; use the globals the exec tool description lists (for example `tools`, `text`, `notify`, `store`/`load`, `ALL_TOOLS`). For a command that may outlive `yield_time_ms`, let `tools.exec_command` return a `session_id` and poll it on later calls with `tools.write_stdin({session_id, chars: ""})` instead of blocking a shell in a sleep loop.', CODEX_RESPONSES_DISPLAY_NAMESPACES, CODEX_CODE_MODE_EXEC_ALIASES, NEIGHBOR_AGENT_TOOL_NAMES, CODEX_UNIFIED_EXEC_TOOL_NAME = "exec", CODEX_SHELL_BRIDGE_TOOL_NAMES, OCX_REASONING_PREFIX = "ocxr1:", counters, MAX_RETRIES = 2, NATIVE_ATTRIBUTES, NATIVE_REPARSE, ELEVATED_UNINSTALL_REFUSAL, UNKNOWN_ELEVATION_UNINSTALL_REFUSAL, CONFIG_UNINSTALL_MANIFEST = ".opencodex-uninstall.json", METADATA_MAX_BYTES, INITIAL_OWNED_PATHS, RECOVERY_RESERVE_PATHS, RECOVERY_RESERVE_BYTES, ownershipCache, lockedManifestIdentity, warnedFullManifest, expiredCreationWait, MANIFEST_TEMP_PATTERN, TOMBSTONE_RESERVE_BYTES = 64, TOMBSTONED_MANIFEST_MAX_BYTES, atomicSequence = 0, aclDestinations, windowsHardeningOverride = null, AtomicWriteResidualTempError, AtomicWriteSecretResidualError, held, MAX_BOUNDED_READ_BYTES, READ_CHUNK_BYTES, decoder, INIT_PID_NAMESPACE_SCOPE, UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", LINUX_START, UNPROVABLE_OWNER_SCOPE, observers, decoder2, sink, NATIVE_DAYBREAK_BLUE_MODEL = "gpt-daybreak-blue-latest", NATIVE_GPT6_ASTRA_MODEL = "gpt-6-astra", NATIVE_GPT6_SOL_MODEL = "gpt-6-sol", NATIVE_GPT6_LUNA_MODEL = "gpt-6-luna", NATIVE_GPT61_SOL_MODEL = "gpt-6.1-sol", NATIVE_GPT61_TERRA_MODEL = "gpt-6.1-terra", NATIVE_GPT62_SOL_MODEL = "gpt-6.2-sol", NATIVE_GPT62_ASTRA_MODEL = "gpt-6.2-astra", NATIVE_GPT6_ASTRA_MINOR_MODEL = "gpt-6-astra-minor", NATIVE_GPT6_CONTEXT, NATIVE_GPT61_SOL_CONTEXT, NATIVE_GPT61_TERRA_CONTEXT, ACCOUNT_GATED_NATIVE_OPENAI_MODELS, NATIVE_OPENAI_CAPABILITY_SOURCES, selfDescribedNativeModels, NATIVE_OPENAI_CAPABILITY_ALIAS_MODELS, NATIVE_OPENAI_ALIAS_PRESENTATION, BUILT_IN_NATIVE_OPENAI_MODELS, NATIVE_OPENAI_MODELS, SUPPORTED_NATIVE_OPENAI_SLUGS, configuredNativeSlugs, discoveredNativeRows, RETIRED_NATIVE_OPENAI_MODELS, NATIVE_MAIN_DRAIN_SENTINEL_MODELS, ROSTER_SUCCESSORS, SUCCESSOR_IDS, ROSTER_V3_SUCCESSORS, ROSTER_V4_SUCCESSORS, SLUG_ALIAS_SEPARATOR = "-", warnedProxyConfigDiscards, nodeRequire, resolvedCache, warnedAccounts, passiveProofs, CACHE_TTL_MS, SUPPORT_TTL_MS, supportEvidence, EFFORT_COMPATIBLE_CODES, EFFORT_COMPATIBLE_TYPES, EFFORT_PARAM_NAMES, KNOWN_NON_EFFORT_PARAMS, GENERIC_PARAM_WORDS, EFFORT_RUNGS, DIAGNOSTIC_NOISE_WORDS, EFFORT_ENUMERATION_FILLER, STRUCTURAL_EFFORT_WORDS, SUBJECT_FOLLOWING_VERBS, CODEX_REASONING_LEVELS, CODEX_REASONING_ORDER, CODEX_REASONING_SET, REASONING_EFFORT_OMIT_SENTINEL = "__omit__", KIRO_MODELS, KIRO_MODEL_CONTEXT_WINDOWS, KIRO_REASONING_EFFORTS, KIRO_MODEL_REASONING_EFFORTS, DSH_ACCOUNT_MODELS, DSH_ACCOUNT_DEFAULT_MODEL = "deepseek-flash", DSH_ACCOUNT_MODEL_CONTEXT_WINDOWS, DSH_ACCOUNT_MODEL_INPUT_MODALITIES, DSH_ACCOUNT_MODEL_MAX_OUTPUT_TOKENS, DSH_ACCOUNT_REASONING_EFFORTS, DSH_ACCOUNT_MODEL_REASONING_EFFORTS, DSH_ACCOUNT_MODEL_DISPLAY_NAMES, WINDSURF_VERSION_STRING, CLOUD_CHAT_CLIENT_VERSION, inFlight2, CATALOG_TTL_MS, IMAGE_BLIND_UIDS, NAME_BAGS, SCHEMA_CHILDREN, AGENTROUTER_LANGUAGE_PREAMBLE = "[Instruction: Process the user request below and respond in the appropriate language.]", XAI_VARIANT_MERGE_KEYS, ZEN_SCHEMA_MAP_KEYS, ZEN_DROPPED_SCHEMA_KEYS, MOONSHOT_SCHEMA_HOSTNAMES, VOLCENGINE_ARK_HOSTNAMES, MOONSHOT_MAX_INLINED_SCHEMA_BYTES, MOONSHOT_DATA_VALUED_KEYWORDS, DATA_KEYS, SCHEMA_MAP_KEYS, ANNOTATION_KEYS, MAX_FRAME_LEN, MAX_SIGNATURE_TYPE_BYTES, sessionCache, SAFE_CONNECT_CODES, EXECUTOR_PHYSICAL_SEND_RECEIPT, receiptExecutors, supportExecutors, responseProvenance, pacers, defaultRuntime, DEVIN_MODEL_CONTEXT_WINDOWS, EFFORT_TOKENS, REASONING_RUNG_TOKENS, familyCache, DEVIN_MODEL_EFFORTS, DEVIN_DEFAULT_EFFORTS, MODEL_DISCOVERY_MAX_RESPONSE_BYTES, MODEL_DISCOVERY_MAX_MODELS = 2000, MODEL_DISCOVERY_MAX_MODEL_ID_LENGTH = 1024, MODEL_DISCOVERY_MODEL_ID_CONTROL_CHARS, CLAUDE_LEVELS, VERSION_FIRST_CANONICAL_BASES, K = 1000, CONTEXT_200K, CONTEXT_256K, CONTEXT_272K, CONTEXT_500K, CONTEXT_1M, CONTEXT_GEMINI = 1048576, CONTEXT_MUSE = 1048576, FULL, T = "thinking-then-effort", E = "effort-then-thinking", CURSOR_CAPABILITIES, REAL_1M_WIRE_IDS, liveCursorMaxModeBases, liveCursorClaudeWireIdentities, liveCursorMaxModeBasesByScope, liveCursorClaudeWireIdentitiesByScope, liveCursorRosterScopesByProvider, DEFAULT_MODEL_CACHE_TTL_MS, cache2, providerCacheGenerations, modelCacheEncoder, failureAt, discoveryStatus, liveModelCounts, providerCacheRevisions, publishedDiscoveryGenerations, RESERVED_PROVIDER_NAMES, PROVIDER_NAME_PATTERN, GEMINI_FLASH_CURRENT = "gemini-3.8-flash", GEMINI_ARGON = "gemini-4-argon", CLAUDE_OPUS_55 = "claude-opus-5-5", CLAUDE_SONNET_55 = "claude-sonnet-5-5", GEMINI_FLASH_PREVIOUS = "gemini-3.7-flash", GEMINI_RETIRED_FLASH_TARGET_WIRE_ID = "gemini-3.7-flash-tiered", RETIRED_FLASH_TIERS, ANTIGRAVITY_PICKER_MODEL_BY_WIRE_ID, ANTIGRAVITY_WIRE_IDS_BY_PICKER_MODEL, ANTIGRAVITY_DISCOVERY_EFFORTS, ANTIGRAVITY_MODEL_EFFORTS, ANTIGRAVITY_EFFORT_WIRE_MAP, ANTIGRAVITY_SUFFIX_TIER_MODELS, ANTIGRAVITY_THOUGHT_LEVEL_REQUIRED_SUFFIX_MODELS, ANTIGRAVITY_DEFAULT_EFFORT, ANTIGRAVITY_THINKING_LEVELS, ANTIGRAVITY_ABOVE_HIGH_EFFORTS, ANTIGRAVITY_VISIBLE_MODEL_ALIASES, ANTIGRAVITY_COMPATIBILITY_MODEL_ALIASES, ANTIGRAVITY_MODEL_ALIASES, ANTIGRAVITY_MODELS, ANTIGRAVITY_KNOWN_PICKER_MODELS, ANTIGRAVITY_WIRE_MODEL_CONTEXT_WINDOWS, ANTIGRAVITY_MODEL_CONTEXT_WINDOWS, ANTIGRAVITY_MODEL_INPUT_MODALITIES, discoveredWireModelsByBaseUrl, ANTIGRAVITY_USAGE_BASE_BY_ID, CURSOR_MODEL_EFFORT_TIERS, CANONICAL_EFFORT_SUFFIXES, CANONICAL_CODEX_EFFORT_ORDER, CURSOR_THINKING_FAMILIES, CURSOR_THINKING_MODEL_IDS, CURSOR_PICKER_EFFORT_ORDER, CURSOR_DEFAULT_CONTEXT_WINDOW = 128000, CURSOR_DEFAULT_INPUT_MODALITIES, CONTEXT_1M2 = 1e6, CONTEXT_GEMINI2 = 1048576, CONTEXT_272K2 = 272000, CONTEXT_262K = 262144, CONTEXT_256K2 = 256000, CONTEXT_200K2 = 200000, observedCursorContextWindows, CURSOR_AUTO_MODEL_ID = "auto", CURSOR_ROUTING_LEVELS, CURSOR_ROUTER_MODEL_IDS, CURSOR_NO_VISION_MODELS, CURSOR_ULTRA_1M_MODEL_IDS, CURSOR_KNOWN_UNCALLABLE_MODEL_IDS, CURSOR_PRODUCT_MODELS, CURSOR_REAL_ID_EXCEPTIONS, CURSOR_ROUTER_DISPLAY_NAMES, CURSOR_STATIC_MODELS, COMMAND_CODE_MODEL_EFFORTS, COMMAND_CODE_MODEL_REASONING_EFFORTS, refreshedEfforts, rejectedEfforts, PROFILE_PAGE_MAX_BYTES, PROFILE_EFFORTS, COMMAND_CODE_DECISION_MODEL_ID_FRAGMENT = "typesafe/jev", ENCODED_DECISION_MODEL_ID_FRAGMENT = "typesafe-jev", COMMAND_CODE_DECISION_MODEL_DISCOVERY_FILTER, COMMAND_CODE_SYSTEMONE_ENDPOINT = "https://api.commandcode.ai/provider/v1/systemone", COMMAND_CODE_DECISION_MODEL_MESSAGE, ROUTING_KEYS, MAX_PROVIDER_SLUGS = 64, M365_COPILOT_WEB_URL = "https://copilot.cloud.microsoft/chat/", M365_COPILOT_BASE_URL = "https://substrate.office.com/m365Copilot", M365_COPILOT_MODEL_TONES, M365_COPILOT_MODELS, M365_COPILOT_PAID_TONES, ANTHROPIC_MODELS, ANTHROPIC_MODEL_CONTEXT_WINDOWS, ANTHROPIC_MODEL_INPUT_MODALITIES, ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS = 64000, ANTHROPIC_MODEL_MAX_OUTPUT_TOKENS, ANTHROPIC_REASONING_EFFORTS, ANTHROPIC_MODEL_REASONING_EFFORTS, ZAI_GLM_53_MODELS, ZAI_GLM_52_MODELS, ZAI_GLM_54_MODELS, ZAI_GLM_5X_MODELS, ZAI_GLM_53_CONTRACT_MODELS, ZAI_GLM_5X_NATIVE_VISION_MODELS, ZAI_CODING_PLAN_MODELS, BIGMODEL_RESPONSES_MODELS, GOOGLE_GEMINI_API_MODELS, ZAI_GLM_5X_SIDECAR_VISION_MODELS, ZAI_GLM_5X_INPUT_MODALITIES, ZAI_GLM_52_REASONING_EFFORTS, ZAI_GLM_53_REASONING_EFFORTS, ZAI_GLM_5X_REASONING_EFFORTS, MINIMAX_M31_FLASH = "MiniMax-M3.1-Flash", MINIMAX_MODELS, MINIMAX_MODELS_BEFORE_M31, MINIMAX_REASONING_SPLIT_MODELS, MINIMAX_MODEL_CONTEXT_WINDOWS, MINIMAX_MODEL_INPUT_MODALITIES, MINIMAX_M3_REASONING_EFFORTS, MINIMAX_M31_REASONING_EFFORTS, MINIMAX_M31_DEFAULT_REASONING_EFFORT = "max", MINIMAX_M3_REASONING_EFFORT_MAP, OPENAI_GPT56_MODELS, OPENAI_GPT56_PRO_MODELS, OPENAI_API_GPT56_CONTEXT_WINDOW = 1050000, OPENAI_API_GPT56_CONTEXT_WINDOWS, OPENAI_API_GPT56_MAX_INPUT_TOKENS, OPENAI_API_GPT56_VIRTUAL_MODELS, OPENAI_API_GPT56_REASONING_EFFORTS, OPENAI_GPT6_MODELS, META_MUSE_REASONING_EFFORTS, META_MUSE_REASONING_EFFORT_MAP, META_MUSE_CODE_REASONING_EFFORTS, META_MUSE_CODE_REASONING_EFFORT_MAP, META_MUSE_CONTEXT_WINDOW = 1048576, META_MUSE_MODELS, META_MUSE_WONDER_MODEL = "muse-wonder-1.0", META_MODEL_API_MODELS, META_MODEL_API_REASONING_EFFORTS, META_MODEL_API_REASONING_EFFORT_MAPS, OPENAI_DAYBREAK_MODELS, OPENAI_DAYBREAK_CONTEXT_WINDOWS, OPENAI_DAYBREAK_MAX_INPUT_TOKENS, OPENAI_DAYBREAK_REASONING_EFFORTS, OPENROUTER_GPT56_MODELS, XAI_MODELS, OPENROUTER_GPT56_CONTEXT_WINDOW = 1050000, OPENROUTER_GPT56_CONTEXT_WINDOWS, THINKING_TOGGLE_EFFORTS, THINKING_TOGGLE_MAP, OPENCODE_GO_THINKING_TOGGLE_MODELS, ZHIPU_BIGMODEL_TEXT_MODELS, ZHIPU_BIGMODEL_MODELS, ZHIPU_BIGMODEL_INPUT_MODALITIES, ZHIPU_BIGMODEL_THINKING_TOGGLE_MODELS, THINKING_BUDGET_EFFORTS, QWEN38_REASONING_EFFORTS, QWEN4_MAX = "qwen4-max", QWEN4_MAX_REASONING_EFFORTS, THINKING_BUDGET_MODELS, OPENCODE_GO_THINKING_BUDGET_MODELS, DEEPSEEK_V4_LEGACY_MODELS, DEEPSEEK_NATIVE_THINKING_MODELS, DEEPSEEK_GATEWAY_THINKING_MODELS, DEEPSEEK_VISION_PREVIEW_MODEL = "deepseek-v4-flash-vision-exp", COMMAND_CODE_IMAGE_MODELS, COMMAND_CODE_MIMO_CONTEXT_WINDOWS, COMMAND_CODE_TEXT_ONLY_MODELS, COMMAND_CODE_MODEL_INPUT_MODALITIES, OPENCODE_ZEN_FREE_DEEPSEEK_MODELS, OPENCODE_ZEN_TEXT_ONLY_MODELS, OPENCODE_ZEN_IMAGE_MODELS, DEEPSEEK_FLASH_THINKING_EFFORTS, DEEPSEEK_PRO_THINKING_EFFORTS, DEEPSEEK_PRO_REASONING_MAP, DEEPSEEK_FLASH_REASONING_MAP, isDeepseekFlashModel = (modelId) => modelId.toLowerCase().includes("flash"), deepseekThinkingEffortsFor = (modelId) => isDeepseekFlashModel(modelId) ? DEEPSEEK_FLASH_THINKING_EFFORTS : DEEPSEEK_PRO_THINKING_EFFORTS, deepseekReasoningMapFor = (modelId) => isDeepseekFlashModel(modelId) ? DEEPSEEK_FLASH_REASONING_MAP : DEEPSEEK_PRO_REASONING_MAP, ALIBABA_TOKEN_PLAN_MODELS_BEFORE_QWEN4, ALIBABA_TOKEN_PLAN_MODELS, ALIBABA_TOKEN_PLAN_QWEN_MODELS, ALIBABA_TOKEN_PLAN_INPUT_MODALITIES, ALIBABA_INTL_TOKEN_PLAN_MODELS, ALIBABA_INTL_TOKEN_PLAN_QWEN_MODELS, TENCENT_CODING_PLAN_MODELS, VOLCENGINE_ARK_MODELS, VOLCENGINE_DOUBAO_THINKING_MODELS, VOLCENGINE_CODING_PLAN_MODELS, VOLCENGINE_AGENT_PLAN_MODELS, VOLCENGINE_PLAN_INPUT_MODALITIES, VOLCENGINE_PLAN_TEXT_ONLY_MODELS, ALIBABA_INTL_TOKEN_PLAN_INPUT_MODALITIES, QWEN38_FAMILY, ALIBABA_TOKEN_PLAN_CONTEXT_WINDOWS, ALIBABA_TOKEN_PLAN_MAX_OUTPUT_TOKENS, ALIBABA_TOKEN_PLAN_BEIJING_INPUT_MODALITIES, ALIBABA_TOKEN_PLAN_BEIJING_CONTEXT_WINDOWS, ALIBABA_TOKEN_PLAN_BEIJING_MAX_OUTPUT_TOKENS, ALIBABA_TOKEN_PLAN_NO_VISION, ALIBABA_TOKEN_PLAN_PRESERVE_REASONING, KIMI_K3_STANDARD_CONTEXT_WINDOW = 262144, KIMI_K3_1M_CONTEXT_WINDOW = 1048576, KIMI_CODING_K3_MODELS, KIMI_CODING_K31_MODELS, KIMI_CODING_K28_MODELS, KIMI_CODING_LIVE_MODELS, KIMI_CODING_ADJUSTABLE_THINKING_MODELS, KIMI_LEGACY_API_MODELS, KIMI_API_K31_MODELS, KIMI_API_K3_SERIES_MODELS, KIMI_API_MODELS, KIMI_THINKING_MODELS, KIMI_CODING_NO_REASONING_MODELS, KIMI_API_NO_REASONING_MODELS, KIMI_CODING_K3_REASONING_EFFORTS, KIMI_CODING_K3_REASONING_EFFORT_MAP, KIMI_CODING_REASONING_EFFORTS, KIMI_CODING_DEFAULT_REASONING_EFFORTS, KIMI_CODING_REASONING_EFFORT_MAPS, KIMI_API_REASONING_EFFORTS, KIMI_API_DEFAULT_REASONING_EFFORTS, KIMI_API_K31_REASONING_EFFORT_MAP, KIMI_API_REASONING_EFFORT_MAPS, KIMI_LOCKED_PARAMETER_MODELS, KIMI_AUTO_TOOL_CHOICE_ONLY_MODELS, KIMI_API_MODEL_CONTEXT_WINDOWS, KIMI_API_VIDEO_INPUT_MODELS, KIMI_API_MODEL_INPUT_MODALITIES, NVIDIA_NIM_KIMI_THINKING_MODELS, NVIDIA_NIM_KIMI_MODELS, NVIDIA_NIM_VISION_MODELS, NVIDIA_NIM_VISION_INPUT_MODALITIES, NVIDIA_NIM_NO_VISION_MODELS, KIMI_CODING_MODEL_CONTEXT_WINDOWS, KIMI_CODING_MODEL_INPUT_MODALITIES, NEURALWATT_FAMILIES, NEURALWATT_FIXED_SAMPLING_MODELS, NEURALWATT_MODEL_HINTS, BASETEN_FULL_REASONING_EFFORTS, BASETEN_MODEL_REASONING_EFFORTS, BASETEN_MODEL_REASONING_EFFORT_MAP, BASETEN_MODEL_DEFAULT_REASONING_EFFORTS, BASETEN_MODEL_INPUT_MODALITIES, DIGITALOCEAN_CHAT_COMPLETION_MODELS, SCALEWAY_SERVERLESS_CHAT_MODELS, SCALEWAY_MODEL_INPUT_MODALITIES, UMANS_MODELS, UMANS_REASONING_EFFORTS, UMANS_GLM_REASONING_EFFORTS, UMANS_GLM_53_REASONING_EFFORTS, UMANS_TEXT_ONLY_MODELS, UMANS_MODEL_CONTEXT_WINDOWS, UMANS_MODEL_INPUT_MODALITIES, CLINE_PASS_MODELS, ORCAROUTER_MODEL_DISCOVERY, ORCAROUTER_MODELS, ORCAROUTER_MODEL_REASONING_EFFORTS, CLINE_PASS_MODEL_CONTEXT_WINDOWS, CLINE_PASS_IMAGE_MODELS, CLINE_PASS_MODALITY_KNOWN_MODELS, CLINE_PASS_TEXT_ONLY_MODELS, CLINE_PASS_MODEL_INPUT_MODALITIES, OPPER_MODELS, OPPER_MODEL_CONTEXT_WINDOWS, OPPER_MODEL_MAX_OUTPUT_TOKENS, OPPER_TEXT_ONLY_MODELS, OPPER_MODEL_INPUT_MODALITIES, STEP_CLI_MODELS, STEP_CLI_MODEL_CONTEXT_WINDOWS, STEP_CLI_NO_VISION_MODELS, STEP_CLI_REASONING_EFFORTS, AISTUPIDLEVEL_ROUTING_MODES, AISTUPIDLEVEL_MODEL_CONTEXT_WINDOWS, AISTUPIDLEVEL_MODEL_MAX_OUTPUT_TOKENS, AISTUPIDLEVEL_MODEL_INPUT_MODALITIES, STEPFUN_MODELS, STEPFUN_MODEL_CONTEXT_WINDOWS, STEPFUN_MODEL_INPUT_MODALITIES, STEPFUN_NO_VISION_MODELS, STEPFUN_REASONING_EFFORTS, MORPH_ULTRA_MODELS, MORPH_ULTRA_CONTEXT_WINDOW = 1048576, MORPH_ULTRA_MODEL_CONTEXT_WINDOWS, MORPH_ULTRA_MODEL_INPUT_MODALITIES, MORPH_ULTRA_REASONING_EFFORTS, MORPH_ULTRA_REASONING_EFFORT_MAPS, ABLITERATEDLLM_MODELS, ABLITERATEDLLM_MODEL_CONTEXT_WINDOWS, ABLITERATEDLLM_TEXT_ONLY_MODELS, ABLITERATEDLLM_MODEL_INPUT_MODALITIES, ANTHROPIC_FAST_WIRE, ANTHROPIC_FAST_MODELS, GEMINI_MODEL_REASONING_EFFORTS, GEMINI_MODEL_DEFAULT_REASONING_EFFORTS, ANTHROPIC_FAST_TIER_DESCRIPTION = "Claude fast mode: faster output at 2x price; needs usage credits (subscription) or fast-mode access (API)", PROVIDER_REGISTRY_CORE, QWEN_CLOUD_TOKEN_PLAN_BASE_URL = "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1", QWEN_CLOUD_PAYG_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1", QWEN_CLOUD_BASE_URL_CHOICES, ALIBABA_INTL_TOKEN_PLAN_BASE_URL = "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", ALIBABA_INTL_PAYG_BASE_URL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", ALIBABA_INTL_BASE_URL_CHOICES, ALIBABA_CODING_INTL_BASE_URL = "https://coding-intl.dashscope.aliyuncs.com/v1", ALIBABA_CODING_CN_BASE_URL = "https://coding.dashscope.aliyuncs.com/v1", ALIBABA_CODING_BASE_URL_CHOICES, MOONSHOT_INTL_BASE_URL = "https://api.moonshot.ai/v1", MOONSHOT_CN_BASE_URL = "https://api.moonshot.cn/v1", MOONSHOT_BASE_URL_CHOICES, MIMO_THINKING_MODELS, MIMO_THINKING_CAPABILITIES, CODEBUDDY_GLOBAL_MODELS, CODEBUDDY_CN_MODELS, CODEBUDDY_REASONING_EFFORTS, CODEBUDDY_GLOBAL_MODEL_CONTEXT_WINDOWS, CODEBUDDY_GLOBAL_MODEL_MAX_OUTPUT_TOKENS, CODEBUDDY_GLOBAL_MODEL_REASONING_EFFORTS, CODEBUDDY_GLOBAL_MODEL_DEFAULT_REASONING_EFFORTS, CODEBUDDY_CN_MODEL_CONTEXT_WINDOWS, CODEBUDDY_CN_MODEL_MAX_OUTPUT_TOKENS, CODEBUDDY_CN_MODEL_REASONING_EFFORTS, CODEBUDDY_CN_MODEL_DEFAULT_REASONING_EFFORTS, CODEBUDDY_CN_NO_VISION_MODELS, QODER_GLOBAL_MODELS, QODER_CN_MODELS, QODER_REASONING_EFFORTS, AGY_ACP_DEFAULT_MODEL = "gemini-3.8-flash", AGY_ACP_SEED_MODELS, PROVIDER_REGISTRY_EXTENDED, PROVIDER_REGISTRY, REASONING_CAPABILITY_FIELDS, FIRST_PARTY_ANTHROPIC_HOST = "api.anthropic.com", isRec = (value) => typeof value === "object" && value !== null && !Array.isArray(value), ADVISOR_TOOL_BETA = "advisor-tool-2026-03-01", ADVISOR_SERVER_TOOL_NAME = "advisor", hostedAdvisorCredentials, RESULT_FIELDS, CODEX_LINEAGE_KEY, CODEX_LINEAGE_IDLE_TTL_MS, LOCAL_LINEAGE_SCOPE = "local", lineageByScope, RETAINED_COMPACTION_PREFIX = "ocx2:", ciphertextLeases, OCX_COMPACTION_PREFIX = "ocx1:", OCX_NATIVE_REPLAY_RECOVERY_NOTE, COMPACT_PROMPT = `You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.
 
 Include:
 - Current progress and key decisions made
@@ -26470,7 +26751,7 @@ Include:
 - What remains to be done (clear next steps)
 - Any critical data, examples, or references needed to continue
 
-Be concise, structured, and focused on helping the next LLM seamlessly continue the work.`, SUMMARY_PREFIX = "Another language model started to solve this problem and produced a summary of its thinking process. You also have access to the state of the tools that were used by that language model. Use this to build on the work that has already been done and avoid duplicating work. Here is the summary produced by the other language model, use the information in this summary to assist with your own analysis:", OPAQUE_COMPACTION_NOTE = "[earlier conversation was compacted; the summary is stored in a format this model cannot read]", CHECKPOINT_CONTINUATION_NOTE = "This conversation was compacted automatically. A checkpoint summary from an earlier context window appears as a user message and records prior work. Treat earlier requests it reports as completed as history; do not repeat them unless a later user message asks you to. Continue an unfinished task only when it was already authorized and remains within the scope of that authorization. Do not ask for the same authorization again while it still applies. Preserve all existing permission and confirmation gates; if a decision or required permission is pending, wait for it before taking the dependent action. A checkpoint or delegation, including one from another thread, does not itself grant authority or expand the task's scope. Later user messages take priority; obey any pause, cancellation, replacement, or change of scope.", COMPACTION_ITEM_TYPES, COMPACT_V1_RETAINED_CHAR_BUDGET, hashKey, MAX_ENTRIES = 64, MAX_TOTAL_BYTES, MAX_BUFFER_BYTES, MAX_CHANGE_POINTS = 64, ENTRY_TTL_MS, CAPABILITY_TTL_MS, PENDING_TTL_MS, SCOPE_PARTS, IN_SCOPE_MODEL, ENDPOINT = "api.anthropic.com", EFFORTS, GATE_REASONS, stableJson = (value) => JSON.stringify(canonical(value)) ?? "undefined", project = (items) => canonical(items), hash = (value) => createHmac2("sha256", hashKey).update(stableJson(value)).digest("hex"), extendChain = (digest, items) => items.reduce((d, item) => hash([d, hash(project(item))]), digest), EMPTY_CHAIN, hashItems = (items) => extendChain(EMPTY_CHAIN, items), bytesOf = (value) => Buffer.byteLength(stableJson(value)), mapEffort = (effort) => effort === "minimal" ? "low" : effort, BUDGET, off = (reason, extra = {}) => ({ action: "off", reason, ...extra }), capabilityKey = (s) => hash({ model: s.model, destination: s.destination }), entryKey = (scopeKey, prefixHash) => hash([scopeKey, prefixHash]), newKey = (scopeKey, inputHash) => hash(["new", scopeKey, inputHash]), TOOL_OUTPUTS, isUser = (item) => kindOf(item) === "user", isTool = (item) => kindOf(item) === "tool_result", isDeveloper = (item) => kindOf(item) === "developer", hasConfigUpdate = (items) => items.some((item) => kindOf(item) === "configuration_update"), validWireIndex = (value) => typeof value === "number" && Number.isInteger(value) && value >= 0, PER_MESSAGE_EFFORT_BETA = "mid-conversation-output-config-2026-07-01", KEY_GENERATION = "key", NEW_INPUT_KINDS, isRec2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value), store, DEFAULT_MAX_TOKENS = 8192, REASONING_MAX_TOKENS_CEILING = 32000, ADAPTIVE_THINKING_CEILING = 40192, MIN_THINKING_BUDGET = 1024, OUTPUT_HEADROOM = 8192, OUTPUT_FLOOR = 4096, COMPAT_TOOL_PREFIX = "cx_", MAX_CACHE_BREAKPOINTS = 4, MAX_REPAIRABLE_TOOL_ARGUMENT_BYTES, ANTHROPIC_API_VERSION = "2023-06-01", MAX_CLIENT_RETRY_AFTER_SECONDS, IMF_FIXDATE, RFC850_DATE, ASCTIME_DATE, MONTHS, PINNED_VERDICT_CODES, formattedQuotaSources, STRUCTURED_QUOTA_CODES, UPSTREAM_CONDITIONS, CONDITION_SET, TRANSPORT_FAILURE_CODES, STRUCTURED, openaiTypes, openaiCodes, OPENAI_ERROR_TYPES, OPENAI_ERROR_CODES, ANTHROPIC_ERROR_TYPES, ANTHROPIC_ERROR_CODES, CLIENT_ERROR_CONTRACTS, UNDECLARED_TOOL_CALL_MESSAGE = "routed provider emitted undeclared client tool; only request-declared tools may be called", proxyIncompletes, pausedTurns, CODE_MESSAGES, LOCAL_CHAT_ERROR_MESSAGES, ACTIONABLE_REFUSALS, REFUSAL_CARRIER_CODES, comboEvidence, proxyErrors, proxyPresentations, proxyQuotaExhaustions, proxyMessages, proxyMessagePresentations, PROXY_FIXED_MESSAGES, CITATION_MARKER_START = "\uE200", CITATION_MARKER_SEPARATOR = "\uE202", CITATION_MARKER_END = "\uE201", CITATION_KEYWORDS, MAX_CITATION_SPAN_LENGTH = 4096, MEMORY_CITATION_OPEN = "<oai-mem-citation>", MEMORY_CITATION_CLOSE = "</oai-mem-citation>", MEMORY_CITATION_MENTION, MEMORY_CITATION_BODY_ELEMENTS, MAX_MEMORY_CITATION_HOLD = 16384, passthroughMemoryCitationEscaper, U64_NUMBER_FIELDS, U64_NUMBER_FIELDS_BY_TOOL, COMPOSITION_KEYS2, JSON_STRING_OR_NUMBER, INTEGRAL_FLOAT_TOKEN, SEMANTIC_DELTA_EVENTS, TERMINAL_EVENTS, SIDE_EFFECT_ITEM_TYPES, recordersByScope, PATCH_BEGIN = "*** Begin Patch", PATCH_END = "*** End Patch", TOP_LEVEL_PATCH_ENVELOPE, PATCH_OPERATION_LINE, OUTER_MARKDOWN_CODE_FENCE, FREEFORM_FALLBACK_KEYS, JSON_WHITESPACE, JSON_ESCAPES, MAX_FREEFORM_WRAPPER_SCAN_CHARS = 4096, CANONICAL_KEY = "input", HOLD = -1, NEVER2 = -2, JSON_NUMBER_CHARS, JSON_NUMBER, LOW_SURROGATE_ESCAPE, HEX_DIGIT, HEX_QUAD, JSON_NUMBER_CHAR, JSON_NUMBER2, JSON_LITERALS, CANONICAL_KEY2 = "input", STRING_END, ownsBodyRepair = (toolName) => toolName === "exec" || toolName === "apply_patch", SHELL_ARGUMENT_KEYS, javascriptParser, CODE_MODE_IDENTIFIER_NAME, TRUNCATED_STOP_REASONS, captureStackTrace2, allowsEval2, propertyKeyTypes2, NUMBER_FORMAT_RANGES2, BIGINT_FORMAT_RANGES2, highSurrogate2, installing2, broke2 = false, breaker2, CONSTANT_CATCH2 = "~constantCatch", _a3, NEVER22, _zodDesc2, _E2, $ZodAsyncError2, $ZodEncodeError2, globalConfig2, _messageDesc2, _issuesDesc2, _installedToString2, initializer3 = (inst, def) => {
+Be concise, structured, and focused on helping the next LLM seamlessly continue the work.`, SUMMARY_PREFIX = "Another language model started to solve this problem and produced a summary of its thinking process. You also have access to the state of the tools that were used by that language model. Use this to build on the work that has already been done and avoid duplicating work. Here is the summary produced by the other language model, use the information in this summary to assist with your own analysis:", OPAQUE_COMPACTION_NOTE = "[earlier conversation was compacted; the summary is stored in a format this model cannot read]", CHECKPOINT_CONTINUATION_NOTE = "This conversation was compacted automatically. A checkpoint summary from an earlier context window appears as a user message and records prior work. Treat earlier requests it reports as completed as history; do not repeat them unless a later user message asks you to. Continue an unfinished task only when it was already authorized and remains within the scope of that authorization. Do not ask for the same authorization again while it still applies. Preserve all existing permission and confirmation gates; if a decision or required permission is pending, wait for it before taking the dependent action. A checkpoint or delegation, including one from another thread, does not itself grant authority or expand the task's scope. Later user messages take priority; obey any pause, cancellation, replacement, or change of scope.", COMPACTION_ITEM_TYPES, COMPACT_V1_RETAINED_CHAR_BUDGET, hashKey, MAX_ENTRIES = 64, MAX_TOTAL_BYTES, MAX_BUFFER_BYTES, MAX_CHANGE_POINTS = 64, ENTRY_TTL_MS, CAPABILITY_TTL_MS, PENDING_TTL_MS, SCOPE_PARTS, IN_SCOPE_MODEL, ENDPOINT = "api.anthropic.com", EFFORTS, GATE_REASONS, stableJson = (value) => JSON.stringify(canonical(value)) ?? "undefined", project = (items) => canonical(items), hash = (value) => createHmac2("sha256", hashKey).update(stableJson(value)).digest("hex"), extendChain = (digest, items) => items.reduce((d, item) => hash([d, hash(project(item))]), digest), EMPTY_CHAIN, hashItems = (items) => extendChain(EMPTY_CHAIN, items), bytesOf = (value) => Buffer.byteLength(stableJson(value)), mapEffort = (effort) => effort === "minimal" ? "low" : effort, BUDGET, off = (reason, extra = {}) => ({ action: "off", reason, ...extra }), capabilityKey = (s) => hash({ model: s.model, destination: s.destination }), entryKey = (scopeKey, prefixHash) => hash([scopeKey, prefixHash]), newKey = (scopeKey, inputHash) => hash(["new", scopeKey, inputHash]), TOOL_OUTPUTS, isUser = (item) => kindOf(item) === "user", isTool = (item) => kindOf(item) === "tool_result", isDeveloper = (item) => kindOf(item) === "developer", hasConfigUpdate = (items) => items.some((item) => kindOf(item) === "configuration_update"), validWireIndex = (value) => typeof value === "number" && Number.isInteger(value) && value >= 0, PER_MESSAGE_EFFORT_BETA = "mid-conversation-output-config-2026-07-01", KEY_GENERATION = "key", NEW_INPUT_KINDS, isRec2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value), store, DEFAULT_MAX_TOKENS = 8192, REASONING_MAX_TOKENS_CEILING = 32000, ADAPTIVE_THINKING_CEILING = 40192, MIN_THINKING_BUDGET = 1024, OUTPUT_HEADROOM = 8192, OUTPUT_FLOOR = 4096, COMPAT_TOOL_PREFIX = "cx_", MAX_CACHE_BREAKPOINTS = 4, MAX_REPAIRABLE_TOOL_ARGUMENT_BYTES, ANTHROPIC_API_VERSION = "2023-06-01", CLAUDE_MODEL_OUTPUT_CAPS, MAX_CLIENT_RETRY_AFTER_SECONDS, IMF_FIXDATE, RFC850_DATE, ASCTIME_DATE, MONTHS, PINNED_VERDICT_CODES, formattedQuotaSources, STRUCTURED_QUOTA_CODES, UPSTREAM_CONDITIONS, CONDITION_SET, TRANSPORT_FAILURE_CODES, STRUCTURED, openaiTypes, openaiCodes, OPENAI_ERROR_TYPES, OPENAI_ERROR_CODES, ANTHROPIC_ERROR_TYPES, ANTHROPIC_ERROR_CODES, CLIENT_ERROR_CONTRACTS, UNDECLARED_TOOL_CALL_MESSAGE = "routed provider emitted undeclared client tool; only request-declared tools may be called", proxyIncompletes, pausedTurns, CODE_MESSAGES, LOCAL_CHAT_ERROR_MESSAGES, ACTIONABLE_REFUSALS, REFUSAL_CARRIER_CODES, comboEvidence, proxyErrors, proxyPresentations, proxyQuotaExhaustions, proxyMessages, proxyMessagePresentations, PROXY_FIXED_MESSAGES, CITATION_MARKER_START = "\uE200", CITATION_MARKER_SEPARATOR = "\uE202", CITATION_MARKER_END = "\uE201", CITATION_KEYWORDS, MAX_CITATION_SPAN_LENGTH = 4096, MEMORY_CITATION_OPEN = "<oai-mem-citation>", MEMORY_CITATION_CLOSE = "</oai-mem-citation>", MEMORY_CITATION_MENTION, MEMORY_CITATION_BODY_ELEMENTS, MAX_MEMORY_CITATION_HOLD = 16384, passthroughMemoryCitationEscaper, U64_NUMBER_FIELDS, U64_NUMBER_FIELDS_BY_TOOL, COMPOSITION_KEYS2, JSON_STRING_OR_NUMBER, INTEGRAL_FLOAT_TOKEN, CLIENT_TOOL_CALL_OUTPUT, LOCAL_SHELL_CONTINUATION_OUTPUT = "local_shell_call_output", TOOL_SEARCH_CALL = "tool_search_call", TOOL_SEARCH_OUTPUT = "tool_search_output", CLIENT_TOOL_CALL_TYPE_SET, CLIENT_EXECUTED_CALL_TYPE_SET, CLIENT_REPLAY_OUTPUT_TYPE_SET, CLIENT_BATCH_OUTPUT_TYPE_SET, SEMANTIC_DELTA_EVENTS, TERMINAL_EVENTS, SIDE_EFFECT_ITEM_TYPES, recordersByScope, PATCH_BEGIN = "*** Begin Patch", PATCH_END = "*** End Patch", TOP_LEVEL_PATCH_ENVELOPE, PATCH_OPERATION_LINE, OUTER_MARKDOWN_CODE_FENCE, FREEFORM_FALLBACK_KEYS, JSON_WHITESPACE, JSON_ESCAPES, MAX_FREEFORM_WRAPPER_SCAN_CHARS = 4096, CANONICAL_KEY = "input", HOLD = -1, NEVER2 = -2, JSON_NUMBER_CHARS, JSON_NUMBER, LOW_SURROGATE_ESCAPE, HEX_DIGIT, HEX_QUAD, JSON_NUMBER_CHAR, JSON_NUMBER2, JSON_LITERALS, CANONICAL_KEY2 = "input", STRING_END, ownsBodyRepair = (toolName) => toolName === "exec" || toolName === "apply_patch", SHELL_ARGUMENT_KEYS, javascriptParser, CODE_MODE_IDENTIFIER_NAME, TRUNCATED_STOP_REASONS, captureStackTrace2, allowsEval2, propertyKeyTypes2, NUMBER_FORMAT_RANGES2, BIGINT_FORMAT_RANGES2, highSurrogate2, installing2, broke2 = false, breaker2, CONSTANT_CATCH2 = "~constantCatch", _a3, NEVER22, _zodDesc2, _E2, $ZodAsyncError2, $ZodEncodeError2, globalConfig2, _messageDesc2, _issuesDesc2, _installedToString2, initializer3 = (inst, def) => {
   inst.name = "$ZodError";
   _issuesDesc2.value = def;
   Object.defineProperty(inst, "issues", _issuesDesc2);
@@ -27092,7 +27373,7 @@ Be concise, structured, and focused on helping the next LLM seamlessly continue 
       return this.issues.length === 0;
     }
   });
-}, ZodRealError2, parse22, parseAsync2, safeParse2, safeParseAsync2, encode2, decode2, encodeAsync2, decodeAsync2, safeEncode2, safeDecode2, safeEncodeAsync2, safeDecodeAsync2, ZodType2, _ZodString2, ZodString2, ZodStringFormat2, ZodISODateTime2, ZodISODate2, ZodISOTime2, ZodISODuration2, ZodEmail2, ZodGUID2, ZodUUID2, ZodURL2, ZodEmoji2, ZodNanoID2, ZodCUID3, ZodCUID22, ZodULID2, ZodXID2, ZodKSUID2, ZodIPv42, ZodIPv62, ZodCIDRv42, ZodCIDRv62, ZodBase642, ZodBase64URL2, ZodE1642, ZodJWT2, ZodNumber2, ZodNumberFormat2, ZodBoolean2, ZodNull2, ZodUnknown2, ZodNever2, ZodArray2, ZodObject2, ZodUnion2, ZodIntersection2, ZodRecord2, ZodEnum2, ZodLiteral2, ZodTransform2, ZodOptional2, ZodExactOptional2, ZodNullable2, ZodDefault2, ZodPrefault2, ZodNonOptional2, ZodCatch2, ZodPipe2, ZodPreprocess2, ZodReadonly2, ZodCustom2, RUNTIME_PROVIDER_FETCH, InvalidProviderEgressError, PROVIDER_EGRESS_DIRECT = "direct", EGRESS_TRANSPARENT_EXECUTOR, socketBindings, EGRESS_VALIDATION_URL = "https://validation.invalid/", ANTIGRAVITY_TLS_HOSTS, status, TLS_PROXY_PROTOCOLS, observed, UUID, MAX_COST4_RATE = 1e6, GEMINI_31_PRO, GPT56_SOL, GPT6_ASTRA, ASTRA_API_PRICING = "https://developers.openai.com/api/docs/models/gpt-6-astra", GPT6_SOL, GPT6_LUNA, GPT6_API_PRICING = "https://developers.openai.com/api/docs/changelog (2026-09-22: GPT-6 Sol $2 / $0.20 cached / $10; GPT-6 Luna $0.10 / $0.01 cached / $0.50)", GPT61_SOL, GPT61_SOL_API_PRICING = "https://developers.openai.com/api/docs/pricing (2026-09-30: GPT-6.1 Sol $2 / $0.10 cached / $2.50 cache write / $10; >272K $4 / $0.20 / $5 / $15)", GPT61_TERRA, GPT61_TERRA_API_PRICING = "https://developers.openai.com/api/docs/models/gpt-6.1-terra (2026-10-27: GPT-6.1 Terra $1 / $0.05 cached / $1.25 cache write / $5; >272K $2 / $0.10 / $2.50 / $7.50)", DAYBREAK_RED, GPT56_TERRA, GPT56_LUNA, GEMINI_36_FLASH, GEMINI_37_FLASH, GEMINI_38_FLASH, GEMINI_4_ARGON, GEMINI_4_CARBON, GEMINI_4_API_RATES, MINIMAX_M21_HIGHSPEED, KIMI_K3, KIMI_K31_PRO, KIMI_K31_PRO_HIGHSPEED, KIMI_K27_CODE, KIMI_K27_CODE_HIGHSPEED, KIMI_K26, KIMI_K25, GLM_46, GLM_46V, GLM_47, GLM_5, GLM_51, GLM_52, GLM_53, GLM_53_FLASH, QWEN38_MAX, CLAUDE_SONNET_46, CLAUDE_OPUS_46, CLAUDE_FABLE_51, CLAUDE_FABLE_52, CLAUDE_OPUS_5, CURSOR_OPUS_48, CLAUDE_OPUS_552, CLAUDE_SONNET_552, CLAUDE_HAIKU_55, ANTHROPIC_PRICING = "https://platform.claude.com/docs/en/about-claude/pricing (official; 5m cache-write tier)", CLAUDE_OPUS_5_SOURCE, CLAUDE_OPUS_55_SOURCE, CLAUDE_FABLE_52_SOURCE, CURSOR_FABLE_52_PRICING = "https://cursor.com/docs/models/claude-fable-5-2 (same list rate as Anthropic: 8 / 40, cache write 10, cache read 0.20)", CLAUDE_SONNET_55_SOURCE, CLAUDE_HAIKU_55_SOURCE, CURSOR_HAIKU_55_PRICING = "https://cursor.com/docs/models/claude-haiku-5-5 (same base and >100K rates as Anthropic)", DEVIN_HAIKU_55_SOURCE, VENICE_55_SOURCE = "derived: Venice listing on https://models.dev/api.json (2026-10-08), 1.25x Anthropic list price", CURSOR_HAIKU_55_IDS, CURSOR_SONNET_55_PRICING, DEVIN_SONNET_55_SOURCE, CURSOR_OPUS_55_PRICING = "https://cursor.com/docs/models/claude-opus-5-5 (Cursor Other Models pool; same list rate as Anthropic, Fast Mode billed separately)", CURSOR_OPUS_48_FAST_PRICING = "https://cursor.com/docs/models/claude-opus-4-8", CURSOR_OPUS_5_FAST_PRICING = "https://cursor.com/docs/models/claude-opus-5", CURSOR_OPUS_55_FAST_PRICING = "https://cursor.com/docs/models/claude-opus-5-5", CURSOR_FAST_PRICE_MODELS, CURSOR_FAST_LEVELS, GEMINI_PRICING = "https://ai.google.dev/gemini-api/docs/pricing (2026-07-22); cacheWrite=0: storage is billed per-hour, not per-token", GEMINI_37_PRICING = "https://ai.google.dev/gemini-api/docs/pricing (2026-08-14); promotional rate through 2026-12-31, rises to 1.50/7.50 on 2027-01-01; cacheWrite=0: storage is billed per-hour, not per-token", GEMINI_4_ARGON_PRICING = "https://ai.google.dev/gemini-api/docs/pricing#gemini-4-argon (2026-11-26); list rate 4/20 (0.20 cached) from 2026-12-01; the 2/10 (0.10 cached) introductory rate through 2026-11-30 is a time-boxed promo, not baked in; cacheWrite=0: implicit caching only", GEMINI_4_CARBON_PRICING = "https://ai.google.dev/gemini-api/docs/pricing#gemini-4-carbon (2026-11-26); list rate 4/20 (0.20 cached) from 2026-12-01; the 2/10 (0.10 cached) introductory rate through 2026-11-30 is a time-boxed promo, not baked in; cacheWrite=0: implicit caching only", GEMINI_38_PRICING = "https://ai.google.dev/gemini-api/docs/pricing (2026-09-03); promotional rate through 2026-12-31, rises to 1.50/7.50 on 2027-01-01; cacheWrite=0: storage is billed per-hour, not per-token", MINIMAX_PRICING = "https://platform.minimax.io/docs/guides/pricing-paygo", OPENAI_GPT56_PRICING = "https://developers.openai.com/api/docs/pricing", META_MODEL_PRICING = "https://dev.meta.ai/docs/pricing-rate-limits", META_MUSE_SPARK_13, META_MUSE_SPARK_13_CONTRIBUTOR, META_MUSE_WONDER_10, META_SPARK_SOURCE, META_SPARK_CONTRIBUTOR_SOURCE, DEEPSEEK_PRICING = "https://api-docs.deepseek.com/quick_start/pricing-details-usd; V4 Flash alias transition scheduled 2026-07-24 \u2014 re-verify after", DEEPSEEK_V41_FLASH, KIMI_PRICING = "https://platform.kimi.ai/docs/pricing/chat (official K2 series table; cacheWrite derived from cache-miss input)", KIMI_K25_PRICING = "https://platform.kimi.ai/docs/pricing (historical official table, 2026-07-20; kimi-k2.5 discontinued 2026-08-31 per https://platform.kimi.ai/docs/models; cacheWrite derived from cache-miss input)", KIMI_K3_PRICING = "https://platform.kimi.ai/docs/pricing/chat (API reference estimate; default 5-minute cache-write rate, not Code Plan billing/quota); https://www.kimi.com/code/docs/en/kimi-code/models.html", KIMI_K31_PRICING, ZAI_PRICING = "https://docs.z.ai/guides/overview/pricing (official USD table, 2026-09-13; cacheWrite=0 \u2014 cache storage is limited-time free on both z.ai and bigmodel.cn)", MORPH_ULTRA_PRICING = "https://www.morphllm.com/pricing (list price; Morph Ultra is subscription-billed with no token meter)", NEURALWATT_PRICING = "https://api.neuralwatt.com/v1/models metadata.pricing (token list price; billing is energy-based, see https://docs.neuralwatt.com/billing/faq)", NEURALWATT_LIST_PRICES, MORPH_KIMI_K31, MORPH_DSV41_FLASH, ZAI_CODING_PLAN_NOTE = "z.ai list price shown as estimate; GLM Coding Plan is subscription-billed", BIGMODEL_NOTE = "z.ai international list price shown as estimate; domestic bigmodel.cn billing is CNY tiered (docs.bigmodel.cn/cn/guide/start/pricing)", QWEN38_MAX_PRICING = "https://qwen.ai/blog?id=qwen3.8 (Qwen release announcement; no Model Studio billing row yet; cache rates unpublished -> 0)", QWEN38_FLASH, QWEN38_FLASH_PRICING = "https://qwen.ai/blog?id=qwen3.8-2026 (Qwen release announcement; API marked coming soon at announcement; cache rates unpublished -> 0; input/output corroborated by https://docs.b.ai/guides/models/qwen/qwen3.8-flash)", DEVIN_SWE_2, DEVIN_SWE_21, DEVIN_SWE_21_ULTRAFAST, DEVIN_SWE21_SOURCE = "list rate; free self-serve on Desktop/CLI through 2026-12-08 and 0.5/2.5/0.05 through 2027-01-30 are time-boxed promos, not baked in; https://docs.devin.ai/desktop/models (SWE-2.1 rows, read 2026-11-25), https://cognition.com/blog/swe-2-1", DEVIN_SWE21_ULTRAFAST_SOURCE = "SWE-2.1 Ultrafast, every effort lane, excluded from the SWE-2.1 offer; https://docs.devin.ai/desktop/models (read 2026-11-25)", DEVIN_SWE_17, DEVIN_SWE_17_LIGHTNING, DEVIN_SONNET_5, DEVIN_KIMI_K3, DEVIN_KIMI_K27, DEVIN_GROK, DEVIN_PRICING = "https://docs.devin.ai/desktop/models (official modelCostData table, 2026-09-13; list rates for self-serve overage / enterprise ACU conversion on a subscription surface)", DEVIN_FABLE_52_SOURCE = "https://docs.devin.ai/desktop/models (Claude Fable 5.2 listed at 8 / 40, cache read 0.20, cache write 10, 2026-11-10; uid claude-fable-5-2-<effort>, seed collapses to the base)", DEVIN_SWE2_NOTE = "list rate; $0 self-serve through 2026-10-08 and 75%-off enterprise through 2026-12-31 are time-boxed promos, not baked in", GPT62_PRICING, GPT62_VERIFIED_AT = "2026-11-18", EXPECTED_PRICE_OVERLAYS, VERIFIED_PRICE_OVERRIDES, PRIORITY_MULTIPLIERS, XAI_PRIORITY_PRICING = "https://docs.x.ai/developers/advanced-api-usage/priority-processing", ANTHROPIC_FAST_PRICING = "https://platform.claude.com/docs/en/about-claude/pricing", PRIORITY_PRICING_RULES, OPENAI_ULTRAFAST_PRICING = "https://developers.openai.com/api/docs/pricing?latest-pricing=ultrafast", GPT62_ULTRAFAST_6X_FROM_MS, ULTRAFAST_PRICING_RULES, OPENAI_LONG_CONTEXT, UNIFORM_DOUBLE, HAIKU_55_LONG_CONTEXT, OPENAI_PRICING_DOC = "https://developers.openai.com/api/docs/pricing", OPENAI_CONTEXT_MODELS, CONTEXT_TIERS, COST4_RATE_KEYS, CODEX_FORWARD_BASE_URL = "https://chatgpt.com/backend-api/codex", OPENAI_CODEX_PROVIDER_ID = "openai", LEGACY_OPENAI_MULTI_PROVIDER_ID = "openai-multi", OPENAI_API_PROVIDER_ID = "openai-apikey", OPENAI_API_ORIGIN = "https://api.openai.com", OPENAI_API_BASE_URL, OPENAI_API_RESPONSES_URL, LEGACY_OPENAI_MULTI_PREFIX, WORKBUDDY_ORIGIN = "https://www.workbuddy.ai", WORKBUDDY_BASE_URL, WORKBUDDY_CONFIG_URL, DSH_ACCOUNT_DEFAULT_MESSAGES_URL = "https://api.deepseek.com/anthropic/v1/messages", SLUG_ALIAS_SEPARATOR = "-", HEADER_NAME_PATTERN, BLOCKED_FORWARDED_CLIENT_HEADERS, ALLOWED_FORWARDED_CLIENT_HEADERS, MAX_FORWARDED_CLIENT_HEADERS = 64, HEADER_NAME_PATTERN2, SENSITIVE_PROVIDER_HEADERS, REASONING_SUMMARY_DELIVERY_SET, THINKING_DISPLAY_SET, DISPLAY_NAME_CONTROL_CHARS, MAX_MODEL_DISPLAY_NAME_LENGTH = 128, AUTO_REVIEW_MODEL_CONTROL_CHARS, DISCOVERED_NATIVE_MAX_ROWS = 32, DISCOVERED_NATIVE_MAX_ROW_BYTES, DISCOVERED_NATIVE_MAX_FILE_BYTES, DISCOVERED_NATIVE_RETENTION_MS, DISCOVERED_NATIVE_RENEW_INTERVAL_MS, MAX_CREDIT_PRICE_USD = 1e6, CODEX_ACCOUNT_ID_RE, RESERVED_CODEX_ACCOUNT_IDS, MAIN_CODEX_ACCOUNT_ID = "__main__", ATTEMPT_RECOVERY_KIND_ROSTER, ATTEMPT_RECOVERY_WITHHELD_ROSTER, REQUEST_FAILURE_STAGES, REQUEST_FAILURE_CAUSES, RESEND_PERMISSIONS, REQUEST_TRANSPORT_PHASES, CODEX_ACCOUNT_LOG_LABEL_RE, activeConfigured, activeAccountProviders, creditPriceByProvider, PRESERVATION_OWNER_STATE, PERSISTED_PROVIDER_DELETIONS, preservationOwnerStates, fileBackedConfigs, fallbackConfigPaths, pendingTopLevelDeletions, pendingObjectChildDeletions, UNICODE_STRING_BYTES = 16, MAX_BUFFER_BYTES2, ocxStartProcessCache, MODEL_ALIAS_PATTERN, PLACEHOLDER, KNOWN, RESERVED_ALIAS_PREFIX, MAX_ALIAS_TEMPLATE_LENGTH = 128, DASHBOARD_TRUSTED_PROXY_HEADERS, MAX_DASHBOARD_PROXY_ADDRESSES = 16, dashboardTrustedProxySchema, MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT = 80, TERMINAL_SHORT_WINDOW_FRESHNESS_MS, CODEX_CREDITS_FRESHNESS_MS, MAX_APPEAL_URL_LENGTH = 512, APPEAL_AUTHORITY, ACCOUNT_PAUSE_REASONS, accountAutoPausePolicySchema, accountPauseDetailsSchema, accountPauseEvidenceSchema, accountPauseStateSchema, anthropicAccountPoolSchema, compactionRecoverySchema, nativeReasoningRetentionSchema, WORKFLOW_BUDGET_BOUNDS, bounded = (key) => number22().int().min(WORKFLOW_BUDGET_BOUNDS[key].min).max(WORKFLOW_BUDGET_BOUNDS[key].max).optional(), workflowBudgetSchema, ROUTED_CATALOG_VERBOSITIES, routedCatalogDefaultsSchema, ROUTED_CATALOG_DEFAULTS_SHAPE_HINT, desktopCompatibilitySchema, blockedModelRedirectsSchema, mainAccountHardLockFallbackSchema, switchValue, switchesSchema, deviceSchema, fallbackPolicySchema, FALLBACK_DEVICE_ID, FALLBACK_SELECTOR, strictSwitches, strictPolicy, SUBSCRIPTION_RESERVE_SOFT = 0.6, SUBSCRIPTION_RESERVE_HARD = 0.8, fraction, providerModel, subscriptionReserveSchema, EXPORT_CLIENT_IDS, MAIN_CODEX_ACCOUNT_NAMESPACE_TARGET = "@main", CODEX_ACCOUNT_NAMESPACE_COMBO_ALIAS_COLLISION_ERROR = "combo alias must not use a configured Codex account namespace", selectionState, VALID_STRATEGIES, MIN_ACCOUNT_PRIORITY = -100, MAX_ACCOUNT_PRIORITY = 100, MIN_CODEX_AUTO_SWITCH_THRESHOLD = 0, MAX_CODEX_AUTO_SWITCH_THRESHOLD = 100, CODEX_PRIORITY_FAILBACK_REFRESH_MS, PROVIDER_ALIASES, CREDENTIAL_GROUP_MEMBER_PATTERN, BLOCKED_METADATA_HOSTS, BLOCKED_METADATA_IPV4, BLOCKED_METADATA_IPV6, NAT64_WELL_KNOWN_PREFIX, STATIC_MODEL_CATALOG_PROVIDER_IDS, InvalidOpenAiVirtualModelRegistryError, UNSUPPORTED_HOSTED_TOOLS, DECLARABLE_HOSTED_TOOL_TYPES, HOSTED_TOOL_ALIAS_GROUPS, NO_DECLARED_HOSTED_TOOLS, COMPACTION_TRIGGERS, chatgptDesktopSchema, compactionRoutingSchema, reasoningRetentionSchema, memoryModelSettingSchema, memoryModelsSchema, retryOn429PolicySchema, transientRetryOn5xxPolicySchema, retryOnResetPolicySchema, requestPacingRuleSchema, requestPacingSchema, PROVIDER_CONNECT_TIMEOUT_MAX_MS = 2147483647, PROVIDER_STALL_TIMEOUT_MAX_SEC = 2147483, providerWebSearchBridgeSchema, fastWireSchema, modelDisplayNamesSchema, pinnedReasoningEffortSchema, modelPinnedEffortsSchema, autoReviewModelSchema, autoReviewModelOverridesSchema, autoReviewOverrideSchema, modelCapabilitiesSchema, providerProxySchema, providerNoProxySchema, providerConfigSchema, SUPPORTED_PREFERRED_HOSTED_TOOLS, CODEX_ACCOUNT_NAMESPACES_RECORD_ERROR = "codexAccountNamespaces must be a plain object mapping account selectors to Codex account ids", CODEX_ACCOUNT_NAMESPACE_KEY_ERROR = "account selectors must use 1-64 letters, numbers, dots, underscores, or hyphens and cannot be reserved JavaScript object keys", CODEX_ACCOUNT_NAMESPACE_TARGET_ERROR = "account selector targets must be @main or valid Codex pool-account ids", CODEX_ACCOUNT_NAMESPACE_ACCOUNT_ID_COLLISION_ERROR = "account selectors must not collide with configured Codex pool-account ids or account selector targets", codexAccountNamespacesSchema, CODEX_ACCOUNT_PRIORITIES_RECORD_ERROR = "codexAccountPriorities must be a plain object mapping Codex account ids to selection-order integers", CODEX_ACCOUNT_PRIORITY_KEY_ERROR = "selection-order keys must be a Codex pool-account id or the main Codex account and cannot be reserved JavaScript object keys", CODEX_ACCOUNT_PRIORITY_VALUE_ERROR = "selection order must be an integer between -100 and 100", CODEX_ACCOUNT_PIN_PATTERN, codexAccountPrioritiesSchema, codexQuotaAutoRefreshEntrySchema, CODEX_QUOTA_AUTO_REFRESH_KEY_ERROR = "quota auto-refresh keys must be a Codex pool-account id or the main Codex account and cannot be reserved JavaScript object keys", CODEX_ACCOUNT_AUTO_SWITCH_THRESHOLDS_RECORD_ERROR = "codexAccountAutoSwitchThresholds must be a plain object mapping Codex account ids to usage thresholds", CODEX_ACCOUNT_AUTO_SWITCH_THRESHOLD_KEY_ERROR = "usage-threshold keys must be a Codex pool-account id or the main Codex account and cannot be reserved JavaScript object keys", CODEX_ACCOUNT_AUTO_SWITCH_THRESHOLD_VALUE_ERROR = "account usage threshold must be an integer between 0 and 100", codexAccountAutoSwitchThresholdsSchema, codexQuotaAutoRefreshSchema, pendingApiKeyRotationSchema, apiKeyEntrySchema, clientIntegrationsSchema, opencodeClientExportTimeout, opencodeClientExportSchema, omoClientExportSchema, asideProfileSyncSchema, agentTaskRecoverySchema, runtimeRoleSchema, managementIngressSchema, hubConfigSchema, tailscaleUserSchema, remoteGuiConfigSchema, connectedClientIdSchema, clientTimestampSchema, clientTransportSchema, linkTransportSchema, clientOriginSchema, clientConnectionSchema, codexAuthMethodSchema, codexPoolSchema, credentialGroupsSchema, quotaResetNotifySchema, catalogAutoRefreshSchema, spendScopeSchema, spendSchema, skillsConfigSchema, telemetryConfigSchema, UPSTREAM_HOST_FAILURE_WINDOW_MS, UPSTREAM_HOST_CIRCUIT_MAX_THRESHOLD = 20, hostHealth, MIN_USAGE_LEDGER_MAX_BYTES, SUGGESTED_USAGE_LEDGER_MAX_BYTES, JEV_QUOTA_DEFAULT_TIERS, JEV_SESSION_PIN_TTL_MIN_MS = 60000, JEV_SESSION_PIN_TTL_MAX_MS = 86400000, COMBO_NAMESPACE = "combo", COMBO_ID_PATTERN, CANONICAL_JEV_DECISION_PROVIDER = "jev", JEV_DECISION_TIMEOUT_MIN_MS = 1000, JEV_DECISION_TIMEOUT_MAX_MS = 120000, JEV_MAX_CANDIDATE_FIELD_CHARS = 512, COMBO_ALIAS_PATTERN, NATIVE_OPENAI_FAMILY_PATTERN, POLICY_NAMESPACE = "policy", RESERVED_NAMESPACE_KEYS, MAX_TRACE_COMPATIBILITY_SUITES = 8, MAX_COMPATIBILITY_REQUIRED_SUITES, POLICY_ID_PATTERN, POLICY_ALIAS_PATTERN, NATIVE_OPENAI_FAMILY_PATTERN2, DEFAULT_PROFILE_WEIGHTS, UNKNOWN_EVIDENCE_KEYS, EVIDENCE_LAYERS, CODEX_INTERNAL_OPENAI_MODELS, DEFAULT_MODEL_ALIASES, AGY_ACP_PROVIDER_ID = "antigravity-acp", AGY_ACP_ADAPTER = "agy-acp", isRecord22 = (value) => !!value && typeof value === "object" && !Array.isArray(value), GEMINI_ID, EFFORT_SUFFIX, CREDENTIAL_MESSAGE = "The Antigravity CLI (ACP) provider uses the CLI's own sign-in: it takes no API key, key pool, account or OAuth setting.", ROUTING_KEYS2, SORT_VALUES, MAX_PROVIDER_SLUGS2 = 64, RESERVED_OBJECT_KEYS, DESKTOP_FAMILIES, DATE_ALIAS, LEGACY_YEAR = 2026, LEGACY_DAY_COUNT = 365, ALIAS_FIRST_YEAR = 2026, ALIAS_LAST_YEAR = 2035, TOTAL_ALIAS_SLOTS, DesktopProfileError, OVERFLOW_FIRST_YEAR, OVERFLOW_SLOT_COUNT, SUFFIX = "-3p", APP_DIR, MAX_DESKTOP_PROFILE_FILE_BYTES, OPENCODEX_DESKTOP_PROFILE_KEYS, MAX_DESKTOP_VISIBILITY_ROUTES = 5000, DesktopModelVisibilityError, BINDING_ID_PATTERN, MAX_BINDING_ID_LENGTH = 128, MAX_BINDING_ROUTE_LENGTH = 256, protocolConfigSchema, configSchema, CODEX_RESERVE_OPT_IN_REQUIRED_MESSAGE, warnedConfigFallbacks, warnedInheritedFastWireConflicts, CATALOG_AUTO_REFRESH_DEFAULT_INTERVAL_MS, CATALOG_AUTO_REFRESH_MIN_INTERVAL_MS, LIVE_TOPOLOGY_KEYS, baselines, claudeCodeBaseline, liveConfigBaseline, modelCostReplacements, persistedLiveServerBinding, detachedConfigSnapshots, MISSING_CONFIG_VALUE, MAX_SIGNATURE_BYTES, STORE_FILE_NAME = "thought-signature-replay.json", STORE_VERSION = 4, MAX_ENTRIES2 = 16384, MAX_TOTAL_BYTES2, TTL_MS, entries, totalBytes2 = 0, loaded = false, persistChain, pendingPersist, MAX_ENTRIES3 = 64, MAX_TOTAL_BYTES3, TTL_MS2, OPAQUE_BLOB_REJECTION_TTL_MS, replayIdentityKey, CREDENTIAL_HEADER_NAMES, entries2, servingIdentities, opaqueBlobRejections, totalBytes3 = 0, clockForTests = null, now = () => clockForTests?.() ?? Date.now(), DEFAULT_STALL_TIMEOUT_SEC = 300, MAX_WEB_SEARCH_SOURCES = 20, MAX_WEB_SEARCH_URL_BYTES = 2048, MAX_WEB_SEARCH_TITLE_BYTES = 256, MAX_WEB_SEARCH_SOURCE_BYTES = 16384, CONTROL_CHARACTERS, encoder, ownedBudgetAbandonedMs, emptyChunks = () => ({ chunks: [], bytes: 0 }), joinChunks = (sc) => sc.chunks.join(""), TERMINAL_REFUSAL_FAILED_CODE = "invalid_prompt", inputTextSchema, plainTextSchema, inputImageBlockSchema, inputVideoBlockSchema, inputFileBlockSchema, inputAudioBlockSchema, outputTextSchema, outputRefusalSchema, summaryTextSchema, reasoningTextSchema, encryptedContentBlockSchema, inputContentBlockSchema, outputContentBlockSchema, toolOutputContentBlockSchema, toolOutputSchema, userMessageItemSchema, systemMessageItemSchema, assistantMessageItemSchema, reasoningItemSchema, nativeCompactResponseSchema, functionCallItemSchema, functionCallOutputItemSchema, customToolCallItemSchema, customToolCallOutputItemSchema, inputItemSchema, toolSchema, builtinToolSchema, HOSTED_TOOL_TYPES, hostedToolType, allowedToolEntrySchema, toolChoiceSchema, reasoningConfigSchema, stopSchema, responsesRequestSchema, MIN_BYTES, MAX_SYNC_BYTES, CODEC_KEY = "ocxSpillCodec", CODEC_ZSTD = "zstd/1", RESPONSE_SPILL_DIR_NAME = "responses-state-spill", RESPONSE_SPILL_ORPHAN_GRACE_MS, RESPONSE_SPILL_PUBLISH_RETRIES = 64, OWNED_SPILL_NAME, MAX_RESPONSE_SPILL_PAYLOAD_BYTES, spillPayloadCapOverride = null, spillIoForTest = null, spillGeneration = 0, spillNowOverride = null, spillUnlinkFailureObserver = null, REPLAY_FINGERPRINT_MAX_BYTES, CONNECTION_REPLAY_SCOPE_TTL_MS, scopeIssuanceBrand, scopeRecords, scopeStore = null, STALE_TEMP_GRACE_MS, BOOT_FLOOR_SKEW_MS, responseStateTempRecoveryIO, spillCounters, spillWriteHealth, admissionCounters, nonPersistableBodies, RESPONSE_SPILL_ASYNC_ACL_ATTEMPT_BUDGET_MS = 30000, store2 = null, MAX_PENDING_RESPONSE_SPILL_BYTES, pendingResponseSpills, pendingResponseSpillById, pendingResponseSpillBytes = 0, reservedResponseSpillBytes = 0, unreclaimableSpillPaths, responseSpillPublicationTail, responseSpillAsyncAclAttemptBudgetOverride = null, MAX_STORED_RESPONSES = 1000, RESPONSE_TTL_MS, SNAPSHOT_DEBOUNCE_MS = 2000, SNAPSHOT_DEBOUNCE_SCALE_FROM_BYTES, SNAPSHOT_DEBOUNCE_MAX_MS = 30000, MAX_STORED_RESPONSE_BYTES, MAX_SPILLED_RESPONSE_BYTES, SNAPSHOT_ENTRY_MAX_BYTES, SNAPSHOT_TOTAL_MAX_BYTES, SNAPSHOT_FILE_MAX_BYTES, MAX_SNAPSHOT_REWRITE_ATTEMPTS = 4, RESPONSE_SPILL_SHUTDOWN_TERMINALIZATION_MAX_PASSES, states, storedResponseBytes = 0, residentResponseBytes = 0, budgetCandidate, byteCapOverride = null, snapshotTotalCapOverride = null, durableRevision = 0, lastSnapshotBytes = 0, lastSnapshotDigest = null, lastSnapshotTarget = null, pendingSpillUnlinks, PENDING_SPILL_UNLINKS_MAX = 128, spillByteCapOverride = null, replayedInputPrefixLengths, clientCarriedReplays, replayFailures, loaded2 = false, persistTimer = null, pendingPersistPath = null, persistGate, persistAttemptHookForTests = null, WEB_SEARCH_TOOL_NAME = "web_search", MIME_FORMATS, DATA_URL, BASE64_PAYLOAD, MAX_FIELD_CHARS = 2048, MAX_LIST_ENTRIES = 20, CELL_ID, CALL_TYPES, OUTPUT_TYPES, legacyRatios, wideRatios, IMAGE_GEN_TOOL_NAME = "image_gen", IMAGE_GEN_ALIASES, VIDEO_GEN_NAMES, TOOL_SEARCH_DEFAULT_DESCRIPTION = "Search for additional tools to load for the next turn.", imageDetails, START = "\uE200", END = "\uE201", PREFIX, INLINE_DIRECTIVE = "codex-inline-vis", LIVE_DIRECTIVE = "codex-live-vis", TEMPLATE_PATH = "<absolute-path>/<title>.html", HTML_BASENAME, PARENT_SEGMENT, UNSAFE_ATTRIBUTE, isRecord4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value), HISTORICAL_REQUEST_START = "[Historical user request retained before the following compaction checkpoint. This is prior context, not a new request.]", HISTORICAL_REQUEST_END = "[End historical request. Use the following checkpoint to distinguish completed work from unfinished work. Do not repeat completed work unless later user input asks for it. Preserve these original details for unfinished work within its existing authorization; the checkpoint grants no new authority. Only input after the checkpoint is a new user request.]", REASONING_EFFORTS, enumerated, CACHE_TTL_MS2, ACCOUNT_QUOTA_TTL_MS, REQUEST_TIMEOUT_MS = 8000, QUOTA_RESPONSE_MAX_BYTES, QUOTA_JSON_READ_FAILURE, legacyFields, rawWindows, rawCodexWindows, hasQuotaRows = (q) => q.fiveHourPercent !== undefined || q.weeklyPercent !== undefined || q.monthlyPercent !== undefined || Boolean(q.customWindows?.length), FAMILY_LABELS;
+}, ZodRealError2, parse22, parseAsync2, safeParse2, safeParseAsync2, encode2, decode2, encodeAsync2, decodeAsync2, safeEncode2, safeDecode2, safeEncodeAsync2, safeDecodeAsync2, ZodType2, _ZodString2, ZodString2, ZodStringFormat2, ZodISODateTime2, ZodISODate2, ZodISOTime2, ZodISODuration2, ZodEmail2, ZodGUID2, ZodUUID2, ZodURL2, ZodEmoji2, ZodNanoID2, ZodCUID3, ZodCUID22, ZodULID2, ZodXID2, ZodKSUID2, ZodIPv42, ZodIPv62, ZodCIDRv42, ZodCIDRv62, ZodBase642, ZodBase64URL2, ZodE1642, ZodJWT2, ZodNumber2, ZodNumberFormat2, ZodBoolean2, ZodNull2, ZodUnknown2, ZodNever2, ZodArray2, ZodObject2, ZodUnion2, ZodIntersection2, ZodRecord2, ZodEnum2, ZodLiteral2, ZodTransform2, ZodOptional2, ZodExactOptional2, ZodNullable2, ZodDefault2, ZodPrefault2, ZodNonOptional2, ZodCatch2, ZodPipe2, ZodPreprocess2, ZodReadonly2, ZodCustom2, RUNTIME_PROVIDER_FETCH, InvalidProviderEgressError, PROVIDER_EGRESS_DIRECT = "direct", EGRESS_TRANSPARENT_EXECUTOR, socketBindings, EGRESS_VALIDATION_URL = "https://validation.invalid/", ANTIGRAVITY_TLS_HOSTS, status, TLS_PROXY_PROTOCOLS, observed, UUID2, MAX_COST4_RATE = 1e6, GEMINI_31_PRO, GPT56_SOL, GPT6_ASTRA, ASTRA_API_PRICING = "https://developers.openai.com/api/docs/models/gpt-6-astra", GPT6_SOL, GPT6_LUNA, GPT6_API_PRICING = "https://developers.openai.com/api/docs/changelog (2026-09-22: GPT-6 Sol $2 / $0.20 cached / $10; GPT-6 Luna $0.10 / $0.01 cached / $0.50)", GPT61_SOL, GPT61_SOL_API_PRICING = "https://developers.openai.com/api/docs/pricing (2026-09-30: GPT-6.1 Sol $2 / $0.10 cached / $2.50 cache write / $10; >272K $4 / $0.20 / $5 / $15)", GPT61_TERRA, GPT61_TERRA_API_PRICING = "https://developers.openai.com/api/docs/models/gpt-6.1-terra (2026-10-27: GPT-6.1 Terra $1 / $0.05 cached / $1.25 cache write / $5; >272K $2 / $0.10 / $2.50 / $7.50)", DAYBREAK_RED, GPT56_TERRA, GPT56_LUNA, GEMINI_36_FLASH, GEMINI_37_FLASH, GEMINI_38_FLASH, GEMINI_4_ARGON, GEMINI_4_CARBON, GEMINI_4_API_RATES, MINIMAX_M21_HIGHSPEED, KIMI_K3, KIMI_K31_PRO, KIMI_K31_PRO_HIGHSPEED, KIMI_K27_CODE, KIMI_K27_CODE_HIGHSPEED, KIMI_K26, KIMI_K25, GLM_46, GLM_46V, GLM_47, GLM_5, GLM_51, GLM_52, GLM_53, GLM_53_FLASH, QWEN38_MAX, CLAUDE_SONNET_46, CLAUDE_OPUS_46, CLAUDE_FABLE_51, CLAUDE_FABLE_52, CLAUDE_OPUS_5, CURSOR_OPUS_48, CLAUDE_OPUS_552, CLAUDE_SONNET_552, CLAUDE_HAIKU_55, ANTHROPIC_PRICING = "https://platform.claude.com/docs/en/about-claude/pricing (official; 5m cache-write tier)", CLAUDE_OPUS_5_SOURCE, CLAUDE_OPUS_55_SOURCE, CLAUDE_FABLE_52_SOURCE, CURSOR_FABLE_52_PRICING = "https://cursor.com/docs/models/claude-fable-5-2 (same list rate as Anthropic: 8 / 40, cache write 10, cache read 0.20)", CLAUDE_SONNET_55_SOURCE, CLAUDE_HAIKU_55_SOURCE, CURSOR_HAIKU_55_PRICING = "https://cursor.com/docs/models/claude-haiku-5-5 (same base and >100K rates as Anthropic)", DEVIN_HAIKU_55_SOURCE, VENICE_55_SOURCE = "derived: Venice listing on https://models.dev/api.json (2026-10-08), 1.25x Anthropic list price", CURSOR_HAIKU_55_IDS, CURSOR_SONNET_55_PRICING, DEVIN_SONNET_55_SOURCE, CURSOR_OPUS_55_PRICING = "https://cursor.com/docs/models/claude-opus-5-5 (Cursor Other Models pool; same list rate as Anthropic, Fast Mode billed separately)", CURSOR_OPUS_48_FAST_PRICING = "https://cursor.com/docs/models/claude-opus-4-8", CURSOR_OPUS_5_FAST_PRICING = "https://cursor.com/docs/models/claude-opus-5", CURSOR_OPUS_55_FAST_PRICING = "https://cursor.com/docs/models/claude-opus-5-5", CURSOR_COMPOSER_25_PRICING = "https://cursor.com/docs/models (Composer 2.5 0.5 / 0.2 cache read / 2.5; Composer 2.5 (Fast) 3 / 0.5 / 15; no cache-write column)", CURSOR_FAST_PRICE_MODELS, CURSOR_FAST_LEVELS, GEMINI_PRICING = "https://ai.google.dev/gemini-api/docs/pricing (2026-07-22); cacheWrite=0: storage is billed per-hour, not per-token", GEMINI_37_PRICING = "https://ai.google.dev/gemini-api/docs/pricing (2026-08-14); promotional rate through 2026-12-31, rises to 1.50/7.50 on 2027-01-01; cacheWrite=0: storage is billed per-hour, not per-token", GEMINI_4_ARGON_PRICING = "https://ai.google.dev/gemini-api/docs/pricing#gemini-4-argon (2026-11-26); list rate 4/20 (0.20 cached) from 2026-12-01; the 2/10 (0.10 cached) introductory rate through 2026-11-30 is a time-boxed promo, not baked in; cacheWrite=0: implicit caching only", GEMINI_4_CARBON_PRICING = "https://ai.google.dev/gemini-api/docs/pricing#gemini-4-carbon (2026-11-26); list rate 4/20 (0.20 cached) from 2026-12-01; the 2/10 (0.10 cached) introductory rate through 2026-11-30 is a time-boxed promo, not baked in; cacheWrite=0: implicit caching only", GEMINI_38_PRICING = "https://ai.google.dev/gemini-api/docs/pricing (2026-09-03); promotional rate through 2026-12-31, rises to 1.50/7.50 on 2027-01-01; cacheWrite=0: storage is billed per-hour, not per-token", MINIMAX_PRICING = "https://platform.minimax.io/docs/guides/pricing-paygo", OPENAI_GPT56_PRICING = "https://developers.openai.com/api/docs/pricing", META_MODEL_PRICING = "https://dev.meta.ai/docs/pricing-rate-limits", META_MUSE_SPARK_13, META_MUSE_SPARK_13_CONTRIBUTOR, META_MUSE_WONDER_10, META_SPARK_SOURCE, META_SPARK_CONTRIBUTOR_SOURCE, DEEPSEEK_PRICING = "https://api-docs.deepseek.com/quick_start/pricing-details-usd; V4 Flash alias transition scheduled 2026-07-24 \u2014 re-verify after", DEEPSEEK_V41_FLASH, KIMI_PRICING = "https://platform.kimi.ai/docs/pricing/chat (official K2 series table; cacheWrite derived from cache-miss input)", KIMI_K25_PRICING = "https://platform.kimi.ai/docs/pricing (historical official table, 2026-07-20; kimi-k2.5 discontinued 2026-08-31 per https://platform.kimi.ai/docs/models; cacheWrite derived from cache-miss input)", KIMI_K3_PRICING = "https://platform.kimi.ai/docs/pricing/chat (API reference estimate; default 5-minute cache-write rate, not Code Plan billing/quota); https://www.kimi.com/code/docs/en/kimi-code/models.html", KIMI_K31_PRICING, ZAI_PRICING = "https://docs.z.ai/guides/overview/pricing (official USD table, 2026-09-13; cacheWrite=0 \u2014 cache storage is limited-time free on both z.ai and bigmodel.cn)", MORPH_ULTRA_PRICING = "https://www.morphllm.com/pricing (list price; Morph Ultra is subscription-billed with no token meter)", NEURALWATT_PRICING = "https://api.neuralwatt.com/v1/models metadata.pricing (token list price; billing is energy-based, see https://docs.neuralwatt.com/billing/faq)", NEURALWATT_LIST_PRICES, MORPH_KIMI_K31, MORPH_DSV41_FLASH, ZAI_CODING_PLAN_NOTE = "z.ai list price shown as estimate; GLM Coding Plan is subscription-billed", BIGMODEL_NOTE = "z.ai international list price shown as estimate; domestic bigmodel.cn billing is CNY tiered (docs.bigmodel.cn/cn/guide/start/pricing)", QWEN38_MAX_PRICING = "https://qwen.ai/blog?id=qwen3.8 (Qwen release announcement; no Model Studio billing row yet; cache rates unpublished -> 0)", QWEN38_FLASH, QWEN38_FLASH_PRICING = "https://qwen.ai/blog?id=qwen3.8-2026 (Qwen release announcement; API marked coming soon at announcement; cache rates unpublished -> 0; input/output corroborated by https://docs.b.ai/guides/models/qwen/qwen3.8-flash)", DEVIN_SWE_2, DEVIN_SWE_21, DEVIN_SWE_21_ULTRAFAST, DEVIN_SWE21_SOURCE = "list rate; free self-serve on Desktop/CLI through 2026-12-08 and 0.5/2.5/0.05 through 2027-01-30 are time-boxed promos, not baked in; https://docs.devin.ai/desktop/models (SWE-2.1 rows, read 2026-11-25), https://cognition.com/blog/swe-2-1", DEVIN_SWE21_ULTRAFAST_SOURCE = "SWE-2.1 Ultrafast, every effort lane, excluded from the SWE-2.1 offer; https://docs.devin.ai/desktop/models (read 2026-11-25)", DEVIN_SWE_17, DEVIN_SWE_17_LIGHTNING, DEVIN_SONNET_5, DEVIN_KIMI_K3, DEVIN_KIMI_K27, DEVIN_GROK, DEVIN_PRICING = "https://docs.devin.ai/desktop/models (official modelCostData table, 2026-09-13; list rates for self-serve overage / enterprise ACU conversion on a subscription surface)", DEVIN_FABLE_52_SOURCE = "https://docs.devin.ai/desktop/models (Claude Fable 5.2 listed at 8 / 40, cache read 0.20, cache write 10, 2026-11-10; uid claude-fable-5-2-<effort>, seed collapses to the base)", DEVIN_SWE2_NOTE = "list rate; $0 self-serve through 2026-10-08 and 75%-off enterprise through 2026-12-31 are time-boxed promos, not baked in", GPT62_PRICING, GPT62_VERIFIED_AT = "2026-11-18", EXPECTED_PRICE_OVERLAYS, VERIFIED_PRICE_OVERRIDES, PRIORITY_MULTIPLIERS, XAI_PRIORITY_PRICING = "https://docs.x.ai/developers/advanced-api-usage/priority-processing", ANTHROPIC_FAST_PRICING = "https://platform.claude.com/docs/en/about-claude/pricing", PRIORITY_PRICING_RULES, OPENAI_ULTRAFAST_PRICING = "https://developers.openai.com/api/docs/pricing?latest-pricing=ultrafast", GPT62_ULTRAFAST_6X_FROM_MS, ULTRAFAST_PRICING_RULES, OPENAI_LONG_CONTEXT, UNIFORM_DOUBLE, HAIKU_55_LONG_CONTEXT, OPENAI_PRICING_DOC = "https://developers.openai.com/api/docs/pricing", OPENAI_CONTEXT_MODELS, CONTEXT_TIERS, COST4_RATE_KEYS, CODEX_FORWARD_BASE_URL = "https://chatgpt.com/backend-api/codex", OPENAI_CODEX_PROVIDER_ID = "openai", LEGACY_OPENAI_MULTI_PROVIDER_ID = "openai-multi", OPENAI_API_PROVIDER_ID = "openai-apikey", OPENAI_API_ORIGIN = "https://api.openai.com", OPENAI_API_BASE_URL, OPENAI_API_RESPONSES_URL, LEGACY_OPENAI_MULTI_PREFIX, WORKBUDDY_ORIGIN = "https://www.workbuddy.ai", WORKBUDDY_BASE_URL, WORKBUDDY_CONFIG_URL, DSH_ACCOUNT_DEFAULT_MESSAGES_URL = "https://api.deepseek.com/anthropic/v1/messages", HEADER_NAME_PATTERN, BLOCKED_FORWARDED_CLIENT_HEADERS, ALLOWED_FORWARDED_CLIENT_HEADERS, MAX_FORWARDED_CLIENT_HEADERS = 64, HEADER_NAME_PATTERN2, SENSITIVE_PROVIDER_HEADERS, REASONING_SUMMARY_DELIVERY_SET, THINKING_DISPLAY_SET, DISPLAY_NAME_CONTROL_CHARS, MAX_MODEL_DISPLAY_NAME_LENGTH = 128, AUTO_REVIEW_MODEL_CONTROL_CHARS, PROBE_AXES, PROBED_AT_PATTERN, DISCOVERED_NATIVE_MAX_ROWS = 32, DISCOVERED_NATIVE_MAX_ROW_BYTES, DISCOVERED_NATIVE_MAX_FILE_BYTES, DISCOVERED_NATIVE_RETENTION_MS, DISCOVERED_NATIVE_RENEW_INTERVAL_MS, MAX_CREDIT_PRICE_USD = 1e6, CODEX_ACCOUNT_ID_RE, RESERVED_CODEX_ACCOUNT_IDS, MAIN_CODEX_ACCOUNT_ID = "__main__", ATTEMPT_RECOVERY_KIND_ROSTER, ATTEMPT_RECOVERY_WITHHELD_ROSTER, REQUEST_FAILURE_STAGES, REQUEST_FAILURE_CAUSES, RESEND_PERMISSIONS, REQUEST_TRANSPORT_PHASES, CODEX_ACCOUNT_LOG_LABEL_RE, activeConfigured, activeAccountProviders, activeMultipliers, activeSubscriptions, creditPriceByProvider, PRESERVATION_OWNER_STATE, PERSISTED_PROVIDER_DELETIONS, preservationOwnerStates, fileBackedConfigs, fallbackConfigPaths, pendingTopLevelDeletions, pendingObjectChildDeletions, UNICODE_STRING_BYTES = 16, MAX_BUFFER_BYTES2, ocxStartProcessCache, MODEL_ALIAS_PATTERN, PLACEHOLDER, KNOWN, RESERVED_ALIAS_PREFIX, MAX_ALIAS_TEMPLATE_LENGTH = 128, CLAUDE_CLASSIFIER_EFFORTS, CLAUDE_CLASSIFIER_EFFORT_SET, DASHBOARD_TRUSTED_PROXY_HEADERS, MAX_DASHBOARD_PROXY_ADDRESSES = 16, dashboardTrustedProxySchema, MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT = 80, TERMINAL_SHORT_WINDOW_FRESHNESS_MS, CODEX_CREDITS_FRESHNESS_MS, MAX_APPEAL_URL_LENGTH = 512, APPEAL_AUTHORITY, ACCOUNT_PAUSE_REASONS, accountAutoPausePolicySchema, accountPauseDetailsSchema, accountPauseEvidenceSchema, accountPauseStateSchema, anthropicAccountPoolSchema, compactionRecoverySchema, nativeReasoningRetentionSchema, WORKFLOW_BUDGET_BOUNDS, bounded = (key) => number22().int().min(WORKFLOW_BUDGET_BOUNDS[key].min).max(WORKFLOW_BUDGET_BOUNDS[key].max).optional(), workflowBudgetSchema, ROUTED_CATALOG_VERBOSITIES, routedCatalogDefaultsSchema, ROUTED_CATALOG_DEFAULTS_SHAPE_HINT, desktopCompatibilitySchema, blockedModelRedirectsSchema, deniedModelsSchema, mainAccountHardLockFallbackSchema, switchValue, switchesSchema, deviceSchema, fallbackPolicySchema, FALLBACK_DEVICE_ID, FALLBACK_SELECTOR, strictSwitches, strictPolicy, SUBSCRIPTION_RESERVE_SOFT = 0.6, SUBSCRIPTION_RESERVE_HARD = 0.8, fraction, providerModel, subscriptionReserveSchema, EXPORT_CLIENT_IDS, MAIN_CODEX_ACCOUNT_NAMESPACE_TARGET = "@main", CODEX_ACCOUNT_NAMESPACE_COMBO_ALIAS_COLLISION_ERROR = "combo alias must not use a configured Codex account namespace", selectionState, VALID_STRATEGIES, MIN_ACCOUNT_PRIORITY = -100, MAX_ACCOUNT_PRIORITY = 100, MIN_CODEX_AUTO_SWITCH_THRESHOLD = 0, MAX_CODEX_AUTO_SWITCH_THRESHOLD = 100, CODEX_PRIORITY_FAILBACK_REFRESH_MS, PROVIDER_ALIASES, CREDENTIAL_GROUP_MEMBER_PATTERN, BLOCKED_METADATA_HOSTS, BLOCKED_METADATA_IPV4, BLOCKED_METADATA_IPV6, NAT64_WELL_KNOWN_PREFIX, STATIC_MODEL_CATALOG_PROVIDER_IDS, InvalidOpenAiVirtualModelRegistryError, UNSUPPORTED_HOSTED_TOOLS, DECLARABLE_HOSTED_TOOL_TYPES, HOSTED_WEB_SEARCH_TYPES, HOSTED_TOOL_ALIAS_GROUPS, NO_DECLARED_HOSTED_TOOLS, COMPACTION_TRIGGERS, chatgptDesktopSchema, MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS = 8192, compactionAdditionalInstructionsSchema, compactionRoutingSchema, reasoningRetentionSchema, memoryModelSettingSchema, memoryModelsSchema, retryOn429PolicySchema, transientRetryOn5xxPolicySchema, retryOnResetPolicySchema, requestPacingRuleSchema, requestPacingSchema, PROVIDER_CONNECT_TIMEOUT_MAX_MS = 2147483647, PROVIDER_STALL_TIMEOUT_MAX_SEC = 2147483, providerWebSearchBridgeSchema, fastWireSchema, modelDisplayNamesSchema, pinnedReasoningEffortSchema, modelPinnedEffortsSchema, autoReviewModelSchema, autoReviewModelOverridesSchema, autoReviewOverrideSchema, modelCapabilitiesSchema, providerProxySchema, providerNoProxySchema, providerConfigSchema, SUPPORTED_PREFERRED_HOSTED_TOOLS, CODEX_ACCOUNT_NAMESPACES_RECORD_ERROR = "codexAccountNamespaces must be a plain object mapping account selectors to Codex account ids", CODEX_ACCOUNT_NAMESPACE_KEY_ERROR = "account selectors must use 1-64 letters, numbers, dots, underscores, or hyphens and cannot be reserved JavaScript object keys", CODEX_ACCOUNT_NAMESPACE_TARGET_ERROR = "account selector targets must be @main or valid Codex pool-account ids", CODEX_ACCOUNT_NAMESPACE_ACCOUNT_ID_COLLISION_ERROR = "account selectors must not collide with configured Codex pool-account ids or account selector targets", codexAccountNamespacesSchema, CODEX_ACCOUNT_PRIORITIES_RECORD_ERROR = "codexAccountPriorities must be a plain object mapping Codex account ids to selection-order integers", CODEX_ACCOUNT_PRIORITY_KEY_ERROR = "selection-order keys must be a Codex pool-account id or the main Codex account and cannot be reserved JavaScript object keys", CODEX_ACCOUNT_PRIORITY_VALUE_ERROR = "selection order must be an integer between -100 and 100", CODEX_ACCOUNT_PIN_PATTERN, codexAccountPrioritiesSchema, codexQuotaAutoRefreshEntrySchema, CODEX_QUOTA_AUTO_REFRESH_KEY_ERROR = "quota auto-refresh keys must be a Codex pool-account id or the main Codex account and cannot be reserved JavaScript object keys", CODEX_ACCOUNT_AUTO_SWITCH_THRESHOLDS_RECORD_ERROR = "codexAccountAutoSwitchThresholds must be a plain object mapping Codex account ids to usage thresholds", CODEX_ACCOUNT_AUTO_SWITCH_THRESHOLD_KEY_ERROR = "usage-threshold keys must be a Codex pool-account id or the main Codex account and cannot be reserved JavaScript object keys", CODEX_ACCOUNT_AUTO_SWITCH_THRESHOLD_VALUE_ERROR = "account usage threshold must be an integer between 0 and 100", codexAccountAutoSwitchThresholdsSchema, codexQuotaAutoRefreshSchema, pendingApiKeyRotationSchema, apiKeyEntrySchema, clientIntegrationsSchema, opencodeClientExportTimeout, opencodeClientExportSchema, omoClientExportSchema, asideProfileSyncSchema, agentTaskRecoverySchema, runtimeRoleSchema, managementIngressSchema, hubConfigSchema, tailscaleUserSchema, remoteGuiConfigSchema, connectedClientIdSchema, clientTimestampSchema, clientTransportSchema, linkTransportSchema, clientOriginSchema, clientConnectionSchema, codexAuthMethodSchema, codexPoolSchema, credentialGroupsSchema, quotaResetNotifySchema, catalogAutoRefreshSchema, spendScopeSchema, spendSchema, skillsConfigSchema, telemetryConfigSchema, UPSTREAM_HOST_FAILURE_WINDOW_MS, UPSTREAM_HOST_CIRCUIT_MAX_THRESHOLD = 20, hostHealth, MIN_USAGE_LEDGER_MAX_BYTES, SUGGESTED_USAGE_LEDGER_MAX_BYTES, JEV_QUOTA_DEFAULT_TIERS, JEV_SESSION_PIN_TTL_MIN_MS = 60000, JEV_SESSION_PIN_TTL_MAX_MS = 86400000, COMBO_SPEED_TIERS, COMBO_NAMESPACE = "combo", COMBO_ID_PATTERN, CANONICAL_JEV_DECISION_PROVIDER = "jev", JEV_DECISION_TIMEOUT_MIN_MS = 1000, JEV_DECISION_TIMEOUT_MAX_MS = 120000, JEV_MAX_CANDIDATE_FIELD_CHARS = 512, COMBO_ALIAS_PATTERN, NATIVE_OPENAI_FAMILY_PATTERN, POLICY_NAMESPACE = "policy", RESERVED_NAMESPACE_KEYS, MAX_TRACE_COMPATIBILITY_SUITES = 8, MAX_COMPATIBILITY_REQUIRED_SUITES, POLICY_ID_PATTERN, POLICY_ALIAS_PATTERN, NATIVE_OPENAI_FAMILY_PATTERN2, DEFAULT_PROFILE_WEIGHTS, UNKNOWN_EVIDENCE_KEYS, EVIDENCE_LAYERS, CODEX_INTERNAL_OPENAI_MODELS, DEFAULT_MODEL_ALIASES, AGY_ACP_PROVIDER_ID = "antigravity-acp", AGY_ACP_ADAPTER = "agy-acp", isRecord22 = (value) => !!value && typeof value === "object" && !Array.isArray(value), GEMINI_ID, EFFORT_SUFFIX, CREDENTIAL_MESSAGE = "The Antigravity CLI (ACP) provider uses the CLI's own sign-in: it takes no API key, key pool, account or OAuth setting.", ROUTING_KEYS2, SORT_VALUES, MAX_PROVIDER_SLUGS2 = 64, RESERVED_OBJECT_KEYS, DESKTOP_FAMILIES, DATE_ALIAS, LEGACY_YEAR = 2026, LEGACY_DAY_COUNT = 365, ALIAS_FIRST_YEAR = 2026, ALIAS_LAST_YEAR = 2035, TOTAL_ALIAS_SLOTS, DesktopProfileError, OVERFLOW_FIRST_YEAR, OVERFLOW_SLOT_COUNT, SUFFIX = "-3p", APP_DIR, MAX_DESKTOP_PROFILE_FILE_BYTES, OPENCODEX_DESKTOP_PROFILE_KEYS, MAX_DESKTOP_VISIBILITY_ROUTES = 5000, DesktopModelVisibilityError, BINDING_ID_PATTERN, MAX_BINDING_ID_LENGTH = 128, MAX_BINDING_ROUTE_LENGTH = 256, protocolConfigSchema, configSchema, CODEX_RESERVE_OPT_IN_REQUIRED_MESSAGE, warnedConfigFallbacks, warnedInheritedFastWireConflicts, CATALOG_AUTO_REFRESH_DEFAULT_INTERVAL_MS, CATALOG_AUTO_REFRESH_MIN_INTERVAL_MS, LIVE_TOPOLOGY_KEYS, baselines, claudeCodeBaseline, liveConfigBaseline, modelCostReplacements, priceMultiplierReplacements, persistedLiveServerBinding, detachedConfigSnapshots, MISSING_CONFIG_VALUE, MAX_SIGNATURE_BYTES, STORE_FILE_NAME = "thought-signature-replay.json", STORE_VERSION = 4, MAX_ENTRIES2 = 16384, MAX_TOTAL_BYTES2, TTL_MS, entries, totalBytes2 = 0, loaded = false, persistChain, pendingPersist, MAX_ENTRIES3 = 64, MAX_TOTAL_BYTES3, TTL_MS2, OPAQUE_BLOB_REJECTION_TTL_MS, replayIdentityKey, CREDENTIAL_HEADER_NAMES, entries2, servingIdentities, opaqueBlobRejections, totalBytes3 = 0, clockForTests = null, now = () => clockForTests?.() ?? Date.now(), DEFAULT_STALL_TIMEOUT_SEC = 300, MAX_WEB_SEARCH_SOURCES = 20, MAX_WEB_SEARCH_URL_BYTES = 2048, MAX_WEB_SEARCH_TITLE_BYTES = 256, MAX_WEB_SEARCH_SOURCE_BYTES = 16384, CONTROL_CHARACTERS, encoder, ownedBudgetAbandonedMs, emptyChunks = () => ({ chunks: [], bytes: 0 }), joinChunks = (sc) => sc.chunks.join(""), TERMINAL_REFUSAL_FAILED_CODE = "invalid_prompt", inputTextSchema, plainTextSchema, inputImageBlockSchema, inputVideoBlockSchema, inputFileBlockSchema, inputAudioBlockSchema, outputTextSchema, outputRefusalSchema, summaryTextSchema, reasoningTextSchema, encryptedContentBlockSchema, inputContentBlockSchema, outputContentBlockSchema, toolOutputContentBlockSchema, toolOutputSchema, userMessageItemSchema, systemMessageItemSchema, assistantMessageItemSchema, reasoningItemSchema, nativeCompactResponseSchema, functionCallItemSchema, functionCallOutputItemSchema, customToolCallItemSchema, customToolCallOutputItemSchema, inputItemSchema, toolSchema, builtinToolSchema, HOSTED_TOOL_TYPES, hostedToolType, allowedToolEntrySchema, toolChoiceSchema, reasoningConfigSchema, stopSchema, responsesRequestSchema, MIN_BYTES, MAX_SYNC_BYTES, CODEC_KEY = "ocxSpillCodec", CODEC_ZSTD = "zstd/1", RESPONSE_SPILL_DIR_NAME = "responses-state-spill", RESPONSE_SPILL_ORPHAN_GRACE_MS, RESPONSE_SPILL_PUBLISH_RETRIES = 64, OWNED_SPILL_NAME, MAX_RESPONSE_SPILL_PAYLOAD_BYTES, spillPayloadCapOverride = null, spillIoForTest = null, spillGeneration = 0, spillNowOverride = null, spillUnlinkFailureObserver = null, REPLAY_FINGERPRINT_MAX_BYTES, CONNECTION_REPLAY_SCOPE_TTL_MS, scopeIssuanceBrand, scopeRecords, scopeStore = null, STALE_TEMP_GRACE_MS, BOOT_FLOOR_SKEW_MS, responseStateTempRecoveryIO, spillCounters, spillWriteHealth, admissionCounters, nonPersistableBodies, RESPONSE_SPILL_ASYNC_ACL_ATTEMPT_BUDGET_MS = 30000, store2 = null, MAX_PENDING_RESPONSE_SPILL_BYTES, pendingResponseSpills, pendingResponseSpillById, pendingResponseSpillBytes = 0, reservedResponseSpillBytes = 0, unreclaimableSpillPaths, responseSpillPublicationTail, responseSpillAsyncAclAttemptBudgetOverride = null, MAX_STORED_RESPONSES = 1000, RESPONSE_TTL_MS, SNAPSHOT_DEBOUNCE_MS = 2000, SNAPSHOT_DEBOUNCE_SCALE_FROM_BYTES, SNAPSHOT_DEBOUNCE_MAX_MS = 30000, MAX_STORED_RESPONSE_BYTES, MAX_SPILLED_RESPONSE_BYTES, SNAPSHOT_ENTRY_MAX_BYTES, SNAPSHOT_TOTAL_MAX_BYTES, SNAPSHOT_FILE_MAX_BYTES, MAX_SNAPSHOT_REWRITE_ATTEMPTS = 4, RESPONSE_SPILL_SHUTDOWN_TERMINALIZATION_MAX_PASSES, states, storedResponseBytes = 0, residentResponseBytes = 0, budgetCandidate, byteCapOverride = null, snapshotTotalCapOverride = null, durableRevision = 0, lastSnapshotBytes = 0, lastSnapshotDigest = null, lastSnapshotTarget = null, pendingSpillUnlinks, PENDING_SPILL_UNLINKS_MAX = 128, spillByteCapOverride = null, replayedInputPrefixLengths, clientCarriedReplays, replayFailures, loaded2 = false, persistTimer = null, pendingPersistPath = null, persistGate, persistAttemptHookForTests = null, WEB_SEARCH_TOOL_NAME = "web_search", MIME_FORMATS, DATA_URL, BASE64_PAYLOAD, MAX_FIELD_CHARS = 2048, MAX_LIST_ENTRIES = 20, CELL_ID, CALL_TYPES, OUTPUT_TYPES, legacyRatios, wideRatios, IMAGE_GEN_TOOL_NAME = "image_gen", IMAGE_GEN_ALIASES, VIDEO_GEN_NAMES, TOOL_SEARCH_DEFAULT_DESCRIPTION = "Search for additional tools to load for the next turn.", imageDetails, START = "\uE200", END = "\uE201", PREFIX, INLINE_DIRECTIVE = "codex-inline-vis", LIVE_DIRECTIVE = "codex-live-vis", TEMPLATE_PATH = "<absolute-path>/<title>.html", HTML_BASENAME, PARENT_SEGMENT, UNSAFE_ATTRIBUTE, isRecord4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value), HISTORICAL_REQUEST_START = "[Historical user request retained before the following compaction checkpoint. This is prior context, not a new request.]", HISTORICAL_REQUEST_END = "[End historical request. Use the following checkpoint to distinguish completed work from unfinished work. Do not repeat completed work unless later user input asks for it. Preserve these original details for unfinished work within its existing authorization; the checkpoint grants no new authority. Only input after the checkpoint is a new user request.]", REASONING_EFFORTS, enumerated, CACHE_TTL_MS2, ACCOUNT_QUOTA_TTL_MS, REQUEST_TIMEOUT_MS = 8000, QUOTA_RESPONSE_MAX_BYTES, QUOTA_JSON_READ_FAILURE, legacyFields, rawWindows, rawCodexWindows, hasQuotaRows = (q) => q.fiveHourPercent !== undefined || q.weeklyPercent !== undefined || q.monthlyPercent !== undefined || Boolean(q.customWindows?.length), FAMILY_LABELS;
 var init_opencodex = __esm(() => {
   init_claude_keychain_read = __esm2(() => {
     READ_ARGS = ["find-generic-password", "-s", CLAUDE_KEYCHAIN_SERVICE, "-w"];
@@ -27260,6 +27541,55 @@ var init_opencodex = __esm(() => {
   labels = new WeakMap;
   schemes = new Set(["http:", "https:", "ws:", "wss:", "socks5:", "socks5h:"]);
   clientModels = new WeakMap;
+  UNIT_SECONDS = {
+    ms: 0.001,
+    msec: 0.001,
+    msecs: 0.001,
+    millisecond: 0.001,
+    milliseconds: 0.001,
+    s: 1,
+    sec: 1,
+    secs: 1,
+    second: 1,
+    seconds: 1,
+    m: 60,
+    min: 60,
+    mins: 60,
+    minute: 60,
+    minutes: 60,
+    h: 3600,
+    hr: 3600,
+    hrs: 3600,
+    hour: 3600,
+    hours: 3600,
+    d: 86400,
+    day: 86400,
+    days: 86400
+  };
+  COMPONENT = /^(\d+(?:\.\d+)?)\s*([a-z]+)(?![a-z_])/i;
+  SEPARATOR = /^(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*\+\s*|\s*)/i;
+  MAX_REFUSAL_CHARS = 8 * 1024;
+  PLAN_REFUSAL = /^This API key is billed to a Muse Code subscription\. Muse Code subscriptions cover requests from the Muse Code client only\. Use it in Muse Code, or use a pay-as-you-go API key for other clients\.?$/i;
+  PERMISSION_TYPES = new Set(["permission_error", "permission_denied", "invalid_request_error"]);
+  PERMISSION_CODES = new Set(["permission_denied", "permission_error", "subscription_required", "forbidden"]);
+  verifiedPlanRefusalResponses = new WeakSet;
+  undeclaredToolGuardRefusals = new WeakSet;
+  TERMINAL_REFUSAL_CODES = new Set([
+    CYBER_POLICY_ERROR_CODE,
+    "misalignment_policy_violation",
+    "invalid_prompt",
+    "bio_policy"
+  ]);
+  LOCATION_UNSUPPORTED_PATTERNS = [
+    "location is not supported",
+    "location not supported",
+    "unsupported location",
+    "region is not supported",
+    "unsupported region",
+    "country is not supported",
+    "not supported in your country",
+    "not supported in your region"
+  ];
   COLON_CONFUSABLES = new Set([
     "\uFF1A",
     "\uFE55",
@@ -27386,6 +27716,7 @@ var init_opencodex = __esm(() => {
   JWT_SEGMENT_CHAR = /[A-Za-z0-9_-]/;
   nonReplayableResponses = new WeakSet;
   sameTargetRetryHolds = new WeakSet;
+  authoritativePreOutputRefusals = new WeakSet;
   replayRefusalResponses = new WeakSet;
   NON_REPLAYABLE_UPSTREAM_CODES = new Set([
     UPSTREAM_NO_RESPONSE_CODE,
@@ -27475,6 +27806,7 @@ var init_opencodex = __esm(() => {
   };
   LEGACY_DEBUG_ENV = ["OCX_DEBUG_FRAMES"];
   runtimeOverride = {};
+  sinks = new WeakMap;
   SUCCESS_HTML = "<!doctype html><html><head><meta charset='utf-8'><title>opencodex</title></head>" + "<body style='font-family:system-ui,sans-serif;text-align:center;padding:4rem;color:#111'>" + "<h2>&#9989; Login complete</h2><p>You can close this tab and return to opencodex.</p></body></html>";
   init_local_token_detect();
   TOTAL_TIMEOUT = Symbol("bounded body total timeout");
@@ -27524,6 +27856,36 @@ var init_opencodex = __esm(() => {
   ];
   PROTECTED_REAL_HOME = canonicalize(REAL_HOME);
   LEXICAL_REAL_HOME = resolve4(REAL_HOME);
+  WINDOWS_1252_LANGUAGES = new Set([
+    "af",
+    "br",
+    "ca",
+    "co",
+    "cy",
+    "da",
+    "de",
+    "en",
+    "es",
+    "eu",
+    "fi",
+    "fo",
+    "fr",
+    "ga",
+    "gd",
+    "gl",
+    "id",
+    "is",
+    "it",
+    "lb",
+    "ms",
+    "nl",
+    "no",
+    "oc",
+    "pt",
+    "sq",
+    "sv",
+    "sw"
+  ]);
   WindowsSystemDirectoryFfiUnavailableError = class WindowsSystemDirectoryFfiUnavailableError extends Error {
     constructor() {
       super("Failed to load GetSystemDirectoryW from kernel32.dll.");
@@ -27584,36 +27946,6 @@ try {
   ENCODED_ACL_SCRIPT = Buffer.from(ACL_SCRIPT, "utf16le").toString("base64");
   ownerAclRunner = defaultWindowsOwnerAclRunner;
   ownerAclAsyncRunner = defaultWindowsOwnerAclAsyncRunner;
-  WINDOWS_1252_LANGUAGES = new Set([
-    "af",
-    "br",
-    "ca",
-    "co",
-    "cy",
-    "da",
-    "de",
-    "en",
-    "es",
-    "eu",
-    "fi",
-    "fo",
-    "fr",
-    "ga",
-    "gd",
-    "gl",
-    "id",
-    "is",
-    "it",
-    "lb",
-    "ms",
-    "nl",
-    "no",
-    "oc",
-    "pt",
-    "sq",
-    "sv",
-    "sw"
-  ]);
   SID_PATTERN = /^S-1-(?:\d+-)+\d+$/i;
   WORKER_BUNDLES = {};
   timing = {
@@ -27909,6 +28241,7 @@ try {
     "kimi-device-id",
     "mimo-client-id",
     "ocx.pid",
+    "opencodex-service-launcher.js",
     "opencodex-service-launcher.vbs",
     "opencodex-service-task.xml",
     "opencodex-service.cmd",
@@ -27961,59 +28294,13 @@ try {
       this.name = "AtomicWriteSecretResidualError";
     }
   };
-  UNIT_SECONDS = {
-    ms: 0.001,
-    msec: 0.001,
-    msecs: 0.001,
-    millisecond: 0.001,
-    milliseconds: 0.001,
-    s: 1,
-    sec: 1,
-    secs: 1,
-    second: 1,
-    seconds: 1,
-    m: 60,
-    min: 60,
-    mins: 60,
-    minute: 60,
-    minutes: 60,
-    h: 3600,
-    hr: 3600,
-    hrs: 3600,
-    hour: 3600,
-    hours: 3600,
-    d: 86400,
-    day: 86400,
-    days: 86400
-  };
-  COMPONENT = /^(\d+(?:\.\d+)?)\s*([a-z]+)(?![a-z_])/i;
-  SEPARATOR = /^(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*\+\s*|\s*)/i;
-  MAX_REFUSAL_CHARS = 8 * 1024;
-  PLAN_REFUSAL = /^This API key is billed to a Muse Code subscription\. Muse Code subscriptions cover requests from the Muse Code client only\. Use it in Muse Code, or use a pay-as-you-go API key for other clients\.?$/i;
-  PERMISSION_TYPES = new Set(["permission_error", "permission_denied", "invalid_request_error"]);
-  PERMISSION_CODES = new Set(["permission_denied", "permission_error", "subscription_required", "forbidden"]);
-  verifiedPlanRefusalResponses = new WeakSet;
-  undeclaredToolGuardRefusals = new WeakSet;
-  TERMINAL_REFUSAL_CODES = new Set([
-    CYBER_POLICY_ERROR_CODE,
-    "misalignment_policy_violation",
-    "invalid_prompt",
-    "bio_policy"
-  ]);
-  LOCATION_UNSUPPORTED_PATTERNS = [
-    "location is not supported",
-    "location not supported",
-    "unsupported location",
-    "region is not supported",
-    "unsupported region",
-    "country is not supported",
-    "not supported in your country",
-    "not supported in your region"
-  ];
   held = new Map;
   MAX_BOUNDED_READ_BYTES = 64 * 1024 * 1024;
   READ_CHUNK_BYTES = 64 * 1024;
   decoder = new TextDecoder("utf-8", { fatal: true });
+  INIT_PID_NAMESPACE_SCOPE = scopeDigest("pid", "pid:[4026531836]");
+  LINUX_START = new RegExp(`^linux:(${UUID}):(0|[1-9]\\d{0,19})$`);
+  UNPROVABLE_OWNER_SCOPE = Object.freeze({ unprovable: true });
   observers = new Map;
   decoder2 = new TextDecoder("utf-8", { fatal: true });
   NATIVE_GPT6_CONTEXT = Object.freeze({ contextWindow: 272000, maxContextWindow: 872000, maxInputTokens: 872000 });
@@ -31436,6 +31723,20 @@ try {
   ];
   PROVIDER_REGISTRY_EXTENDED = [
     {
+      id: "opendesign-go",
+      label: "OpenDesign Go",
+      adapter: "openai-chat",
+      baseUrl: "https://amr-link.open-design.ai/v1",
+      authKind: "key",
+      dashboardUrl: "https://go.open-design.ai/",
+      liveModels: true,
+      preserveCustomDestination: true,
+      defaultModel: "deepseek-v4.1-flash",
+      reasoningEfforts: [],
+      modelDiscovery: { path: "models", maxResponseBytes: 256 * 1024, maxModels: 256 },
+      note: "OpenDesign Go subscription with a workspace API key. Models and usage limits depend on the workspace plan. Setup: https://open-design.ai/help/cloud-api/."
+    },
+    {
       id: "jev",
       label: "TypeSafe JEV",
       baseUrl: "https://api.typesafe.ai/v1/systemone",
@@ -32729,9 +33030,9 @@ try {
         "claude-opus-5-5": 1e6,
         "claude-sonnet-5-5": 1e6
       },
-      inputModalities: ["text"],
+      inputModalities: ["text", "image"],
       reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
-      note: "Drives the official Antigravity CLI (`agy acp`, 1.5.3 or newer) as a local child process over the Agent Client Protocol. The CLI owns its Google sign-in (`agy acp --login`); OpenCodex never reads or stores it, so no key or account belongs on this row. Google permits this only for interactive, user-directed use: OpenCodex refuses subagent, spawned-thread and Codex memory turns, combo members and decision calls, subagent-fallback routing and requests classified as remote from the observed connection. An undeclared loopback relay that forwards no recognized forwarding headers can appear local. On the public listener, declare a reverse proxy in dashboardTrustedProxy or keep this port out of the relay. OpenCodex serves Gemini and Claude models only. Use a Gemini API key or Vertex AI for programmatic or shared workloads. Each turn runs in an empty private workspace with `--sandbox`, every permission request is refused, and client tools are not offered; allow rules in your own agy settings still apply."
+      note: "Drives the official Antigravity CLI (`agy acp`, 1.5.3 or newer) as a local child process over the Agent Client Protocol. The CLI owns its Google sign-in (`agy acp --login`); OpenCodex never reads or stores it, so no key or account belongs on this row. Google permits this only for interactive, user-directed use: OpenCodex refuses subagent, spawned-thread and Codex memory turns, combo members and decision calls, subagent-fallback routing and requests classified as remote from the observed connection. An undeclared loopback relay that forwards no recognized forwarding headers can appear local. On the public listener, declare a reverse proxy in dashboardTrustedProxy or keep this port out of the relay. OpenCodex serves Gemini and Claude models only. Use a Gemini API key or Vertex AI for programmatic or shared workloads. Each turn runs in an empty private workspace with `--sandbox` and refuses every CLI permission request; host client tools are relayed through the capture-only MCP helper, inline image attachments require ACP image capability, and allow rules in your own agy settings still apply."
     }
   ];
   PROVIDER_REGISTRY = [
@@ -32782,6 +33083,7 @@ try {
   NEW_INPUT_KINDS = new Set(["user", "tool_result", "developer", "configuration_update"]);
   store = createStore();
   MAX_REPAIRABLE_TOOL_ARGUMENT_BYTES = 1024 * 1024;
+  CLAUDE_MODEL_OUTPUT_CAPS = Object.fromEntries(ANTHROPIC_MODELS.map((id) => [id, ANTHROPIC_MODEL_MAX_OUTPUT_TOKENS[id] ?? ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS]));
   MAX_CLIENT_RETRY_AFTER_SECONDS = 8 * 24 * 60 * 60;
   IMF_FIXDATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) ([A-Za-z]{3}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
   RFC850_DATE = /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-([A-Za-z]{3})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
@@ -32975,6 +33277,27 @@ try {
   COMPOSITION_KEYS2 = ["anyOf", "oneOf", "allOf"];
   JSON_STRING_OR_NUMBER = /"(?:[^"\\]|\\.)*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
   INTEGRAL_FLOAT_TOKEN = /^-?(?:0|[1-9]\d*)\.0+$/;
+  CLIENT_TOOL_CALL_OUTPUT = {
+    function_call: "function_call_output",
+    custom_tool_call: "custom_tool_call_output",
+    local_shell_call: "function_call_output",
+    shell_call: "shell_call_output",
+    computer_call: "computer_call_output",
+    apply_patch_call: "apply_patch_call_output"
+  };
+  CLIENT_TOOL_CALL_TYPE_SET = new Set(Object.keys(CLIENT_TOOL_CALL_OUTPUT));
+  CLIENT_EXECUTED_CALL_TYPE_SET = new Set([
+    ...CLIENT_TOOL_CALL_TYPE_SET,
+    TOOL_SEARCH_CALL
+  ]);
+  CLIENT_REPLAY_OUTPUT_TYPE_SET = new Set([
+    ...Object.values(CLIENT_TOOL_CALL_OUTPUT),
+    LOCAL_SHELL_CONTINUATION_OUTPUT
+  ]);
+  CLIENT_BATCH_OUTPUT_TYPE_SET = new Set([
+    ...CLIENT_REPLAY_OUTPUT_TYPE_SET,
+    TOOL_SEARCH_OUTPUT
+  ]);
   SEMANTIC_DELTA_EVENTS = new Set([
     "response.output_text.delta",
     "response.reasoning_summary_text.delta",
@@ -32988,8 +33311,7 @@ try {
     "response.failed"
   ]);
   SIDE_EFFECT_ITEM_TYPES = new Set([
-    "function_call",
-    "custom_tool_call",
+    ...CLIENT_EXECUTED_CALL_TYPE_SET,
     "web_search_call"
   ]);
   recordersByScope = new WeakMap;
@@ -35527,7 +35849,7 @@ try {
   status = new Map;
   TLS_PROXY_PROTOCOLS = new Set(["http:", "https:", "socks5:", "socks5h:"]);
   observed = new Map;
-  UUID = uuid22();
+  UUID2 = uuid22();
   GEMINI_31_PRO = { input: 2, output: 12, cacheRead: 0.2, cacheWrite: 0 };
   GPT56_SOL = { input: 4, output: 20, cacheRead: 0.4, cacheWrite: 5 };
   GPT6_ASTRA = { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 };
@@ -35813,6 +36135,9 @@ try {
     { provider: "opencode-go", modelId: "muse-spark-1.3-contributor", cost4: META_MUSE_SPARK_13_CONTRIBUTOR, source: `Meta Model API Contributor-tier price applied to the OpenCode Go surface as an estimate; ${META_SPARK_CONTRIBUTOR_SOURCE}`, verifiedAt: "2026-09-17", status: "verified-derived" },
     { provider: "morph", modelId: "morph-kimik31", cost4: MORPH_KIMI_K31, source: MORPH_ULTRA_PRICING, verifiedAt: "2026-11-13", status: "verified-derived" },
     { provider: "morph", modelId: "morph-dsv41flash-1017", cost4: MORPH_DSV41_FLASH, source: MORPH_ULTRA_PRICING, verifiedAt: "2026-11-13", status: "verified-derived" },
+    { provider: "cursor", modelId: "composer-2.5", cost4: { input: 0.5, output: 2.5, cacheRead: 0.2, cacheWrite: 0.5 }, source: CURSOR_COMPOSER_25_PRICING, verifiedAt: "2026-11-13", status: "verified" },
+    { provider: "cursor", modelId: "composer-2.5-fast", cost4: { input: 3, output: 15, cacheRead: 0.5, cacheWrite: 3 }, source: CURSOR_COMPOSER_25_PRICING, verifiedAt: "2026-11-13", status: "verified" },
+    { provider: "workbuddy", modelId: "cn:kimi-k3-1", cost4: KIMI_K31_PRO, source: `Moonshot list price applied to the Workbuddy China channel; ${KIMI_K31_PRICING} (re-read 2026-11-13)`, verifiedAt: "2026-11-13", status: "verified-derived" },
     ...NEURALWATT_LIST_PRICES.map(([modelId, input, output, cacheRead]) => ({
       provider: "neuralwatt",
       modelId,
@@ -36156,7 +36481,10 @@ try {
     "x-codex-app-version",
     "user-agent",
     "x-codex-window-id",
-    "x-codex-installation-id"
+    "x-codex-installation-id",
+    "session-id",
+    "session_id",
+    "thread-id"
   ]);
   HEADER_NAME_PATTERN2 = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
   SENSITIVE_PROVIDER_HEADERS = new Set([
@@ -36172,6 +36500,8 @@ try {
   THINKING_DISPLAY_SET = new Set(THINKING_DISPLAY_VALUES);
   DISPLAY_NAME_CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
   AUTO_REVIEW_MODEL_CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\s]/;
+  PROBE_AXES = ["inputModalities", "reasoningEfforts"];
+  PROBED_AT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
   DISCOVERED_NATIVE_MAX_ROW_BYTES = 256 * 1024;
   DISCOVERED_NATIVE_MAX_FILE_BYTES = DISCOVERED_NATIVE_MAX_ROWS * (DISCOVERED_NATIVE_MAX_ROW_BYTES + 1024);
   DISCOVERED_NATIVE_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
@@ -36241,6 +36571,8 @@ try {
   CODEX_ACCOUNT_LOG_LABEL_RE = /^p[a-f0-9]{6}$/;
   activeConfigured = new Set;
   activeAccountProviders = codexAccountProviders([]);
+  activeMultipliers = new Map;
+  activeSubscriptions = new Set;
   creditPriceByProvider = new Map;
   PRESERVATION_OWNER_STATE = Symbol("opencodex.user-cost-overlay-preservation-owner");
   PERSISTED_PROVIDER_DELETIONS = Symbol("opencodex.persisted-provider-deletions");
@@ -36255,6 +36587,16 @@ try {
   PLACEHOLDER = /\{([^{}]*)\}/g;
   KNOWN = new Set(["providerAlias", "modelBasename"]);
   RESERVED_ALIAS_PREFIX = /^(?:gpt-|o1-|o3-|o4-|codex-)/i;
+  CLAUDE_CLASSIFIER_EFFORTS = [
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+  ];
+  CLAUDE_CLASSIFIER_EFFORT_SET = new Set(CLAUDE_CLASSIFIER_EFFORTS);
   DASHBOARD_TRUSTED_PROXY_HEADERS = ["x-forwarded-host", "x-forwarded-proto"];
   dashboardTrustedProxySchema = unknown2().superRefine((value, ctx) => {
     const parsed = parseDashboardTrustedProxy(value);
@@ -36325,8 +36667,9 @@ try {
     defaultVerbosity: _enum2(ROUTED_CATALOG_VERBOSITIES).optional()
   }).strict();
   ROUTED_CATALOG_DEFAULTS_SHAPE_HINT = "accepts only optional boolean includeSkillsUsageInstructions," + " includeAppsUsageInstructions and includePluginUsageInstructions, and an optional" + ' defaultVerbosity of "low", "medium" or "high"';
-  desktopCompatibilitySchema = object2({ startOnProxyStart: boolean22() }).strict();
+  desktopCompatibilitySchema = object2({ startOnProxyStart: boolean22(), routedProviderUnlock: boolean22().optional() }).strict();
   blockedModelRedirectsSchema = record22(string22().refine((key) => key.trim().length > 0), string22().refine((target) => target.trim().length > 0));
+  deniedModelsSchema = array2(string22().refine((entry) => entry.trim().length > 0));
   mainAccountHardLockFallbackSchema = object2({
     enabled: boolean22().optional(),
     model: string22().refine((model) => model.length > 0 && model === model.trim() && !/\s/.test(model)),
@@ -36447,14 +36790,17 @@ try {
     "local_shell",
     "x_search"
   ]);
+  HOSTED_WEB_SEARCH_TYPES = new Set(["web_search", "web_search_preview"]);
   HOSTED_TOOL_ALIAS_GROUPS = [
-    new Set(["web_search", "web_search_preview"]),
+    HOSTED_WEB_SEARCH_TYPES,
     new Set(["image_generation", "image_gen"]),
     new Set(["computer_use_preview", "computer_use"])
   ];
   NO_DECLARED_HOSTED_TOOLS = new Set;
   COMPACTION_TRIGGERS = ["manual", "auto"];
-  chatgptDesktopSchema = object2({ appServerShim: boolean22().optional() }).strict();
+  chatgptDesktopSchema = object2({ appServerShim: boolean22().optional(), spendCredits: boolean22().optional() }).strict();
+  compactionAdditionalInstructionsSchema = string22().transform((value) => value.replace(/\r\n?/g, `
+`)).pipe(string22().max(MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS));
   compactionRoutingSchema = object2({
     model: string22().trim().min(1),
     sourceModels: array2(string22()).refine(validCompactionSourceModels, "sourceModels requires unique exact selectors or provider/* patterns").optional(),
@@ -36483,7 +36829,9 @@ try {
   }).strict();
   transientRetryOn5xxPolicySchema = object2({
     enabled: boolean22().optional(),
-    attempts: number22().int().min(1).max(10).optional()
+    attempts: number22().int().min(1).max(10).optional(),
+    holdMaxMs: number22().int().min(1000).max(120000).optional(),
+    overloadBackoff: literal2("extended").optional()
   }).strict();
   retryOnResetPolicySchema = object2({
     enabled: boolean22().optional(),
@@ -36585,8 +36933,14 @@ try {
     apiKeyPool: array2(object2({ id: string22(), key: string22(), label: string22().optional(), addedAt: number22().optional(), disabled: boolean22().optional(), pauseRevision: string22().optional(), pauseDetails: accountPauseDetailsSchema.optional() }).passthrough()).optional(),
     anthropicAccountPool: anthropicAccountPoolSchema,
     anthropicImageContextRecovery: boolean22().optional(),
+    anthropicStableImageHistory: boolean22().optional(),
     anthropicOAuthInstance: literal2("anthropic2").optional().catch(undefined),
     modelCapabilities: modelCapabilitiesSchema.optional(),
+    modelCapabilityProbes: unknown2().superRefine((value, ctx) => {
+      const error = modelCapabilityProbesConfigError(value);
+      if (error)
+        ctx.addIssue({ code: "custom", message: error });
+    }).optional().transform((value) => value),
     inputModalities: unknown2().superRefine((value, ctx) => {
       const error = providerInputModalitiesConfigError(value);
       if (error)
@@ -36673,6 +37027,7 @@ try {
     transientRetryOn5xx: transientRetryOn5xxPolicySchema.optional(),
     retryOnReset: retryOnResetPolicySchema.optional().catch(undefined),
     codexAccountMode: _enum2(["pool", "direct"]).optional(),
+    codexDaybreakModel: string22().refine(isConcreteCodexDaybreakModelId, "Expected a concrete GPT model ID").optional(),
     codexToolMode: _enum2(["code_mode_only", "shell"]).optional(),
     projectContext: _enum2(["off", "on"]).optional(),
     responsesItemIdRepair: object2({
@@ -37008,6 +37363,7 @@ try {
   MIN_USAGE_LEDGER_MAX_BYTES = 1024 * 1024;
   SUGGESTED_USAGE_LEDGER_MAX_BYTES = 1024 * 1024 * 1024;
   JEV_QUOTA_DEFAULT_TIERS = { limited: 70, nearlyExhausted: 90 };
+  COMBO_SPEED_TIERS = ["fast", "ultrafast"];
   COMBO_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
   COMBO_ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$/;
   NATIVE_OPENAI_FAMILY_PATTERN = /^(?:gpt-|o1-|o3-|o4-|codex-)/;
@@ -37151,6 +37507,7 @@ try {
     providers: record22(string22(), providerConfigSchema),
     autoReviewOverride: autoReviewOverrideSchema.optional(),
     modelPinnedEfforts: modelPinnedEffortsSchema.optional(),
+    compactionAdditionalInstructions: compactionAdditionalInstructionsSchema.optional().catch(undefined),
     compactionRouting: compactionRoutingSchema.optional().catch(undefined),
     compactionRecovery: compactionRecoverySchema.optional().catch(undefined),
     reasoningRetention: reasoningRetentionSchema.optional().catch(undefined),
@@ -37265,6 +37622,7 @@ try {
     comboSuggestionExcludedProviders: array2(string22().trim().min(1).max(256)).max(256).transform((names) => [...new Set(names)]).optional().catch(undefined),
     streamMode: _enum2(["auto", "legacy-tee", "eager-relay"]).optional().catch(undefined),
     blockedModelRedirects: blockedModelRedirectsSchema.optional().catch(undefined),
+    deniedModels: deniedModelsSchema.optional().catch(undefined),
     anthropicAccountPool: anthropicAccountPoolSchema,
     experimentalRealtimeWsBaseUrl: string22().optional().catch(undefined),
     apiKeys: unknown2().optional().transform((value) => {
@@ -37294,12 +37652,15 @@ try {
         if (!intercept || typeof intercept !== "object" || Array.isArray(intercept)) {
           ctx.addIssue({ code: "custom", path: ["claudeCode", "intercept"], message: "intercept must be an object" });
         } else {
-          const { enabled, port, picker, modelMap } = intercept;
+          const { enabled, port, picker, routeRemoteDesktopAsCli, modelMap } = intercept;
           if (enabled !== undefined && typeof enabled !== "boolean") {
             ctx.addIssue({ code: "custom", path: ["claudeCode", "intercept", "enabled"], message: "intercept.enabled must be a boolean" });
           }
           if (picker !== undefined && typeof picker !== "boolean") {
             ctx.addIssue({ code: "custom", path: ["claudeCode", "intercept", "picker"], message: "intercept.picker must be a boolean" });
+          }
+          if (routeRemoteDesktopAsCli !== undefined && typeof routeRemoteDesktopAsCli !== "boolean") {
+            ctx.addIssue({ code: "custom", path: ["claudeCode", "intercept", "routeRemoteDesktopAsCli"], message: "intercept.routeRemoteDesktopAsCli must be a boolean" });
           }
           if (port !== undefined && (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535)) {
             ctx.addIssue({ code: "custom", path: ["claudeCode", "intercept", "port"], message: "intercept.port must be an integer between 1 and 65535" });
@@ -37317,6 +37678,36 @@ try {
               }
             }
           }
+        }
+      }
+      if (claude.remoteHosts !== undefined) {
+        if (!Array.isArray(claude.remoteHosts) || claude.remoteHosts.length > 64) {
+          ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts"], message: "remoteHosts must be an array of up to 64 remote host entries" });
+        } else {
+          const seenHosts = new Set;
+          claude.remoteHosts.forEach((entry, index) => {
+            if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+              ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts", index], message: "remote host entry must be an object" });
+              return;
+            }
+            const rec = entry;
+            if (typeof rec.host !== "string" || !/^[A-Za-z0-9_][A-Za-z0-9._@%+:\[\]-]{0,252}$/.test(rec.host)) {
+              ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts", index, "host"], message: "remote host must be a valid SSH host alias without leading '-'" });
+            } else if (seenHosts.has(rec.host)) {
+              ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts", index, "host"], message: "duplicate remote host alias" });
+            } else {
+              seenHosts.add(rec.host);
+            }
+            if (typeof rec.remotePort !== "number" || !Number.isInteger(rec.remotePort) || rec.remotePort < 1 || rec.remotePort > 65535) {
+              ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts", index, "remotePort"], message: "remotePort must be an integer between 1 and 65535" });
+            }
+            if (rec.enabled !== undefined && typeof rec.enabled !== "boolean") {
+              ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts", index, "enabled"], message: "enabled must be a boolean" });
+            }
+            if (rec.provisionedAt !== undefined && typeof rec.provisionedAt !== "string") {
+              ctx.addIssue({ code: "custom", path: ["claudeCode", "remoteHosts", index, "provisionedAt"], message: "provisionedAt must be an ISO string" });
+            }
+          });
         }
       }
       if (claude.desktopProfile !== undefined) {
@@ -37480,6 +37871,14 @@ try {
           code: "custom",
           path: ["providers", redactSecretString(name), "modelCosts"],
           message: modelCostsError
+        });
+      }
+      const priceMultiplierError = priceMultiplierConfigError(provider.priceMultiplier);
+      if (priceMultiplierError) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["providers", redactSecretString(name), "priceMultiplier"],
+          message: priceMultiplierError
         });
       }
       const modelDisplayNamesError = modelDisplayNamesConfigError(provider.modelDisplayNames);
@@ -37654,14 +38053,16 @@ try {
           message: toolReasoningOptOutError
         });
       }
-      if (Object.hasOwn(provider, "codexAccountMode") && provider.codexAccountMode !== undefined) {
-        const canonicalOpenAiShape = name === "openai" && provider.adapter === "openai-responses" && provider.authMode === "forward" && typeof provider.baseUrl === "string" && provider.baseUrl.replace(/\/+$/, "") === "https://chatgpt.com/backend-api/codex";
-        if (!canonicalOpenAiShape) {
-          ctx.addIssue({
-            code: "custom",
-            path: ["providers", redactSecretString(name), "codexAccountMode"],
-            message: "codexAccountMode is valid only on the canonical built-in openai provider"
-          });
+      if (provider.codexAccountMode !== undefined || provider.codexDaybreakModel !== undefined) {
+        if (!isCanonicalCodexLoginConfig(name, provider)) {
+          for (const field of ["codexAccountMode", "codexDaybreakModel"]) {
+            if (provider[field] !== undefined)
+              ctx.addIssue({
+                code: "custom",
+                path: ["providers", redactSecretString(name), field],
+                message: `${field} is valid only on the canonical built-in openai provider`
+              });
+          }
         }
       }
     }
@@ -37744,6 +38145,7 @@ try {
   claudeCodeBaseline = new WeakMap;
   liveConfigBaseline = new WeakMap;
   modelCostReplacements = new WeakMap;
+  priceMultiplierReplacements = new WeakMap;
   persistedLiveServerBinding = new WeakMap;
   detachedConfigSnapshots = new WeakSet;
   MISSING_CONFIG_VALUE = Symbol("missing-config-value");
@@ -38064,24 +38466,8 @@ try {
   DATA_URL = /^data:([^;,]+)((?:;[^;,]*)*),(.*)$/s;
   BASE64_PAYLOAD = /^[A-Za-z0-9+/]+={0,2}$/;
   CELL_ID = /^[A-Za-z0-9_-]{1,128}$/;
-  CALL_TYPES = new Set([
-    "function_call",
-    "custom_tool_call",
-    "local_shell_call",
-    "tool_search_call",
-    "shell_call",
-    "computer_call",
-    "apply_patch_call"
-  ]);
-  OUTPUT_TYPES = new Set([
-    "function_call_output",
-    "custom_tool_call_output",
-    "local_shell_call_output",
-    "tool_search_output",
-    "shell_call_output",
-    "computer_call_output",
-    "apply_patch_call_output"
-  ]);
+  CALL_TYPES = CLIENT_EXECUTED_CALL_TYPE_SET;
+  OUTPUT_TYPES = CLIENT_BATCH_OUTPUT_TYPE_SET;
   legacyRatios = ["16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3"];
   wideRatios = [...legacyRatios, "21:9", "5:2"];
   IMAGE_GEN_ALIASES = new Set([
@@ -41238,7 +41624,10 @@ async function anthropicResponses(body, upstream) {
   if (!parsed.stream)
     throw new Error("Anthropic Messages routing needs a streaming Responses request");
   const budget = createTranslatorBudget();
-  const adapter = createAnthropicAdapter({ name: "anthropic", adapter: "anthropic", baseUrl: upstream.baseUrl, apiKey: upstream.apiKey, authMode });
+  const adapter = createAnthropicAdapter({
+    defaultMaxOutputTokens: CLAUDE_OUTPUT_MAXIMUM,
+    ...withAnthropicModelOutputCaps({ name: "anthropic", adapter: "anthropic", baseUrl: upstream.baseUrl, apiKey: upstream.apiKey, authMode })
+  });
   const request = await adapter.buildRequest(parsed, { headers: new Headers, translatorBudget: budget, abortSignal: upstream.signal });
   const response = await upstream.send(new URL(request.url), {
     method: request.method,
@@ -41257,7 +41646,7 @@ async function anthropicResponses(body, upstream) {
   });
   return new Response(events, { headers: { "content-type": "text/event-stream" } });
 }
-var USER_AGENT = "codex-acp";
+var USER_AGENT = "codex-acp", CLAUDE_OUTPUT_MAXIMUM = 64000;
 var init_anthropicMessages = __esm(() => {
   init_opencodex();
 });
@@ -42331,7 +42720,8 @@ var AGENT_METHODS = {
   session_resume: "session/resume",
   session_close: "session/close",
   logout: "logout",
-  auth_status: "auth/status"
+  auth_status: "auth/status",
+  quota_status: "quota/status"
 };
 var CLIENT_METHODS = {
   session_request_permission: "session/request_permission",
@@ -42346,7 +42736,8 @@ var CLIENT_METHODS = {
   mcp_message: "mcp/message",
   elicitation_create: "elicitation/create",
   elicitation_complete: "elicitation/complete",
-  auth_status_update: "auth/status_update"
+  auth_status_update: "auth/status_update",
+  quota_status_update: "quota/status_update"
 };
 var PROTOCOL_METHODS = {
   cancel_request: "$/cancel_request"
@@ -49213,6 +49604,11 @@ var zProvidersCapabilities = object({
     return;
   })
 });
+var zQuotaCapabilities = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
 var zAgentCapabilities = object({
   loadSession: defaultOnError(boolean2().optional().default(false), () => false),
   promptCapabilities: defaultOnError(zPromptCapabilities.optional().default({
@@ -49236,6 +49632,9 @@ var zAgentCapabilities = object({
   sessionCapabilities: defaultOnError(zSessionCapabilities.optional().default({}), () => ({})),
   auth: defaultOnError(zAgentAuthCapabilities.optional().default({}), () => ({})),
   providers: defaultOnError(zProvidersCapabilities.nullish(), () => {
+    return;
+  }),
+  quota: defaultOnError(zQuotaCapabilities.nullish(), () => {
     return;
   }),
   _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
@@ -49402,6 +49801,75 @@ var zAuthAccount = object({
 var zAuthStatusResponse = object({
   state: zAuthState,
   accounts: defaultOnError(vecSkipError(zAuthAccount).optional(), () => []),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zQuotaPoolId = string2();
+var zQuotaPoolState = union([
+  literal("available"),
+  literal("exhausted"),
+  literal("unavailable"),
+  string2()
+]);
+var zQuotaMeterId = string2();
+var zQuotaMeterStatus = union([
+  literal("ok"),
+  literal("warning"),
+  literal("exceeded"),
+  string2()
+]);
+var zQuotaMeter = object({
+  meterId: zQuotaMeterId,
+  label: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  usedPercent: defaultOnError(number2().nullish(), () => {
+    return;
+  }),
+  used: defaultOnError(number2().nullish(), () => {
+    return;
+  }),
+  limit: defaultOnError(number2().nullish(), () => {
+    return;
+  }),
+  remaining: defaultOnError(number2().nullish(), () => {
+    return;
+  }),
+  unit: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  window: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  resetsAt: defaultOnError(datetime2({ offset: true }).nullish(), () => {
+    return;
+  }),
+  status: defaultOnError(zQuotaMeterStatus.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zQuotaPool = object({
+  poolId: zQuotaPoolId,
+  label: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  description: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  state: defaultOnError(zQuotaPoolState.nullish(), () => {
+    return;
+  }),
+  meters: requiredDefaultOnError(vecSkipError(zQuotaMeter), () => []),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zQuotaStatusResponse = object({
+  pools: requiredDefaultOnError(vecSkipError(zQuotaPool), () => []),
   _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
     return;
   })
@@ -49658,6 +50126,7 @@ var zErrorCode = union([
   literal(-32800),
   literal(-32000),
   literal(-32002),
+  literal(-32003),
   int().min(-2147483648, {
     error: "Invalid value: Expected int32 to be >= -2147483648"
   }).max(2147483647, {
@@ -49682,6 +50151,7 @@ var zAgentResponse = union([
       zDisableProviderResponse,
       zLogoutResponse,
       zAuthStatusResponse,
+      zQuotaStatusResponse,
       zNewSessionResponse,
       zLoadSessionResponse,
       zListSessionsResponse,
@@ -50240,6 +50710,12 @@ var zAuthStatusUpdateNotification = object({
     return;
   })
 });
+var zQuotaStatusUpdateNotification = object({
+  pools: requiredDefaultOnError(vecSkipError(zQuotaPool), () => []),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
 var zExtNotification = unknown();
 var zAgentNotification = object({
   method: string2(),
@@ -50247,6 +50723,7 @@ var zAgentNotification = object({
     zSessionNotification,
     zCompleteElicitationNotification,
     zAuthStatusUpdateNotification,
+    zQuotaStatusUpdateNotification,
     zExtNotification
   ]).nullish()
 });
@@ -50429,6 +50906,11 @@ var zLogoutRequest = object({
   })
 });
 var zAuthStatusRequest = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zQuotaStatusRequest = object({
   _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
     return;
   })
@@ -50653,6 +51135,7 @@ var zClientRequest = object({
     zDisableProviderRequest,
     zLogoutRequest,
     zAuthStatusRequest,
+    zQuotaStatusRequest,
     zNewSessionRequest,
     zLoadSessionRequest,
     zListSessionsRequest,
@@ -51366,7 +51849,8 @@ var agentRequestSpecs = {
   unstable_setProvider: requestSpec(AGENT_METHODS.providers_set, zSetProviderRequest, emptyObjectResponse),
   unstable_disableProvider: requestSpec(AGENT_METHODS.providers_disable, zDisableProviderRequest, emptyObjectResponse),
   logout: requestSpec(AGENT_METHODS.logout, zLogoutRequest, emptyObjectResponse),
-  unstable_authStatus: requestSpec(AGENT_METHODS.auth_status, zAuthStatusRequest, (response) => zAuthStatusResponse.parse(response)),
+  authStatus: requestSpec(AGENT_METHODS.auth_status, zAuthStatusRequest, (response) => zAuthStatusResponse.parse(response)),
+  unstable_quotaStatus: requestSpec(AGENT_METHODS.quota_status, zQuotaStatusRequest, (response) => zQuotaStatusResponse.parse(response)),
   prompt: requestSpec(AGENT_METHODS.session_prompt, zPromptRequest)
 };
 var agentNotificationSpecs = {
@@ -51388,7 +51872,8 @@ var clientRequestSpecs = {
 var clientNotificationSpecs = {
   sessionUpdate: notificationSpec(CLIENT_METHODS.session_update, zSessionNotification),
   completeElicitation: notificationSpec(CLIENT_METHODS.elicitation_complete, zCompleteElicitationNotification),
-  unstable_authStatusUpdate: notificationSpec(CLIENT_METHODS.auth_status_update, zAuthStatusUpdateNotification)
+  authStatusUpdate: notificationSpec(CLIENT_METHODS.auth_status_update, zAuthStatusUpdateNotification),
+  unstable_quotaStatusUpdate: notificationSpec(CLIENT_METHODS.quota_status_update, zQuotaStatusUpdateNotification)
 };
 var agentRequestSpecsByMethod = specsByMethod(agentRequestSpecs);
 var agentNotificationSpecsByMethod = specsByMethod(agentNotificationSpecs);
@@ -51629,6 +52114,9 @@ var methods = {
     auth: {
       status: AGENT_METHODS.auth_status
     },
+    quota: {
+      status: AGENT_METHODS.quota_status
+    },
     providers: {
       list: AGENT_METHODS.providers_list,
       set: AGENT_METHODS.providers_set,
@@ -51681,6 +52169,9 @@ var methods = {
     },
     auth: {
       statusUpdate: CLIENT_METHODS.auth_status_update
+    },
+    quota: {
+      statusUpdate: CLIENT_METHODS.quota_status_update
     }
   },
   protocol: {
@@ -52209,7 +52700,8 @@ var AGENT_METHODS2 = {
   tool_call_cancel: "tool_call/cancel",
   terminal_cancel: "terminal/cancel",
   auth_logout: "auth/logout",
-  auth_status: "auth/status"
+  auth_status: "auth/status",
+  quota_status: "quota/status"
 };
 var CLIENT_METHODS2 = {
   session_request_permission: "session/request_permission",
@@ -52217,7 +52709,8 @@ var CLIENT_METHODS2 = {
   mcp_message: "mcp/message",
   elicitation_create: "elicitation/create",
   elicitation_complete: "elicitation/complete",
-  auth_status_update: "auth/status_update"
+  auth_status_update: "auth/status_update",
+  quota_status_update: "quota/status_update"
 };
 var PROTOCOL_METHODS2 = {
   cancel_request: "$/cancel_request"
@@ -53034,6 +53527,11 @@ var zProvidersCapabilities2 = object({
     return;
   })
 });
+var zQuotaCapabilities2 = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
 var zAgentCapabilities2 = object({
   session: defaultOnError(zSessionCapabilities2.nullish(), () => {
     return;
@@ -53042,6 +53540,9 @@ var zAgentCapabilities2 = object({
     return;
   }),
   providers: defaultOnError(zProvidersCapabilities2.nullish(), () => {
+    return;
+  }),
+  quota: defaultOnError(zQuotaCapabilities2.nullish(), () => {
     return;
   }),
   _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
@@ -53182,6 +53683,75 @@ var zAuthAccount2 = object({
 var zAuthStatusResponse2 = object({
   state: zAuthState2,
   accounts: defaultOnError(vecSkipError(zAuthAccount2).optional(), () => []),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zQuotaPoolId2 = string2();
+var zQuotaPoolState2 = union([
+  literal("available"),
+  literal("exhausted"),
+  literal("unavailable"),
+  string2()
+]);
+var zQuotaMeterId2 = string2();
+var zQuotaMeterStatus2 = union([
+  literal("ok"),
+  literal("warning"),
+  literal("exceeded"),
+  string2()
+]);
+var zQuotaMeter2 = object({
+  meterId: zQuotaMeterId2,
+  label: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  usedPercent: defaultOnError(number2().nullish(), () => {
+    return;
+  }),
+  used: defaultOnError(number2().nullish(), () => {
+    return;
+  }),
+  limit: defaultOnError(number2().nullish(), () => {
+    return;
+  }),
+  remaining: defaultOnError(number2().nullish(), () => {
+    return;
+  }),
+  unit: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  window: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  resetsAt: defaultOnError(datetime2({ offset: true }).nullish(), () => {
+    return;
+  }),
+  status: defaultOnError(zQuotaMeterStatus2.nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zQuotaPool2 = object({
+  poolId: zQuotaPoolId2,
+  label: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  description: defaultOnError(string2().nullish(), () => {
+    return;
+  }),
+  state: defaultOnError(zQuotaPoolState2.nullish(), () => {
+    return;
+  }),
+  meters: requiredDefaultOnError(vecSkipError(zQuotaMeter2), () => []),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zQuotaStatusResponse2 = object({
+  pools: requiredDefaultOnError(vecSkipError(zQuotaPool2), () => []),
   _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
     return;
   })
@@ -53407,6 +53977,7 @@ var zErrorCode2 = union([
   literal(-32000),
   literal(-32002),
   literal(-32022),
+  literal(-32003),
   int().min(-2147483648, {
     error: "Invalid value: Expected int32 to be >= -2147483648"
   }).max(2147483647, {
@@ -53426,9 +53997,24 @@ var zSessionNotFoundErrorData = object({
     return;
   })
 });
+var zQuotaExceededErrorData = object({
+  poolId: defaultOnError(zQuotaPoolId2.nullish(), () => {
+    return;
+  }),
+  meterId: defaultOnError(zQuotaMeterId2.nullish(), () => {
+    return;
+  }),
+  resetsAt: defaultOnError(datetime2({ offset: true }).nullish(), () => {
+    return;
+  }),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
 var zErrorData = union([
   zUnsupportedProtocolVersionErrorData,
   zSessionNotFoundErrorData,
+  zQuotaExceededErrorData,
   unknown()
 ]);
 var zError2 = object({
@@ -53615,6 +54201,7 @@ var zAgentResponse2 = union([
       zDisableProviderResponse2,
       zLogoutAuthResponse,
       zAuthStatusResponse2,
+      zQuotaStatusResponse2,
       zNewSessionResponse2,
       zListSessionsResponse2,
       zDeleteSessionResponse2,
@@ -54218,6 +54805,12 @@ var zAuthStatusUpdateNotification2 = object({
     return;
   })
 });
+var zQuotaStatusUpdateNotification2 = object({
+  pools: requiredDefaultOnError(vecSkipError(zQuotaPool2), () => []),
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
 var zExtNotification2 = unknown();
 var zAgentNotification2 = object({
   method: string2(),
@@ -54225,6 +54818,7 @@ var zAgentNotification2 = object({
     zUpdateSessionNotification,
     zCompleteElicitationNotification2,
     zAuthStatusUpdateNotification2,
+    zQuotaStatusUpdateNotification2,
     zExtNotification2
   ]).nullish()
 });
@@ -54369,6 +54963,11 @@ var zLogoutAuthRequest = object({
   })
 });
 var zAuthStatusRequest2 = object({
+  _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
+    return;
+  })
+});
+var zQuotaStatusRequest2 = object({
   _meta: defaultOnError(record(string2(), unknown()).nullish(), () => {
     return;
   })
@@ -54609,6 +55208,7 @@ var zClientRequest2 = object({
     zDisableProviderRequest2,
     zLogoutAuthRequest,
     zAuthStatusRequest2,
+    zQuotaStatusRequest2,
     zNewSessionRequest2,
     zListSessionsRequest2,
     zDeleteSessionRequest2,
@@ -55994,7 +56594,8 @@ var agentRequestSpecs2 = {
   cancelToolCall: requestSpec2(AGENT_METHODS2.tool_call_cancel, zCancelToolCallRequest, zCancelToolCallResponse, emptyObjectResponse2),
   cancelTerminal: requestSpec2(AGENT_METHODS2.terminal_cancel, zCancelTerminalRequest, zCancelTerminalResponse, emptyObjectResponse2),
   logoutAuth: requestSpec2(AGENT_METHODS2.auth_logout, zLogoutAuthRequest, zLogoutAuthResponse, emptyObjectResponse2),
-  unstable_authStatus: requestSpec2(AGENT_METHODS2.auth_status, zAuthStatusRequest2, zAuthStatusResponse2)
+  authStatus: requestSpec2(AGENT_METHODS2.auth_status, zAuthStatusRequest2, zAuthStatusResponse2),
+  unstable_quotaStatus: requestSpec2(AGENT_METHODS2.quota_status, zQuotaStatusRequest2, zQuotaStatusResponse2)
 };
 var agentNotificationSpecs2 = {
   cancelSession: notificationSpec2(AGENT_METHODS2.session_cancel, zCancelSessionNotification),
@@ -56008,7 +56609,8 @@ var clientRequestSpecs2 = {
 var clientNotificationSpecs2 = {
   sessionUpdate: notificationSpec2(CLIENT_METHODS2.session_update, received(zUpdateSessionNotification)),
   completeElicitation: notificationSpec2(CLIENT_METHODS2.elicitation_complete, zCompleteElicitationNotification2),
-  unstable_authStatusUpdate: notificationSpec2(CLIENT_METHODS2.auth_status_update, zAuthStatusUpdateNotification2)
+  authStatusUpdate: notificationSpec2(CLIENT_METHODS2.auth_status_update, zAuthStatusUpdateNotification2),
+  unstable_quotaStatusUpdate: notificationSpec2(CLIENT_METHODS2.quota_status_update, zQuotaStatusUpdateNotification2)
 };
 var agentRequestSpecsByMethod2 = specsByMethod2(agentRequestSpecs2);
 var agentNotificationSpecsByMethod2 = specsByMethod2(agentNotificationSpecs2);
@@ -56241,6 +56843,9 @@ var methods2 = {
       logout: AGENT_METHODS2.auth_logout,
       status: AGENT_METHODS2.auth_status
     },
+    quota: {
+      status: AGENT_METHODS2.quota_status
+    },
     providers: {
       list: AGENT_METHODS2.providers_list,
       set: AGENT_METHODS2.providers_set,
@@ -56286,6 +56891,9 @@ var methods2 = {
     },
     auth: {
       statusUpdate: CLIENT_METHODS2.auth_status_update
+    },
+    quota: {
+      statusUpdate: CLIENT_METHODS2.quota_status_update
     }
   },
   protocol: {
@@ -56880,7 +57488,7 @@ function realtimeUpdate(notification) {
     data
   };
 }
-async function requestCodexNative(client, method, params, prepareSession) {
+async function requestCodexNative(client, method, params, prepareSession, prepareRealtime) {
   const target = CODEX_NATIVE_METHODS[method];
   const { sessionId, threadId, ...data } = params;
   if (typeof sessionId !== "string" || sessionId.trim().length === 0 || threadId !== undefined) {
@@ -56888,7 +57496,7 @@ async function requestCodexNative(client, method, params, prepareSession) {
   }
   await prepareSession(sessionId);
   return client.connection.sendRequest(target, {
-    ...data,
+    ...method === "_codex/realtime/start" && prepareRealtime ? await prepareRealtime(sessionId, data) : data,
     threadId: sessionId
   });
 }
@@ -57299,6 +57907,7 @@ var AIR_SUBAGENT_KEY = "subagent";
 var AIR_SESSION_REWIND_KEY = "sessionRewind";
 var AIR_CUSTOM_ANSWER_KEY = "customAnswer";
 var AIR_CUSTOM_ANSWER_FIELDS_KEY = "customAnswerFields";
+var AIR_KNOWN_MODELS_KEY = "knownModels";
 var LEGACY_AIR_CUSTOM_ANSWER_KEY = "_askUserQuestionCustomAnswer";
 var AIR_EXTENSION_VERSION = 1;
 function withAirMeta(meta, key, value) {
@@ -60750,6 +61359,81 @@ class HistoryRead {
 }
 
 // src/ServiceErrorMessage.ts
+var import_vscode_jsonrpc = __toESM(require_api(), 1);
+
+// src/app-server-recovery/AppServerExit.ts
+var CODEX_PROCESS_EXITED_ERROR_CODE = 1001;
+function likelyOutOfMemory(exit) {
+  return exit.signal === "SIGKILL" || exit.code === 137;
+}
+function describeExit(exit) {
+  if (exit.error !== undefined) {
+    return exit.pid === undefined ? `could not be started (${exit.error})` : `stopped responding (${exit.error})`;
+  }
+  const oom = likelyOutOfMemory(exit) ? ", which usually means it ran out of memory" : "";
+  if (exit.signal !== null)
+    return `was killed by ${exit.signal}${oom}`;
+  return `exited with code ${exit.code ?? "unknown"}${oom}`;
+}
+
+class AppServerUnavailableError extends RequestError {
+  constructor(message, data) {
+    super(CODEX_PROCESS_EXITED_ERROR_CODE, message, data);
+    this.name = "AppServerUnavailableError";
+  }
+}
+
+class ThreadRefusedError extends AppServerUnavailableError {
+  constructor(message, data) {
+    super(message, data);
+    this.name = "ThreadRefusedError";
+  }
+}
+
+class SessionReplacedError extends AppServerUnavailableError {
+  constructor(sessionId) {
+    super(`Session ${sessionId} was closed or opened again while the agent reopened it after an app-server restart.`, { exitCode: null, signal: null, restartable: true });
+    this.name = "SessionReplacedError";
+  }
+}
+
+class UnpersistedSessionLostError extends AppServerUnavailableError {
+  constructor(sessionId) {
+    super(`Session ${sessionId} had no messages yet and was lost when the Codex app-server restarted. Start a new session.`, { exitCode: null, signal: null, restartable: false });
+    this.name = "UnpersistedSessionLostError";
+  }
+}
+function isAppServerUnavailableError(error) {
+  return error instanceof RequestError && error.code === CODEX_PROCESS_EXITED_ERROR_CODE;
+}
+function appServerExitedError(exit, restartHint) {
+  const stderr = exit.stderrTail.trim();
+  const message = `The Codex app-server ${describeExit(exit)}. ${restartHint}${stderr ? `
+${stderr}` : ""}`;
+  return new AppServerUnavailableError(message, {
+    exitCode: exit.code,
+    signal: exit.signal,
+    restartable: true
+  });
+}
+function appServerStartupExitError(exit) {
+  const stderr = exit.stderrTail.trim();
+  const described = exit.error === undefined && exit.signal === null ? `has ${describeExit(exit)}` : describeExit(exit);
+  return new AppServerUnavailableError(`Codex process ${described}${stderr ? `:
+${stderr}` : ""}`, {
+    exitCode: exit.code,
+    signal: exit.signal,
+    restartable: true
+  });
+}
+function formatDuration(ms) {
+  const seconds = Math.ceil(ms / 1000);
+  if (seconds < 120)
+    return `${seconds} s`;
+  return `${Math.ceil(seconds / 60)} min`;
+}
+
+// src/ServiceErrorMessage.ts
 var SERVICE_ERROR_TYPES = new Set([
   "invalid_request_error",
   "server_error",
@@ -60765,6 +61449,12 @@ var INVALID_ENCRYPTED_CONTENT_CODE = "invalid_encrypted_content";
 var INVALID_ENCRYPTED_CONTENT_MESSAGE = "The current provider can't read this thread's earlier reasoning, " + "which another provider or account encrypted. This happens after the provider changes in a thread. " + "Switch back to the previous provider or start a new thread.";
 function workspaceRoutingUnavailableMessage(text) {
   return "Codex can't reach chatgpt.com to look up your ChatGPT workspace. " + "Check your network connection and any proxy, VPN, or firewall that blocks chatgpt.com, then try again. " + `(${text})`;
+}
+function userFacingFailureMessage(error) {
+  if (error instanceof RequestError || error instanceof import_vscode_jsonrpc.ResponseError) {
+    return error.code === CODEX_PROCESS_EXITED_ERROR_CODE ? "Connection to Codex was lost." : error.message;
+  }
+  return "Codex encountered an internal error.";
 }
 function readableServiceErrorMessage(text) {
   if (isWorkspaceRoutingUnavailableMessage(text))
@@ -63644,84 +64334,12 @@ class ClientCapabilities {
   }
 }
 
-// src/app-server-recovery/AppServerExit.ts
-var CODEX_PROCESS_EXITED_ERROR_CODE = 1001;
-function likelyOutOfMemory(exit) {
-  return exit.signal === "SIGKILL" || exit.code === 137;
-}
-function describeExit(exit) {
-  if (exit.error !== undefined) {
-    return exit.pid === undefined ? `could not be started (${exit.error})` : `stopped responding (${exit.error})`;
-  }
-  const oom = likelyOutOfMemory(exit) ? ", which usually means it ran out of memory" : "";
-  if (exit.signal !== null)
-    return `was killed by ${exit.signal}${oom}`;
-  return `exited with code ${exit.code ?? "unknown"}${oom}`;
-}
-
-class AppServerUnavailableError extends RequestError {
-  constructor(message, data) {
-    super(CODEX_PROCESS_EXITED_ERROR_CODE, message, data);
-    this.name = "AppServerUnavailableError";
-  }
-}
-
-class ThreadRefusedError extends AppServerUnavailableError {
-  constructor(message, data) {
-    super(message, data);
-    this.name = "ThreadRefusedError";
-  }
-}
-
-class SessionReplacedError extends AppServerUnavailableError {
-  constructor(sessionId) {
-    super(`Session ${sessionId} was closed or opened again while the agent reopened it after an app-server restart.`, { exitCode: null, signal: null, restartable: true });
-    this.name = "SessionReplacedError";
-  }
-}
-
-class UnpersistedSessionLostError extends AppServerUnavailableError {
-  constructor(sessionId) {
-    super(`Session ${sessionId} had no messages yet and was lost when the Codex app-server restarted. Start a new session.`, { exitCode: null, signal: null, restartable: false });
-    this.name = "UnpersistedSessionLostError";
-  }
-}
-function isAppServerUnavailableError(error) {
-  return error instanceof RequestError && error.code === CODEX_PROCESS_EXITED_ERROR_CODE;
-}
-function appServerExitedError(exit, restartHint) {
-  const stderr = exit.stderrTail.trim();
-  const message = `The Codex app-server ${describeExit(exit)}. ${restartHint}${stderr ? `
-${stderr}` : ""}`;
-  return new AppServerUnavailableError(message, {
-    exitCode: exit.code,
-    signal: exit.signal,
-    restartable: true
-  });
-}
-function appServerStartupExitError(exit) {
-  const stderr = exit.stderrTail.trim();
-  const described = exit.error === undefined && exit.signal === null ? `has ${describeExit(exit)}` : describeExit(exit);
-  return new AppServerUnavailableError(`Codex process ${described}${stderr ? `:
-${stderr}` : ""}`, {
-    exitCode: exit.code,
-    signal: exit.signal,
-    restartable: true
-  });
-}
-function formatDuration(ms) {
-  const seconds = Math.ceil(ms / 1000);
-  if (seconds < 120)
-    return `${seconds} s`;
-  return `${Math.ceil(seconds / 60)} min`;
-}
-
 // src/AcpV2Prompt.ts
-var import_vscode_jsonrpc = __toESM(require_api(), 1);
-import { createHash as createHash7 } from "crypto";
+var import_vscode_jsonrpc2 = __toESM(require_api(), 1);
+import { createHash as createHash8 } from "crypto";
 var KEYED_PROMPT_ID_PREFIX = "acp-prompt-v1:";
 function keyedPromptId(sessionId, key) {
-  return KEYED_PROMPT_ID_PREFIX + createHash7("sha256").update(JSON.stringify([sessionId, key])).digest("hex");
+  return KEYED_PROMPT_ID_PREFIX + createHash8("sha256").update(JSON.stringify([sessionId, key])).digest("hex");
 }
 function isKeyedPromptId(id) {
   return id.startsWith(KEYED_PROMPT_ID_PREFIX);
@@ -63819,13 +64437,8 @@ function toV2IdleState(response, failure) {
   }
 }
 function toV2Failure(error) {
-  if (error instanceof RequestError || error instanceof import_vscode_jsonrpc.ResponseError) {
-    if (error.code === CODEX_PROCESS_EXITED_ERROR_CODE) {
-      return { code: error.code, message: "Connection to Codex was lost." };
-    }
-    return { code: error.code, message: readableServiceErrorMessage(error.message) };
-  }
-  return { code: -32603, message: "Codex encountered an internal error." };
+  const code = error instanceof RequestError || error instanceof import_vscode_jsonrpc2.ResponseError ? error.code : import_vscode_jsonrpc2.ErrorCodes.InternalError;
+  return { code, message: readableServiceErrorMessage(userFacingFailureMessage(error)) };
 }
 function postInsertionFailureText(error, commandName) {
   const message = error instanceof Error && error.message.length > 0 ? error.message : null;
@@ -64747,7 +65360,7 @@ function take2(views, recipientSessionId, key, sender) {
 }
 
 // src/subagents/StoredSubagentMessages.ts
-import { createHash as createHash8 } from "crypto";
+import { createHash as createHash9 } from "crypto";
 
 // src/CodexRollout.ts
 import { open as open5 } from "fs/promises";
@@ -64782,7 +65395,7 @@ function jsonObject(text) {
   }
 }
 function opaqueBody(value) {
-  return { text: null, key: "encrypted:" + createHash8("sha256").update(value).digest("hex") };
+  return { text: null, key: "encrypted:" + createHash9("sha256").update(value).digest("hex") };
 }
 function parseDelivery(item, recordedAt) {
   const { id, author, recipient, content } = item;
@@ -66700,10 +67313,6 @@ class SessionIndexTitles {
 
 // src/CodexEventHandler.ts
 var MAX_SESSION_FAILURE_TITLE_LENGTH = 240;
-var SYNTHETIC_FAILURE_TITLE = {
-  transport_lost: "Connection to Codex was lost.",
-  internal_error: "Codex encountered an internal error."
-};
 function nextSessionFailureRevision(previous, id) {
   return previous?.id === id ? previous.revision + 1 : 1;
 }
@@ -66828,8 +67437,8 @@ ${diff}`, "");
     }
     return this.createSessionFailureMeta(failure);
   }
-  recordSyntheticTerminalFailure(kind, turnId) {
-    this.recordSessionFailure(kind, turnId ?? undefined, "error", SYNTHETIC_FAILURE_TITLE[kind]);
+  recordSyntheticTerminalFailure(kind, turnId, error) {
+    this.recordSessionFailure(kind, turnId ?? undefined, "error", userFacingFailureMessage(error));
   }
   async handleSessionScopedNotification(notification) {
     const threadId = notification.params.threadId;
@@ -68426,7 +69035,7 @@ function isCodexAuthRequest(request) {
 import { isDeepStrictEqual as isDeepStrictEqual3 } from "util";
 
 // src/mcp/McpServerSignIn.ts
-import { randomUUID as randomUUID2 } from "crypto";
+import { randomUUID as randomUUID3 } from "crypto";
 function createMcpServerSignIn(connection, codexAcpClient, clientCapabilities) {
   return async (sessionId, serverName, signal) => {
     if (!clientSupportsUrlElicitation(clientCapabilities())) {
@@ -68451,7 +69060,7 @@ async function signInWithUrlElicitation(connection, codexAcpClient, sessionId, s
     stop.signal.addEventListener("abort", () => reject(stop.signal.reason), { once: true });
   });
   stopped.catch(() => {});
-  const elicitationId = `mcp-oauth-${randomUUID2()}`;
+  const elicitationId = `mcp-oauth-${randomUUID3()}`;
   try {
     const starting = Promise.resolve().then(() => {
       stop.signal.throwIfAborted();
@@ -68595,7 +69204,7 @@ async function prepareMcpServer(server) {
 }
 
 // src/tool-calls/reporters/McpStartupReporter.ts
-import { randomUUID as randomUUID3 } from "crypto";
+import { randomUUID as randomUUID4 } from "crypto";
 class McpStartupReporter {
   static skipped(serverNames) {
     return serverNames.map((server) => failure3(server, `[codex-acp] MCP server \`${server}\` was not started, because the Codex config already defines an MCP server with this name. Codex uses its own entry, or no server if that entry is disabled.`));
@@ -68609,7 +69218,7 @@ class McpStartupReporter {
 }
 function failure3(serverName, message) {
   return {
-    toolCallId: `mcp_startup.${encodeURIComponent(serverName)}.${randomUUID3()}`,
+    toolCallId: `mcp_startup.${encodeURIComponent(serverName)}.${randomUUID4()}`,
     report: "start",
     kind: "other",
     title: `mcp__${serverName}__startup`,
@@ -69748,6 +70357,9 @@ class CodexAppServerClient {
   async configRead(params) {
     return await this.sendRequest({ method: "config/read", params });
   }
+  async configRequirementsRead() {
+    return await this.sendRequest({ method: "configRequirements/read", params: undefined });
+  }
   async hooksList(params) {
     return await this.sendRequest({ method: "hooks/list", params });
   }
@@ -70461,15 +71073,23 @@ class AgentMode {
   withCurrent(modes) {
     return modes.some((mode) => mode.id === this.id) ? modes : [...modes, this];
   }
-  static all(permissionProfiles = [], permissionProfileApprovalPolicy = "on-request", permissionProfileApprovalsReviewer = "user") {
+  isAllowedBy(requirements) {
+    const allows = (allowed, value) => allowed == null || value === null || allowed.includes(value);
+    return allows(requirements.allowedApprovalPolicies, this.approvalPolicy) && allows(requirements.allowedApprovalsReviewers, this.approvalsReviewer) && allows(requirements.allowedSandboxModes, this.sandboxMode);
+  }
+  static all(permissionProfiles = [], permissionProfileApprovalPolicy = "on-request", permissionProfileApprovalsReviewer = "user", requirements = null) {
     const profileModes = permissionProfiles.filter((profile) => profile.allowed && !profile.id.startsWith(":")).map((profile) => AgentMode.fromPermissionProfile(profile.id, profile.description, permissionProfileApprovalPolicy, permissionProfileApprovalsReviewer));
-    return [
+    const modes = [
       AgentMode.ReadOnly,
       AgentMode.WorkspaceWrite,
       AgentMode.Agent,
       AgentMode.AgentFullAccess,
       ...profileModes
     ];
+    if (requirements === null)
+      return modes;
+    const allowed = modes.filter((mode) => mode.isAllowedBy(requirements));
+    return allowed.length > 0 ? allowed : modes;
   }
   static find(modeId, availableModes = AgentMode.all()) {
     const match = availableModes.find((m) => m.id === modeId);
@@ -70509,7 +71129,11 @@ class AgentMode {
         return profileMode;
       }
     }
-    return AgentMode.DEFAULT_AGENT_MODE;
+    return AgentMode.defaultMode(availableModes);
+  }
+  static defaultMode(availableModes) {
+    const preferred = [AgentMode.DEFAULT_AGENT_MODE, AgentMode.WorkspaceWrite, AgentMode.ReadOnly];
+    return preferred.find((mode) => availableModes.includes(mode)) ?? availableModes[0] ?? AgentMode.DEFAULT_AGENT_MODE;
   }
 }
 
@@ -70538,7 +71162,7 @@ function hostThreadOptions(meta, initialMode) {
 }
 
 // src/alwith/codex/modelAliases.ts
-import { createHash as createHash9 } from "crypto";
+import { createHash as createHash10 } from "crypto";
 import { mkdtempSync, readFileSync as readFileSync3, writeFileSync as writeFileSync3, rmSync as rmSync2 } from "fs";
 import { tmpdir } from "os";
 import { join as join9 } from "path";
@@ -70622,7 +71246,7 @@ class ModelAliases {
       });
     }
     const body = JSON.stringify({ models });
-    const digest = createHash9("sha256").update(body).digest("hex");
+    const digest = createHash10("sha256").update(body).digest("hex");
     const previous = this.paths.get(digest);
     if (previous)
       return previous;
@@ -71936,6 +72560,7 @@ class ResponsesRoutes {
       const selected = providers[provider];
       if (!selected || typeof selected !== "object" || Array.isArray(selected) || typeof selected["base_url"] !== "string")
         return config;
+      const destination = await this.destination(config, provider, context);
       if (transportProvider === "openai") {
         const headers = {};
         const configuredHeaders = selected["http_headers"];
@@ -71960,7 +72585,7 @@ class ResponsesRoutes {
         }
         if (typeof token === "string")
           headers["authorization"] = `Bearer ${token}`;
-        const local = await externalProxy.route(selected["base_url"], headers, webSearch);
+        const local = await externalProxy.route(destination.baseUrl, headers, webSearch);
         const remaining = { ...providers };
         delete remaining[provider];
         return {
@@ -71969,7 +72594,7 @@ class ResponsesRoutes {
           openai_base_url: local
         };
       }
-      const local = await externalProxy.route(selected["base_url"], undefined, webSearch);
+      const local = await externalProxy.route(destination.baseUrl, undefined, webSearch);
       const remapped = { ...providers };
       if (transportProvider !== provider)
         delete remapped[provider];
@@ -71993,14 +72618,7 @@ class ResponsesRoutes {
     } else {
       const created = {
         context,
-        resolve: async () => {
-          const effective = await created.context.readConfig();
-          const configured = configuredBase ?? effective.config["openai_base_url"] ?? process.env["OPENAI_BASE_URL"];
-          if (typeof configured === "string" && configured.length > 0)
-            return configured;
-          const account = await created.context.readAccount();
-          return account.account?.type === "chatgpt" ? "https://chatgpt.com/backend-api/codex" : "https://api.openai.com/v1";
-        }
+        resolve: async () => (await this.destination({ openai_base_url: configuredBase }, "openai", created.context)).baseUrl
       };
       this.contexts.set(key, created);
       route = created;
@@ -72019,6 +72637,47 @@ class ResponsesRoutes {
         }
       };
     return { ...config, openai_base_url: local };
+  }
+  async destination(overrides, provider, context, effective, realtime = false) {
+    const read = async () => effective ??= (await context.readConfig()).config;
+    let base;
+    if (realtime)
+      base = overrides["experimental_realtime_webrtc_call_base_url"] ?? (await read())["experimental_realtime_webrtc_call_base_url"];
+    if (typeof base !== "string" || base.length === 0) {
+      if (provider === "openai") {
+        base = overrides["openai_base_url"] ?? (await read())["openai_base_url"] ?? process.env["OPENAI_BASE_URL"];
+        if (typeof base !== "string" || base.length === 0) {
+          const account = await context.readAccount();
+          base = account.account?.type === "chatgpt" ? "https://chatgpt.com/backend-api/codex" : "https://api.openai.com/v1";
+        }
+      } else {
+        const providers = overrides["model_providers"];
+        const configured = isRecord2(providers) ? providers[provider] : undefined;
+        const inherited = isRecord2(configured) ? undefined : (await read())["model_providers"];
+        const selected = configured ?? (isRecord2(inherited) ? inherited[provider] : undefined);
+        if (!isRecord2(selected) || typeof selected["base_url"] !== "string")
+          throw new Error(`Missing provider route: ${provider}`);
+        base = selected["base_url"];
+      }
+    }
+    if (typeof base !== "string")
+      throw new Error("Missing upstream base URL");
+    const url = new URL(base);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash)
+      throw new Error("Invalid upstream base URL");
+    return { baseUrl: url.href.replace(/\/$/, ""), service: url.pathname.includes("/backend-api") ? "chatgpt" : "api" };
+  }
+  async realtimeStart(params, overrides, provider, context) {
+    if (params["version"] !== "v3" || !isRecord2(params["transport"]) || params["transport"]["type"] !== "webrtc" || params["voice"] != null)
+      return params;
+    const effective = (await context.readConfig()).config;
+    const realtime = isRecord2(overrides["realtime"]) ? overrides["realtime"] : {};
+    const configured = isRecord2(effective["realtime"]) ? effective["realtime"] : {};
+    const voice = overrides["realtime.voice"] ?? realtime["voice"] ?? configured["voice"];
+    if (typeof voice === "string")
+      return { ...params, voice };
+    const destination = await this.destination(overrides, provider, context, effective, true);
+    return { ...params, voice: destination.service === "chatgpt" ? "cove" : "marin" };
   }
   close() {
     this.proxy.close();
@@ -72126,7 +72785,6 @@ class ProviderRouting {
     }
     this.gateways.set(hints.id, {
       id: hints.id,
-      runtimeId: hints.runtimeId ?? hints.id,
       apiType,
       baseUrl,
       headers: { ...request.headers ?? {} },
@@ -72152,42 +72810,6 @@ class ProviderRouting {
   gatewayIdFor(modelId) {
     return this.gatewayFor(modelId)?.id ?? null;
   }
-  runtimeIdForGateway(id) {
-    return this.gateway(id)?.runtimeId ?? null;
-  }
-  runtimeIdFor(modelId) {
-    const gateway = this.gatewayFor(modelId);
-    if (gateway !== null)
-      return gateway.runtimeId ?? null;
-    // A routed selection can outlive the gateway's current model catalog (a model was removed,
-    // renamed, or the catalog is one refresh behind). Every configured gateway shares one runtime
-    // provider, so a routed slug must still resolve to that runtime instead of falling through to
-    // the native provider and making Codex reject the existing thread as provider-pinned.
-    if (typeof modelId !== "string" || (!modelId.startsWith("gateway:") && !modelId.includes("/")))
-      return null;
-    for (const candidate of this.gateways.values())
-      if (candidate.runtimeId)
-        return candidate.runtimeId;
-    return null;
-  }
-  hasRuntime(id) {
-    if (typeof id !== "string" || id.length === 0) return false;
-    for (const gateway of this.gateways.values())
-      if (gateway.runtimeId === id) return true;
-    return false;
-  }
-  routesThroughPeer(gateway) {
-    return gateway !== null && gateway !== undefined && gateway.runtimeId !== gateway.id;
-  }
-  gatewayForRoutedSlug(slug) {
-    if (typeof slug !== "string") return null;
-    const slash = slug.indexOf("/");
-    if (slash <= 0) return null;
-    const gateway = this.gateway(slug.slice(0, slash));
-    if (gateway === null) return null;
-    const model = slug.slice(slash + 1);
-    return gateway.models.some((entry) => entry.id === model) ? gateway.id : null;
-  }
   isGatewayModel(modelId) {
     return this.gatewayFor(modelId) !== null;
   }
@@ -72205,12 +72827,7 @@ class ProviderRouting {
       return decodeURIComponent(modelId.slice("native:".length));
     if (modelId.startsWith("gateway:") || !this.hasGateways)
       return modelId;
-    if (this.hasGateway(provider))
-      return gatewayModelId(provider, modelId);
-    const routed = this.gatewayForRoutedSlug(modelId);
-    if (routed !== null)
-      return gatewayModelId(routed, modelId.slice(modelId.indexOf("/") + 1));
-    return modelId;
+    return this.hasGateway(provider) ? gatewayModelId(provider, modelId) : modelId;
   }
   nativeModel(selection, catalog = this.hasGateways) {
     return !catalog ? this.upstreamModel(selection) : selection.startsWith("gateway:") ? selection : `native:${encodeURIComponent(selection)}`;
@@ -72235,15 +72852,14 @@ class ProviderRouting {
     const gateway = this.gatewayFor(selectionId);
     return !selectionId.startsWith("gateway:") || (gateway?.models.some((model) => gatewayModelId(gateway.id, model.id) === selectionId) ?? false);
   }
-  upstreamModel(selectionId, provider) {
+  upstreamModel(selectionId) {
     if (!selectionId?.startsWith("gateway:"))
       return selectionId;
     const gateway = this.gatewayFor(selectionId);
     const model = gateway?.models.find((model) => gatewayModelId(gateway.id, model.id) === selectionId);
     if (!model)
       throw RequestError.invalidParams({ model: selectionId }, "The selected provider connection or model is unavailable");
-    const routed = provider === undefined ? this.routesThroughPeer(gateway) : provider === gateway.runtimeId;
-    return routed ? `${gateway.id}/${model.id}` : model.id;
+    return model.id;
   }
   disable(request) {
     if (request.providerId !== OPENAI_PROVIDER_ID)
@@ -72300,7 +72916,7 @@ class ProviderRouting {
     return {
       ...config,
       ...gateway.config,
-      model_providers: { ...existing, [gateway.runtimeId ?? gateway.id]: entry }
+      model_providers: { ...existing, [gateway.id]: entry }
     };
   }
   catalog(codexCatalog) {
@@ -72369,13 +72985,8 @@ function readHints(meta) {
     throw RequestError.invalidParams({ webSearch }, '_meta.alwith.webSearch names the search endpoints a gateway serves; only "deepseek" exists');
   const catalogPath = config["model_catalog_json"];
   const catalogEntries = typeof catalogPath === "string" ? readCatalogFile(catalogPath) : new Map;
-  const rawRuntimeId = codex["runtimeId"];
-  if (rawRuntimeId !== undefined && (typeof rawRuntimeId !== "string" || !GATEWAY_ID_PATTERN.test(rawRuntimeId))) {
-    throw RequestError.invalidParams({ runtimeId: rawRuntimeId }, "_meta.codex.runtimeId must match [a-z0-9-]+");
-  }
   return {
     id,
-    runtimeId: typeof rawRuntimeId === "string" ? rawRuntimeId : null,
     models,
     model,
     name,
@@ -72515,7 +73126,7 @@ var package_default = {
   publishConfig: {
     access: "public"
   },
-  version: "0.7.98",
+  version: "0.7.102",
   description: "ACP adapter for Codex with ALwith client extensions",
   main: "dist/index.js",
   bin: {
@@ -72585,11 +73196,11 @@ var package_default = {
     ajv: "^8.20.0",
     "mcp-hello-world": "^1.1.2",
     typescript: "^7.0.2",
-    vitest: "^5.1.1"
+    vitest: "^5.1.2"
   },
   dependencies: {
-    "@agentclientprotocol/sdk": "^2.12.0",
-    "@openai/codex": "^0.172.0",
+    "@agentclientprotocol/sdk": "^2.13.0",
+    "@openai/codex": "^0.174.0",
     "cross-spawn": "^7.0.6",
     diff: "^9.0.0",
     effect: "^4.1.5",
@@ -72919,7 +73530,7 @@ async function isTurnListed(codexClient, threadId, turnId, revertError) {
 }
 
 // src/SessionFork.ts
-import { createHash as createHash10 } from "crypto";
+import { createHash as createHash11 } from "crypto";
 async function forkSession(request, additionalDirectories, dependencies, instructions) {
   await dependencies.refreshSkills(request.cwd, additionalDirectories);
   const lastTurnId = await resolveForkTurnId(request, dependencies);
@@ -72927,6 +73538,7 @@ async function forkSession(request, additionalDirectories, dependencies, instruc
   const response = await dependencies.codexClient.threadFork({
     ...hostThreadOptions(request._meta),
     excludeTurns: true,
+    deferGoalContinuation: true,
     config,
     cwd: request.cwd,
     ...lastTurnId !== undefined && { lastTurnId },
@@ -73021,7 +73633,7 @@ function readAirForkPoint(meta) {
   };
 }
 function fingerprintAgentMessage(text) {
-  return `sha256:${createHash10("sha256").update(text, "utf8").digest("hex")}`;
+  return `sha256:${createHash11("sha256").update(text, "utf8").digest("hex")}`;
 }
 function airForkMessageIdCandidates(messageId) {
   const visibleSegmentSuffix = /:segment:\d+$/;
@@ -73575,42 +74187,6 @@ class CodexAcpClient {
       }
     }
     throw RequestError.internalError({ envVars: [CODEX_API_KEY_ENV_VAR, OPENAI_API_KEY_ENV_VAR] }, `${CODEX_API_KEY_ENV_VAR} or ${OPENAI_API_KEY_ENV_VAR} is not set`);
-  }
-  async getAuthenticationStatus() {
-    const modelProvider = await this.getCurrentModelProvider();
-    if (modelProvider) {
-      return {
-        type: "gateway",
-        name: modelProvider
-      };
-    }
-    const account = (await this.getAccount()).account;
-    if (account === null) {
-      return {
-        type: "unauthenticated"
-      };
-    }
-    switch (account.type) {
-      case "apiKey":
-        return {
-          type: "api-key"
-        };
-      case "chatgpt":
-        return {
-          type: "chat-gpt",
-          email: account.email ?? ""
-        };
-      case "amazonBedrock":
-        return {
-          type: "gateway",
-          name: "amazonBedrock"
-        };
-      case "gcp":
-        return {
-          type: "gateway",
-          name: "gcp"
-        };
-    }
   }
   async getCurrentModelProvider() {
     const sessionModelProvider = this.getModelProvider();
@@ -74419,10 +74995,16 @@ class CodexAcpClient {
       threadId: sessionId,
       status: "active"
     };
-    if (onGoalSet === undefined && onAccepted === undefined) {
-      return await this.codexClient.runGoalSet(params, onTurnStarted);
-    }
-    return await this.codexClient.runGoalSet(params, onTurnStarted, undefined, onGoalSet, onAccepted);
+    const completed = onGoalSet === undefined && onAccepted === undefined ? await this.codexClient.runGoalSet(params, onTurnStarted) : await this.codexClient.runGoalSet(params, onTurnStarted, undefined, onGoalSet, onAccepted);
+    if (completed !== null || this.codexClient.runningTurnId(sessionId) !== undefined)
+      return completed;
+    const { thread } = await this.codexClient.threadRead({ threadId: sessionId });
+    if (thread.status.type !== "idle")
+      return null;
+    return await this.codexClient.runTurn({
+      threadId: sessionId,
+      input: [{ type: "text", text: "Resume pursuing the current goal.", text_elements: [] }]
+    }, onTurnStarted);
   }
   async clearGoal(sessionId) {
     await this.codexClient.runGoalClear({ threadId: sessionId });
@@ -74441,6 +75023,20 @@ class CodexAcpClient {
       this.nativeToolSettings.set(request.sessionId, settings);
     return settings;
   }
+  async realtimeStartParams(sessionId, cwd, params) {
+    if (params["version"] !== "v3" || recordOrNull(params["transport"])?.["type"] !== "webrtc" || params["voice"] != null)
+      return params;
+    const route = await this.sessionRoute({ sessionId });
+    const config = this.providerRouteConfig(this.config, route.gatewayId);
+    return this.responsesRoutes.realtimeStart(params, config, route.gatewayId ?? await this.getResumeModelProvider(), {
+      cwd,
+      readConfig: () => this.codexClient.configRead({ includeLayers: false, cwd }),
+      readAccount: () => this.getAccount()
+    });
+  }
+  providerRouteConfig(overrides, gatewayId) {
+    return this.providerCatalog.active ? this.providerCatalog.routeConfig(Object.fromEntries(Object.entries(overrides).filter((entry) => entry[1] !== undefined)), gatewayId) : mergeGatewayConfig(overrides, this.gatewayConfig);
+  }
   async createSessionConfig(projectPath, additionalDirectories, mcpServers, gatewayId = null, transportProvider = null, catalog = this.providerCatalog.hasGateways, nativeTools) {
     const sessionRoots = [projectPath, ...additionalDirectories];
     const activeProvider = this.gatewayConfig ? {
@@ -74456,7 +75052,7 @@ class CodexAcpClient {
     });
     const overrides = mcpServers.length ? expandConfigTables(this.config, "mcp_servers", "features") : this.config;
     const mergedConfig = {
-      ...disableUnsupportedSkills(forceGitRootTurnDiffPaths(this.providerCatalog.active ? this.providerCatalog.routeConfig(Object.fromEntries(Object.entries(overrides).filter((entry) => entry[1] !== undefined)), gatewayId) : mergeGatewayConfig(overrides, this.gatewayConfig))),
+      ...disableUnsupportedSkills(forceGitRootTurnDiffPaths(this.providerRouteConfig(overrides, gatewayId))),
       ...nativeToolsConfig(nativeTools),
       projects: Object.fromEntries(sessionRoots.map((root) => [root, {
         trust_level: "trusted"
@@ -74523,7 +75119,10 @@ class CodexAcpClient {
     return new Set(configuredMcpServers.flatMap((server) => Object.keys(server)));
   }
   async readWorkspaceConfig(projectPath, additionalDirectories) {
-    const permissionProfiles = await this.fetchPermissionProfiles(projectPath);
+    const [permissionProfiles, modeRequirements] = await Promise.all([
+      this.fetchPermissionProfiles(projectPath),
+      this.readModeRequirements()
+    ]);
     const effectiveConfig = await this.codexClient.configRead({ includeLayers: true, cwd: projectPath });
     const readOption = workspaceOptionReader(effectiveConfig, [projectPath, ...additionalDirectories], expandConfigTables(this.config, "features"));
     const defaultPermissionProfileId = readOption((config) => {
@@ -74535,11 +75134,28 @@ class CodexAcpClient {
     }) ?? null;
     const permissionProfileMetadata = {
       permissionProfiles,
+      modeRequirements,
       defaultPermissionProfileId,
       ...effectiveConfig?.config?.approval_policy != null && { approvalPolicy: effectiveConfig.config.approval_policy },
       ...effectiveConfig?.config?.approvals_reviewer != null && { approvalsReviewer: effectiveConfig.config.approvals_reviewer }
     };
     return { effectiveConfig, readOption, permissionProfileMetadata };
+  }
+  async readModeRequirements() {
+    let requirements;
+    try {
+      requirements = (await this.codexClient.configRequirementsRead())?.requirements;
+    } catch (error) {
+      logger.log("Could not read Codex config requirements", { error: String(error) });
+      return null;
+    }
+    if (!requirements)
+      return null;
+    return {
+      allowedApprovalPolicies: requirements.allowedApprovalPolicies,
+      allowedApprovalsReviewers: requirements.allowedApprovalsReviewers ?? null,
+      allowedSandboxModes: requirements.allowedSandboxModes
+    };
   }
   async fetchPermissionProfiles(projectPath) {
     const profiles = [];
@@ -74556,6 +75172,10 @@ class CodexAcpClient {
   }
   providerStartupConfig() {
     return providerStartupConfig(this.modelProvider, this.config, this.gatewayConfig);
+  }
+  auxiliaryThreadConfig() {
+    const retryFeatures = this.gatewayConfig !== null ? gatewayConnectionRetryFeatures(this.config) : null;
+    return retryFeatures === null ? null : { features: retryFeatures };
   }
   async getResumeModelProvider() {
     return await this.getCurrentModelProvider() ?? "openai";
@@ -74757,36 +75377,24 @@ class CodexAcpClient {
       if (typeof selection === "string")
         this.providerCatalog.upstreamModel(selection);
       const gatewayId = model === null ? null : this.providerCatalog.selectionProvider(model);
-      const modelProvider = typeof selection === "string"
-        ? this.providerCatalog.runtimeIdForGateway(gatewayId) ?? gatewayId ?? await this.getResumeModelProvider()
-        : persisted?.modelProvider ?? this.providerCatalog.runtimeIdForGateway(gatewayId) ?? gatewayId ?? await this.getResumeModelProvider();
       return {
         catalog: true,
-        ...model !== null ? { model: this.providerCatalog.upstreamModel(model, modelProvider) } : {},
+        ...model !== null ? { model: this.providerCatalog.nativeModel(model, true) } : {},
         gatewayId,
-        modelProvider
+        modelProvider: persisted?.modelProvider ?? gatewayId ?? await this.getResumeModelProvider()
       };
     }
     if (typeof selection === "string") {
+      const model = this.providerCatalog.upstreamModel(selection);
       const gatewayId = this.providerCatalog.gatewayIdFor(selection);
-      const modelProvider = this.providerCatalog.runtimeIdForGateway(gatewayId) ?? gatewayId ?? await this.getResumeModelProvider();
-      const model = this.providerCatalog.upstreamModel(selection, modelProvider);
       return {
         model,
         gatewayId,
-        modelProvider
+        modelProvider: gatewayId ?? await this.getResumeModelProvider()
       };
     }
     if (persisted && this.providerCatalog.active) {
       const thread = persisted;
-      if (this.providerCatalog.hasRuntime(thread.modelProvider)) {
-        const gatewayId = this.providerCatalog.gatewayForRoutedSlug(thread.model);
-        return {
-          ...thread.model ? { model: thread.model } : {},
-          gatewayId,
-          modelProvider: thread.modelProvider
-        };
-      }
       if (this.providerCatalog.hasGateway(thread.modelProvider)) {
         return {
           ...thread.model ? { model: thread.model } : {},
@@ -75154,10 +75762,25 @@ function mergeGatewayConfig(config, gatewayConfig) {
       newConfig["model_providers"] = { ...newConfig["model_providers"] };
     }
     newConfig["model_providers"][gatewayConfig.modelProvider] = gatewayConfig.config;
-    return newConfig;
+    return boundGatewayConnectionRetries(newConfig);
   } else {
     return config;
   }
+}
+var UNBOUNDED_CONNECTION_RETRIES_FEATURE = "unbounded_connection_retries";
+function gatewayConnectionRetryFeatures(config) {
+  const features = isJsonObject4(config["features"]) ? config["features"] : {};
+  if (UNBOUNDED_CONNECTION_RETRIES_FEATURE in features || `features.${UNBOUNDED_CONNECTION_RETRIES_FEATURE}` in config) {
+    return null;
+  }
+  return { [UNBOUNDED_CONNECTION_RETRIES_FEATURE]: false };
+}
+function boundGatewayConnectionRetries(config) {
+  const retryFeatures = gatewayConnectionRetryFeatures(config);
+  if (retryFeatures === null)
+    return config;
+  const features = isJsonObject4(config["features"]) ? config["features"] : {};
+  return { ...config, features: { ...features, ...retryFeatures } };
 }
 function providerStartupConfig(modelProvider, config, gatewayConfig) {
   const configuredProvider = typeof config["model_provider"] === "string" ? config["model_provider"] : null;
@@ -77250,13 +77873,441 @@ function invalidSessionReadCursor() {
 function sessionAlreadyOpenRequestError(sessionId) {
   return RequestError.invalidRequest({ reason: SESSION_ALREADY_OPEN_REASON, sessionId }, `Session ${sessionId} is already open or being read on this connection.`);
 }
+// src/AcpExtensions.ts
+var LEGACY_SET_SESSION_MODEL_METHOD = "session/set_model";
+var SESSION_STEERING_METHOD = "_session/steering";
+var PROVIDERS_MODELS_METHOD = "_providers/models";
+function isExtMethodRequest(request) {
+  return request.method === LEGACY_SET_SESSION_MODEL_METHOD || request.method === GOAL_CONTROL_METHOD || request.method === LEGACY_GOAL_CONTROL_METHOD || request.method === SESSION_STEERING_METHOD || request.method === SESSION_READ_METHOD || request.method === ASYNC_TASK_STOP_METHOD || request.method === SESSION_REWIND_METHOD;
+}
+
+// src/KnownModels.ts
+function knownModelsResponse(codexModels, candidates) {
+  const entries = new Map;
+  const records = codexModels.map((model) => {
+    let known = entries.get(model.model);
+    if (known === undefined) {
+      known = { id: model.model, name: formatModelDisplayName(model.displayName) };
+      entries.set(model.model, known);
+    }
+    return { names: [model.id, model.model], known };
+  });
+  return {
+    knownModels: [...entries.values()],
+    knownCandidates: distinct(candidates.flatMap((candidate) => {
+      const known = knownModelOf(candidate, records);
+      return known === null ? [] : [{ id: candidate, knownId: known.id }];
+    }))
+  };
+}
+function knownModelOf(name, records) {
+  const normalized = normalizeModelId(name);
+  const record = records.find((each) => each.names.includes(name)) ?? records.find((each) => each.names.some((other) => normalizeModelId(other) === normalized));
+  return record?.known ?? null;
+}
+function distinct(models) {
+  const ids = new Set;
+  return models.filter((model) => {
+    if (ids.has(model.id))
+      return false;
+    ids.add(model.id);
+    return true;
+  });
+}
+
+// src/tool-calls/reporters/PlanReviewReporter.ts
+var IMPLEMENT_PLAN_OPTION_ID = "implement_plan";
+var REVISE_PLAN_OPTION_ID = "revise_plan";
+
+class PlanReviewReporter {
+  static permissionRequest(sessionId, plan, renderer) {
+    return {
+      sessionId,
+      toolCall: renderer.renderPermissionToolCall({
+        toolCallId: planReviewToolCallId(plan),
+        title: "Implement this plan?",
+        kind: "switch_mode",
+        status: "pending",
+        input: { plan: plan.text }
+      }),
+      options: [
+        { optionId: IMPLEMENT_PLAN_OPTION_ID, name: "Yes, implement this plan", kind: "allow_once" },
+        {
+          optionId: REVISE_PLAN_OPTION_ID,
+          name: "No, and tell Codex what to do differently",
+          kind: "reject_once"
+        }
+      ]
+    };
+  }
+  static approved(response) {
+    return response.outcome.outcome === "selected" && response.outcome.optionId === IMPLEMENT_PLAN_OPTION_ID;
+  }
+  static decided(plan, approved) {
+    return {
+      toolCallId: planReviewToolCallId(plan),
+      report: "update",
+      status: "completed",
+      opaqueResult: approved ? "User approved the plan." : "User kept the session in plan mode."
+    };
+  }
+}
+function planReviewToolCallId(plan) {
+  return `plan-review:${plan.itemId}`;
+}
+
+// src/FastModeConfig.ts
+var FAST_MODE_CONFIG_ID = "fast-mode";
+var FAST_MODE_CATEGORY = "speed";
+var FAST_MODE_ON = "on";
+var FAST_MODE_OFF = "off";
+var FAST_MODE_DESCRIPTION = "1.5x speed, increased usage";
+function modelSupportsFast(model) {
+  return model?.additionalSpeedTiers?.includes("fast") ?? false;
+}
+function serviceTierEnablesFast(serviceTier) {
+  return serviceTier === "fast" || serviceTier === "priority";
+}
+function resolveFastServiceTier(fastModeEnabled, currentModelSupportsFast) {
+  return fastModeEnabled && currentModelSupportsFast ? "fast" : null;
+}
+function clientSupportsBooleanConfigOptions(clientCapabilities) {
+  return clientCapabilities?.session?.configOptions?.boolean != null;
+}
+function createFastModeConfigOption(fastModeEnabled, useBooleanConfigOption = false) {
+  if (useBooleanConfigOption) {
+    return {
+      id: FAST_MODE_CONFIG_ID,
+      name: "Fast mode",
+      description: FAST_MODE_DESCRIPTION,
+      category: FAST_MODE_CATEGORY,
+      type: "boolean",
+      currentValue: fastModeEnabled
+    };
+  }
+  return {
+    id: FAST_MODE_CONFIG_ID,
+    name: "Fast mode",
+    description: FAST_MODE_DESCRIPTION,
+    category: FAST_MODE_CATEGORY,
+    type: "select",
+    currentValue: fastModeEnabled ? FAST_MODE_ON : FAST_MODE_OFF,
+    options: [
+      {
+        value: FAST_MODE_OFF,
+        name: "Off",
+        description: "Default speed, normal usage"
+      },
+      {
+        value: FAST_MODE_ON,
+        name: "On",
+        description: FAST_MODE_DESCRIPTION
+      }
+    ]
+  };
+}
+
+// src/SteerLanding.ts
+class SteerLanding {
+  sessionId;
+  turnId;
+  prompt;
+  result;
+  hasLanded = false;
+  resolve = () => {};
+  constructor(sessionId, turnId, prompt) {
+    this.sessionId = sessionId;
+    this.turnId = turnId;
+    this.prompt = prompt;
+    this.result = new Promise((resolve) => {
+      this.resolve = resolve;
+    });
+  }
+  inserted() {
+    this.hasLanded = true;
+    this.resolve({ kind: "inserted" });
+  }
+  ended(cancelled) {
+    this.resolve({ kind: "ended", cancelled });
+  }
+}
+
+// src/JBUtils.ts
+function isJetBrains2026_1Client(clientInfo) {
+  if (!clientInfo) {
+    return false;
+  }
+  const platform = clientInfo._meta?.["platform"];
+  const isIntelliJPlatform = platform === "intellij";
+  const isJetBrainsClient = clientInfo.name.startsWith("JetBrains");
+  return (isIntelliJPlatform || isJetBrainsClient) && clientInfo.version.startsWith("2026.1");
+}
+
+// src/SessionReadSnapshot.ts
+import { createHash as createHash12 } from "crypto";
+var PREFIX2 = "read:v2:";
+var fingerprint = string2().regex(/^[A-Za-z0-9_-]{43}$/);
+var cursorSchema = object({
+  scope: fingerprint,
+  sessions: record(fingerprint, object({ count: number2().int().nonnegative(), history: fingerprint, metadata: fingerprint }))
+});
+
+class SessionReadSnapshot {
+  sessionId;
+  collect;
+  storage = new SessionReadStorageObservation;
+  previous;
+  streams = new Map;
+  historyOrder = createHash12("sha256");
+  outgoing = [];
+  scope = "";
+  constructor(sessionId, cursorId, collect = true) {
+    this.sessionId = sessionId;
+    this.collect = collect;
+    this.previous = cursorId === undefined ? null : decodeCursor(cursorId);
+  }
+  bindScope(options) {
+    this.scope = hash2(canonicalJson(options));
+    if (this.previous !== null && this.previous.scope !== this.scope)
+      throw invalidSessionReadCursor();
+  }
+  capture = (frame, send) => {
+    let stream = this.streams.get(frame.sessionId);
+    if (!stream) {
+      const key = hash2(frame.sessionId);
+      const saved2 = this.previous?.sessions[key];
+      stream = {
+        key,
+        saved: saved2,
+        count: 0,
+        history: createHash12("sha256"),
+        metadata: createHash12("sha256"),
+        ended: false,
+        prefixMatches: saved2 === undefined || saved2.count === 0 && saved2.history === hash2("")
+      };
+      this.streams.set(frame.sessionId, stream);
+    }
+    const { saved } = stream;
+    if (stream.ended && frame.sessionId === this.sessionId && frame.update.sessionUpdate === "session_info_update") {
+      if (this.collect)
+        this.outgoing.push({ frame, send });
+      return Promise.resolve();
+    }
+    const boundary = frame.update.sessionUpdate === "replay_complete";
+    if (boundary) {
+      stream.ended = true;
+    } else {
+      const json = canonicalJson(frame) + `
+`;
+      if (stream.ended)
+        stream.metadata.update(json);
+      else {
+        this.historyOrder.update(json);
+        stream.history.update(json);
+        stream.count++;
+        if (stream.count === saved?.count)
+          stream.prefixMatches = stream.history.copy().digest("base64url") === saved.history;
+      }
+    }
+    const inSuffix = saved === undefined || !stream.ended && stream.count > saved.count;
+    const neededBoundary = boundary && (frame.sessionId === this.sessionId || stream.count > (saved?.count ?? 0));
+    if (this.collect && (inSuffix || neededBoundary)) {
+      this.outgoing.push({ frame, send });
+    }
+    return Promise.resolve();
+  };
+  checkpoint() {
+    const sessions = {};
+    for (const stream of this.streams.values()) {
+      const history = stream.history.digest("base64url");
+      const metadata = stream.metadata.digest("base64url");
+      if (!stream.prefixMatches || stream.saved && stream.saved.metadata !== metadata)
+        throw invalidSessionReadCursor();
+      sessions[stream.key] = { count: stream.count, history, metadata };
+    }
+    if (this.previous && Object.keys(this.previous.sessions).some((key) => !Object.hasOwn(sessions, key))) {
+      throw invalidSessionReadCursor();
+    }
+    return { cursorId: encodeCursor({ scope: this.scope, sessions }), historyOrder: this.historyOrder.digest("base64url") };
+  }
+  async publish(next, assertOpen) {
+    const update = next ? { sessionUpdate: "cursor_update", ...next, capabilities: { read: {} } } : null;
+    let announced = false;
+    for (const { frame, send } of this.outgoing) {
+      assertOpen();
+      if (update && frame.sessionId === this.sessionId && frame.update.sessionUpdate === "replay_complete") {
+        await send({ sessionId: this.sessionId, update });
+        announced = true;
+        assertOpen();
+      }
+      await send(frame);
+    }
+    const first = this.outgoing[0];
+    if (update && !announced && first) {
+      assertOpen();
+      await first.send({ sessionId: this.sessionId, update });
+    }
+    assertOpen();
+  }
+}
+
+class SessionReadStorageObservation {
+  newestPage = null;
+  lastEntry;
+  stable = true;
+  observeNewestPage = (page) => {
+    this.newestPage = page;
+  };
+  async* observe(entries) {
+    for await (const page of entries) {
+      this.lastEntry = page.at(-1) ?? this.lastEntry;
+      this.stable &&= !page.some(({ item }) => item.type === "subAgentActivity" || item.type === "collabAgentToolCall" || ("status" in item) && item.status === "inProgress");
+      yield page;
+    }
+  }
+  scannedNewestPage() {
+    const newest = this.newestPage?.data[0];
+    return this.stable && newest && this.lastEntry && canonicalJson(newest) === canonicalJson(this.lastEntry) ? this.newestPage : null;
+  }
+}
+function sessionReadStorageMetadata(thread) {
+  return thread.historyMode === "paginated" && thread.parentThreadId === null && !thread.ephemeral ? hash2(canonicalJson(thread)) : null;
+}
+function sessionReadStorageTip(items) {
+  return items.data.length === 1 && items.backwardsCursor != null ? hash2(canonicalJson(items)) : null;
+}
+function decodeCursor(cursorId) {
+  if (cursorId.startsWith(PREFIX2)) {
+    try {
+      const [, encoded] = cursorId.slice(PREFIX2.length).split(".");
+      if (encoded) {
+        const cursor = cursorSchema.parse(JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")));
+        if (encodeCursor(cursor) === cursorId)
+          return cursor;
+      }
+    } catch {}
+  }
+  throw invalidSessionReadCursor();
+}
+function encodeCursor(cursor) {
+  const json = canonicalJson(cursor);
+  return PREFIX2 + hash2(json) + "." + Buffer.from(json).toString("base64url");
+}
+function hash2(value) {
+  return createHash12("sha256").update(value).digest("base64url");
+}
+function canonicalJson(value) {
+  return JSON.stringify(value, (_key, member) => {
+    if (member === null || typeof member !== "object" || Array.isArray(member))
+      return member;
+    return Object.fromEntries(Object.entries(member).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+  });
+}
+
+// src/subagents/AcpSubagents.ts
+function subagentProtocol(capabilities, version = 1) {
+  if (version === 2)
+    return "standard";
+  const subagents = capabilities?.subagents;
+  const standard = typeof subagents === "object" && subagents !== null && !Array.isArray(subagents);
+  const air = isAirClient(capabilities);
+  if (clientSupportsAirCapability(capabilities, AIR_NATIVE_SUBAGENT_SESSIONS_KEY) || version === 1 && air && standard)
+    return "air";
+  if (air)
+    return "hidden";
+  return standard ? "standard" : "hidden";
+}
+
+// src/subagents/SubagentAssociations.ts
+class SubagentAssociations {
+  associations = new Map;
+  childThreads = new Set;
+  interactionSequences = new Map;
+  sessionId(rootSessionId, threadId) {
+    return `${encodeURIComponent(rootSessionId)}:subagent:${encodeURIComponent(threadId)}`;
+  }
+  register(rootSessionId, parentSessionId, threadId) {
+    const sessionId = this.sessionId(rootSessionId, threadId);
+    if (threadId === rootSessionId || sessionId === parentSessionId) {
+      throw RequestError.internalError(undefined, "A subagent cannot own itself");
+    }
+    if (parentSessionId !== rootSessionId && this.associations.get(parentSessionId)?.rootSessionId !== rootSessionId) {
+      throw RequestError.internalError(undefined, "A subagent's immediate parent must be known first");
+    }
+    const previous = this.associations.get(sessionId);
+    if (previous) {
+      if (previous.parentSessionId !== parentSessionId) {
+        throw RequestError.internalError(undefined, "A subagent association cannot change parents");
+      }
+      return previous;
+    }
+    const association = { rootSessionId, parentSessionId, threadId, sessionId };
+    this.associations.set(sessionId, association);
+    this.childThreads.add(threadId);
+    return association;
+  }
+  isRestricted(sessionId) {
+    return this.associations.has(sessionId) || this.childThreads.has(sessionId);
+  }
+  nextToolCallId(sessionId, serverName) {
+    const sequence = (this.interactionSequences.get(sessionId) ?? 0) + 1;
+    this.interactionSequences.set(sessionId, sequence);
+    return `${sessionId}:elicitation:${encodeURIComponent(serverName)}:${sequence}`;
+  }
+  get(sessionId) {
+    return this.associations.get(sessionId);
+  }
+  forRoot(rootSessionId) {
+    return [...this.associations.values()].filter((child) => child.rootSessionId === rootSessionId);
+  }
+}
+
+// src/subagents/SubagentInteractionHandlers.ts
+class SubagentInteractionHandlers {
+  context;
+  approvals;
+  elicitations;
+  constructor(connection, rootSessionId, capabilities, renderer) {
+    this.context = new PermissionLifecycleContext({ sessionId: rootSessionId }).beginPrompt();
+    this.approvals = new CodexApprovalHandler(connection, this.context, undefined, renderer);
+    this.elicitations = new CodexElicitationHandler(connection, this.context, capabilities, undefined, renderer);
+  }
+  async observe(event, sessionId) {
+    const scoped = { ...event, params: { ...event.params, threadId: sessionId } };
+    this.context.handleNotification(scoped);
+  }
+}
+
+// src/CodexHookTrust.ts
+var CODEX_HOOKS_LIST_METHOD = "_codex/hooks/list";
+var CODEX_HOOKS_TRUST_METHOD = "_codex/hooks/trust";
+async function listCodexHooks(client, cwd) {
+  const [entry] = (await client.hooksList({ cwds: [cwd] })).data;
+  if (entry === undefined)
+    throw new Error("Codex could not list hooks for the requested directory");
+  return { ...entry, hooks: entry.hooks.filter((hook) => hook.source === "sessionFlags") };
+}
+async function trustCodexHooks(client, cwd, requested) {
+  const isListed = (hooks, request) => hooks.find((hook) => hook.key === request.key && hook.currentHash === request.currentHash);
+  const current = (await listCodexHooks(client, cwd)).hooks;
+  const edits = requested.map((request) => {
+    const hook = isListed(current, request);
+    if (hook === undefined)
+      throw new Error("A Codex hook changed before trust was recorded");
+    return hook;
+  }).filter((hook) => hook.trustStatus !== "trusted").map((hook) => ({
+    keyPath: `hooks.state.${JSON.stringify(hook.key)}.trusted_hash`,
+    value: hook.currentHash,
+    mergeStrategy: "replace"
+  }));
+  if (edits.length > 0) {
+    await client.configBatchWrite({ edits, reloadUserConfig: true });
+  }
+  const verified = (await listCodexHooks(client, cwd)).hooks;
+  return requested.every((request) => isListed(verified, request)?.trustStatus === "trusted");
+}
 
 // src/AuthStatusMeta.ts
-var AUTH_STATUS_UPDATE_METHOD = "_auth/status_update";
-var AUTH_STATUS_META_KEY = "authStatus";
-function authStatusCapability() {
-  return {};
-}
 function toAcpAuthStatus(identity, read) {
   if (identity.kind === "none") {
     return { state: read.requiresOpenaiAuth ? "unauthenticated" : "not_required" };
@@ -77427,413 +78478,9 @@ function accountFromUpdated(notification, previous) {
       return previous;
   }
 }
-function sameAuthStatus(previous, next) {
-  if (!previous) {
-    return false;
-  }
-  return previous.kind === next.kind && previous.label === next.label && previous.detail === next.detail && previous.account?.email === next.account?.email && previous.account?.organization === next.account?.organization && previous.account?.plan === next.account?.plan && JSON.stringify(previous.vendor) === JSON.stringify(next.vendor);
-}
-// src/AcpExtensions.ts
-var LEGACY_SET_SESSION_MODEL_METHOD = "session/set_model";
-var SESSION_STEERING_METHOD = "_session/steering";
-function isExtMethodRequest(request) {
-  return request.method === "authentication/status" || request.method === "authentication/logout" || request.method === LEGACY_SET_SESSION_MODEL_METHOD || request.method === GOAL_CONTROL_METHOD || request.method === LEGACY_GOAL_CONTROL_METHOD || request.method === SESSION_STEERING_METHOD || request.method === SESSION_READ_METHOD || request.method === ASYNC_TASK_STOP_METHOD || request.method === SESSION_REWIND_METHOD;
-}
-
-// src/tool-calls/reporters/PlanReviewReporter.ts
-var IMPLEMENT_PLAN_OPTION_ID = "implement_plan";
-var REVISE_PLAN_OPTION_ID = "revise_plan";
-
-class PlanReviewReporter {
-  static permissionRequest(sessionId, plan, renderer) {
-    return {
-      sessionId,
-      toolCall: renderer.renderPermissionToolCall({
-        toolCallId: planReviewToolCallId(plan),
-        title: "Implement this plan?",
-        kind: "switch_mode",
-        status: "pending",
-        input: { plan: plan.text }
-      }),
-      options: [
-        { optionId: IMPLEMENT_PLAN_OPTION_ID, name: "Yes, implement this plan", kind: "allow_once" },
-        {
-          optionId: REVISE_PLAN_OPTION_ID,
-          name: "No, and tell Codex what to do differently",
-          kind: "reject_once"
-        }
-      ]
-    };
-  }
-  static approved(response) {
-    return response.outcome.outcome === "selected" && response.outcome.optionId === IMPLEMENT_PLAN_OPTION_ID;
-  }
-  static decided(plan, approved) {
-    return {
-      toolCallId: planReviewToolCallId(plan),
-      report: "update",
-      status: "completed",
-      opaqueResult: approved ? "User approved the plan." : "User kept the session in plan mode."
-    };
-  }
-}
-function planReviewToolCallId(plan) {
-  return `plan-review:${plan.itemId}`;
-}
-
-// src/FastModeConfig.ts
-var FAST_MODE_CONFIG_ID = "fast-mode";
-var FAST_MODE_CATEGORY = "speed";
-var FAST_MODE_ON = "on";
-var FAST_MODE_OFF = "off";
-var FAST_MODE_DESCRIPTION = "1.5x speed, increased usage";
-function modelSupportsFast(model) {
-  return model?.additionalSpeedTiers?.includes("fast") ?? false;
-}
-function serviceTierEnablesFast(serviceTier) {
-  return serviceTier === "fast" || serviceTier === "priority";
-}
-function resolveFastServiceTier(fastModeEnabled, currentModelSupportsFast) {
-  return fastModeEnabled && currentModelSupportsFast ? "fast" : null;
-}
-function clientSupportsBooleanConfigOptions(clientCapabilities) {
-  return clientCapabilities?.session?.configOptions?.boolean != null;
-}
-function createFastModeConfigOption(fastModeEnabled, useBooleanConfigOption = false) {
-  if (useBooleanConfigOption) {
-    return {
-      id: FAST_MODE_CONFIG_ID,
-      name: "Fast mode",
-      description: FAST_MODE_DESCRIPTION,
-      category: FAST_MODE_CATEGORY,
-      type: "boolean",
-      currentValue: fastModeEnabled
-    };
-  }
-  return {
-    id: FAST_MODE_CONFIG_ID,
-    name: "Fast mode",
-    description: FAST_MODE_DESCRIPTION,
-    category: FAST_MODE_CATEGORY,
-    type: "select",
-    currentValue: fastModeEnabled ? FAST_MODE_ON : FAST_MODE_OFF,
-    options: [
-      {
-        value: FAST_MODE_OFF,
-        name: "Off",
-        description: "Default speed, normal usage"
-      },
-      {
-        value: FAST_MODE_ON,
-        name: "On",
-        description: FAST_MODE_DESCRIPTION
-      }
-    ]
-  };
-}
-
-// src/SteerLanding.ts
-class SteerLanding {
-  sessionId;
-  turnId;
-  prompt;
-  result;
-  hasLanded = false;
-  resolve = () => {};
-  constructor(sessionId, turnId, prompt) {
-    this.sessionId = sessionId;
-    this.turnId = turnId;
-    this.prompt = prompt;
-    this.result = new Promise((resolve) => {
-      this.resolve = resolve;
-    });
-  }
-  inserted() {
-    this.hasLanded = true;
-    this.resolve({ kind: "inserted" });
-  }
-  ended(cancelled) {
-    this.resolve({ kind: "ended", cancelled });
-  }
-}
-
-// src/JBUtils.ts
-function isJetBrains2026_1Client(clientInfo) {
-  if (!clientInfo) {
-    return false;
-  }
-  const platform = clientInfo._meta?.["platform"];
-  const isIntelliJPlatform = platform === "intellij";
-  const isJetBrainsClient = clientInfo.name.startsWith("JetBrains");
-  return (isIntelliJPlatform || isJetBrainsClient) && clientInfo.version.startsWith("2026.1");
-}
-
-// src/SessionReadSnapshot.ts
-import { createHash as createHash11 } from "crypto";
-var PREFIX2 = "read:v2:";
-var fingerprint = string2().regex(/^[A-Za-z0-9_-]{43}$/);
-var cursorSchema = object({
-  scope: fingerprint,
-  sessions: record(fingerprint, object({ count: number2().int().nonnegative(), history: fingerprint, metadata: fingerprint }))
-});
-
-class SessionReadSnapshot {
-  sessionId;
-  collect;
-  storage = new SessionReadStorageObservation;
-  previous;
-  streams = new Map;
-  historyOrder = createHash11("sha256");
-  outgoing = [];
-  scope = "";
-  constructor(sessionId, cursorId, collect = true) {
-    this.sessionId = sessionId;
-    this.collect = collect;
-    this.previous = cursorId === undefined ? null : decodeCursor(cursorId);
-  }
-  bindScope(options) {
-    this.scope = hash2(canonicalJson(options));
-    if (this.previous !== null && this.previous.scope !== this.scope)
-      throw invalidSessionReadCursor();
-  }
-  capture = (frame, send) => {
-    let stream = this.streams.get(frame.sessionId);
-    if (!stream) {
-      const key = hash2(frame.sessionId);
-      const saved2 = this.previous?.sessions[key];
-      stream = {
-        key,
-        saved: saved2,
-        count: 0,
-        history: createHash11("sha256"),
-        metadata: createHash11("sha256"),
-        ended: false,
-        prefixMatches: saved2 === undefined || saved2.count === 0 && saved2.history === hash2("")
-      };
-      this.streams.set(frame.sessionId, stream);
-    }
-    const { saved } = stream;
-    if (stream.ended && frame.sessionId === this.sessionId && frame.update.sessionUpdate === "session_info_update") {
-      if (this.collect)
-        this.outgoing.push({ frame, send });
-      return Promise.resolve();
-    }
-    const boundary = frame.update.sessionUpdate === "replay_complete";
-    if (boundary) {
-      stream.ended = true;
-    } else {
-      const json = canonicalJson(frame) + `
-`;
-      if (stream.ended)
-        stream.metadata.update(json);
-      else {
-        this.historyOrder.update(json);
-        stream.history.update(json);
-        stream.count++;
-        if (stream.count === saved?.count)
-          stream.prefixMatches = stream.history.copy().digest("base64url") === saved.history;
-      }
-    }
-    const inSuffix = saved === undefined || !stream.ended && stream.count > saved.count;
-    const neededBoundary = boundary && (frame.sessionId === this.sessionId || stream.count > (saved?.count ?? 0));
-    if (this.collect && (inSuffix || neededBoundary)) {
-      this.outgoing.push({ frame, send });
-    }
-    return Promise.resolve();
-  };
-  checkpoint() {
-    const sessions = {};
-    for (const stream of this.streams.values()) {
-      const history = stream.history.digest("base64url");
-      const metadata = stream.metadata.digest("base64url");
-      if (!stream.prefixMatches || stream.saved && stream.saved.metadata !== metadata)
-        throw invalidSessionReadCursor();
-      sessions[stream.key] = { count: stream.count, history, metadata };
-    }
-    if (this.previous && Object.keys(this.previous.sessions).some((key) => !Object.hasOwn(sessions, key))) {
-      throw invalidSessionReadCursor();
-    }
-    return { cursorId: encodeCursor({ scope: this.scope, sessions }), historyOrder: this.historyOrder.digest("base64url") };
-  }
-  async publish(next, assertOpen) {
-    const update = next ? { sessionUpdate: "cursor_update", ...next, capabilities: { read: {} } } : null;
-    let announced = false;
-    for (const { frame, send } of this.outgoing) {
-      assertOpen();
-      if (update && frame.sessionId === this.sessionId && frame.update.sessionUpdate === "replay_complete") {
-        await send({ sessionId: this.sessionId, update });
-        announced = true;
-        assertOpen();
-      }
-      await send(frame);
-    }
-    const first = this.outgoing[0];
-    if (update && !announced && first) {
-      assertOpen();
-      await first.send({ sessionId: this.sessionId, update });
-    }
-    assertOpen();
-  }
-}
-
-class SessionReadStorageObservation {
-  newestPage = null;
-  lastEntry;
-  stable = true;
-  observeNewestPage = (page) => {
-    this.newestPage = page;
-  };
-  async* observe(entries) {
-    for await (const page of entries) {
-      this.lastEntry = page.at(-1) ?? this.lastEntry;
-      this.stable &&= !page.some(({ item }) => item.type === "subAgentActivity" || item.type === "collabAgentToolCall" || ("status" in item) && item.status === "inProgress");
-      yield page;
-    }
-  }
-  scannedNewestPage() {
-    const newest = this.newestPage?.data[0];
-    return this.stable && newest && this.lastEntry && canonicalJson(newest) === canonicalJson(this.lastEntry) ? this.newestPage : null;
-  }
-}
-function sessionReadStorageMetadata(thread) {
-  return thread.historyMode === "paginated" && thread.parentThreadId === null && !thread.ephemeral ? hash2(canonicalJson(thread)) : null;
-}
-function sessionReadStorageTip(items) {
-  return items.data.length === 1 && items.backwardsCursor != null ? hash2(canonicalJson(items)) : null;
-}
-function decodeCursor(cursorId) {
-  if (cursorId.startsWith(PREFIX2)) {
-    try {
-      const [, encoded] = cursorId.slice(PREFIX2.length).split(".");
-      if (encoded) {
-        const cursor = cursorSchema.parse(JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")));
-        if (encodeCursor(cursor) === cursorId)
-          return cursor;
-      }
-    } catch {}
-  }
-  throw invalidSessionReadCursor();
-}
-function encodeCursor(cursor) {
-  const json = canonicalJson(cursor);
-  return PREFIX2 + hash2(json) + "." + Buffer.from(json).toString("base64url");
-}
-function hash2(value) {
-  return createHash11("sha256").update(value).digest("base64url");
-}
-function canonicalJson(value) {
-  return JSON.stringify(value, (_key, member) => {
-    if (member === null || typeof member !== "object" || Array.isArray(member))
-      return member;
-    return Object.fromEntries(Object.entries(member).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
-  });
-}
-
-// src/subagents/AcpSubagents.ts
-function subagentProtocol(capabilities, version = 1) {
-  if (version === 2)
-    return "standard";
-  const subagents = capabilities?.subagents;
-  const standard = typeof subagents === "object" && subagents !== null && !Array.isArray(subagents);
-  const air = isAirClient(capabilities);
-  if (clientSupportsAirCapability(capabilities, AIR_NATIVE_SUBAGENT_SESSIONS_KEY) || version === 1 && air && standard)
-    return "air";
-  if (air)
-    return "hidden";
-  return standard ? "standard" : "hidden";
-}
-
-// src/subagents/SubagentAssociations.ts
-class SubagentAssociations {
-  associations = new Map;
-  childThreads = new Set;
-  interactionSequences = new Map;
-  sessionId(rootSessionId, threadId) {
-    return `${encodeURIComponent(rootSessionId)}:subagent:${encodeURIComponent(threadId)}`;
-  }
-  register(rootSessionId, parentSessionId, threadId) {
-    const sessionId = this.sessionId(rootSessionId, threadId);
-    if (threadId === rootSessionId || sessionId === parentSessionId) {
-      throw RequestError.internalError(undefined, "A subagent cannot own itself");
-    }
-    if (parentSessionId !== rootSessionId && this.associations.get(parentSessionId)?.rootSessionId !== rootSessionId) {
-      throw RequestError.internalError(undefined, "A subagent's immediate parent must be known first");
-    }
-    const previous = this.associations.get(sessionId);
-    if (previous) {
-      if (previous.parentSessionId !== parentSessionId) {
-        throw RequestError.internalError(undefined, "A subagent association cannot change parents");
-      }
-      return previous;
-    }
-    const association = { rootSessionId, parentSessionId, threadId, sessionId };
-    this.associations.set(sessionId, association);
-    this.childThreads.add(threadId);
-    return association;
-  }
-  isRestricted(sessionId) {
-    return this.associations.has(sessionId) || this.childThreads.has(sessionId);
-  }
-  nextToolCallId(sessionId, serverName) {
-    const sequence = (this.interactionSequences.get(sessionId) ?? 0) + 1;
-    this.interactionSequences.set(sessionId, sequence);
-    return `${sessionId}:elicitation:${encodeURIComponent(serverName)}:${sequence}`;
-  }
-  get(sessionId) {
-    return this.associations.get(sessionId);
-  }
-  forRoot(rootSessionId) {
-    return [...this.associations.values()].filter((child) => child.rootSessionId === rootSessionId);
-  }
-}
-
-// src/subagents/SubagentInteractionHandlers.ts
-class SubagentInteractionHandlers {
-  context;
-  approvals;
-  elicitations;
-  constructor(connection, rootSessionId, capabilities, renderer) {
-    this.context = new PermissionLifecycleContext({ sessionId: rootSessionId }).beginPrompt();
-    this.approvals = new CodexApprovalHandler(connection, this.context, undefined, renderer);
-    this.elicitations = new CodexElicitationHandler(connection, this.context, capabilities, undefined, renderer);
-  }
-  async observe(event, sessionId) {
-    const scoped = { ...event, params: { ...event.params, threadId: sessionId } };
-    this.context.handleNotification(scoped);
-  }
-}
-
-// src/CodexHookTrust.ts
-var CODEX_HOOKS_LIST_METHOD = "_codex/hooks/list";
-var CODEX_HOOKS_TRUST_METHOD = "_codex/hooks/trust";
-async function listCodexHooks(client, cwd) {
-  const [entry] = (await client.hooksList({ cwds: [cwd] })).data;
-  if (entry === undefined)
-    throw new Error("Codex could not list hooks for the requested directory");
-  return { ...entry, hooks: entry.hooks.filter((hook) => hook.source === "sessionFlags") };
-}
-async function trustCodexHooks(client, cwd, requested) {
-  const isListed = (hooks, request) => hooks.find((hook) => hook.key === request.key && hook.currentHash === request.currentHash);
-  const current = (await listCodexHooks(client, cwd)).hooks;
-  const edits = requested.map((request) => {
-    const hook = isListed(current, request);
-    if (hook === undefined)
-      throw new Error("A Codex hook changed before trust was recorded");
-    return hook;
-  }).filter((hook) => hook.trustStatus !== "trusted").map((hook) => ({
-    keyPath: `hooks.state.${JSON.stringify(hook.key)}.trusted_hash`,
-    value: hook.currentHash,
-    mergeStrategy: "replace"
-  }));
-  if (edits.length > 0) {
-    await client.configBatchWrite({ edits, reloadUserConfig: true });
-  }
-  const verified = (await listCodexHooks(client, cwd)).hooks;
-  return requested.every((request) => isListed(verified, request)?.trustStatus === "trusted");
-}
 
 // src/CodexAcpServer.ts
-import { randomUUID as randomUUID5 } from "crypto";
+import { randomUUID as randomUUID6 } from "crypto";
 
 // src/TitleGenerator.ts
 var TITLE_MODEL = "gpt-5.6-luna";
@@ -77855,17 +78502,19 @@ class TitleGenerator {
   getSessionTitleSource;
   publishFallback;
   serializeTitleWrite;
+  getThreadConfig;
   generated = false;
   droppedForExplicitTitle = false;
   inFlight = null;
   renameEchoResolve = null;
-  constructor(client, mainThreadId, cwd, getSessionTitleSource, publishFallback, serializeTitleWrite = runTitleWriteNow) {
+  constructor(client, mainThreadId, cwd, getSessionTitleSource, publishFallback, serializeTitleWrite = runTitleWriteNow, getThreadConfig = () => null) {
     this.client = client;
     this.mainThreadId = mainThreadId;
     this.cwd = cwd;
     this.getSessionTitleSource = getSessionTitleSource;
     this.publishFallback = publishFallback;
     this.serializeTitleWrite = serializeTitleWrite;
+    this.getThreadConfig = getThreadConfig;
   }
   markExistingTitle() {
     this.generated = true;
@@ -77905,9 +78554,11 @@ class TitleGenerator {
       await settledWithin(this.inFlight, timeoutMs);
   }
   async generateAndPersist(userPromptText) {
+    const config = this.getThreadConfig();
     const { thread: epThread } = await this.client.threadStart({
       cwd: this.cwd,
-      ephemeral: true
+      ephemeral: true,
+      ...config ? { config } : {}
     });
     const turnResult = await this.client.runTurn({
       threadId: epThread.id,
@@ -78926,7 +79577,7 @@ function remember(cache, key, value) {
 }
 
 // src/SessionListSubscriptions.ts
-import { randomUUID as randomUUID4 } from "crypto";
+import { randomUUID as randomUUID5 } from "crypto";
 import path15 from "path";
 
 // src/CodexHomeWatcher.ts
@@ -79322,7 +79973,7 @@ class SessionListSubscriptions {
       this.startWatching();
       created.ready = this.makeReady(created);
     }
-    const subscription = { id: randomUUID4(), group, sent: new Map, ready: false, held: null, readyTimer: null, startedSecond: null, epoch: ++this.epoch };
+    const subscription = { id: randomUUID5(), group, sent: new Map, ready: false, held: null, readyTimer: null, startedSecond: null, epoch: ++this.epoch };
     this.subscriptions.set(subscription.id, subscription);
     group.subscriptions.add(subscription);
     this.startWatching();
@@ -80943,7 +81594,7 @@ class CodexAcpServer {
     this.captureStderr();
     this.getExitCode = getExitCode ?? (() => this.codexProcessState?.connection.process.exitCode ?? null);
     this.getRecentStderr = getRecentStderr ?? (() => this.codexProcessState?.stderr ?? "");
-    this.sessionFailureIds = new SessionFailureIds(randomUUID5());
+    this.sessionFailureIds = new SessionFailureIds(randomUUID6());
     this.clientInfo = null;
     this.clientCapabilities = null;
     this.capabilities = ClientCapabilities.DEFAULT;
@@ -81157,9 +81808,6 @@ class CodexAcpServer {
           acp: this.codexAcpClient.supportsMcpOverAcp,
           http: true,
           sse: false
-        },
-        _meta: {
-          [AUTH_STATUS_META_KEY]: authStatusCapability()
         }
       },
       authMethods: getCodexAuthMethods(_params.clientCapabilities),
@@ -81217,10 +81865,7 @@ class CodexAcpServer {
           }
         },
         auth: {
-          status: {},
-          _meta: {
-            [AUTH_STATUS_META_KEY]: authStatusCapability()
-          }
+          status: {}
         },
         providers: {},
         session: {
@@ -81260,12 +81905,14 @@ class CodexAcpServer {
       AIR_PLAN_CONTENT_DELTA_KEY,
       AIR_CODEX_HOOKS_KEY,
       ...this.supportsSessionRewind() ? [AIR_SESSION_REWIND_KEY] : [],
+      AIR_KNOWN_MODELS_KEY,
       ...this.sessionIndex.agentCapabilities()
     ] : [
       AIR_SESSION_FAILURE_KEY,
       AIR_AGENT_FILE_CHANGE_REPORT_KEY,
       AIR_CUSTOM_INSTRUCTIONS_KEY,
       AIR_RECOMMENDED_CONFIG_VALUE_KEY,
+      AIR_KNOWN_MODELS_KEY,
       ...this.sessionIndex.agentCapabilities()
     ];
     return {
@@ -81360,22 +82007,18 @@ class CodexAcpServer {
       const ready = this.ensureSessionReady(session);
       if (ready)
         await ready;
-    }));
+    }, (id, data) => this.codexAcpClient.realtimeStartParams(id, this.getSessionState(id).cwd, data)));
   }
   async listHooks(cwd) {
-    if (this.providerUpdate !== null)
-      await this.waitForProviderUpdate();
-    const appServer = this.ensureAppServer();
-    if (appServer)
-      await appServer;
+    await this.readyForSessionlessRequest();
     return await this.runWithProcessCheck(() => listCodexHooks(this.codexAcpClient.appServerClient, cwd));
   }
+  async listKnownModels(params) {
+    await this.readyForSessionlessRequest();
+    return await this.runWithProcessCheck(async () => knownModelsResponse(await this.codexAcpClient.fetchCodexModels(), params.candidateModels ?? []));
+  }
   async trustHooks(cwd, hooks) {
-    if (this.providerUpdate !== null)
-      await this.waitForProviderUpdate();
-    const appServer = this.ensureAppServer();
-    if (appServer)
-      await appServer;
+    await this.readyForSessionlessRequest();
     return { trusted: await this.runWithProcessCheck(() => trustCodexHooks(this.codexAcpClient.appServerClient, cwd, hooks)) };
   }
   async extMethod(method, params) {
@@ -81384,12 +82027,6 @@ class CodexAcpServer {
       return {};
     }
     switch (methodRequest.method) {
-      case "authentication/status":
-        return await this.readAuthenticationStatus();
-      case "authentication/logout": {
-        await this.logout({});
-        return {};
-      }
       case LEGACY_SET_SESSION_MODEL_METHOD:
         return await this.unstable_setSessionModel(this.parseLegacySetSessionModelParams(methodRequest.params));
       case SESSION_STEERING_METHOD:
@@ -81451,25 +82088,6 @@ class CodexAcpServer {
         }
         return {};
       }
-    }
-  }
-  async readAuthenticationStatus() {
-    const appServer = this.ensureAppServer();
-    if (appServer)
-      await appServer;
-    try {
-      return await this.runWithProcessCheck(() => this.codexAcpClient.getAuthenticationStatus());
-    } catch (error) {
-      if (isAccountReadUnavailableError(error)) {
-        logger.log("Account read unavailable, so the authentication status uses the last known account", { error: String(error) });
-        const { account } = this.lastAccountRead;
-        return { type: "chat-gpt", email: account?.type === "chatgpt" ? account.email ?? "" : "" };
-      }
-      if (isAccountReadAuthFailureError(error)) {
-        logger.log("The account read found that the agent needs a login", { error: String(error) });
-        return { type: "unauthenticated" };
-      }
-      throw error;
     }
   }
   async checkAuthorization() {
@@ -82956,11 +83574,8 @@ You have been logged out. Please try again.`);
     }
   }
   async rebindSessionProvider(session, model, force = false, rollbackRouting = this.codexAcpClient.providerCatalog) {
-    const catalog = this.codexAcpClient.providerCatalog;
-    const target = catalog.runtimeIdFor(model);
-    const current = catalog.hasGateway(session.authProvider)
-      ? catalog.runtimeIdForGateway(session.authProvider)
-      : session.authProvider;
+    const target = this.codexAcpClient.providerCatalog.gatewayIdFor(model);
+    const current = this.codexAcpClient.providerCatalog.hasGateway(session.authProvider) ? session.authProvider : null;
     if (!force && target === current)
       return;
     if (this.isSessionBusy(session.sessionId) || this.activePrompts.has(session.sessionId)) {
@@ -83215,6 +83830,13 @@ You have been logged out. Please try again.`);
     const supervisor = this.codexProcessState?.supervisor;
     return supervisor !== undefined && !isDeepStrictEqual3(supervisor.current.providerStartupConfig, this.codexAcpClient.providerStartupConfig());
   }
+  async readyForSessionlessRequest() {
+    if (this.providerUpdate !== null)
+      await this.providerUpdate.catch(() => {});
+    const appServer = this.ensureAppServer();
+    if (appServer)
+      await appServer;
+  }
   async waitForProviderUpdate() {
     try {
       await this.providerUpdate;
@@ -83454,16 +84076,14 @@ You have been logged out. Please try again.`);
   async setAuthStatus(next) {
     if (this.initializeResponseDelivery === "pending")
       return;
-    const legacyChanged = !sameAuthStatus(this.currentAuthStatus, next);
     const status = toAcpAuthStatus(next, this.lastAccountRead);
     const changed = !isDeepStrictEqual3(status, this.acpAuthStatus);
     this.currentAuthStatus = next;
     this.acpAuthStatus = status;
+    if (!changed)
+      return;
     try {
-      await Promise.all([
-        legacyChanged && this.connection.notify(AUTH_STATUS_UPDATE_METHOD, { authStatus: next }),
-        changed && (AcpV2Connection.of(this.connection)?.client ?? this.connection).notify(methods.client.auth.statusUpdate, status)
-      ]);
+      await (AcpV2Connection.of(this.connection)?.client ?? this.connection).notify(methods.client.auth.statusUpdate, status);
     } catch (error) {
       logger.log("Failed to send auth status update", { error: String(error) });
     }
@@ -83749,7 +84369,7 @@ You have been logged out. Please try again.`);
     return queue;
   }
   async performSteeringRequest(params, insertion, reservation) {
-    const clientUserMessageId = insertion?.messageId ?? randomUUID5();
+    const clientUserMessageId = insertion?.messageId ?? randomUUID6();
     try {
       const result = await this.tryInjectSteeringRequest(params, clientUserMessageId, insertion);
       if (result !== null)
@@ -83955,7 +84575,7 @@ You have been logged out. Please try again.`);
   }
   createSessionOptionState(metadata, previous) {
     const model = this.findCurrentModel(metadata.models, metadata.currentModelId);
-    const availableAgentModes = AgentMode.all(metadata.permissionProfiles, metadata.approvalPolicy, metadata.approvalsReviewer);
+    const availableAgentModes = AgentMode.all(metadata.permissionProfiles, metadata.approvalPolicy, metadata.approvalsReviewer, metadata.modeRequirements);
     const state = {
       currentModelId: metadata.currentModelId,
       availableModels: metadata.models,
@@ -84632,7 +85252,7 @@ You have been logged out. Please try again.`);
       if (current && this.getSessionGeneration(sessionId) === lifetime && !this.sessionIsClosing(sessionId)) {
         await this.publishFallbackSessionTitle(current, normalizeSessionTitle(text));
       }
-    }, this.sessionIndex.titleWriter(sessionId));
+    }, this.sessionIndex.titleWriter(sessionId), () => this.codexAcpClient.auxiliaryThreadConfig());
   }
   createPromptSuggestions(sessionState) {
     const air = sessionState.clientCapabilities.airClient;
@@ -85221,7 +85841,7 @@ You have been logged out. Please try again.`);
       }
       return keyedMessageId;
     }
-    return requestedId ?? randomUUID5();
+    return requestedId ?? randomUUID6();
   }
   async steerOrWaitForV2Prompt(request, messageId, reservation, canSteer, signal) {
     throwIfRequestCancelled(signal);
@@ -85801,7 +86421,7 @@ You have been logged out. Please try again.`);
           activePrompt.currentTurn = null;
           sessionState.currentTurnId = null;
           sessionState.interruptTurnId = null;
-          const implementationClientUserMessageId = `${PLAN_IMPLEMENTATION_MESSAGE_ID_PREFIX}${randomUUID5()}`;
+          const implementationClientUserMessageId = `${PLAN_IMPLEMENTATION_MESSAGE_ID_PREFIX}${randomUUID6()}`;
           const implementationPromise = this.runOnAppServer(promptGeneration, promptClient, () => promptClient.sendPrompt(implementationRequest, agentMode, modelId, serviceTier, disableSummary, sessionState.cwd, sessionState.additionalDirectories, (turnId) => {
             const turn = { threadId: params.sessionId, turnId };
             activePrompt.currentTurn = turn;
@@ -85896,7 +86516,7 @@ You have been logged out. Please try again.`);
       insertion?.onFailure?.(toV2Failure(err));
       const isUnexpectedFailure = !(err instanceof RequestError);
       if (eventHandler !== null && clientSupportsTypedSessionFailures(this.clientCapabilities) && (isProcessExit || isUnexpectedFailure)) {
-        eventHandler.recordSyntheticTerminalFailure(isProcessExit ? "transport_lost" : "internal_error", sessionState.currentTurnId);
+        eventHandler.recordSyntheticTerminalFailure(isProcessExit ? "transport_lost" : "internal_error", sessionState.currentTurnId, err);
         const failureResponse = this.terminalFailurePromptResponse(sessionState, eventHandler, sessionState.currentTurnId, true);
         if (failureResponse !== null) {
           return failureResponse;
@@ -87133,7 +87753,7 @@ class AcpResponseDelivery {
 }
 
 // src/AcpAgentRouter.ts
-var emptyExtensionParamsParser = preprocess((params) => params ?? {}, object({}).passthrough());
+var providersModelsParamsParser = preprocess((params) => params ?? {}, object({ candidateModels: array(string2()).nullish() }).passthrough());
 var legacySetSessionModelParamsParser = object({
   sessionId: string2(),
   modelId: string2()
@@ -87301,7 +87921,7 @@ function createRouter(createAgent, responses) {
     });
     return result;
   };
-  let v1Agent = agent({ name: package_default.name }).onConnect(({ client, signal }) => attachAgent(createAgent(client, (server) => bridge.toHttp(client, server)), signal)).onNotification(methods.agent.mcp.message, mcp.handleNotification).onRequest(methods.agent.initialize, (ctx) => initialize(ctx.requestId, () => getAgent().initialize(ctx.params))).onRequest(methods.agent.session.options, (ctx) => getAgentForPaths(ctx.params).sessionOptions(ctx.params)).onRequest(methods.agent.session.new, (ctx) => createdSetup(ctx.requestId, () => getAgentForPaths(ctx.params).newSession(ctx.params))).onRequest(methods.agent.session.load, (ctx) => setup(ctx.params, ctx.requestId, () => getAgentForPaths(ctx.params).loadSession(ctx.params), ctx.signal)).onRequest(methods.agent.session.fork, (ctx) => createdSetup(ctx.requestId, () => getAgentForPaths(ctx.params).forkSession(ctx.params))).onRequest(methods.agent.session.list, (ctx) => getAgentForPaths({ cwd: ctx.params.cwd ?? null }).listSessions(ctx.params)).onRequest(methods.agent.session.delete, (ctx) => getAgent(ctx.params).deleteSession(ctx.params)).onRequest(methods.agent.session.resume, (ctx) => setup(ctx.params, ctx.requestId, () => getAgentForPaths(ctx.params).resumeSession(ctx.params), ctx.signal)).onRequest(methods.agent.session.close, (ctx) => getAgent(ctx.params).closeSession(ctx.params)).onRequest(methods.agent.session.setMode, (ctx) => getAgent(ctx.params).setSessionMode(ctx.params)).onRequest(methods.agent.session.setConfigOption, (ctx) => getAgent(ctx.params).setSessionConfigOption(ctx.params)).onRequest(methods.agent.session.setTitle, (ctx) => getAgent(ctx.params).sessionIndex.setTitle(ctx.params)).onRequest(methods.agent.authenticate, (ctx) => getAgent().authenticate(ctx.params, ctx.requestId, ctx.signal)).onRequest(methods.agent.logout, (ctx) => getAgent().logout(ctx.params)).onRequest(methods.agent.auth.status, () => getAgent().authStatus()).onRequest(methods.agent.providers.list, (ctx) => getAgent().listProviders(ctx.params)).onRequest(methods.agent.providers.set, (ctx) => getAgent().setProvider(ctx.params)).onRequest(methods.agent.providers.disable, (ctx) => getAgent().disableProvider(ctx.params)).onRequest(methods.agent.session.prompt, (ctx) => getAgent(ctx.params).prompt(ctx.params, ctx.signal)).onNotification(methods.agent.session.cancel, (ctx) => getAgent().cancel(ctx.params)).onRequest("authentication/status", emptyExtensionParamsParser, (ctx) => getAgent().extMethod("authentication/status", ctx.params)).onRequest("authentication/logout", emptyExtensionParamsParser, (ctx) => getAgent().extMethod("authentication/logout", ctx.params)).onRequest(LEGACY_SET_SESSION_MODEL_METHOD, legacySetSessionModelParamsParser, (ctx) => getAgent(ctx.params).extMethod(LEGACY_SET_SESSION_MODEL_METHOD, ctx.params)).onRequest(SESSION_STEERING_METHOD, sessionSteerParamsParser, (ctx) => getAgent(ctx.params).extMethod(SESSION_STEERING_METHOD, ctx.params)).onRequest(SESSION_READ_METHOD, sessionReadParamsParser, (ctx) => getAgentForPaths({ sessionId: ctx.params.sessionId, cwd: ctx.params.cwd ?? null }).readSession(ctx.params, ctx.signal)).onRequest(ASYNC_TASK_STOP_METHOD, asyncTaskStopParamsParser, (ctx) => getAgent(ctx.params).extMethod(ASYNC_TASK_STOP_METHOD, ctx.params)).onRequest(SESSION_REWIND_METHOD, sessionRewindParamsParser, (ctx) => getAgent(ctx.params).extMethod(SESSION_REWIND_METHOD, ctx.params)).onRequest(CODEX_HOOKS_LIST_METHOD, hooksListParamsParser, (ctx) => getAgent().listHooks(ctx.params.cwd)).onRequest(CODEX_HOOKS_TRUST_METHOD, hooksTrustParamsParser, (ctx) => getAgent().trustHooks(ctx.params.cwd, ctx.params.hooks)).onRequest(GOAL_CONTROL_METHOD, goalControlParamsParser, (ctx) => getAgent(ctx.params).extMethod(GOAL_CONTROL_METHOD, ctx.params)).onRequest(SESSION_RENAME_METHOD, sessionRenameParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.rename(ctx.params)).onRequest(SESSION_BATCH_GET_METHOD, sessionBatchGetParamsParser, (ctx) => getAgent().sessionIndex.batchGet(ctx.params)).onRequest(SESSION_ARCHIVE_METHOD, sessionArchiveParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.setArchived(ctx.params, true)).onRequest(SESSION_UNARCHIVE_METHOD, sessionArchiveParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.setArchived(ctx.params, false)).onRequest(SESSION_LIST_SUBSCRIBE_METHOD, sessionListSubscriptionParamsParser, (ctx) => getAgent().sessionIndex.subscribeList(ctx.params)).onRequest(SESSION_LIST_UNSUBSCRIBE_METHOD, sessionListSubscriptionParamsParser, (ctx) => getAgent().sessionIndex.unsubscribeList(ctx.params));
+  let v1Agent = agent({ name: package_default.name }).onConnect(({ client, signal }) => attachAgent(createAgent(client, (server) => bridge.toHttp(client, server)), signal)).onNotification(methods.agent.mcp.message, mcp.handleNotification).onRequest(methods.agent.initialize, (ctx) => initialize(ctx.requestId, () => getAgent().initialize(ctx.params))).onRequest(methods.agent.session.options, (ctx) => getAgentForPaths(ctx.params).sessionOptions(ctx.params)).onRequest(methods.agent.session.new, (ctx) => createdSetup(ctx.requestId, () => getAgentForPaths(ctx.params).newSession(ctx.params))).onRequest(methods.agent.session.load, (ctx) => setup(ctx.params, ctx.requestId, () => getAgentForPaths(ctx.params).loadSession(ctx.params), ctx.signal)).onRequest(methods.agent.session.fork, (ctx) => createdSetup(ctx.requestId, () => getAgentForPaths(ctx.params).forkSession(ctx.params))).onRequest(methods.agent.session.list, (ctx) => getAgentForPaths({ cwd: ctx.params.cwd ?? null }).listSessions(ctx.params)).onRequest(methods.agent.session.delete, (ctx) => getAgent(ctx.params).deleteSession(ctx.params)).onRequest(methods.agent.session.resume, (ctx) => setup(ctx.params, ctx.requestId, () => getAgentForPaths(ctx.params).resumeSession(ctx.params), ctx.signal)).onRequest(methods.agent.session.close, (ctx) => getAgent(ctx.params).closeSession(ctx.params)).onRequest(methods.agent.session.setMode, (ctx) => getAgent(ctx.params).setSessionMode(ctx.params)).onRequest(methods.agent.session.setConfigOption, (ctx) => getAgent(ctx.params).setSessionConfigOption(ctx.params)).onRequest(methods.agent.session.setTitle, (ctx) => getAgent(ctx.params).sessionIndex.setTitle(ctx.params)).onRequest(methods.agent.authenticate, (ctx) => getAgent().authenticate(ctx.params, ctx.requestId, ctx.signal)).onRequest(methods.agent.logout, (ctx) => getAgent().logout(ctx.params)).onRequest(methods.agent.auth.status, () => getAgent().authStatus()).onRequest(methods.agent.providers.list, (ctx) => getAgent().listProviders(ctx.params)).onRequest(methods.agent.providers.set, (ctx) => getAgent().setProvider(ctx.params)).onRequest(methods.agent.providers.disable, (ctx) => getAgent().disableProvider(ctx.params)).onRequest(PROVIDERS_MODELS_METHOD, providersModelsParamsParser, (ctx) => getAgent().listKnownModels(ctx.params)).onRequest(methods.agent.session.prompt, (ctx) => getAgent(ctx.params).prompt(ctx.params, ctx.signal)).onNotification(methods.agent.session.cancel, (ctx) => getAgent().cancel(ctx.params)).onRequest(LEGACY_SET_SESSION_MODEL_METHOD, legacySetSessionModelParamsParser, (ctx) => getAgent(ctx.params).extMethod(LEGACY_SET_SESSION_MODEL_METHOD, ctx.params)).onRequest(SESSION_STEERING_METHOD, sessionSteerParamsParser, (ctx) => getAgent(ctx.params).extMethod(SESSION_STEERING_METHOD, ctx.params)).onRequest(SESSION_READ_METHOD, sessionReadParamsParser, (ctx) => getAgentForPaths({ sessionId: ctx.params.sessionId, cwd: ctx.params.cwd ?? null }).readSession(ctx.params, ctx.signal)).onRequest(ASYNC_TASK_STOP_METHOD, asyncTaskStopParamsParser, (ctx) => getAgent(ctx.params).extMethod(ASYNC_TASK_STOP_METHOD, ctx.params)).onRequest(SESSION_REWIND_METHOD, sessionRewindParamsParser, (ctx) => getAgent(ctx.params).extMethod(SESSION_REWIND_METHOD, ctx.params)).onRequest(CODEX_HOOKS_LIST_METHOD, hooksListParamsParser, (ctx) => getAgent().listHooks(ctx.params.cwd)).onRequest(CODEX_HOOKS_TRUST_METHOD, hooksTrustParamsParser, (ctx) => getAgent().trustHooks(ctx.params.cwd, ctx.params.hooks)).onRequest(GOAL_CONTROL_METHOD, goalControlParamsParser, (ctx) => getAgent(ctx.params).extMethod(GOAL_CONTROL_METHOD, ctx.params)).onRequest(SESSION_RENAME_METHOD, sessionRenameParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.rename(ctx.params)).onRequest(SESSION_BATCH_GET_METHOD, sessionBatchGetParamsParser, (ctx) => getAgent().sessionIndex.batchGet(ctx.params)).onRequest(SESSION_ARCHIVE_METHOD, sessionArchiveParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.setArchived(ctx.params, true)).onRequest(SESSION_UNARCHIVE_METHOD, sessionArchiveParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.setArchived(ctx.params, false)).onRequest(SESSION_LIST_SUBSCRIBE_METHOD, sessionListSubscriptionParamsParser, (ctx) => getAgent().sessionIndex.subscribeList(ctx.params)).onRequest(SESSION_LIST_UNSUBSCRIBE_METHOD, sessionListSubscriptionParamsParser, (ctx) => getAgent().sessionIndex.unsubscribeList(ctx.params));
   let advertisedMcp = null;
   const withSupportedMcpServers = (handle) => (ctx) => {
     assertSupportedMcpServers(ctx.params.mcpServers, advertisedMcp);
@@ -87315,7 +87935,7 @@ function createRouter(createAgent, responses) {
     const response = await getAgent().initializeV2(ctx.params);
     advertisedMcp = response.capabilities?.session?.mcp ?? null;
     return response;
-  })).onRequest(methods2.agent.session.options, (ctx) => getAgentForPaths(ctx.params).sessionOptionsV2(ctx.params)).onRequest(methods2.agent.session.new, withSupportedMcpServers((ctx) => createdSetup(ctx.requestId, () => getAgentForPaths(ctx.params).runSessionOpen(ctx.signal, () => getAgentForPaths(ctx.params).newSessionV2(ctx.params))))).onRequest(methods2.agent.session.list, (ctx) => getAgentForPaths({ cwd: ctx.params.cwd ?? null }).listSessions(ctx.params)).onRequest(methods2.agent.session.delete, (ctx) => getAgent(ctx.params).deleteSession(ctx.params)).onRequest(methods2.agent.session.resume, withSupportedMcpServers((ctx) => setup(ctx.params, ctx.requestId, () => forStoredSessionV2(ctx.params, (agent) => agent.runSessionOpen(ctx.signal, () => agent.resumeSessionV2(ctx.params, ctx.signal))), ctx.signal))).onRequest(methods2.agent.session.fork, withSupportedMcpServers((ctx) => createdSetup(ctx.requestId, () => forStoredSessionV2(ctx.params, (agent) => agent.runSessionOpen(ctx.signal, () => agent.forkSessionV2(ctx.params)))))).onRequest(methods2.agent.session.close, (ctx) => getAgent(ctx.params).closeSession(ctx.params)).onRequest(methods2.agent.terminal.cancel, (ctx) => getAgent().cancelTerminalV2(ctx.params)).onRequest(methods2.agent.session.setConfigOption, (ctx) => getAgent(ctx.params).setSessionConfigOptionV2(ctx.params)).onRequest(methods2.agent.session.setTitle, (ctx) => forStoredSessionV2(ctx.params, (agent) => agent.setSessionTitle(ctx.params))).onRequest(methods2.agent.session.archive, (ctx) => getAgent(ctx.params).setSessionArchived(ctx.params, true)).onRequest(methods2.agent.session.unarchive, (ctx) => getAgent(ctx.params).setSessionArchived(ctx.params, false)).onRequest(methods2.agent.auth.login, (ctx) => getAgent().authenticateV2(ctx.params, ctx.requestId, ctx.signal)).onRequest(methods2.agent.auth.logout, (ctx) => getAgent().logoutV2(ctx.params)).onRequest(methods2.agent.auth.status, () => getAgent().authStatus()).onRequest(methods2.agent.session.prompt, (ctx) => getAgent(ctx.params).promptV2(ctx.params, ctx.signal)).onNotification(methods2.agent.session.cancel, (ctx) => getAgent().cancel(ctx.params)).onRequest(methods2.agent.providers.list, (ctx) => getAgent().listProviders(ctx.params)).onRequest(methods2.agent.providers.set, (ctx) => getAgent().setProvider(ctx.params)).onRequest(methods2.agent.providers.disable, (ctx) => getAgent().disableProvider(ctx.params)).onRequest(SESSION_STEERING_METHOD, sessionSteerParamsParser, (ctx) => getAgent(ctx.params).extMethod(SESSION_STEERING_METHOD, ctx.params)).onRequest(SESSION_READ_METHOD, sessionReadParamsParser, (ctx) => getAgentForPaths({ sessionId: ctx.params.sessionId, cwd: ctx.params.cwd ?? null }).readSession(ctx.params, ctx.signal)).onRequest(GOAL_CONTROL_METHOD, goalControlParamsParser, (ctx) => getAgent(ctx.params).extMethod(GOAL_CONTROL_METHOD, ctx.params)).onRequest(ASYNC_TASK_STOP_METHOD, asyncTaskStopParamsParser, (ctx) => getAgent(ctx.params).extMethod(ASYNC_TASK_STOP_METHOD, ctx.params)).onRequest(SESSION_RENAME_METHOD, sessionRenameParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.rename(ctx.params)).onRequest(SESSION_BATCH_GET_METHOD, sessionBatchGetParamsParser, (ctx) => getAgent().sessionIndex.batchGet(ctx.params)).onRequest(SESSION_ARCHIVE_METHOD, sessionArchiveParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.setArchived(ctx.params, true)).onRequest(SESSION_UNARCHIVE_METHOD, sessionArchiveParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.setArchived(ctx.params, false)).onRequest(SESSION_LIST_SUBSCRIBE_METHOD, sessionListSubscriptionParamsParser, (ctx) => getAgent().sessionIndex.subscribeList(ctx.params)).onRequest(SESSION_LIST_UNSUBSCRIBE_METHOD, sessionListSubscriptionParamsParser, (ctx) => getAgent().sessionIndex.unsubscribeList(ctx.params));
+  })).onRequest(methods2.agent.session.options, (ctx) => getAgentForPaths(ctx.params).sessionOptionsV2(ctx.params)).onRequest(methods2.agent.session.new, withSupportedMcpServers((ctx) => createdSetup(ctx.requestId, () => getAgentForPaths(ctx.params).runSessionOpen(ctx.signal, () => getAgentForPaths(ctx.params).newSessionV2(ctx.params))))).onRequest(methods2.agent.session.list, (ctx) => getAgentForPaths({ cwd: ctx.params.cwd ?? null }).listSessions(ctx.params)).onRequest(methods2.agent.session.delete, (ctx) => getAgent(ctx.params).deleteSession(ctx.params)).onRequest(methods2.agent.session.resume, withSupportedMcpServers((ctx) => setup(ctx.params, ctx.requestId, () => forStoredSessionV2(ctx.params, (agent) => agent.runSessionOpen(ctx.signal, () => agent.resumeSessionV2(ctx.params, ctx.signal))), ctx.signal))).onRequest(methods2.agent.session.fork, withSupportedMcpServers((ctx) => createdSetup(ctx.requestId, () => forStoredSessionV2(ctx.params, (agent) => agent.runSessionOpen(ctx.signal, () => agent.forkSessionV2(ctx.params)))))).onRequest(methods2.agent.session.close, (ctx) => getAgent(ctx.params).closeSession(ctx.params)).onRequest(methods2.agent.terminal.cancel, (ctx) => getAgent().cancelTerminalV2(ctx.params)).onRequest(methods2.agent.session.setConfigOption, (ctx) => getAgent(ctx.params).setSessionConfigOptionV2(ctx.params)).onRequest(methods2.agent.session.setTitle, (ctx) => forStoredSessionV2(ctx.params, (agent) => agent.setSessionTitle(ctx.params))).onRequest(methods2.agent.session.archive, (ctx) => getAgent(ctx.params).setSessionArchived(ctx.params, true)).onRequest(methods2.agent.session.unarchive, (ctx) => getAgent(ctx.params).setSessionArchived(ctx.params, false)).onRequest(methods2.agent.auth.login, (ctx) => getAgent().authenticateV2(ctx.params, ctx.requestId, ctx.signal)).onRequest(methods2.agent.auth.logout, (ctx) => getAgent().logoutV2(ctx.params)).onRequest(methods2.agent.auth.status, () => getAgent().authStatus()).onRequest(methods2.agent.session.prompt, (ctx) => getAgent(ctx.params).promptV2(ctx.params, ctx.signal)).onNotification(methods2.agent.session.cancel, (ctx) => getAgent().cancel(ctx.params)).onRequest(methods2.agent.providers.list, (ctx) => getAgent().listProviders(ctx.params)).onRequest(methods2.agent.providers.set, (ctx) => getAgent().setProvider(ctx.params)).onRequest(methods2.agent.providers.disable, (ctx) => getAgent().disableProvider(ctx.params)).onRequest(PROVIDERS_MODELS_METHOD, providersModelsParamsParser, (ctx) => getAgent().listKnownModels(ctx.params)).onRequest(SESSION_STEERING_METHOD, sessionSteerParamsParser, (ctx) => getAgent(ctx.params).extMethod(SESSION_STEERING_METHOD, ctx.params)).onRequest(SESSION_READ_METHOD, sessionReadParamsParser, (ctx) => getAgentForPaths({ sessionId: ctx.params.sessionId, cwd: ctx.params.cwd ?? null }).readSession(ctx.params, ctx.signal)).onRequest(GOAL_CONTROL_METHOD, goalControlParamsParser, (ctx) => getAgent(ctx.params).extMethod(GOAL_CONTROL_METHOD, ctx.params)).onRequest(ASYNC_TASK_STOP_METHOD, asyncTaskStopParamsParser, (ctx) => getAgent(ctx.params).extMethod(ASYNC_TASK_STOP_METHOD, ctx.params)).onRequest(SESSION_RENAME_METHOD, sessionRenameParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.rename(ctx.params)).onRequest(SESSION_BATCH_GET_METHOD, sessionBatchGetParamsParser, (ctx) => getAgent().sessionIndex.batchGet(ctx.params)).onRequest(SESSION_ARCHIVE_METHOD, sessionArchiveParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.setArchived(ctx.params, true)).onRequest(SESSION_UNARCHIVE_METHOD, sessionArchiveParamsParser, (ctx) => getAgent(ctx.params).sessionIndex.setArchived(ctx.params, false)).onRequest(SESSION_LIST_SUBSCRIBE_METHOD, sessionListSubscriptionParamsParser, (ctx) => getAgent().sessionIndex.subscribeList(ctx.params)).onRequest(SESSION_LIST_UNSUBSCRIBE_METHOD, sessionListSubscriptionParamsParser, (ctx) => getAgent().sessionIndex.unsubscribeList(ctx.params));
   for (const method of Object.keys(CODEX_NATIVE_METHODS)) {
     v1Agent = v1Agent.onRequest(method, { parse: objectParams }, (ctx) => getAgent().nativeRequest(method, ctx.params));
     v2Agent = v2Agent.onRequest(method, { parse: objectParams }, (ctx) => getAgent().nativeRequest(method, ctx.params));
