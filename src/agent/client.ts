@@ -95,7 +95,7 @@ import {
   type GroupTurn,
   groupTurnPrompt
 } from "@/agent/group-turns"
-import { getActivePreview } from "@/lib/active-preview"
+import { getActivePreview, setActivePreview } from "@/lib/active-preview"
 import { isThreadNotLoadedError } from "@/lib/agent-errors"
 import { rememberAutomationSessionRow, replaceAutomationSessionRows } from "@/lib/automation-sessions"
 import { getQueueSendMode } from "@/lib/chat-display-preferences"
@@ -3444,6 +3444,19 @@ export class CodexClient extends CodexAcpClient<AppState> {
     pending.then(clear, clear)
     return pending
   }
+  /** A stale preview path must never become an upstream "entity not found" request. */
+  private async previewIsAvailable(doc: { root: string; path: string }): Promise<boolean> {
+    if (!isTauri()) return true
+    try {
+      const stat = await invoke<{ kind?: string } | null>("workspace_file", {
+        request: { operation: "stat", root: doc.root, path: doc.path }
+      })
+      return stat !== null && stat !== undefined && (stat.kind === undefined || stat.kind === "file")
+    } catch {
+      return false
+    }
+  }
+
   override prompt(id: string, prompt: acp.ContentBlock[], options?: PromptOptions): Promise<string> {
     if (this.retractingSessions.has(id)) return Promise.reject(new Error(i18n.t("chat.recallBusy")))
     // A paused queue owns every subsequent message until an explicit resume, including in
@@ -3498,13 +3511,26 @@ export class CodexClient extends CodexAcpClient<AppState> {
       return this.sendPrompt(id, prompt, options)
     if (!prompt.some((block) => block.type === "text" && typeof block.text === "string" && block.text.trim() !== ""))
       return this.sendPrompt(id, prompt, options)
-    const note: acp.ContentBlock = {
-      type: "text",
-      text: `【当前预览文档】${doc.title}\n${doc.path}\n（下面这条消息针对预览中打开的该文档/内容）`
-    }
-    return this.sendPrompt(id, [note, ...prompt], {
-      ...options,
-      display: options?.display ?? prompt
+    return this.previewIsAvailable(doc).then((available) => {
+      if (!available) {
+        // The preview pointed at a file that has since moved/was deleted. Attaching its path makes
+        // Antigravity try to resolve a dead entity and answer `Requested entity was not found`;
+        // clear the chip and send the reader's own text instead.
+        setActivePreview(null)
+        return this.sendPrompt(id, prompt, options)
+      }
+      const vendor = session === undefined ? null : selectedModel(session.configOptions)
+      const note: acp.ContentBlock = {
+        type: "text",
+        text:
+          vendor !== null && modelVendorId(vendor) === "google-antigravity"
+            ? `【当前预览文档】${doc.title}\n（用户正在查看该文档；需要内容时请使用文件工具读取）`
+            : `【当前预览文档】${doc.title}\n${doc.path}\n（下面这条消息针对预览中打开的该文档/内容）`
+      }
+      return this.sendPrompt(id, [note, ...prompt], {
+        ...options,
+        display: options?.display ?? prompt
+      })
     })
   }
 
