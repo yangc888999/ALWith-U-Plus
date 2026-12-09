@@ -9992,6 +9992,7 @@ class LoopbackMcp {
   server = null;
   port = 0;
   tenants = new Map;
+  sessionTokens = new Map;
   calls = new AntigravityToolQueue((call) => send({
     type: "tool_call",
     requestId: call.turn.requestId,
@@ -10018,15 +10019,25 @@ class LoopbackMcp {
     });
     this.port = this.server.address().port;
   }
-  config(turn, tools) {
-    const token = crypto.randomUUID();
+  config(turn, tools, sessionKey) {
+    const token = sessionKey === undefined ? crypto.randomUUID() : this.sessionTokens.get(sessionKey) ?? crypto.randomUUID();
     const flattened = flattenTools(tools);
-    this.tenants.set(token, {
-      token,
-      tools: flattened.tools,
-      published: flattened.published,
-      turn
-    });
+    const existing = this.tenants.get(token);
+    if (existing !== undefined) {
+      existing.turn = turn;
+      existing.tools = flattened.tools;
+      existing.published = flattened.published;
+    } else {
+      this.tenants.set(token, {
+        token,
+        tools: flattened.tools,
+        published: flattened.published,
+        turn,
+        persistent: sessionKey !== undefined
+      });
+    }
+    if (sessionKey !== undefined)
+      this.sessionTokens.set(sessionKey, token);
     turn.abort.signal.addEventListener("abort", () => this.release(turn), { once: true });
     return {
       type: "http",
@@ -10034,6 +10045,23 @@ class LoopbackMcp {
       url: `http://127.0.0.1:${this.port}/mcp/${token}`,
       headers: [{ name: "Authorization", value: `Bearer ${token}` }]
     };
+  }
+  attach(sessionKey, turn, tools) {
+    const token = this.sessionTokens.get(sessionKey);
+    const tenant = token === undefined ? undefined : this.tenants.get(token);
+    if (tenant === undefined)
+      return;
+    const flattened = flattenTools(tools);
+    tenant.turn = turn;
+    tenant.tools = flattened.tools;
+    tenant.published = flattened.published;
+  }
+  releaseSession(sessionKey) {
+    const token = this.sessionTokens.get(sessionKey);
+    if (token === undefined)
+      return;
+    this.tenants.delete(token);
+    this.sessionTokens.delete(sessionKey);
   }
   hasPending(callId) {
     return this.calls.has(callId);
@@ -10052,7 +10080,7 @@ class LoopbackMcp {
   }
   release(turn) {
     for (const [token, tenant] of this.tenants) {
-      if (tenant.turn === turn)
+      if (tenant.turn === turn && !tenant.persistent)
         this.tenants.delete(token);
     }
     this.calls.release(turn);
@@ -10451,6 +10479,7 @@ async function runTurn(message) {
       const seen = sessionUserCounts.get(reused);
       if (seen !== undefined && historyUserCount !== seen + 1) {
         closeSession(agent, reused);
+        loopbackMcp.releaseSession(sessionKey);
         sessionKeys.delete(sessionKey);
         sessionOptions.delete(reused);
         sessionUserCounts.delete(reused);
@@ -10467,7 +10496,7 @@ async function runTurn(message) {
       directory = isAgent ? cwd : sessionKey === undefined ? await mkdtemp2(join2(tmpdir2(), "alwith-gemini-chat-")) : sessionDirs.get(sessionKey) ?? await mkdtemp2(join2(tmpdir2(), "alwith-gemini-chat-"));
       if (sessionKey !== undefined && !sessionDirs.has(sessionKey))
         sessionDirs.set(sessionKey, directory);
-      const opened = await context.request(methods.agent.session.new, { cwd: directory, mcpServers: tools.length === 0 ? [] : [loopbackMcp.config(turn, tools)] }, { cancellationSignal: signal });
+      const opened = await context.request(methods.agent.session.new, { cwd: directory, mcpServers: tools.length === 0 ? [] : [loopbackMcp.config(turn, tools, sessionKey)] }, { cancellationSignal: signal });
       sessionId = opened.sessionId;
       options = opened.configOptions ?? [];
       sessionOptions.set(sessionId, options);
@@ -10489,6 +10518,8 @@ async function runTurn(message) {
       throw new Error("Antigravity did not publish model configuration for this session.");
     }
     sessions.set(sessionId, turn);
+    if (reused !== undefined && sessionKey !== undefined)
+      loopbackMcp.attach(sessionKey, turn, tools);
     const cancel = () => void context.notify(methods.agent.session.cancel, { sessionId }).catch(() => {});
     signal.addEventListener("abort", cancel, { once: true });
     try {

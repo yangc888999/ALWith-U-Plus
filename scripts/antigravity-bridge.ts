@@ -113,7 +113,14 @@ type PendingMcpCall = {
   argumentsJson: string
 }
 type PublishedTool = { name: string; namespace: string | null; custom: boolean }
-type McpTenant = { token: string; tools: ToolDefinition[]; published: Map<string, PublishedTool>; turn: Turn }
+type McpTenant = {
+  token: string
+  tools: ToolDefinition[]
+  published: Map<string, PublishedTool>
+  turn: Turn
+  /** Reused sessions keep one MCP endpoint for their whole life; one-shot turns delete it. */
+  persistent: boolean
+}
 
 /**
  * A loopback Streamable HTTP MCP server. Gemini is only allowed to see these declarations; the
@@ -124,6 +131,8 @@ class LoopbackMcp {
   private server: HttpServer | null = null
   private port = 0
   private tenants = new Map<string, McpTenant>()
+  /** Stable session key -> the MCP token its ACP session was created with. */
+  private sessionTokens = new Map<string, string>()
   private calls = new AntigravityToolQueue<Turn, PendingMcpCall>(
     (call) =>
       send({
@@ -155,15 +164,24 @@ class LoopbackMcp {
     this.port = (this.server.address() as { port: number }).port
   }
 
-  config(turn: Turn, tools: ToolDefinition[]): acp.McpServer {
-    const token = crypto.randomUUID()
+  config(turn: Turn, tools: ToolDefinition[], sessionKey?: string): acp.McpServer {
+    const token = sessionKey === undefined ? crypto.randomUUID() : (this.sessionTokens.get(sessionKey) ?? crypto.randomUUID())
     const flattened = flattenTools(tools)
-    this.tenants.set(token, {
-      token,
-      tools: flattened.tools,
-      published: flattened.published,
-      turn
-    })
+    const existing = this.tenants.get(token)
+    if (existing !== undefined) {
+      existing.turn = turn
+      existing.tools = flattened.tools
+      existing.published = flattened.published
+    } else {
+      this.tenants.set(token, {
+        token,
+        tools: flattened.tools,
+        published: flattened.published,
+        turn,
+        persistent: sessionKey !== undefined
+      })
+    }
+    if (sessionKey !== undefined) this.sessionTokens.set(sessionKey, token)
     turn.abort.signal.addEventListener("abort", () => this.release(turn), { once: true })
     return {
       type: "http",
@@ -171,6 +189,24 @@ class LoopbackMcp {
       url: `http://127.0.0.1:${this.port}/mcp/${token}`,
       headers: [{ name: "Authorization", value: `Bearer ${token}` }]
     }
+  }
+
+  /** A reused ACP session keeps its original MCP URL; only the active turn/tool list changes. */
+  attach(sessionKey: string, turn: Turn, tools: ToolDefinition[]): void {
+    const token = this.sessionTokens.get(sessionKey)
+    const tenant = token === undefined ? undefined : this.tenants.get(token)
+    if (tenant === undefined) return
+    const flattened = flattenTools(tools)
+    tenant.turn = turn
+    tenant.tools = flattened.tools
+    tenant.published = flattened.published
+  }
+
+  releaseSession(sessionKey: string): void {
+    const token = this.sessionTokens.get(sessionKey)
+    if (token === undefined) return
+    this.tenants.delete(token)
+    this.sessionTokens.delete(sessionKey)
   }
 
   hasPending(callId: string): boolean {
@@ -194,7 +230,7 @@ class LoopbackMcp {
 
   release(turn: Turn): void {
     for (const [token, tenant] of this.tenants) {
-      if (tenant.turn === turn) this.tenants.delete(token)
+      if (tenant.turn === turn && !tenant.persistent) this.tenants.delete(token)
     }
     this.calls.release(turn)
   }
@@ -665,6 +701,7 @@ async function runTurn(message: Extract<Message, { type: "turn" }>): Promise<voi
       const seen = sessionUserCounts.get(reused)
       if (seen !== undefined && historyUserCount !== seen + 1) {
         closeSession(agent, reused)
+        loopbackMcp.releaseSession(sessionKey!)
         sessionKeys.delete(sessionKey!)
         sessionOptions.delete(reused)
         sessionUserCounts.delete(reused)
@@ -691,7 +728,7 @@ async function runTurn(message: Extract<Message, { type: "turn" }>): Promise<voi
       if (sessionKey !== undefined && !sessionDirs.has(sessionKey)) sessionDirs.set(sessionKey, directory)
       const opened = await context.request(
         acp.methods.agent.session.new,
-        { cwd: directory, mcpServers: tools.length === 0 ? [] : [loopbackMcp.config(turn, tools)] },
+        { cwd: directory, mcpServers: tools.length === 0 ? [] : [loopbackMcp.config(turn, tools, sessionKey)] },
         { cancellationSignal: signal }
       )
       sessionId = opened.sessionId
@@ -717,6 +754,7 @@ async function runTurn(message: Extract<Message, { type: "turn" }>): Promise<voi
       throw new Error("Antigravity did not publish model configuration for this session.")
     }
     sessions.set(sessionId, turn)
+    if (reused !== undefined && sessionKey !== undefined) loopbackMcp.attach(sessionKey, turn, tools)
     const cancel = () => void context.notify(acp.methods.agent.session.cancel, { sessionId }).catch(() => {})
     signal.addEventListener("abort", cancel, { once: true })
     try {
