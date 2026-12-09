@@ -3520,12 +3520,14 @@ export class CodexClient extends CodexAcpClient<AppState> {
         return this.sendPrompt(id, prompt, options)
       }
       const vendor = session === undefined ? null : selectedModel(session.configOptions)
+      // Antigravity resolves this preview block as a resource entity; a quoted document selection
+      // then fails with `Requested entity was not found` even when the file exists. The selected
+      // text already carries the passage, so no document reference is attached for this vendor.
+      if (vendor !== null && modelVendorId(vendor) === "google-antigravity")
+        return this.sendPrompt(id, prompt, options)
       const note: acp.ContentBlock = {
         type: "text",
-        text:
-          vendor !== null && modelVendorId(vendor) === "google-antigravity"
-            ? `【当前预览文档】${doc.title}\n（用户正在查看该文档；需要内容时请使用文件工具读取）`
-            : `【当前预览文档】${doc.title}\n${doc.path}\n（下面这条消息针对预览中打开的该文档/内容）`
+        text: `【当前预览文档】${doc.title}\n${doc.path}\n（下面这条消息针对预览中打开的该文档/内容）`
       }
       return this.sendPrompt(id, [note, ...prompt], {
         ...options,
