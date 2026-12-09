@@ -779,6 +779,16 @@ async function runTurn(message: Extract<Message, { type: "turn" }>): Promise<voi
       signal.removeEventListener("abort", cancel)
     }
   } catch (error) {
+    // Antigravity answers this when a reused ACP session points at a resource the current agent
+    // generation no longer has. Drop the session so the next send rebuilds from full history
+    // instead of failing forever with the same entity id.
+    if (sessionKey !== undefined && sessionId !== undefined && agent !== undefined && /Requested entity was not found/i.test(String(error))) {
+      closeSession(agent, sessionId)
+      loopbackMcp.releaseSession(sessionKey)
+      sessionKeys.delete(sessionKey)
+      sessionOptions.delete(sessionId)
+      sessionUserCounts.delete(sessionId)
+    }
     if (!signal.aborted) reportError(error, turn.requestId)
   } finally {
     if (resumedCount === 0) loopbackMcp.release(turn)

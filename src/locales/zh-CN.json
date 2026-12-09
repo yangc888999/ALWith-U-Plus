@@ -2826,7 +2826,8 @@
     "threadNotLoaded": "内核刚重启，还没把这条会话读进内存。重新打开这条会话就能继续。",
     "projectionCorrupt": "会话记录投影损坏，已尝试隔离坏行并恢复；若仍失败，请重新打开会话。",
     "providerUnknown": "这个供应商已不再受当前版本支持。请在「供应商与可用模型」中重新选择一个可用供应商。",
-    "toolNameTooLong": "某个工具名超过 64 个字符，当前免费模型拒绝了这次请求。可改用 OpenRouter 的免费模型路由器（openrouter/free），或换一个模型。"
+    "toolNameTooLong": "某个工具名超过 64 个字符，当前免费模型拒绝了这次请求。可改用 OpenRouter 的免费模型路由器（openrouter/free），或换一个模型。",
+    "antigravityEntityLost": "反重力会话引用的资源已失效。已重置该会话，点「继续」或重新发送即可从完整历史恢复。"
   },
   "groups": {
     "addRole": "新增角色",

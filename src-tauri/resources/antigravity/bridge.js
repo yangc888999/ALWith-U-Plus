@@ -10537,6 +10537,13 @@ async function runTurn(message) {
       signal.removeEventListener("abort", cancel);
     }
   } catch (error) {
+    if (sessionKey !== undefined && sessionId !== undefined && agent !== undefined && /Requested entity was not found/i.test(String(error))) {
+      closeSession(agent, sessionId);
+      loopbackMcp.releaseSession(sessionKey);
+      sessionKeys.delete(sessionKey);
+      sessionOptions.delete(sessionId);
+      sessionUserCounts.delete(sessionId);
+    }
     if (!signal.aborted)
       reportError(error, turn.requestId);
   } finally {
