@@ -722,7 +722,8 @@
     "parallelKeep": "保留此分支",
     "parallelDiscardAll": "删除全部候选",
     "parallelKept": "已保留 {{model}} 的分支",
-    "promptHint": "输入 /compact 或点「整理历史记录」整理当前对话，摘要会成为一条笔记。"
+    "promptHint": "输入 /compact 或点「整理历史记录」整理当前对话，摘要会成为一条笔记。",
+    "performanceWindow": "性能模式：仅显示最近 {{count}} 轮"
   },
   "composer": {
     "mode": "权限",

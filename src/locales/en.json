@@ -722,7 +722,8 @@
     "parallelKeep": "Keep this branch",
     "parallelDiscardAll": "Discard all candidates",
     "parallelKept": "Kept the branch from {{model}}",
-    "promptHint": "Type /compact or use Tidy history to tidy this conversation; the summary becomes a note."
+    "promptHint": "Type /compact or use Tidy history to tidy this conversation; the summary becomes a note.",
+    "performanceWindow": "Performance mode: showing the latest {{count}} turns"
   },
   "composer": {
     "mode": "Permissions",

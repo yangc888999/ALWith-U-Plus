@@ -171,7 +171,7 @@ function Conversation({
   // windowing budget (user prompts), not the round badge: steering stays inside its native turn.
   const [performanceMode] = useBooleanSetting("general.performanceMode", false)
   const [visibleTurns, setVisibleTurns] = useState(
-    () => visibleTurnsBySession.get(session.id) ?? INITIAL_TURNS
+    () => visibleTurnsBySession.get(session.id) ?? (performanceMode ? HIGH_PERFORMANCE_INITIAL_TURNS : INITIAL_TURNS)
   )
   useEffect(() => {
     visibleTurnsBySession.set(session.id, visibleTurns)
@@ -194,9 +194,6 @@ function Conversation({
     )
     return () => clearInterval(timer)
   }, [performanceMode, session.restoring, session.id])
-  useEffect(() => {
-    if (performanceMode) setVisibleTurns((value) => Math.min(value, HIGH_PERFORMANCE_INITIAL_TURNS))
-  }, [performanceMode])
   // The very first item paints immediately: a 400ms-wait spinner would read as a stall, and the
   // first page is exactly the moment the user learns the chat is opening.
   const firstItemPainted = useRef(false)
@@ -345,6 +342,11 @@ function Conversation({
       overlay={
         <>
           <div className="pointer-events-none absolute inset-x-0 top-2 z-30 flex flex-col items-center gap-1">
+            {hasMoreHistory && performanceMode && (
+              <span className="pointer-events-none rounded-full bg-background/80 px-2 py-0.5 text-[10px] text-muted-foreground backdrop-blur">
+                {t("chat.performanceWindow", { count: visibleTurns })}
+              </span>
+            )}
             {hasMoreHistory && (
               <button
                 type="button"

@@ -110,8 +110,8 @@ export function patchAdapter(source: string): string {
     'var HISTORY_PAGE_ITEMS = 100;\nvar HISTORY_PAGE_TIMEOUT_MS = 60000;',
     `var HISTORY_PAGE_ITEMS = 100;
 var HISTORY_PAGE_TIMEOUT_MS = 60000;
-var REPLAY_MAX_ITEMS = 600;
-var REPLAY_MAX_BYTES = 4 * 1024 * 1024;
+var REPLAY_MAX_ITEMS = 2000;
+var REPLAY_MAX_BYTES = 16 * 1024 * 1024;
 function replayEntrySize(value) {
   if (typeof value === "string") return value.length;
   if (Array.isArray(value)) return value.reduce((total, item) => total + replayEntrySize(item), 0);

@@ -2028,7 +2028,10 @@ const MAX_RETRY_GAP: Duration = Duration::from_secs(10);
 /// instead of holding a slot until the process exits. It is slightly longer than three 60-second
 /// header waits plus both backoffs, so the third attempt is reachable; otherwise the time gate would
 /// silently reduce the advertised 3-attempt budget to 2.
-const GATEWAY_RETRY_WINDOW: Duration = Duration::from_secs(200);
+// Wall-clock budget for one logical turn, shared by every header/connect retry. Three 60s header
+// waits previously took ~3 minutes before the 504 reached the reader; 90s keeps one retry of a
+// genuinely slow upstream while ending a dead one promptly.
+const GATEWAY_RETRY_WINDOW: Duration = Duration::from_secs(90);
 
 /// Transport attempts a **gateway** route is allowed.
 ///
@@ -2366,7 +2369,11 @@ fn relay(
             .try_clone()
             .ok_or_else(|| "http client: request not cloneable".to_string())?
             .body(payload.clone());
-        let response = match send_with_header_timeout(attempt, HEADER_TIMEOUT) {
+        // Never let the header wait outlive the turn's retry budget. Without this clamp the
+        // third 60s attempt started after the budget was already spent and the reader waited
+        // ~3 minutes for a 504.
+        let header_wait = HEADER_TIMEOUT.min(retry_deadline.saturating_duration_since(Instant::now()));
+        let response = match send_with_header_timeout(attempt, header_wait) {
             HeaderWait::Response(response) => response,
             // The native ChatGPT route rides whatever tunnel/proxy the user runs; a single dropped
             // handshake there is common and used to surface as a turn that sat at 正在思考 until
@@ -2408,7 +2415,7 @@ fn relay(
                 note_retry(&mut silent_retries, &mut alerted_retrying, model, &request_id);
                 log::warn!(
                     "bridge: retrying after header timeout ({}s, retry {transport_retries}, next in {}ms)",
-                    HEADER_TIMEOUT.as_secs(),
+                    header_wait.as_secs(),
                     gap.as_millis()
                 );
                 std::thread::sleep(gap);
@@ -2419,7 +2426,7 @@ fn relay(
             // Only the header phase is cut; a stream that already started keeps its 20min idle /
             // 60min hard clocks.
             HeaderWait::Timeout => {
-                log::warn!("bridge: upstream response headers timed out after {}s", HEADER_TIMEOUT.as_secs());
+                log::warn!("bridge: upstream response headers timed out after {}s", header_wait.as_secs());
                 return respond(
                     request,
                     504,

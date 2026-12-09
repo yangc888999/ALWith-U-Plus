@@ -26,7 +26,7 @@ test("the vendor adapter keeps local retract, plugin compaction and bounded repl
   expect(patched).toContain('"_codex/session_retract"')
   expect(patched).toContain("async retractSession(params)")
   expect(patched).toContain("ONLINE_MARKETPLACE_UNLOADED")
-  expect(patched).toContain("var REPLAY_MAX_ITEMS = 600;")
+  expect(patched).toContain("var REPLAY_MAX_ITEMS = 2000;")
   expect(patched).toContain("maxItems: REPLAY_MAX_ITEMS")
   expect(patched).toContain(
     "async* threadItemEntryPages(threadId, options = {}) {\n    const maxItems = options.maxItems;"
