@@ -81850,6 +81850,7 @@ class CodexAcpServer {
             },
             skills: true,
             plugins: true,
+            rename: true,
             account: true,
             rateLimitReset: true,
             fuzzyFileSearch: true,
