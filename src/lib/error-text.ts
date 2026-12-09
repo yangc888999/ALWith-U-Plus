@@ -20,6 +20,9 @@ const RULES: Rule[] = [
   // A saved credential can outlive the provider catalog (a provider removed from this build).
   // Rust now skips it, but an older config may still reach this path once.
   { match: /Unknown provider/i, key: "error.providerUnknown" },
+  // Meta's endpoint behind OpenRouter caps tool names at 64 characters. The request never named
+  // the tool to the reader, so name the remedy rather than repeating the vendor's English field.
+  { match: /`?name`? must be at most 64 characters/i, key: "error.toolNameTooLong" },
   {
     match: /^只支持读取 markdown 或文本文件$/i,
     key: "error.automationReadFileUnsupported"

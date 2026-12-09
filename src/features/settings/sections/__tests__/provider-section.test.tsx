@@ -901,13 +901,8 @@ test("the model table filters :free rows and bulk-deletes only the visible selec
       onSaveModels={save}
     />
   )
-  expect(view.getByText("Showing 3 / 3")).toBeTruthy()
-
-  await act(() => {
-    return Promise.try(() => {
-      fireEvent.click(view.getByRole("button", { name: "Free only" }))
-    })
-  })
+  // Free-only is the OpenRouter default now.
+  expect(view.getByText("Showing 2 / 3")).toBeTruthy()
   expect(view.queryByText("Paid Gamma")).toBeNull()
   expect(view.getByText("Free Alpha")).toBeTruthy()
   expect(view.getByText("Showing 2 / 3")).toBeTruthy()
@@ -939,6 +934,30 @@ test("the model table filters :free rows and bulk-deletes only the visible selec
   })
   const submitted = save.mock.calls[0]?.[1] as { api_id: string }[]
   expect(submitted.map((row) => row.api_id)).toEqual(["vendor/gamma"])
+})
+
+test("a retired free model is removed and the surviving list is saved automatically", async () => {
+  const save = vi.fn((_revision: number, models: unknown[]) => Promise.resolve(models))
+  const view = render(
+    <ProviderRow
+      provider={openrouter}
+      saved={{ configured: true, disabled: false, region: "intl", base_url: null, protocol: "responses" }}
+      revision={1}
+      busy={false}
+      models={[
+        { label: "Tinsel Alpha", api_id: "stealth/tinsel-alpha" },
+        { label: "Free Alpha", api_id: "vendor/alpha:free" }
+      ]}
+      freeModelIds={["stealth/tinsel-alpha", "vendor/alpha:free"]}
+      retired={["stealth/tinsel-alpha"]}
+      onSave={vi.fn()}
+      onSaveModels={save as never}
+    />
+  )
+  await waitFor(() => expect(save).toHaveBeenCalled())
+  const submitted = save.mock.calls[0]?.[1] as Array<{ api_id: string }>
+  expect(submitted.map((model) => model.api_id)).toEqual(["vendor/alpha:free"])
+  expect(view.queryByText("Tinsel Alpha")).toBeNull()
 })
 
 test("the free-model toggle only appears on OpenRouter", () => {
@@ -976,7 +995,6 @@ test("inverted delete keeps the selected models and drops every other row", asyn
     />
   )
   await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Bulk select" }))))
-  await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Free only" }))))
   await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Select all shown" }))))
   expect(view.getByText("2 selected")).toBeTruthy()
 

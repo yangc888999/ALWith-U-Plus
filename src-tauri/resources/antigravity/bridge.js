@@ -9969,6 +9969,7 @@ var sessions = new Map;
 var loopbackMcp;
 var sessionKeys = new Map;
 var sessionDirs = new Map;
+var sessionUserCounts = new Map;
 var sessionOptions = new Map;
 var permissions = new Map;
 var turnPermissions = new Map;
@@ -10407,7 +10408,18 @@ async function selectOption(context, sessionId, options, category, value, signal
   return result.configOptions ?? options;
 }
 async function runTurn(message) {
-  const { requestId, model, effort, prompt, deltaPrompt, cwd, sessionKey: rawSessionKey, tools = [], toolResults = [] } = message;
+  const {
+    requestId,
+    model,
+    effort,
+    prompt,
+    deltaPrompt,
+    cwd,
+    sessionKey: rawSessionKey,
+    tools = [],
+    toolResults = [],
+    historyUserCount = 0
+  } = message;
   const sessionKey = typeof rawSessionKey === "string" && rawSessionKey !== "" ? rawSessionKey : undefined;
   const delta = Array.isArray(deltaPrompt) ? deltaPrompt : undefined;
   const isAgent = typeof cwd === "string" && cwd.trim() !== "";
@@ -10434,7 +10446,17 @@ async function runTurn(message) {
       return;
     }
     const { context } = agent;
-    const reused = sessionKey === undefined ? undefined : sessionKeys.get(sessionKey);
+    let reused = sessionKey === undefined ? undefined : sessionKeys.get(sessionKey);
+    if (reused !== undefined && toolResults.length === 0 && historyUserCount > 0) {
+      const seen = sessionUserCounts.get(reused);
+      if (seen !== undefined && historyUserCount !== seen + 1) {
+        closeSession(agent, reused);
+        sessionKeys.delete(sessionKey);
+        sessionOptions.delete(reused);
+        sessionUserCounts.delete(reused);
+        reused = undefined;
+      }
+    }
     let fresh = false;
     let options = [];
     if (reused !== undefined) {
@@ -10449,6 +10471,7 @@ async function runTurn(message) {
       sessionId = opened.sessionId;
       options = opened.configOptions ?? [];
       sessionOptions.set(sessionId, options);
+      sessionUserCounts.set(sessionId, historyUserCount);
       fresh = true;
       if (sessionKey !== undefined) {
         sessionKeys.set(sessionKey, sessionId);
@@ -10469,6 +10492,8 @@ async function runTurn(message) {
     const cancel = () => void context.notify(methods.agent.session.cancel, { sessionId }).catch(() => {});
     signal.addEventListener("abort", cancel, { once: true });
     try {
+      if (historyUserCount > 0)
+        sessionUserCounts.set(sessionId, historyUserCount);
       const result = await context.request(methods.agent.session.prompt, { sessionId, prompt: reused !== undefined && delta !== undefined ? delta : prompt }, { cancellationSignal: signal });
       signal.throwIfAborted();
       if (turn.openingText.trim() === regionError)

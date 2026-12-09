@@ -175,6 +175,24 @@ fn request_prompt(body: &Value) -> Result<Vec<Value>, &'static str> {
     Ok(prompt)
 }
 
+/// Number of visible user turns in the full Codex history. The bridge uses it to detect that a
+/// conversation gained turns while another provider was active; a reused Antigravity session
+/// would otherwise miss those turns entirely.
+fn history_user_count(body: &Value) -> usize {
+    let input = &body["input"];
+    if input.as_str().is_some() {
+        return 1;
+    }
+    let Some(messages) = input.as_array() else { return 0 };
+    messages
+        .iter()
+        .filter(|message| {
+            message["role"].as_str() == Some("user")
+                && matches!(message["type"].as_str(), None | Some("message"))
+        })
+        .count()
+}
+
 /// The new user turn only. A reused ACP session already owns the earlier turns; resending the
 /// whole history would duplicate it inside Antigravity's own context.
 fn latest_user_prompt(body: &Value) -> Option<Vec<Value>> {
@@ -544,6 +562,7 @@ pub(crate) fn respond_to_turn(
         tool_definitions(body),
         tool_results(body),
         session_key.as_deref(),
+        history_user_count(body),
     ) {
         Ok(turn) => turn,
         Err(error) => return error_reply(request, 400, "antigravity_unavailable", &error),

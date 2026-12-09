@@ -2149,6 +2149,16 @@ fn should_replay_overload(muted: bool, replays: u32) -> bool {
     muted && replays < MAX_OVERLOAD_REPLAYS
 }
 
+/// OpenRouter's free endpoints share one upstream pool with every other free caller. When that
+/// pool is saturated the 429 is not a short per-key burst — replaying it eight times only spends
+/// the caller's own daily request allowance on requests that cannot succeed.
+fn free_pool_saturated(text: &str) -> bool {
+    text.contains("upstream_provider_shared_pool")
+        || text.contains("temporarily rate-limited upstream")
+        || text.contains("free-models-per-day")
+        || text.contains("Free usage limit")
+}
+
 /// Whether a 429 says a **request-count window is spent**, not that a burst is being throttled.
 ///
 /// The company gateway (new-api) answers a spent window with a self-describing refusal:
@@ -2332,6 +2342,7 @@ fn relay(
     // 每一级补救各有自己的闸门。以前三种修复共用同一个 `attempted_recovery`，谁先命中就把机会
     // 用光，另一种本该能救的修复永远轮不到 —— 这也是一种「换个说法继续失败」。
     let mut attempted_reasoning_drop = false;
+    let mut attempted_reasoning_enable = false;
     let mut attempted_id_drop = false;
     let mut attempted_portable = false;
     let mut attempted_trim = false;
@@ -2461,6 +2472,18 @@ fn relay(
         let may_probe = opaque || refused_by_size;
         let unpersisted_item = is_unpersisted_item_reference(&text);
 
+        // A free endpoint that requires reasoning rejects an explicit "none". Removing the switch
+        // lets the provider use its own default; retry once before surfacing the 400.
+        if !attempted_reasoning_enable
+            && reasoning_is_mandatory(&text)
+            && let Some(stripped) = without_reasoning_request(&payload)
+        {
+            attempted_reasoning_enable = true;
+            recovery_steps += 1;
+            payload = stripped;
+            log::warn!("bridge: retrying without an explicit reasoning switch ({status})");
+            continue;
+        }
         // One recovery attempt only: if the retry fails for the same reason there is nothing left
         // to strip and the caller must see the real error. The blob is only reusable by the
         // organization that produced it, so this repair has no alternative shape to try.
@@ -2533,6 +2556,13 @@ fn relay(
         // The one exception is a spent free budget: replaying cannot succeed today, so the user
         // gets the reset time instead of a spinner that burns the rest of the allowance.
         if status == 429 {
+            // The free provider pool is shared by every OpenRouter free caller. Its 429 is a
+            // capacity fact, not a burst: passing it through keeps the remaining daily request
+            // allowance instead of charging eight doomed replays to this key.
+            if free_pool_saturated(&text) {
+                log::warn!("bridge: free upstream pool saturated, answering instead of replaying");
+                return respond(request, status, "application/json", &name_upstream(&body, url));
+            }
             // A spent request-count window is not a burst. Replaying inside it cannot succeed, and
             // on the company gateway every rejected attempt is charged to that same window — on
             // 2026-11-19 the eight replays moved the account from 250 to 258 while it was already
@@ -2918,6 +2948,20 @@ fn respond(request: tiny_http::Request, status: u16, content_type: &str, payload
         .with_status_code(tiny_http::StatusCode(status))
         .with_header(header);
     request.respond(response).map_err(|error| format!("respond: {error}"))
+}
+
+/// True when the upstream refuses the turn because reasoning cannot be disabled.
+fn reasoning_is_mandatory(text: &str) -> bool {
+    text.contains("Reasoning is mandatory") && text.contains("cannot be disabled")
+}
+
+/// Removes the per-request reasoning switch so the model falls back to its own default. This is
+/// the one recovery for free endpoints (e.g. Flint) that answer 400 when asked to disable it.
+fn without_reasoning_request(body: &[u8]) -> Option<Vec<u8>> {
+    let mut parsed: Value = serde_json::from_slice(body).ok()?;
+    let object = parsed.as_object_mut()?;
+    let removed = object.remove("reasoning").is_some() | object.remove("reasoning_effort").is_some();
+    removed.then(|| serde_json::to_vec(&parsed).ok()).flatten()
 }
 
 /// Strips `content` from every `reasoning` item in the `input` array of a Responses payload.
@@ -4378,6 +4422,28 @@ data: [DONE]
         assert!(input[0].get("id").is_none(), "message ids belong to the vendor too");
         assert_eq!(input[1]["call_id"], "c1", "a tool call keeps the id its result references");
         assert!(portable_history(br#"{"model":"m","input":[]}"#).is_none(), "nothing to strip, no retry");
+    }
+
+    #[test]
+    fn a_saturated_free_pool_is_not_replayed() {
+        assert!(free_pool_saturated(
+            r#"{"error":{"message":"Provider returned error","metadata":{"limit_source":"upstream_provider_shared_pool"}}}"#
+        ));
+        assert!(free_pool_saturated("x is temporarily rate-limited upstream. Please retry shortly"));
+        assert!(free_pool_saturated(r#"{"error":{"message":"Rate limit exceeded: free-models-per-day"}}"#));
+        assert!(!free_pool_saturated(r#"{"error":{"code":10000}}"#));
+    }
+
+    #[test]
+    fn a_mandatory_reasoning_400_removes_the_explicit_switch() {
+        assert!(reasoning_is_mandatory(
+            r#"{"error":{"message":"Reasoning is mandatory for this endpoint and cannot be disabled."}}"#
+        ));
+        let body = br#"{"model":"m","reasoning":{"effort":"none"},"input":"hi"}"#;
+        let retried: Value = serde_json::from_slice(&without_reasoning_request(body).unwrap()).unwrap();
+        assert!(retried.get("reasoning").is_none());
+        assert_eq!(retried["input"], "hi");
+        assert!(without_reasoning_request(br#"{"model":"m","input":"hi"}"#).is_none());
     }
 
     #[test]

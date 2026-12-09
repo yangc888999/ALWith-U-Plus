@@ -2566,6 +2566,10 @@ export class CodexClient extends CodexAcpClient<AppState> {
     const session = this.holds(id) ? this.session(id) : undefined
     const current = session === undefined ? null : selectedModel(session.configOptions)
     if (current === null || current === "") return
+    // OpenRouter's limits are per model and per free pool, not one bucket for the whole key.
+    // Blocking the provider grayed out every paid model and every healthy free endpoint after one
+    // 429; surface the refusal and leave the picker usable instead.
+    if (modelVendorId(current) === "openrouter" && /\b429\b|rate.?limit|too many requests/i.test(message)) return
     const provider = markProviderQuotaBlocked(current)
     if (provider === null) return
     const currentVendor = modelVendorId(current)

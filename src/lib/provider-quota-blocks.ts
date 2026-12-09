@@ -36,6 +36,11 @@ function read(): Blocks {
 
 /** A 429/usage-limit refusal is provider-wide; another model on the same key will fail too. */
 export function isProviderQuotaError(message: string): boolean {
+  // OpenRouter's free endpoints share an upstream pool. A 429 from that pool names one model, and
+  // blocking the whole provider would gray out paid models and the other free endpoints that still
+  // answer. The same applies to its request-count window. Let the model picker stay usable.
+  if (/(?:upstream_provider_shared_pool|temporarily rate-limited upstream|free-models-per-day)/i.test(message))
+    return false
   return /(?:\b429\b|too many requests|exceeded retry limit|usage limit|quota exceeded|insufficient_quota|no available channel|channel not available|额度已用尽|额度不足|余额不足|请求太频繁)/i.test(
     message
   )

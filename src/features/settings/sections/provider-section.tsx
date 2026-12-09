@@ -295,6 +295,14 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
   // 免费模型的能力画像：只在目录真的换了对象时重算，否则每次渲染都会给出新 Map，把整张表
   // 重新挂一遍。推荐位也在这一步定下来（见 `free-model-capability.ts`）。
   const freeProfiles = useMemo(() => freeModelProfiles(cachedFreeModels), [cachedFreeModels])
+  const freeModelDates = useMemo(() => {
+    const dates = new Map<string, string>()
+    for (const model of [...cachedFreeModels, ...retiredFreeModels]) {
+      const day = freeModelReleaseDay(model.created)
+      if (day !== null) dates.set(model.id, day)
+    }
+    return dates
+  }, [cachedFreeModels, retiredFreeModels])
   const newFreeModelIds = useSyncExternalStore(subscribeFreeModels, getNewFreeModelIds, getNewFreeModelIds)
   const pendingFreeModelIds = useSyncExternalStore(
     subscribeFreeModels,
@@ -741,6 +749,7 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
                         saveBuiltIn(revision, provider, nextModels, reason)
                       }
                       freeModelIds={provider.id === "openrouter" ? cachedFreeModels.map((model) => model.id) : []}
+                      freeModelDates={provider.id === "openrouter" ? freeModelDates : undefined}
                       freeProfiles={provider.id === "openrouter" ? freeProfiles : undefined}
                       newModelIds={provider.id === "openrouter" ? newFreeModelIds : []}
                       pendingNewModelIds={provider.id === "openrouter" ? pendingFreeModelIds : []}
@@ -1097,6 +1106,13 @@ function ProviderActions({
   )
 }
 
+/** OpenRouter's `created` is an epoch in seconds; the table shows a compact release day. */
+function freeModelReleaseDay(created: unknown): string | null {
+  if (typeof created !== "number" || !Number.isFinite(created) || created <= 0) return null
+  const date = new Date(created * 1000)
+  return `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`
+}
+
 /** Groups discovered models by vendor family, so a long fetch reads like a model catalog. */
 function modelFamily(apiId: string): string {
   const id = apiId.toLowerCase()
@@ -1203,6 +1219,9 @@ function parseModelRows(
   })
 }
 
+/** Stable empty arrays: a fresh `[]` default on every render made memoized effects re-fire. */
+const NO_IDS: readonly string[] = Object.freeze([])
+
 export function ProviderRow({
   provider,
   native = false,
@@ -1210,12 +1229,13 @@ export function ProviderRow({
   revision,
   busy,
   models,
-  freeModelIds = [],
+  freeModelIds = NO_IDS,
+  freeModelDates,
   freeProfiles,
-  newModelIds = [],
-  pendingNewModelIds = [],
+  newModelIds = NO_IDS,
+  pendingNewModelIds = NO_IDS,
   active = true,
-  retired = [],
+  retired = NO_IDS,
   onSave,
   onSaveModels,
   onDisplayedNewModels,
@@ -1240,6 +1260,8 @@ export function ProviderRow({
   models: CustomModel[]
   /** Public OpenRouter IDs confirmed free by the catalog. */
   freeModelIds?: readonly string[]
+  /** Free-model id -> release day (`MM-DD`) from the public catalog. */
+  freeModelDates?: ReadonlyMap<string, string>
   /** 免费模型的能力画像（分数 / 多模态 / 推荐位），同样来自公开目录。只在 OpenRouter 卡片上有。 */
   freeProfiles?: ReadonlyMap<string, FreeModelProfile>
   /** Models added by a later public catalog check. */
@@ -1278,6 +1300,7 @@ export function ProviderRow({
     () => getUnavailableModels(provider.id),
     () => getUnavailableModels(provider.id)
   )
+
   const retiredIds = useMemo(() => new Set([...retired, ...unavailableIds]), [retired, unavailableIds])
   const defaultChoice = useSyncExternalStore(subscribeDefaultModel, defaultModelSnapshot, defaultModelSnapshot)
   const [apiKey, setApiKey] = useState("")
@@ -1294,7 +1317,7 @@ export function ProviderRow({
   // visible subset. Selection only exists in bulk mode so the drag handle and the narrow grid stay
   // exactly as they were for day-to-day editing.
   const [modelFilter, setModelFilter] = useState("")
-  const [freeOnly, setFreeOnly] = useState(false)
+  const [freeOnly, setFreeOnly] = useState(provider.id === "openrouter")
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set())
   // The manual 保存模型 action needs to know whether the pending edit was an add/remove, so the
@@ -1302,6 +1325,42 @@ export function ProviderRow({
   const lastChange = useRef<ModelSaveReason>("save")
   // A closed provider keeps its metadata (and its key) but is not configured: the switch is off.
   const configured = saved !== null && saved.disabled !== true
+
+  // A free model that disappeared from the public catalog is removed from the saved list, not
+  // kept as a badge. Only the free-watch retirement list is authoritative here; a one-off catalog
+  // gap recorded in `unavailableIds` stays manual so a partial fetch cannot delete paid config.
+  const freeModelIdSet = useMemo(() => new Set(freeModelIds), [freeModelIds])
+  const autoWithdrawnIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const id of [...retired, ...unavailableIds]) {
+      if (isFreeModelId(id) || freeModelIdSet.has(id)) ids.add(id)
+    }
+    return ids
+  }, [freeModelIdSet, retired, unavailableIds])
+  const autoRemoved = useRef(new Set<string>())
+  useEffect(() => {
+    const removed = [...autoWithdrawnIds].filter(
+      (id) => !autoRemoved.current.has(id) && modelRows.some((row) => row.api_id === id)
+    )
+    if (removed.length === 0) return
+    const next = modelRows.filter((row) => !removed.includes(row.api_id))
+    if (next.length === 0) return
+    for (const id of removed) autoRemoved.current.add(id)
+    setModelRows(next)
+    setModelsDirty(true)
+    setModelsError(null)
+    if (busy) return
+    let payload: CustomModel[]
+    try {
+      payload = parseModelRows(next, t)
+    } catch {
+      // Keep the removal pending in the table; the reader can resolve the row by hand.
+      return
+    }
+    void onSaveModels(revision, payload, "remove").catch(() => {
+      // Leave the rows removed locally and saving manual; the next catalog check retries.
+    })
+  }, [autoWithdrawnIds, busy, modelRows, onSaveModels, revision, t])
   const keyTrimmed = apiKey.trim()
   const keyUrl = providerKeyUrl(provider, region)
   const regionChanged = region !== providerRegion(provider, base.saved?.region)?.id
@@ -1334,7 +1393,6 @@ export function ProviderRow({
   // `:free` is an OpenRouter tier. On other vendors the toggle can never match anything, so it
   // stays hidden instead of adding a dead control to every catalog.
   const showFreeFilter = provider.id === "openrouter"
-  const freeModelIdSet = useMemo(() => new Set(freeModelIds), [freeModelIds])
   const newModelIdSet = useMemo(() => new Set(newModelIds), [newModelIds])
   const filteredRows = useMemo(() => {
     const query = modelFilter.trim().toLowerCase()
@@ -1454,10 +1512,15 @@ export function ProviderRow({
     if (provider.id !== "openrouter") return
     setModelRows((rows) => {
       const known = new Set(rows.map((row) => row.api_id))
-      const additions = models.filter((model) => !known.has(model.api_id))
+      // A model the free catalog retired must not be resurrected from the saved `models` prop
+      // after the auto-removal effect deleted it; that loop left the row in the table and kept
+      // marking the table dirty.
+      const additions = models.filter(
+        (model) => !known.has(model.api_id) && !autoWithdrawnIds.has(model.api_id)
+      )
       return additions.length === 0 ? rows : [...rows, ...additions.map(toModelRow)]
     })
-  }, [provider.id, models])
+  }, [autoWithdrawnIds, provider.id, models])
 
   useEffect(() => {
     if (!active || pendingNewModelIds.length === 0) return
@@ -1599,7 +1662,12 @@ export function ProviderRow({
         return
       }
       const current = parseModelRows(modelRows, t)
-      const merged = mergeDiscoveredModels(current, found).models
+      // OpenRouter's catalog is mostly paid models. A free-only view updates only the free slice;
+      // adding hundreds of paid rows would make the saved override enormous for no benefit.
+      const discovered = showFreeFilter
+        ? found.filter((model) => isFreeModelId(model.api_id) || freeModelIdSet.has(model.api_id))
+        : found
+      const merged = mergeDiscoveredModels(current, discovered).models
       // A configured id the live catalog no longer returns is kept (a temporary partial response
       // must not delete configuration) but marked 已下架 so it stops looking usable.
       const available = new Set(found.map((model) => model.api_id))
@@ -1610,7 +1678,11 @@ export function ProviderRow({
       setModelRows(merged.map(toModelRow))
       setModelsDirty(true)
       setModelsError(null)
-      toast.success(t("provider.syncModelsFound", { count: found.length }))
+      if (showFreeFilter) {
+        setModelFilter("")
+        setFreeOnly(true)
+      }
+      toast.success(t("provider.syncModelsFound", { count: discovered.length }))
     } catch (error) {
       toast.error(`${t("provider.syncModelsFailed")}: ${describeError(error)}`)
     } finally {
@@ -2373,6 +2445,14 @@ export function ProviderRow({
                           <span className="min-w-0 truncate text-sm leading-4">
                             {row.label.trim() || row.api_id.trim() || t("provider.modelNamePlaceholder")}
                           </span>
+                          {freeModelDates?.get(row.api_id) !== undefined && (
+                            <span
+                              className="shrink-0 text-[10px] text-muted-foreground tabular-nums"
+                              title={t("provider.freeModelReleased")}
+                            >
+                              {freeModelDates.get(row.api_id)}
+                            </span>
+                          )}
                           {newModelIdSet.has(row.api_id) && (
                             <span className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1.5 text-[10px] leading-4 text-primary">
                               {t("provider.newModel")}

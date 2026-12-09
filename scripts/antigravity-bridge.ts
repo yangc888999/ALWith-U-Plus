@@ -32,6 +32,8 @@ type Message =
       tools?: ToolDefinition[]
       /** The newest user turn only; reused sessions send this instead of the whole history. */
       deltaPrompt?: acp.ContentBlock[]
+      /** Full Codex history user-turn count; detects turns added on another provider. */
+      historyUserCount?: number
       /** Results from Codex for a suspended MCP call; resumes the existing ACP prompt. */
       toolResults?: Array<{ callId: string; output: string }>
       /** Real project directory for an Agent turn. Absent keeps the legacy text-only temp dir. */
@@ -65,6 +67,8 @@ let loopbackMcp: LoopbackMcp
 const sessionKeys = new Map<string, string>()
 /** Stable caller key -> the working directory its ACP session was opened in. */
 const sessionDirs = new Map<string, string>()
+/** ACP session id -> how many user turns of the Codex history it has already seen. */
+const sessionUserCounts = new Map<string, number>()
 /** Config options returned by session/new, kept so a reused session can still switch model/effort. */
 const sessionOptions = new Map<string, acp.SessionConfigOption[]>()
 /**
@@ -605,7 +609,18 @@ async function selectOption(
 }
 
 async function runTurn(message: Extract<Message, { type: "turn" }>): Promise<void> {
-  const { requestId, model, effort, prompt, deltaPrompt, cwd, sessionKey: rawSessionKey, tools = [], toolResults = [] } = message
+  const {
+    requestId,
+    model,
+    effort,
+    prompt,
+    deltaPrompt,
+    cwd,
+    sessionKey: rawSessionKey,
+    tools = [],
+    toolResults = [],
+    historyUserCount = 0
+  } = message
   // JSON `null` is not "absent": normalize before it becomes a Map key or a prompt.
   const sessionKey = typeof rawSessionKey === "string" && rawSessionKey !== "" ? rawSessionKey : undefined
   const delta = Array.isArray(deltaPrompt) ? deltaPrompt : undefined
@@ -642,7 +657,20 @@ async function runTurn(message: Extract<Message, { type: "turn" }>): Promise<voi
       return
     }
     const { context } = agent
-    const reused = sessionKey === undefined ? undefined : sessionKeys.get(sessionKey)
+    let reused = sessionKey === undefined ? undefined : sessionKeys.get(sessionKey)
+    // A conversation can gain turns on another provider while this Antigravity session is idle.
+    // Reusing it would skip those turns; the history count is the generation marker. A normal
+    // consecutive turn grows by exactly one; anything else (switch away/back, compaction) resets.
+    if (reused !== undefined && toolResults.length === 0 && historyUserCount > 0) {
+      const seen = sessionUserCounts.get(reused)
+      if (seen !== undefined && historyUserCount !== seen + 1) {
+        closeSession(agent, reused)
+        sessionKeys.delete(sessionKey!)
+        sessionOptions.delete(reused)
+        sessionUserCounts.delete(reused)
+        reused = undefined
+      }
+    }
     let fresh = false
     let options: acp.SessionConfigOption[] = []
     if (reused !== undefined) {
@@ -669,6 +697,7 @@ async function runTurn(message: Extract<Message, { type: "turn" }>): Promise<voi
       sessionId = opened.sessionId
       options = opened.configOptions ?? []
       sessionOptions.set(sessionId, options)
+      sessionUserCounts.set(sessionId, historyUserCount)
       fresh = true
       if (sessionKey !== undefined) {
         sessionKeys.set(sessionKey, sessionId)
@@ -691,6 +720,9 @@ async function runTurn(message: Extract<Message, { type: "turn" }>): Promise<voi
     const cancel = () => void context.notify(acp.methods.agent.session.cancel, { sessionId }).catch(() => {})
     signal.addEventListener("abort", cancel, { once: true })
     try {
+      // Record the user-turn count before the prompt starts: a tool call returns early from this
+      // turn, but the user message is already part of both histories.
+      if (historyUserCount > 0) sessionUserCounts.set(sessionId, historyUserCount)
       const result = await context.request(
         acp.methods.agent.session.prompt,
         // A reused session already holds the earlier turns. Sending the full history again would

@@ -2824,7 +2824,8 @@
     "agentExited": "The engine process exited; the app is reconnecting. If this stays on screen, press Reconnect.",
     "threadNotLoaded": "The engine restarted and has not loaded this chat into memory yet. Reopen the chat to continue.",
     "projectionCorrupt": "The conversation projection is damaged. A malformed rollout line was quarantined and recovery was attempted; reopen the chat if it still fails.",
-    "providerUnknown": "This provider is no longer supported by this build. Choose an available provider under Providers and models."
+    "providerUnknown": "This provider is no longer supported by this build. Choose an available provider under Providers and models.",
+    "toolNameTooLong": "A tool name is longer than 64 characters, so this free model rejected the request. Use OpenRouter’s Free Models Router (openrouter/free) or switch models."
   },
   "groups": {
     "addRole": "Add role",
