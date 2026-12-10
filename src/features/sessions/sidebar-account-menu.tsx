@@ -1,5 +1,5 @@
 import { useSidebarOverlay } from "@alwith/module-chat/session-list"
-import { GlobeIcon, LogOutIcon, SettingsIcon, UserPenIcon } from "lucide-react"
+import { LogOutIcon, SettingsIcon, UserPenIcon } from "lucide-react"
 import { type ReactNode, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -13,18 +13,11 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger
 } from "@/components/ui/dropdown-menu"
 import { logoutPlatform } from "@/features/auth/store"
 import { useDisplayProfile } from "@/features/profile/use-display-profile"
-import { LANGUAGES } from "@/lib/i18n"
-import { savePreference } from "@/lib/preferences"
 
 export function SidebarAccountMenu({
   onOpenSettings,
@@ -33,7 +26,7 @@ export function SidebarAccountMenu({
   onOpenSettings: () => void
   onEditProfile?: () => void
 }): ReactNode {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const profile = useDisplayProfile()
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState(false)
@@ -106,30 +99,6 @@ export function SidebarAccountMenu({
             {t("sidebar.settings")}
             <ShortcutKey shortcut="CmdOrCtrl+," className="ml-auto shrink-0" />
           </DropdownMenuItem>
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger className="h-8 py-0">
-              <GlobeIcon className="text-muted-foreground" />
-              {t("settings.language")}
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent data-sidebar-popover="">
-              <DropdownMenuRadioGroup
-                value={i18n.language}
-                onValueChange={(value) => {
-                  const language = value as string
-                  void (async () => {
-                    await i18n.changeLanguage(language)
-                    await savePreference("language", language)
-                  })().catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)))
-                }}
-              >
-                {LANGUAGES.map((language) => (
-                  <DropdownMenuRadioItem key={language.code} value={language.code}>
-                    {language.label}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>

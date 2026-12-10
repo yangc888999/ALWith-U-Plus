@@ -6,7 +6,6 @@ import type { ReactNode } from "react"
 import { useMemo, useState } from "react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
-import { WorkspacePreviewActionsContext } from "../context"
 import { deleteTableColumnCommand, deleteTableRowCommand } from "../markdown-commands"
 import { createWysiwygMarkdownIntegration } from "../markdown-wysiwyg"
 import type { WysiwygLabels } from "../wysiwyg-types"
@@ -107,13 +106,8 @@ function captureEditor(): { current: Editor | undefined } {
   return ref
 }
 
-/**
- * Preview is the default; formatting tests must opt into editing through the toolbar button first.
- * Waiting for Bold keeps the editor-ready wait in one place.
- */
 async function enterEditMode(): Promise<void> {
   await screen.findByRole("button", { name: "Bold" }, { timeout: 5000 })
-  fireEvent.click(screen.getByRole("button", { name: "Edit" }))
   await waitFor(() => expect(screen.getByRole("button", { name: "Bold" })).not.toBeDisabled())
 }
 
@@ -166,23 +160,18 @@ beforeEach(() => {
   Range.prototype.getBoundingClientRect = empty
 })
 
-test("the Markdown mode button portals into the preview's right-hand slot", async () => {
-  const slot = document.createElement("div")
-  slot.className = "workspace-preview-actions alwith-wysiwyg-toolbar"
-  document.body.append(slot)
+test("the Markdown formatting toolbar is visible by default without an edit toggle", async () => {
   const props = withWysiwyg(fixture("# Title\n"))
-  render(
-    <WorkspacePreviewActionsContext.Provider value={{ target: slot, setTarget: () => {} }}>
-      <Workbench props={props} />
-    </WorkspacePreviewActionsContext.Provider>
-  )
-  const edit = await screen.findByRole("button", { name: "Edit" }, { timeout: 5000 })
-  expect(edit.parentElement).toBe(slot)
-  expect(edit.closest(".alwith-wysiwyg-toolbar")).toBe(slot)
-  expect(screen.queryByRole("button", { name: "Bold" })).not.toBeNull()
+  const view = render(<Workbench props={props} />)
+  const bold = await screen.findByRole("button", { name: "Bold" }, { timeout: 5000 })
+  expect(bold).not.toBeDisabled()
+  expect(bold.closest(".alwith-wysiwyg-toolbar")).not.toBeNull()
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "Done" })).toBeNull()
+  expect(view.container.querySelector(".ProseMirror")).toHaveAttribute("contenteditable", "true")
 }, 15000)
 
-test("a writable Markdown document keeps 编辑 available while collaboration is establishing", async () => {
+test("a writable Markdown document stays editable while collaboration is establishing", async () => {
   const props = fixture("# Shared\n")
   // Drive reports `editable() === false` during its initial write-lease probe. That temporary
   // state still disables formatting commands, but must not make the document-level Edit action
@@ -198,9 +187,9 @@ test("a writable Markdown document keeps 编辑 available while collaboration is
   })
   render(<Workbench props={withWysiwyg(props)} />)
 
-  const edit = await screen.findByRole("button", { name: "Edit" }, { timeout: 5000 })
-  expect(edit).toBeEnabled()
-  expect(screen.getByRole("button", { name: "Bold" })).toBeDisabled()
+  const bold = await screen.findByRole("button", { name: "Bold" }, { timeout: 5000 })
+  expect(bold).toBeEnabled()
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull()
 })
 
 test("toolbar renders through render(), survives the outline revision, and coexists with the outline", async () => {
@@ -218,22 +207,15 @@ test("toolbar renders through render(), survives the outline revision, and coexi
   expect(screen.getByRole("button", { name: "Bold" })).toBeInTheDocument()
 }, 15000)
 
-test("the preview stays read-only until the reader presses Edit", async () => {
+test("a writable Markdown document is editable immediately", async () => {
   const props = withWysiwyg(fixture("# Preview\n"))
   const view = render(<Workbench props={props} />)
-  await screen.findByRole("button", { name: "Edit" }, { timeout: 5000 })
+  await screen.findByRole("button", { name: "Bold" }, { timeout: 5000 })
   const surface = view.container.querySelector(".ProseMirror")
   expect(surface).not.toBeNull()
-  await waitFor(() => expect(surface).toHaveAttribute("contenteditable", "false"))
-  expect(surface).toHaveAttribute("data-alwith-markdown-editing", "false")
-  // The host re-applies `integration.editable()` after mount; that contract must stay false.
-  expect(props.host.createMarkdownIntegration).toBeDefined()
-  fireEvent.click(screen.getByRole("button", { name: "Edit" }))
   await waitFor(() => expect(surface).toHaveAttribute("contenteditable", "true"))
   expect(surface).toHaveAttribute("data-alwith-markdown-editing", "true")
-  fireEvent.click(screen.getByRole("button", { name: "Done" }))
-  await waitFor(() => expect(surface).toHaveAttribute("contenteditable", "false"))
-  expect(surface).toHaveAttribute("data-alwith-markdown-editing", "false")
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull()
 })
 
 test("bold button toggles strong on the caret's word and publishes Markdown", async () => {
@@ -275,7 +257,7 @@ test("underline button round-trips <u> through the serializer", async () => {
   expect(props.context.onChange).toHaveBeenLastCalledWith(expect.stringContaining("<u>"))
 })
 
-test("font size and color apply to the selected Markdown text and survive serialization", async () => {
+test("font size, weight and color apply to the selected Markdown text and survive serialization", async () => {
   const editorRef = captureEditor()
   const props = withWysiwyg(fixture("plain text\n"))
   render(<Workbench props={props} />)
@@ -300,16 +282,23 @@ test("font size and color apply to the selected Markdown text and survive serial
   expect(props.context.onChange).toHaveBeenLastCalledWith(expect.stringContaining("<span"))
 
   select(1, 6)
+  const weightSelect = screen.getByLabelText("Font weight") as HTMLSelectElement
+  weightSelect.selectedIndex = 3
+  fireEvent.change(weightSelect)
+  await waitFor(() => expect(props.context.onChange).toHaveBeenLastCalledWith(expect.stringContaining("font-weight: 600")))
+
+  select(1, 6)
   fireEvent.change(screen.getByLabelText("Text color"), { target: { value: "#ff0000" } })
   await waitFor(() =>
     expect(props.context.onChange).toHaveBeenLastCalledWith(expect.stringContaining("color: #ff0000"))
   )
   expect(props.context.onChange).toHaveBeenLastCalledWith(expect.stringContaining("font-size: 16px"))
+  expect(props.context.onChange).toHaveBeenLastCalledWith(expect.stringContaining("font-weight: 600"))
 })
 
-test("existing styled <span> parses into a text-style mark and re-serializes", async () => {
+test("existing styled <span> preserves size, weight and color through the text-style mark", async () => {
   const editorRef = captureEditor()
-  const props = withWysiwyg(fixture('a <span style="font-size: 18px; color: #ff0000">x</span> b\n'))
+  const props = withWysiwyg(fixture('a <span style="font-size: 18px; font-weight: 600; color: #ff0000">x</span> b\n'))
   render(<Workbench props={props} />)
   await enterEditMode()
   const editor = editorRef.current
@@ -322,7 +311,7 @@ test("existing styled <span> parses into a text-style mark and re-serializes", a
   })
   await waitFor(() => expect(props.context.onChange).toHaveBeenCalled())
   expect(props.context.onChange).toHaveBeenLastCalledWith(
-    expect.stringContaining('<span style="font-size: 18px; color: #ff0000">x</span>')
+    expect.stringContaining('<span style="font-size: 18px; font-weight: 600; color: #ff0000">x</span>')
   )
 })
 
@@ -453,6 +442,7 @@ test("readOnly disables every toolbar button", async () => {
   render(<Workbench props={props} />)
   await screen.findByRole("button", { name: "Bold" }, { timeout: 5000 })
   const buttons = screen.getAllByRole("button").filter((button) => button.closest(".alwith-wysiwyg-toolbar"))
+  expect(document.querySelector(".alwith-wysiwyg-toolbar")).toHaveAttribute("data-editing", "true")
   expect(buttons.length).toBeGreaterThan(10)
   for (const button of buttons) expect(button).toBeDisabled()
 })
@@ -472,7 +462,10 @@ test("Drive base integration: all seven hooks forwarded once, render composed, f
   const view = render(<Workbench props={props} />)
   await waitFor(() => expect(base.ready).toHaveBeenCalledTimes(1))
   expect(base.configure).toHaveBeenCalledTimes(1)
-  expect(base.editable).toHaveBeenCalled()
+  // The document-level readOnly contract is authoritative; Drive's transient probe must not
+  // disable the Markdown editor or leave its formatting toolbar greyed out.
+  expect(base.editable).not.toHaveBeenCalled()
+  expect(screen.getByRole("button", { name: "Bold" })).not.toBeDisabled()
   expect(base.render).toHaveBeenCalled()
   expect(screen.getByText("Drive surface")).toBeInTheDocument()
   expect(view.container.querySelector(".alwith-wysiwyg-toolbar")).not.toBeNull()

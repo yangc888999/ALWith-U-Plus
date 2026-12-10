@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
 import { UsageSection } from "@/features/settings/sections/usage-section"
-import { SwitchHealthCard } from "@/features/usage/switch-health-card"
 import "@/features/settings/settings.css"
 
 /** The usage ledger lives beside the other tool pages, not inside Settings. */
@@ -31,7 +30,6 @@ export function UsagePage() {
           </Button>
         </header>
         <div className="settings-page-body">
-          <SwitchHealthCard />
           <UsageSection priceConfigOpen={priceConfigOpen} onPriceConfigOpenChange={setPriceConfigOpen} />
         </div>
       </div>

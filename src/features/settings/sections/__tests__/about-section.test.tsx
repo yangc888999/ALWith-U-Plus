@@ -28,7 +28,7 @@ test("About shows the installed app and executable versions instead of the ACP a
   mockIPC((command) => {
     if (command === "plugin:app|version") return "0.2.0"
     if (command === "codex_version") return "0.159.2"
-    if (command === "claude_adapter_version") return "0.7.102"
+    if (command === "acp_adapter_version") return "0.7.103"
     if (command === "antigravity_version") return "1.5.2"
     throw new Error(`Unexpected command: ${command}`)
   })
@@ -38,8 +38,8 @@ test("About shows the installed app and executable versions instead of the ACP a
       expect(view.getByText(/Version v0\.2\.0/)).toBeDefined()
       expect(view.getByText("Codex CLI")).toBeDefined()
       expect(view.getByText("0.159.2")).toBeDefined()
-      expect(view.getByText("Claude")).toBeDefined()
-      expect(view.getByText("codex-acp-v2 0.7.102")).toBeDefined()
+      expect(view.getByText("ACP adapter")).toBeDefined()
+      expect(view.getByText("codex-acp-v2 0.7.103")).toBeDefined()
       expect(view.getByText("agy_acp_server")).toBeDefined()
       expect(view.getByText("1.5.2")).toBeDefined()
     })
@@ -63,7 +63,7 @@ test("a failed Codex version check reports the error and still displays the app 
     (command) => {
       if (command === "plugin:app|version") return "0.2.0"
       if (command === "codex_version") throw new Error("Codex version check failed")
-      if (command === "claude_adapter_version") return "0.7.102"
+      if (command === "acp_adapter_version") return "0.7.103"
       if (command === "antigravity_version") return "1.5.2"
       return undefined
     },
@@ -92,7 +92,7 @@ test("a failed update check shows one retry-later status without a manual downlo
   mockIPC((command) => {
     if (command === "plugin:app|version") return "0.2.0"
     if (command === "codex_version") return "0.159.2"
-    if (command === "claude_adapter_version") return "0.7.102"
+    if (command === "acp_adapter_version") return "0.7.103"
     if (command === "antigravity_version") return "1.5.2"
     throw new Error(`Unexpected command: ${command}`)
   })
@@ -119,7 +119,7 @@ test("the update log opens from the version row instead of sitting on the page",
   mockIPC((command) => {
     if (command === "plugin:app|version") return "0.2.0"
     if (command === "codex_version") return "0.159.2"
-    if (command === "claude_adapter_version") return "0.7.102"
+    if (command === "acp_adapter_version") return "0.7.103"
     if (command === "antigravity_version") return "1.5.2"
     throw new Error(`Unexpected command: ${command}`)
   })
@@ -160,7 +160,7 @@ function renderAbout(state: UpdaterState) {
   mockIPC((command) => {
     if (command === "plugin:app|version") return "1.0.2"
     if (command === "codex_version") return "0.159.2"
-    if (command === "claude_adapter_version") return "0.7.102"
+    if (command === "acp_adapter_version") return "0.7.103"
     if (command === "antigravity_version") return "1.5.2"
     throw new Error(`Unexpected command: ${command}`)
   })

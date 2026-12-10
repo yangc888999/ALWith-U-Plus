@@ -1,6 +1,15 @@
 import { Allotment, type AllotmentHandle, LayoutPriority } from "allotment"
 import { FolderTree, XIcon } from "lucide-react"
-import { type ReactNode, type RefObject, useCallback, useContext, useEffect, useRef, useState } from "react"
+import {
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState
+} from "react"
 import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
@@ -21,7 +30,8 @@ export function PreviewSurface({
   onTreeVisibleChange,
   onShowProjectTree,
   editorRef,
-  comments
+  comments,
+  style
 }: {
   tree: ReactNode
   editor: (controls: { leading: ReactNode; trailing: ReactNode }) => ReactNode
@@ -37,6 +47,8 @@ export function PreviewSurface({
   editorRef?: RefObject<HTMLDivElement | null>
   /** Comment affordance, placed immediately before the tree toggle. */
   comments?: ReactNode
+  /** Host typography variables inherited by the document surfaces. */
+  style?: CSSProperties
 }): ReactNode {
   const { t, i18n } = useTranslation()
   const { treeRatio, previewRatio } = useWorkspaceLayout()
@@ -128,6 +140,7 @@ export function PreviewSurface({
       ref={root}
       className="file-workspace-preview-surface h-full min-h-0 w-full min-w-0"
       data-tree-mode={compact ? "drawer" : "docked"}
+      style={style}
     >
       <Allotment
         ref={allotment}

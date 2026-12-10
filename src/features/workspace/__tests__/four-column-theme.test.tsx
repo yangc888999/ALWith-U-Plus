@@ -59,3 +59,10 @@ test("the preview wrapper is column ③ while the real tree keeps its column ④
   expect(previewSplit).toContain("var(--workspace-surface)")
   expect(workspaceCss).toContain(".file-workspace-tree .alwith-file-tree {\n  background: var(--tree-surface);")
 })
+
+test("Markdown preview typography follows the editor size and uses compact heading ratios", () => {
+  expect(workspaceCss).toContain("font-size: var(--workspace-markdown-font-size, 13px)")
+  expect(workspaceCss).toContain(".file-workspace-editor .alwith-markdown-view .ProseMirror :where(h1) {")
+  expect(workspaceCss).toContain("font-size: 1.7em")
+  expect(workspaceCss).toContain("font-size: 1.35em")
+})

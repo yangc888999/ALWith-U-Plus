@@ -11,6 +11,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  startTransition,
   useState,
   useSyncExternalStore
 } from "react"
@@ -31,7 +32,6 @@ import { beginProjectMemoryCompression, snapshotProjectMemory } from "@/lib/proj
 import { compactPreviewReferences } from "@/lib/preview-reference"
 import { tidyHistory } from "@/lib/tidy-history"
 import { isTemporaryChatDir } from "@/lib/quick-chat"
-import { useBooleanSetting } from "@/lib/use-boolean-setting"
 
 import { ChatActionsMenu } from "./chat-actions-menu"
 import { ChatBranchProvider } from "./chat-branches"
@@ -79,7 +79,10 @@ type ChatViewProps = {
 // user message is never split from its following assistant reply.
 const INITIAL_TURNS = 30
 const TURN_STEP = 30
-const HIGH_PERFORMANCE_INITIAL_TURNS = 10
+// While the engine is replaying a long thread, keep only a small turn window mounted. The replay
+// itself still ingests every item, but a large transcript must not mount hundreds of tool outputs
+// on the same WebView before the file tree or preview has a chance to paint.
+const RESTORING_TURNS = 8
 // Only emit perf diagnostics for conversations big enough that the bottleneck is real.
 const PERF_MIN_ITEMS = 20
 // A replay lands in the store as 16ms batches while `restoring`. Re-rendering the window on every
@@ -169,9 +172,8 @@ function Conversation({
   // Recount only when the transcript itself changes: a replayed session re-renders once per
   // streamed item, and counting every prompt each time is quadratic on big threads. This is the
   // windowing budget (user prompts), not the round badge: steering stays inside its native turn.
-  const [performanceMode] = useBooleanSetting("general.performanceMode", false)
   const [visibleTurns, setVisibleTurns] = useState(
-    () => visibleTurnsBySession.get(session.id) ?? (performanceMode ? HIGH_PERFORMANCE_INITIAL_TURNS : INITIAL_TURNS)
+    () => visibleTurnsBySession.get(session.id) ?? INITIAL_TURNS
   )
   useEffect(() => {
     visibleTurnsBySession.set(session.id, visibleTurns)
@@ -188,12 +190,13 @@ function Conversation({
     // "restoring" state) and the end (complete transcript, exact tail window).
     setRenderedSession(session)
     if (!session.restoring) return
-    const timer = setInterval(
-      () => setRenderedSession(liveSession.current),
-      performanceMode ? 1200 : REPLAY_RENDER_INTERVAL_MS
-    )
+    // Keep replay repaints interruptible: a file-tree click or a preview open is urgent work and
+    // must be allowed to commit before the next calm-cadence transcript snapshot.
+    const timer = setInterval(() => {
+      startTransition(() => setRenderedSession(liveSession.current))
+    }, REPLAY_RENDER_INTERVAL_MS)
     return () => clearInterval(timer)
-  }, [performanceMode, session.restoring, session.id])
+  }, [session.restoring, session.id])
   // The very first item paints immediately: a 400ms-wait spinner would read as a stall, and the
   // first page is exactly the moment the user learns the chat is opening.
   const firstItemPainted = useRef(false)
@@ -213,7 +216,8 @@ function Conversation({
   const deferredItems = useDeferredValue(shownSession.items)
   const transcriptItems =
     shownSession.restoring || shownSession.state !== "running" ? shownSession.items : deferredItems
-  const historyWindow = useMemo(() => sliceLastTurns(transcriptItems, visibleTurns), [transcriptItems, visibleTurns])
+  const turnWindow = session.restoring ? Math.min(visibleTurns, RESTORING_TURNS) : visibleTurns
+  const historyWindow = useMemo(() => sliceLastTurns(transcriptItems, turnWindow), [transcriptItems, turnWindow])
   const windowedItems = useMemo(
     // Historical prompts carry the injected preview reference (title + absolute path + a two-line
     // note). Keep the model-facing text intact but show one short line in the transcript.
@@ -342,11 +346,6 @@ function Conversation({
       overlay={
         <>
           <div className="pointer-events-none absolute inset-x-0 top-2 z-30 flex flex-col items-center gap-1">
-            {hasMoreHistory && performanceMode && (
-              <span className="pointer-events-none rounded-full bg-background/80 px-2 py-0.5 text-[10px] text-muted-foreground backdrop-blur">
-                {t("chat.performanceWindow", { count: visibleTurns })}
-              </span>
-            )}
             {hasMoreHistory && (
               <button
                 type="button"

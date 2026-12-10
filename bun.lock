@@ -105,7 +105,7 @@
         "@alwith/native-voice": "^0.1.2",
         "@nyssance/codex-acp-v2": "0.7.39",
         "@nyssance/ts7-lint": "^0.1.3",
-        "@openai/codex": "0.174.0",
+        "@openai/codex": "0.175.0",
         "@storybook/addon-a11y": "^10.6.4",
         "@storybook/addon-docs": "^10.6.4",
         "@storybook/addon-themes": "^10.6.4",
@@ -138,9 +138,9 @@
         "vitest": "^5.0.5",
       },
       "optionalDependencies": {
-        "@openai/codex-darwin-arm64": "npm:@openai/codex@0.174.0-darwin-arm64",
-        "@openai/codex-linux-x64": "npm:@openai/codex@0.174.0-linux-x64",
-        "@openai/codex-win32-x64": "npm:@openai/codex@0.174.0-win32-x64",
+        "@openai/codex-darwin-arm64": "npm:@openai/codex@0.175.0-darwin-arm64",
+        "@openai/codex-linux-x64": "npm:@openai/codex@0.175.0-linux-x64",
+        "@openai/codex-win32-x64": "npm:@openai/codex@0.175.0-win32-x64",
         "@oven/bun-darwin-aarch64": "1.4.4",
         "@oven/bun-linux-x64-baseline": "1.4.4",
         "@oven/bun-windows-x64-baseline": "1.4.4",
@@ -553,19 +553,19 @@
 
     "@nyssance/ts7-lint": ["@nyssance/ts7-lint@0.1.3", "", { "bin": { "ts7-lint": "src/index.ts" } }, "sha512-i6lTThgMw6JoCgDB1clmlNMMgOJSj2nU62qZjZn6KhG55YYmNwkkZw889Am9YuXAnXNcJDi8qZKC23HpV+lx8Q=="],
 
-    "@openai/codex": ["@openai/codex@0.174.0", "https://registry.npmmirror.com/@openai/codex/-/codex-0.174.0.tgz", { "optionalDependencies": { "@openai/codex-darwin-arm64": "npm:@openai/codex@0.174.0-darwin-arm64", "@openai/codex-darwin-x64": "npm:@openai/codex@0.174.0-darwin-x64", "@openai/codex-linux-arm64": "npm:@openai/codex@0.174.0-linux-arm64", "@openai/codex-linux-x64": "npm:@openai/codex@0.174.0-linux-x64", "@openai/codex-win32-arm64": "npm:@openai/codex@0.174.0-win32-arm64", "@openai/codex-win32-x64": "npm:@openai/codex@0.174.0-win32-x64" }, "bin": { "codex": "bin/codex.js" } }, "sha512-lPOTUPn9688OtXstkfYbllzTrvOjdQQO5n6Z9k6+H6R4G8Yn6ZIJULBlDoDCEmZkQkRhJB0eohT2i7PjjYjxTQ=="],
+    "@openai/codex": ["@openai/codex@0.175.0", "https://registry.npmmirror.com/@openai/codex/-/codex-0.175.0.tgz", { "optionalDependencies": { "@openai/codex-darwin-arm64": "npm:@openai/codex@0.175.0-darwin-arm64", "@openai/codex-darwin-x64": "npm:@openai/codex@0.175.0-darwin-x64", "@openai/codex-linux-arm64": "npm:@openai/codex@0.175.0-linux-arm64", "@openai/codex-linux-x64": "npm:@openai/codex@0.175.0-linux-x64", "@openai/codex-win32-arm64": "npm:@openai/codex@0.175.0-win32-arm64", "@openai/codex-win32-x64": "npm:@openai/codex@0.175.0-win32-x64" }, "bin": { "codex": "bin/codex.js" } }, "sha512-sKjmKQxqx9+m5pQGuh1jfEQpr9J2e5mDd12tIeppLpQmNMVOeNBaX/fjUxzMEw5IXtIBod/HMCQxezB2nNn7pw=="],
 
-    "@openai/codex-darwin-arm64": ["@openai/codex@0.174.0-darwin-arm64", "https://registry.npmmirror.com/@openai/codex/-/codex-0.174.0-darwin-arm64.tgz", { "os": "darwin", "cpu": "arm64" }, "sha512-ie0JZzv1LN9jfbD8qNHYFSFNKdcaupfzHyxlXEyIpmyImAOq3Hf5Gj0FvQybgPIj7whAbypDM7Ym8ykf2AVANA=="],
+    "@openai/codex-darwin-arm64": ["@openai/codex@0.175.0-darwin-arm64", "https://registry.npmmirror.com/@openai/codex/-/codex-0.175.0-darwin-arm64.tgz", { "os": "darwin", "cpu": "arm64" }, "sha512-+v4q0Nr+JAyyqrJGOcQGmJ64Tqcg7FK7bw2XnMNQQ6AGRxwaMUuXi4p9HUjfuC9C31ddnGrfVuiYftQq/QEQ1g=="],
 
-    "@openai/codex-darwin-x64": ["@openai/codex@0.174.0-darwin-x64", "https://registry.npmmirror.com/@openai/codex/-/codex-0.174.0-darwin-x64.tgz", { "os": "darwin", "cpu": "x64" }, "sha512-1LyS4j3cZMJ3Hcad2z9nYWw+c/NXBQTlTfbKJJEXtK4scp3ukqBmo8Zy34GGNgm6k83HF9LYBmSxgt+nom6O5g=="],
+    "@openai/codex-darwin-x64": ["@openai/codex@0.175.0-darwin-x64", "https://registry.npmmirror.com/@openai/codex/-/codex-0.175.0-darwin-x64.tgz", { "os": "darwin", "cpu": "x64" }, "sha512-u/qlP419Xjey2dNCBKqazvlRJAf9UTwnlollNYd8WQVWNg4FQ7wod5wguPGzFGiuxlCRCa2g4mIg0l8c427AQw=="],
 
-    "@openai/codex-linux-arm64": ["@openai/codex@0.174.0-linux-arm64", "https://registry.npmmirror.com/@openai/codex/-/codex-0.174.0-linux-arm64.tgz", { "os": "linux", "cpu": "arm64" }, "sha512-CtIXduWiXm0+Nx1W2KAb0dtgs7WFm5acm8Je/eVqLbVqLIqmRCGZh9kMlGo66Uq+55SudhPpwjSTIeFBe/cmzw=="],
+    "@openai/codex-linux-arm64": ["@openai/codex@0.175.0-linux-arm64", "https://registry.npmmirror.com/@openai/codex/-/codex-0.175.0-linux-arm64.tgz", { "os": "linux", "cpu": "arm64" }, "sha512-R92W06UmBMX8NaLnTFkytxO9jSvZYdNdTSqR1PGHwnuXa8Zb4slupDtOsw6RHWv9rMjHu8PUITqETi7fT2coAQ=="],
 
-    "@openai/codex-linux-x64": ["@openai/codex@0.174.0-linux-x64", "https://registry.npmmirror.com/@openai/codex/-/codex-0.174.0-linux-x64.tgz", { "os": "linux", "cpu": "x64" }, "sha512-QLkH+KleMFfkEZpVojdhbJkjSKpVi01CHu43KM8aeQ/prbp+6q1184cs061kFRdpSVI94xnKG85+iVfXAj0L8Q=="],
+    "@openai/codex-linux-x64": ["@openai/codex@0.175.0-linux-x64", "https://registry.npmmirror.com/@openai/codex/-/codex-0.175.0-linux-x64.tgz", { "os": "linux", "cpu": "x64" }, "sha512-Kl0Q6Kb+1/bNJn9p7N08e4bnW0S3vHQVzzJkVOMgamm8CNLs7EqjSb2sNu39LZmR3OibyLWJTakj21trlj99sg=="],
 
-    "@openai/codex-win32-arm64": ["@openai/codex@0.174.0-win32-arm64", "https://registry.npmmirror.com/@openai/codex/-/codex-0.174.0-win32-arm64.tgz", { "os": "win32", "cpu": "arm64" }, "sha512-m5z48pFiVAJVyi2ThBVr8r//uzGWCpa2zEFkFQH16Cw3dYhNySjQddfaVpp/3Qfslrc1o+52eSiN/eLppsVjEw=="],
+    "@openai/codex-win32-arm64": ["@openai/codex@0.175.0-win32-arm64", "https://registry.npmmirror.com/@openai/codex/-/codex-0.175.0-win32-arm64.tgz", { "os": "win32", "cpu": "arm64" }, "sha512-W7DPRnh7X9w35jKTv3Rn5cZP3bR3jR0ddGpxA4lbCTL7ctRsXJya+NBBnCJwBkBEVNuta1Pzh2FbcRgoh1gJFA=="],
 
-    "@openai/codex-win32-x64": ["@openai/codex@0.174.0-win32-x64", "https://registry.npmmirror.com/@openai/codex/-/codex-0.174.0-win32-x64.tgz", { "os": "win32", "cpu": "x64" }, "sha512-mtEih+wFTZwiWqY+zpuf7PIknEDUUAob5s3Cr5uRu4YeNYUZr9kJrNEZGLmYLs23gUj4Xu4kja1MpKiEr7DlEQ=="],
+    "@openai/codex-win32-x64": ["@openai/codex@0.175.0-win32-x64", "https://registry.npmmirror.com/@openai/codex/-/codex-0.175.0-win32-x64.tgz", { "os": "win32", "cpu": "x64" }, "sha512-m5YCGmkfS6hGCmeuibojoIjSPfpklLeiCsp3JVXtq4+dshlMAc1cX+jJ1SNVet5hSCNvO1/GantvXjbJazZJPQ=="],
 
     "@oven/bun-darwin-aarch64": ["@oven/bun-darwin-aarch64@1.4.4", "https://registry.npmmirror.com/@oven/bun-darwin-aarch64/-/bun-darwin-aarch64-1.4.4.tgz", { "os": "darwin", "cpu": "arm64" }, "sha512-zW/hxwc8sJAILGwB5eTC4i48ouGXf0V4lrxmEOk3JIE6JkYVW1TZh1E2pIempqsezgW1sckTIIDudFON8bJ2Mw=="],
 
@@ -1201,7 +1201,7 @@
 
     "cose-base": ["cose-base@1.0.3", "https://registry.npmmirror.com/cose-base/-/cose-base-1.0.3.tgz", { "dependencies": { "layout-base": "^1.0.0" } }, "sha512-s9whTXInMSgAp/NVXVNuVxVKzGH2qck3aQlVHxDCdAEPgtMKwc4Wq6/QKhgdEdgbLSi9rBTAcPoRa6JpiG4ksg=="],
 
-    "cross-spawn": ["cross-spawn@7.0.6", "https://registry.npmmirror.com/cross-spawn/-/cross-spawn-7.0.6.tgz", { "dependencies": { "path-key": "^3.1.0", "shebang-command": "^2.0.0", "which": "^2.0.1" } }, "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA=="],
+    "cross-spawn": ["cross-spawn@7.1.2", "https://registry.npmmirror.com/cross-spawn/-/cross-spawn-7.1.2.tgz", { "dependencies": { "path-key": "^3.1.0", "shebang-command": "^2.0.0", "which": "^2.0.1" } }, "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg=="],
 
     "css-tree": ["css-tree@3.2.1", "https://registry.npmmirror.com/css-tree/-/css-tree-3.2.1.tgz", { "dependencies": { "mdn-data": "2.27.1", "source-map-js": "^1.2.1" } }, "sha512-X7sjQzceUhu1u7Y/ylrRZFU2FS6LRiFVp6rKLPg23y3x3c3DOKAwuXGDp+PAGjh6CSnCjYeAul8pcT8bAl+lSA=="],
 
@@ -2329,7 +2329,7 @@
 
     "wrappy": ["wrappy@1.0.2", "https://registry.npmmirror.com/wrappy/-/wrappy-1.0.2.tgz", {}, "sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ=="],
 
-    "ws": ["ws@8.23.0", "https://registry.npmmirror.com/ws/-/ws-8.23.0.tgz", { "peerDependencies": { "bufferutil": "^4.0.1", "utf-8-validate": ">=5.0.2" }, "optionalPeers": ["bufferutil", "utf-8-validate"] }, "sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ=="],
+    "ws": ["ws@8.23.2", "https://registry.npmmirror.com/ws/-/ws-8.23.2.tgz", { "peerDependencies": { "bufferutil": "^4.0.1", "utf-8-validate": ">=5.0.2" }, "optionalPeers": ["bufferutil", "utf-8-validate"] }, "sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g=="],
 
     "wsl-utils": ["wsl-utils@1.0.1", "https://registry.npmmirror.com/wsl-utils/-/wsl-utils-1.0.1.tgz", { "dependencies": { "is-wsl": "^3.1.0", "powershell-utils": "^0.2.0" } }, "sha512-c16PKLIRxBYpR3jSWsdS7SFp0COm5SOQdiFjY818dYFHJbMGuLBszpF07LBWmOS1uzrHa9VGdynsEgoeKy0oOQ=="],
 
@@ -2402,6 +2402,8 @@
     "@milkdown/plugin-math/@milkdown/utils": ["@milkdown/utils@7.5.9", "https://registry.npmmirror.com/@milkdown/utils/-/utils-7.5.9.tgz", { "dependencies": { "@milkdown/exception": "7.5.9", "nanoid": "^5.0.0", "tslib": "^2.5.0" }, "peerDependencies": { "@milkdown/core": "^7.2.0", "@milkdown/ctx": "^7.2.0", "@milkdown/prose": "^7.2.0", "@milkdown/transformer": "^7.2.0" } }, "sha512-udxaIdKm6pOiNACIKR7+NQ7Vj+QivhA5jcRqksEuQOfDFQBFcGaAhGEEiU1cKwE7fmP2ayigfD0IZ01rjLS2fA=="],
 
     "@milkdown/plugin-math/katex": ["katex@0.16.47", "https://registry.npmmirror.com/katex/-/katex-0.16.47.tgz", { "dependencies": { "commander": "^8.3.0" }, "bin": { "katex": "cli.js" } }, "sha512-Eeo8Ys1doU1z+x8AZsPpQu+p/QcZBI5PeOo7QGQdy2x2m0MU/hYagBbGOmXwr5KVbEfVuWv9LpnQWeehogurjg=="],
+
+    "@modelcontextprotocol/sdk/cross-spawn": ["cross-spawn@7.0.6", "https://registry.npmmirror.com/cross-spawn/-/cross-spawn-7.0.6.tgz", { "dependencies": { "path-key": "^3.1.0", "shebang-command": "^2.0.0", "which": "^2.0.1" } }, "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA=="],
 
     "@nyssance/codex-acp-v2/@openai/codex": ["@openai/codex@0.164.0", "https://registry.npmmirror.com/@openai/codex/-/codex-0.164.0.tgz", { "optionalDependencies": { "@openai/codex-darwin-arm64": "npm:@openai/codex@0.164.0-darwin-arm64", "@openai/codex-darwin-x64": "npm:@openai/codex@0.164.0-darwin-x64", "@openai/codex-linux-arm64": "npm:@openai/codex@0.164.0-linux-arm64", "@openai/codex-linux-x64": "npm:@openai/codex@0.164.0-linux-x64", "@openai/codex-win32-arm64": "npm:@openai/codex@0.164.0-win32-arm64", "@openai/codex-win32-x64": "npm:@openai/codex@0.164.0-win32-x64" }, "bin": { "codex": "bin/codex.js" } }, "sha512-TWj7UGyPRe3Pj/A3ddNAxs1te3a/W/xAd+J0LHrrFTmsSfahGMOLF/vn88D3QCIgAT3B1rm1y/Z3NYE0rx6cZQ=="],
 
@@ -2480,6 +2482,8 @@
     "encoding/iconv-lite": ["iconv-lite@0.7.3", "https://registry.npmmirror.com/iconv-lite/-/iconv-lite-0.7.3.tgz", { "dependencies": { "safer-buffer": ">= 2.1.2 < 3.0.0" } }, "sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ=="],
 
     "enquirer/strip-ansi": ["strip-ansi@6.0.1", "https://registry.npmmirror.com/strip-ansi/-/strip-ansi-6.0.1.tgz", { "dependencies": { "ansi-regex": "^5.0.1" } }, "sha512-Y38VPSHcqkFrCpFnQ9vuSXmquuv5oXOKpGeT6aGrr3o3Gc9AlVa6JBfUSOCnbxGGZF+/0ooI7KrPuUSztUdU5A=="],
+
+    "execa/cross-spawn": ["cross-spawn@7.0.6", "https://registry.npmmirror.com/cross-spawn/-/cross-spawn-7.0.6.tgz", { "dependencies": { "path-key": "^3.1.0", "shebang-command": "^2.0.0", "which": "^2.0.1" } }, "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA=="],
 
     "express/content-type": ["content-type@2.1.0", "https://registry.npmmirror.com/content-type/-/content-type-2.1.0.tgz", {}, "sha512-mj7UPXE0jaqaOsukNZRUEfEi2AcL7C/vwmwcHV0O97eO1E1pxBZuyjlZrx5seTaNBg1U6+o35wpa35Qfcc+7ag=="],
 
@@ -2570,6 +2574,8 @@
     "@babel/parser/@babel/types/@babel/helper-string-parser": ["@babel/helper-string-parser@8.0.8", "https://registry.npmmirror.com/@babel/helper-string-parser/-/helper-string-parser-8.0.8.tgz", {}, "sha512-fVM+gSuKbdv9cpmyRNh5EvsDHUZCdxQH3FdnFKSkNYHpbsn95bbrxm+ES3MVeQjcqwi2O5ur/DjLfmTQaO60ng=="],
 
     "@babel/parser/@babel/types/@babel/helper-validator-identifier": ["@babel/helper-validator-identifier@8.0.6", "https://registry.npmmirror.com/@babel/helper-validator-identifier/-/helper-validator-identifier-8.0.6.tgz", {}, "sha512-HYx0YmuchRxRSpnjvcNffnPS8DCauKNmnumIuHG3jnQAVewRA7kfJGwF13ayEpSZs7s4R/oBH4eppuXcAQd5JQ=="],
+
+    "@dotenvx/dotenvx/execa/cross-spawn": ["cross-spawn@7.0.6", "https://registry.npmmirror.com/cross-spawn/-/cross-spawn-7.0.6.tgz", { "dependencies": { "path-key": "^3.1.0", "shebang-command": "^2.0.0", "which": "^2.0.1" } }, "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA=="],
 
     "@dotenvx/dotenvx/execa/get-stream": ["get-stream@6.0.1", "https://registry.npmmirror.com/get-stream/-/get-stream-6.0.1.tgz", {}, "sha512-ts6Wi+2j3jQjqi70w5AlN8DFnkSwC+MqmxEzdEALB2qXZYV3X/b1CTfgPLGJNMeAWxdPfU8FO1ms3NUfaHCPYg=="],
 
@@ -2738,6 +2744,8 @@
     "storybook/oxc-resolver/@oxc-resolver/binding-win32-arm64-msvc": ["@oxc-resolver/binding-win32-arm64-msvc@11.21.2", "https://registry.npmmirror.com/@oxc-resolver/binding-win32-arm64-msvc/-/binding-win32-arm64-msvc-11.21.2.tgz", { "os": "win32", "cpu": "arm64" }, "sha512-iWx25CBEgH49iE9q5coEGI/jb1jl5kkCY9z6U5Og67xCkQ/WFMDc2J5U78+AE91SUxM2NqSLhJC8/PLfWnImww=="],
 
     "storybook/oxc-resolver/@oxc-resolver/binding-win32-x64-msvc": ["@oxc-resolver/binding-win32-x64-msvc@11.21.2", "https://registry.npmmirror.com/@oxc-resolver/binding-win32-x64-msvc/-/binding-win32-x64-msvc-11.21.2.tgz", { "os": "win32", "cpu": "x64" }, "sha512-VPoCAhKvCQTlG7vxqaBXcmuvbh77BfnGXj8g0pbvVXpm1F/R8rDVwqIWcEbMzrI1JvJlm8v7T9uMVQb6UctMRg=="],
+
+    "@dotenvx/dotenvx/execa/cross-spawn/which": ["which@2.0.2", "https://registry.npmmirror.com/which/-/which-2.0.2.tgz", { "dependencies": { "isexe": "^2.0.0" }, "bin": { "node-which": "./bin/node-which" } }, "sha512-BLI3Tl1TW3Pvl70l3yq3Y64i+awpwXqsGBYWkkqMtnbXgrMD+yj7rhW0kuEDxzJaYXGjEW5ogapKNMEKNMjibA=="],
 
     "inquirer/cli-cursor/restore-cursor/onetime": ["onetime@2.0.1", "https://registry.npmmirror.com/onetime/-/onetime-2.0.1.tgz", { "dependencies": { "mimic-fn": "^1.0.0" } }, "sha512-oyyPpiMaKARvvcgip+JV+7zci5L8D1W9RZIz2l1o08AM3pfspitVWnPt3mzHcBPp12oYMTy0pqrFs/C+m3EwsQ=="],
 

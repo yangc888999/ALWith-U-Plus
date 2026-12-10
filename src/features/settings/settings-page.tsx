@@ -32,7 +32,6 @@ import { ExtensionMount } from "@/features/extensions/extension-view"
 import { useExtensions } from "@/features/extensions/use-extensions"
 import { MobileSection } from "@/features/mobile/mobile-section"
 import { EditorSettingsSection } from "@/features/workspace/editor-settings-dialog"
-import { useDriveEnabledPreference } from "@/lib/drive-visible-preference"
 import {
   SETTINGS_CHANGE_TAB,
   SETTINGS_RESET_SCROLL,
@@ -99,7 +98,6 @@ function normalizeSection(value: string | null): SettingsSection | null {
 
 export function SettingsPage() {
   const driveVisible = useDriveVisible()
-  const driveEnabled = useDriveEnabledPreference()
   const { host, state } = useExtensions()
   const [extensionSection, setExtensionSection] = useState<string | null>(null)
   const { t } = useTranslation()
@@ -172,7 +170,7 @@ export function SettingsPage() {
       (() => {
         switch (section) {
           case "drive":
-            return driveVisible && driveEnabled ? <DriveSettings /> : <AccountSection />
+            return driveVisible ? <DriveSettings /> : <AccountSection />
           case "account":
             return <AccountSection />
           case "editor":
@@ -216,7 +214,7 @@ export function SettingsPage() {
         className="min-h-0 overflow-y-auto px-3 pt-5 pb-4 [&>*]:shrink-0"
       >
         {SECTION_GROUPS.map((group) => {
-          const sections = group.sections.filter((id) => id !== "drive" || (driveVisible && driveEnabled))
+          const sections = group.sections.filter((id) => id !== "drive" || driveVisible)
           if (sections.length === 0) return null
           return (
             <div key={group.label} className="settings-nav-group">

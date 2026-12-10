@@ -49,7 +49,7 @@ import { drive, DriveSharingDialog } from "@/features/drive/drive"
 import { prepareWorkspaceFile } from "@/features/drive/files"
 import { driveFileSystem } from "@/features/drive/filesystem"
 import { rebaseDrivePins } from "@/features/drive/pinned"
-import { DriveTreeActions } from "@/features/drive/tree-actions"
+import { DriveLinkActions, DriveTreeActions } from "@/features/drive/tree-actions"
 import { useDriveVisible } from "@/features/drive/use-drive-visible"
 import { ExtensionMount } from "@/features/extensions/extension-view"
 import { setActivePreview } from "@/lib/active-preview"
@@ -75,6 +75,7 @@ import {
   RefreshCw
 } from "lucide-react"
 import {
+  type CSSProperties,
   lazy,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -138,7 +139,7 @@ import { routeHistory, routeReplace } from "./editor-shortcuts"
 import { createHtmlPreviewHost } from "./html-preview"
 import { createWysiwygHtmlIntegration, freezeHtmlSourceDuringEditing, HTML_EDITING_ATTRIBUTE } from "./html-wysiwyg"
 import { localPreviewProviders } from "./local-previews"
-import { createWysiwygMarkdownIntegration, LARGE_MARKDOWN_BYTES, MARKDOWN_EDITING_ATTRIBUTE } from "./markdown-wysiwyg"
+import { createWysiwygMarkdownIntegration, MARKDOWN_EDITING_ATTRIBUTE } from "./markdown-wysiwyg"
 import { MoveToDialog } from "./move-to-dialog"
 import { moveWorkspaceFiles, type WorkspaceMoveOutcome } from "./move-workspace-files"
 import { resolvePreviewResource } from "./preview-resources"
@@ -1226,6 +1227,7 @@ export function FileWorkspace({
       underline: translateRef.current("workspace.underline"),
       textColor: translateRef.current("workspace.textColor"),
       fontSize: translateRef.current("workspace.fontSize"),
+      fontWeight: translateRef.current("workspace.fontWeight"),
       strikethrough: translateRef.current("workspace.strikethrough"),
       blockquote: translateRef.current("workspace.blockquote"),
       bulletList: translateRef.current("workspace.bulletList"),
@@ -1267,13 +1269,7 @@ export function FileWorkspace({
         createWysiwygMarkdownIntegration(
           driveIntegrations.createMarkdownIntegration?.(document, context),
           context,
-          wysiwygLabels,
-          // Large documents only mount Milkdown after the static preview's own "Edit Markdown"
-          // press, so that explicit intent carries into the editor. Everything else opens in
-          // preview and waits for the toolbar's Edit button.
-          {
-            startEditing: (document.bytes?.byteLength ?? 0) >= LARGE_MARKDOWN_BYTES
-          }
+          wysiwygLabels
         ),
       htmlIntegration: createWysiwygHtmlIntegration(driveIntegrations.htmlIntegration, {
         fs: workspace.fs,
@@ -1555,18 +1551,20 @@ export function FileWorkspace({
           treeOpener: createTreeOpener(
             editor,
             async (path) => {
-              // Ordinary files are opened straight from disk. Going through the Drive index first
-              // meant a daemon round trip on every tree click, queued behind whatever sync work
-              // was running, so a local Markdown file could take seconds to appear.
+              // Text documents are already path-validated by this workspace's tree. Open them
+              // directly and let the editor read them; a stat/size preflight used to turn a
+              // transient filesystem error into `return null`, which silently swallowed the click.
+              if (!isYuplinkName(path) && /\.(md|markdown|mdown|mdx|html?|xhtml)$/i.test(path)) return path
               if (!isYuplinkName(path)) {
                 const stat = await fs.stat(path).catch(() => null)
-                if (stat?.kind === "file" && stat.size > 0) {
+                if (stat?.kind === "file") {
                   if (stat.size > 16 * 1024 * 1024) {
                     await openExternal(path)
                     return null
                   }
                   return path
                 }
+                if (containsPath(root, path)) return path
               }
               return prepareWorkspaceFile(path, {
                 readFile: async (target) =>
@@ -1663,7 +1661,8 @@ export function FileWorkspace({
       const destination = await prepareWorkspaceFile(path, {
         readFile: async (value) =>
           (containsPath(target.root, value) ? target.fs : await driveFileSystem(value)).readFile(value),
-        openTarget: (value) => routeDriveTarget.current(value)
+        openTarget: (value) => routeDriveTarget.current(value),
+        stat: (value) => target.fs.stat(value)
       })
       if (destination === null) return
       await target.editor.open(destination)
@@ -2179,6 +2178,11 @@ export function FileWorkspace({
                 emptyStateNode
               ) : (
                 <PreviewSurface
+                  style={
+                    {
+                      "--workspace-markdown-font-size": `${settings.fontSize}px`
+                    } as CSSProperties
+                  }
                   treeVisible={treeVisible}
                   onTreeVisibleChange={setTreeVisible}
                   onShowProjectTree={showProjectTree}
@@ -2216,6 +2220,9 @@ export function FileWorkspace({
                             onError={report}
                             onOpenFile={(path) => {
                               closePreviewExtension()
+                              // A tree click is also a request to show the preview region. Keep the
+                              // column open even if a previous layout/empty state collapsed it.
+                              setVisible(true)
                               // The tree has no promise slot of its own: report a failed open here instead of
                               // letting it land in the window's unhandled-rejection handler.
                               void workspace.treeOpener.open(path).catch(report)
@@ -2273,6 +2280,13 @@ export function FileWorkspace({
                                     onSearch={searchTree}
                                     onError={report}
                                   />
+                                  {paths.length === 1 &&
+                                    path !== undefined &&
+                                    !workspace.tree
+                                      .getSnapshot()
+                                      .rows.some((row) => row.path === path && row.kind === "directory") && (
+                                      <DriveLinkActions path={path} isDirectory={false} />
+                                    )}
                                   {paths.length === 1 &&
                                     path !== undefined &&
                                     driveState?.running &&

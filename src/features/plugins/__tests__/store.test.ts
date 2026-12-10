@@ -12,6 +12,7 @@ import type {
 import { must } from "@/lib/__tests__/must"
 import i18n from "@/lib/i18n"
 
+import type { ChatGptPluginCatalog } from "../chatgpt-marketplace"
 import { createPluginsStore, installParams, type PluginsApi } from "../store"
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), message: vi.fn() } }))
@@ -23,7 +24,7 @@ function plugin(id: string, installed: boolean): PluginSummary {
     version: "1.0.0",
     localVersion: null,
     name: id,
-    source: { type: "remote" },
+    source: { type: "local", path: `/plugins/${id}` },
     installed,
     installedAt: null,
     enabled: installed,
@@ -262,7 +263,7 @@ describe("plugins store", () => {
     const api = fakeApi()
     const store = createPluginsStore(api)
     await store.getState().refresh()
-    const target = { ...plugin("alpha", true), remotePluginId: "plugin_supabase" }
+    const target = { ...plugin("alpha", true), source: { type: "remote" as const }, remotePluginId: "plugin_supabase" }
     api.uninstallPlugin = vi.fn((id) => {
       return Promise.try(() => {
         expect(id).toBe("plugin_supabase")
@@ -306,7 +307,11 @@ describe("plugins store", () => {
     const api = fakeApi()
     const store = createPluginsStore(api)
     await store.getState().refresh()
-    await store.getState().uninstall({ ...plugin("alpha", true), remotePluginId: null })
+    await store.getState().uninstall({
+      ...plugin("alpha", true),
+      source: { type: "remote" },
+      remotePluginId: null
+    })
     expect(api.calls.filter((call) => call.startsWith("uninstall:"))).toEqual([])
     expect(toast.success).not.toHaveBeenCalled()
     expect(toast.error).toHaveBeenCalledOnce()
@@ -413,7 +418,7 @@ test("plugin toggles settle on the refreshed state and failures roll back withou
   const toggle = vi.spyOn(api, "setPluginEnabled")
   await store.getState().setPluginEnabled(store.getState().installed[0].plugin, false)
   expect(store.getState().installed[0].plugin.enabled).toBe(false)
-  expect(toggle).toHaveBeenCalledWith("alpha", false, "plugin_supabase")
+  expect(toggle).toHaveBeenCalledWith("alpha", false)
   store.getState().installed[0].plugin.remotePluginId = "plugin_supabase"
   const request = deferred<{ enabled: boolean }>()
   api.setPluginEnabled = vi.fn(() => request.promise)
@@ -576,4 +581,124 @@ test("a sliced refresh touches one catalog and leaves the other scopes unset", a
   expect(listSkills).toHaveBeenCalledTimes(1)
   expect(installedPlugins).toHaveBeenCalledTimes(1)
   expect(store.getState().loadedScopes).toEqual({ skills: '["/a"]', marketplace: null, installed: '["/a"]' })
+})
+
+
+test("ChatGPT catalog replaces the compact remote list and supports paging, search and restore", async () => {
+  const remote = (id: string) => ({
+    ...plugin(id, false),
+    id: `${id}@openai-curated-remote`,
+    name: id,
+    remotePluginId: id,
+    source: { type: "remote" as const }
+  })
+  const load = vi.fn().mockResolvedValue({
+    plugins: [remote("alpha")],
+    nextCursor: "next-1",
+    sections: [{ id: "featured", title: "Featured", slug: null, plugins: [remote("alpha")] }]
+  })
+  const more = vi.fn().mockResolvedValue({
+    plugins: [remote("beta")],
+    nextCursor: null,
+    sections: []
+  })
+  const search = vi.fn().mockResolvedValue({
+    plugins: [remote("gamma")],
+    nextCursor: null,
+    sections: []
+  })
+  const remoteCatalog: ChatGptPluginCatalog = {
+    identity: async () => "account-1",
+    load,
+    more,
+    search,
+    category: vi.fn(),
+    installed: vi.fn().mockResolvedValue([
+      { id: "beta", name: "beta", installedAt: 1_760_000_000_000, enabled: true }
+    ])
+  }
+  const store = createPluginsStore(fakeApi(), { remoteCatalog })
+  await store.getState().refresh()
+
+  const chatgpt = store.getState().marketplaces[0]
+  expect(chatgpt.name).toBe("openai-curated-remote")
+  expect(chatgpt.plugins[0]).toMatchObject({ name: "alpha", installed: true })
+  expect(store.getState().remote).toMatchObject({
+    status: "ready",
+    nextCursor: "next-1",
+    query: "",
+    sections: [{ id: "featured" }]
+  })
+
+  await store.getState().loadMoreRemote()
+  expect(store.getState().marketplaces[0].plugins.map((entry) => entry.name)).toEqual(["alpha", "beta"])
+  expect(store.getState().marketplaces[0].plugins[1]).toMatchObject({ name: "beta", installed: true })
+  expect(more).toHaveBeenCalledWith("next-1")
+
+  await store.getState().searchRemote("gamma")
+  expect(search).toHaveBeenCalledWith("gamma")
+  expect(store.getState().marketplaces[0].plugins.map((entry) => entry.name)).toEqual(["gamma"])
+  await store.getState().searchRemote("")
+  expect(store.getState().marketplaces[0].plugins.map((entry) => entry.name)).toEqual(["alpha", "beta"])
+})
+
+test("a missing ChatGPT account keeps the local marketplaces", async () => {
+  const remoteCatalog: ChatGptPluginCatalog = {
+    identity: async () => null,
+    load: vi.fn().mockResolvedValue(null),
+    more: vi.fn(),
+    search: vi.fn(),
+    category: vi.fn(),
+    installed: vi.fn().mockResolvedValue([
+      { id: "beta", name: "beta", installedAt: 1_760_000_000_000, enabled: true }
+    ])
+  }
+  const store = createPluginsStore(fakeApi(), { remoteCatalog })
+  await store.getState().refresh()
+  expect(store.getState().marketplaces[0].name).toBe("official")
+  expect(store.getState().remote.status).toBe("unavailable")
+})
+
+test("ChatGPT catalog details fall back to the account card when Codex cannot read the remote id", async () => {
+  const target = {
+    ...plugin("remote-card", false),
+    id: "remote-card@openai-curated-remote",
+    name: "remote-card",
+    remotePluginId: "plugin_remote_card",
+    source: { type: "remote" as const },
+    interface: {
+      displayName: "Remote card",
+      shortDescription: "From the account catalog",
+      longDescription: "Long description",
+      developerName: "OpenAI",
+      category: null,
+      capabilities: [],
+      websiteUrl: null,
+      privacyPolicyUrl: null,
+      termsOfServiceUrl: null,
+      defaultPrompt: null,
+      brandColor: null,
+      composerIcon: null,
+      composerIconUrl: null,
+      logo: null,
+      logoDark: null,
+      logoUrl: null,
+      logoUrlDark: null,
+      screenshots: [],
+      screenshotUrls: []
+    }
+  }
+  const marketplace: PluginMarketplaceEntry = {
+    name: "openai-curated-remote",
+    path: null,
+    interface: { displayName: "ChatGPT" },
+    plugins: [target]
+  }
+  const api = fakeApi()
+  api.readPlugin = vi.fn().mockRejectedValue(new Error("plugin not found"))
+  const store = createPluginsStore(api)
+  const detail = await store.getState().readPlugin({ plugin: target, marketplace })
+  expect(detail.summary).toBe(target)
+  expect(detail.description).toBe("Long description")
+  expect(detail.apps).toEqual([])
 })

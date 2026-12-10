@@ -204,6 +204,249 @@
   margin-block-end: 0.75rem;
 }
 
+/* Appearance is one compact choice surface followed by ordinary display rows. The previous
+   full-width 4:3 previews made three settings look like a landing-page gallery and pushed the
+   actual controls far below them. */
+.appearance-choice-panel {
+  padding: 0.875rem;
+  border: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
+  border-radius: 0.75rem;
+  background: color-mix(in oklab, var(--muted) 34%, var(--card));
+}
+.appearance-choice-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(16rem, 0.85fr);
+  gap: 1rem;
+}
+.appearance-choice-group {
+  min-width: 0;
+}
+.appearance-choice-heading {
+  margin-bottom: 0.5rem;
+  color: var(--foreground);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1rem;
+}
+.appearance-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.appearance-theme-option {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 0.375rem;
+  border: 1px solid transparent;
+  border-radius: 0.625rem;
+  background: transparent;
+  color: color-mix(in oklab, var(--foreground) 78%, transparent);
+  cursor: pointer;
+  text-align: center;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+.appearance-theme-option:hover {
+  border-color: color-mix(in oklab, var(--border) 80%, transparent);
+  background: color-mix(in oklab, var(--card) 65%, transparent);
+  color: var(--foreground);
+}
+.appearance-theme-option.is-active {
+  border-color: color-mix(in oklab, var(--settings-accent) 52%, var(--border));
+  background: color-mix(in oklab, var(--settings-accent) 7%, var(--card));
+  color: var(--foreground);
+}
+.appearance-theme-preview {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 6.25rem;
+  overflow: hidden;
+  border: 1px solid color-mix(in oklab, var(--border) 78%, transparent);
+  border-radius: 0.5rem;
+  background: #f4f4f0;
+}
+.appearance-theme-split {
+  display: grid;
+  height: 100%;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  background: color-mix(in oklab, var(--border) 72%, transparent);
+}
+.appearance-mini-window {
+  display: grid;
+  height: 100%;
+  min-width: 0;
+  grid-template-columns: 24% minmax(0, 1fr);
+  --preview-bg: #f4f4f0;
+  --preview-chrome: #e9e9e4;
+  --preview-surface: #ffffff;
+  --preview-line: rgb(30 32 36 / 0.12);
+  background: var(--preview-bg);
+}
+.appearance-mini-window[data-tone="dark"] {
+  --preview-bg: #222322;
+  --preview-chrome: #2b2c2b;
+  --preview-surface: #303130;
+  --preview-line: rgb(255 255 255 / 0.14);
+}
+.appearance-mini-rail {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.4rem 0.3rem;
+  background: var(--preview-chrome);
+}
+.appearance-mini-mark,
+.appearance-mini-nav,
+.appearance-mini-topbar,
+.appearance-mini-heading,
+.appearance-mini-card span {
+  display: block;
+  border-radius: 999px;
+  background: var(--preview-line);
+}
+.appearance-mini-mark {
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-bottom: 0.25rem;
+  border-radius: 0.2rem;
+  background: color-mix(in oklab, var(--settings-accent) 68%, var(--preview-chrome));
+}
+.appearance-mini-nav {
+  width: 100%;
+  height: 0.25rem;
+}
+.appearance-mini-nav.is-active {
+  background: color-mix(in oklab, var(--settings-accent) 42%, var(--preview-line));
+}
+.appearance-mini-nav.is-short {
+  width: 68%;
+}
+.appearance-mini-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.4rem;
+  background: var(--preview-bg);
+}
+.appearance-mini-topbar {
+  width: 44%;
+  height: 0.28rem;
+}
+.appearance-mini-heading {
+  width: 62%;
+  height: 0.38rem;
+  background: color-mix(in oklab, var(--preview-line) 72%, var(--preview-bg));
+}
+.appearance-mini-card {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  align-content: start;
+  gap: 0.28rem;
+  padding: 0.38rem;
+  border: 1px solid var(--preview-line);
+  border-radius: 0.35rem;
+  background: var(--preview-surface);
+}
+.appearance-mini-card span {
+  width: 88%;
+  height: 0.25rem;
+}
+.appearance-mini-card span:last-child {
+  width: 62%;
+}
+.appearance-theme-label {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1rem;
+}
+.appearance-theme-label svg {
+  flex: none;
+  color: var(--settings-accent);
+}
+.appearance-accent-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.375rem;
+}
+.appearance-accent-option {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  padding: 0.35rem 0.2rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: color-mix(in oklab, var(--foreground) 78%, transparent);
+  cursor: pointer;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1rem;
+  text-align: center;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+.appearance-accent-option:hover {
+  border-color: color-mix(in oklab, var(--border) 80%, transparent);
+  background: color-mix(in oklab, var(--card) 65%, transparent);
+  color: var(--foreground);
+}
+.appearance-accent-option.is-active {
+  border-color: color-mix(in oklab, var(--settings-accent) 44%, var(--border));
+  background: color-mix(in oklab, var(--settings-accent) 7%, var(--card));
+  color: var(--foreground);
+}
+.appearance-accent-swatch {
+  display: grid;
+  width: 1.4rem;
+  height: 1.4rem;
+  flex: none;
+  place-items: center;
+  border-radius: 999px;
+  box-shadow:
+    inset 0 0 0 1px rgb(0 0 0 / 0.12),
+    0 1px 2px rgb(0 0 0 / 0.12);
+}
+.appearance-choice-note {
+  margin-top: 0.75rem;
+  padding-top: 0.625rem;
+  border-top: 1px solid color-mix(in oklab, var(--border) 68%, transparent);
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+  line-height: 1.125rem;
+}
+.appearance-display-rows {
+  margin-top: 0.25rem;
+  border-top: 1px solid color-mix(in oklab, var(--border) 58%, transparent);
+}
+.appearance-display-rows > .settings-row:first-child {
+  padding-block-start: 0.875rem;
+}
+
+@container settings-card (max-width: 48rem) {
+  .appearance-choice-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* Inside a card the control column can be narrower than a full-width form row, which leaves the
    label and its description enough room to stay on one line. */
 .settings-card .settings-row-aligned {

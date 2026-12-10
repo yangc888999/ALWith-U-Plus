@@ -2,9 +2,9 @@
  * Inline font size / color support for the Markdown WYSIWYG editor.
  *
  * CommonMark has no text-style mark. The toolbar therefore writes the portable HTML form
- * `<span style="font-size: 18px; color: #ff0000">…</span>` and this module teaches Milkdown to
- * parse that run into a real mark instead of leaving the tags as literal text. The mark round-
- * trips through remark-stringify, so switching to source view and back does not lose the style.
+ * `<span style="font-size: 18px; font-weight: 600; color: #ff0000">…</span>` and this module
+ * teaches Milkdown to parse that run into a real mark instead of leaving the tags as literal text.
+ * The mark round-trips through remark-stringify, so source view does not lose the style.
  */
 import type { Ctx } from "@milkdown/ctx"
 import { $markSchema, $remark } from "@milkdown/utils"
@@ -26,6 +26,7 @@ interface TextStyleNode {
   type: typeof TEXT_STYLE_NODE_TYPE
   children: RootContent[]
   fontSize: string | null
+  fontWeight: string | null
   color: string | null
   data: { hName: "span" }
 }
@@ -34,18 +35,23 @@ function isParent(node: unknown): node is MutableParent {
   return node !== null && typeof node === "object" && Array.isArray((node as { children?: unknown }).children)
 }
 
-function styleValue(style: string, property: "font-size" | "color"): string | null {
+function styleValue(style: string, property: "font-size" | "font-weight" | "color"): string | null {
   const match = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`, "i").exec(style)
   const value = match?.[1]?.trim()
   return value ? value : null
 }
 
 /** Return the styling attributes of an opening `<span>` tag, or null for an unrelated span. */
-function spanStyle(attributes: string): { fontSize: string | null; color: string | null } | null {
+function spanStyle(attributes: string): {
+  fontSize: string | null
+  fontWeight: string | null
+  color: string | null
+} | null {
   const style = STYLE_ATTR.exec(attributes)?.[1] ?? STYLE_ATTR.exec(attributes)?.[2] ?? ""
   const fontSize = styleValue(style, "font-size")
+  const fontWeight = styleValue(style, "font-weight")
   const color = styleValue(style, "color")
-  return fontSize === null && color === null ? null : { fontSize, color }
+  return fontSize === null && fontWeight === null && color === null ? null : { fontSize, fontWeight, color }
 }
 
 /**
@@ -92,6 +98,7 @@ function regroupTextStyle(tree: unknown): void {
         type: TEXT_STYLE_NODE_TYPE,
         children: children.slice(index + 1, end) as RootContent[],
         fontSize: style.fontSize,
+        fontWeight: style.fontWeight,
         color: style.color,
         data: { hName: "span" }
       }
@@ -112,6 +119,9 @@ export const textStyleRemark = $remark("alwithTextStyle", () => remarkTextStyle 
 function css(mark: { attrs: Record<string, unknown> }): string {
   return [
     typeof mark.attrs.fontSize === "string" && mark.attrs.fontSize !== "" ? `font-size: ${mark.attrs.fontSize}` : "",
+    typeof mark.attrs.fontWeight === "string" && mark.attrs.fontWeight !== ""
+      ? `font-weight: ${mark.attrs.fontWeight}`
+      : "",
     typeof mark.attrs.color === "string" && mark.attrs.color !== "" ? `color: ${mark.attrs.color}` : ""
   ]
     .filter(Boolean)
@@ -121,6 +131,7 @@ function css(mark: { attrs: Record<string, unknown> }): string {
 export const textStyleSchema = $markSchema("alwithTextStyle", () => ({
   attrs: {
     fontSize: { default: null },
+    fontWeight: { default: null },
     color: { default: null }
   },
   parseDOM: [
@@ -128,8 +139,9 @@ export const textStyleSchema = $markSchema("alwithTextStyle", () => ({
       tag: "span[style]",
       getAttrs: (dom: HTMLElement) => {
         const fontSize = dom.style.fontSize || null
+        const fontWeight = dom.style.fontWeight || null
         const color = dom.style.color || null
-        return fontSize === null && color === null ? false : { fontSize, color }
+        return fontSize === null && fontWeight === null && color === null ? false : { fontSize, fontWeight, color }
       }
     }
   ],
@@ -138,7 +150,11 @@ export const textStyleSchema = $markSchema("alwithTextStyle", () => ({
     match: (node) => node.type === TEXT_STYLE_NODE_TYPE,
     runner: (state, node, markType) => {
       const styled = node as unknown as TextStyleNode
-      state.openMark(markType, { fontSize: styled.fontSize, color: styled.color })
+      state.openMark(markType, {
+        fontSize: styled.fontSize,
+        fontWeight: styled.fontWeight,
+        color: styled.color
+      })
       state.next((styled.children ?? []) as never)
       state.closeMark(markType)
     }
@@ -148,6 +164,7 @@ export const textStyleSchema = $markSchema("alwithTextStyle", () => ({
     runner: (state, mark) => {
       state.withMark(mark, TEXT_STYLE_NODE_TYPE, undefined, {
         fontSize: mark.attrs.fontSize,
+        fontWeight: mark.attrs.fontWeight,
         color: mark.attrs.color
       })
     }
@@ -157,7 +174,11 @@ export const textStyleSchema = $markSchema("alwithTextStyle", () => ({
 /** Serialize one styled run; kept separate so the round trip is directly testable. */
 function serializeTextStyle(node: unknown, state: ToMarkdownState, info: Parameters<Handle>[3]): string {
   const styled = node as TextStyleNode
-  const style = [styled.fontSize ? `font-size: ${styled.fontSize}` : "", styled.color ? `color: ${styled.color}` : ""]
+  const style = [
+    styled.fontSize ? `font-size: ${styled.fontSize}` : "",
+    styled.fontWeight ? `font-weight: ${styled.fontWeight}` : "",
+    styled.color ? `color: ${styled.color}` : ""
+  ]
     .filter(Boolean)
     .join("; ")
     .replace(/["<>]/g, "")

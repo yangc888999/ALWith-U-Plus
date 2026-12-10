@@ -708,22 +708,7 @@
     "selectionComment": "评论",
     "providerQuotaFallback": "{{from}} 额度已用尽，已切换到 {{to}}",
     "crossVendorSwitchDisabled": "已关闭跨厂商切换。可在 设置 → 诊断 中重新开启。",
-    "parallelDisabled": "并行比较已关闭。可在 设置 → 诊断 中重新开启。",
-    "parallelNeedsTwo": "并行比较至少需要两个不同的模型。",
-    "parallelEmpty": "该候选模型没有返回内容。",
-    "parallelUnknown": "这个候选分支已不存在。",
-    "parallelTitle": "并行比较",
-    "parallelDesc": "在同一个 checkpoint 上让多个模型独立作答。主会话不会被写入；选中一个后保留为分支，其余删除。",
-    "parallelModel": "候选 {{count}}",
-    "parallelNoModels": "没有可用模型",
-    "parallelPrompt": "本轮问题",
-    "parallelRun": "开始比较",
-    "parallelRunning": "生成中…",
-    "parallelKeep": "保留此分支",
-    "parallelDiscardAll": "删除全部候选",
-    "parallelKept": "已保留 {{model}} 的分支",
-    "promptHint": "输入 /compact 或点「整理历史记录」整理当前对话，摘要会成为一条笔记。",
-    "performanceWindow": "性能模式：仅显示最近 {{count}} 轮"
+    "promptHint": "输入 /compact 或点「整理历史记录」整理当前对话，摘要会成为一条笔记。"
   },
   "composer": {
     "mode": "权限",
@@ -906,8 +891,6 @@
     "startSurfaceChat": "聊天",
     "startSurfaceWork": "工作",
     "composerPredictionsDesc": "回复后建议下一条消息，按 Tab 可填入并继续编辑。",
-    "performanceMode": "高性能模式",
-    "performanceModeDesc": "为内存较小或任务较多的设备优先保留流畅度：仅保留 1 个空闲会话缓存，并在 1 分钟无操作后释放其余会话投影；历史回放仅显示最近 10 轮且降低刷新频率。不会中断运行中的任务，不会清除草稿、图片原件或历史记录。",
     "externalEditor": "打开项目用",
     "externalEditorDesc": "聊天项目文件夹「用…打开」时使用的应用。",
     "account": "账户",
@@ -929,8 +912,8 @@
     "codexVersion": "Codex CLI {{version}}",
     "version": "版本 {{version}}",
     "codexCli": "Codex CLI",
-    "claude": "Claude",
-    "claudeAdapterValue": "codex-acp-v2 {{version}}",
+    "acpAdapter": "ACP 适配器",
+    "acpAdapterValue": "codex-acp-v2 {{version}}",
     "antigravityAcp": "agy_acp_server",
     "licenses": "内置 OpenAI Codex CLI(Apache-2.0)与 codex-acp-v2(Apache-2.0)。与 OpenAI 无关联。",
     "editor": "编辑器",
@@ -976,10 +959,6 @@
     "sandboxWebHint": "自动批准网页搜索与浏览器工具。",
     "layoutFixedFour": "固定四分栏展示",
     "layoutFixedFourDesc": "每个项目默认同时显示会话、对话、文件树和预览四栏。",
-    "yupDrive": "YUP 云盘",
-    "yupDriveDesc": "关闭后隐藏云盘侧边栏并停止云盘同步。",
-    "yupDriveCloseTitle": "关闭 YUP 云盘",
-    "yupDriveCloseDesc": "确定关闭吗？关闭后会停止所有云盘同步，并结束云盘相关进程。",
     "model": "模型",
     "buildTime": "打包时间",
     "buildInfo": "构建信息",
@@ -1050,8 +1029,8 @@
     "cardOpenWithDesc": "从会话里打开项目文件夹时用的应用。",
     "cardStartup": "启动与运行",
     "cardStartupDesc": "开机后怎么启动，以及长任务运行时电脑的状态。",
-    "cardMemory": "记忆与云盘",
-    "cardMemoryDesc": "新会话默认带上的上下文，以及云盘的开关。",
+    "cardMemory": "记忆",
+    "cardMemoryDesc": "新会话默认带上的上下文。",
     "cardSession": "登录与设备",
     "cardSessionDesc": "当前登录的账号，以及手机端的连接入口。",
     "cardProfile": "个人资料",
@@ -1120,8 +1099,6 @@
     "featureFlags": {
       "crossVendorSwitch": "跨厂商切换",
       "crossVendorSwitchDesc": "允许同一会话切换到其他供应商；关闭后只能在同厂商内换模型。",
-      "parallelCandidates": "并行候选分支",
-      "parallelCandidatesDesc": "允许同一 checkpoint 用多个模型并行生成只读候选，不写主会话。",
       "observability": "切换与重试指标",
       "observabilityDesc": "本地记录切换结果、重试次数和耗时，用于用量页看板。",
       "repairAudit": "会话修复审计",
@@ -2024,6 +2001,9 @@
       "upgradeLocal": "只能升级 Git 市场",
       "upgradeAll": "升级",
       "upgradeAllTooltip": "升级所有市场",
+      "loadMore": "加载更多",
+      "chatgptCatalog": "来自你的 ChatGPT 插件目录；安装由 Codex 执行。",
+      "chatgptUnavailable": "未登录 ChatGPT，当前只显示本机或已配置的插件市场。",
       "remove": "移除市场",
       "removeBuiltIn": "无法移除内置市场",
       "removeConfigured": "仅可移除已配置的市场",
@@ -2061,7 +2041,28 @@
       "onlineLoad": "加载在线市场"
     },
     "previousPage": "上一页",
-    "nextPage": "下一页"
+    "nextPage": "下一页",
+    "remoteSections": {
+      "popular": "热门",
+      "newAndNoteworthy": "新品与值得关注",
+      "smallBusiness": "小微企业",
+      "realEstate": "房地产",
+      "productivity": "生产力",
+      "communication": "沟通协作",
+      "creativity": "创意设计",
+      "developerTools": "开发者工具",
+      "healthcare": "医疗健康",
+      "finance": "金融",
+      "travel": "旅行",
+      "entertainment": "娱乐",
+      "educationAndResearch": "教育与研究",
+      "sales": "销售",
+      "businessAndOperations": "商业与运营",
+      "dataAndAnalytics": "数据与分析",
+      "scientificResearch": "科研",
+      "security": "安全",
+      "other": "其他"
+    }
   },
   "shortcuts": {
     "title": "键盘快捷键",
@@ -2404,6 +2405,7 @@
     "markdownDraftCopySaved": "草稿已保存",
     "markdownDraftCopyFailed": "草稿保存失败",
     "textColor": "字体颜色",
+    "fontWeight": "字重",
     "expand": "展开"
   },
   "voice": {
@@ -3403,6 +3405,8 @@
     "freeResetVendor": "{{time}}后重置",
     "freeResetUtcDay": "{{time}}后重置（每日 UTC 0 点）",
     "freeResetUtcDayRule": "每日 UTC 0 点重置",
-    "resetNow": "已到重置时间"
+    "resetNow": "已到重置时间",
+    "freeCallsToday": "今日调用",
+    "freeLocalCallsHint": "本机计数 {{count}} 次"
   }
 }

@@ -124,9 +124,23 @@ export function customModelVendor(model: string): string | null {
   return customModelName(model) === null ? null : "Finture"
 }
 
-/** The stable name shown and priced for a model in the usage report. */
+/**
+ * The stable model id shown and priced in the usage report.
+ *
+ * The ledger prefixes ids with its own routing namespace (`native:`, `gateway:<vendor>:`) and
+ * sometimes URL-encodes the provider/model slash. Those prefixes identify how a call was routed,
+ * not which model was billed; pricing therefore strips them and compares the remaining model id.
+ */
 export function displayModelName(model: string): string {
-  return customModelName(model) ?? model.trim()
+  let value = model.trim()
+  if (value.toLowerCase().startsWith("native:")) value = value.slice("native:".length)
+  else if (value.toLowerCase().startsWith("gateway:")) value = value.split(":").slice(2).join(":") || value
+  try {
+    value = decodeURIComponent(value)
+  } catch {
+    // Keep malformed percent sequences literal rather than dropping the row.
+  }
+  return customModelName(value) ?? value.trim()
 }
 
 /** Best-effort vendor for a persisted entry that predates the vendor column. The names must match
@@ -543,21 +557,16 @@ const OPENROUTER_MODELS = "https://openrouter.ai/api/v1/models"
 /**
  * Pricing sources, keyed by vendor: a URL plus either a regex (HTML pages) or an OpenRouter prefix.
  * Official pages are HTML and change without notice, so the regex is editable in the UI and should
- * be tested with the vendor's "更新" button. Verified 2026-11-13 against the live page: OpenAI,
- * DeepSeek, Kimi, Qwen, MiniMax (M3.1-Flash + tiered M3), 智谱 (docs pricing table).
- * Claude / xAI / 小米 MiMo read from OpenRouter (their own pages are RSC, id-mismatched, or the
- * CNY platform domain does not resolve).
+ * be tested with the vendor's "更新" button. Domestic vendors keep their own CNY pages (DeepSeek,
+ * Qwen, Kimi, MiniMax, 智谱). International vendors — OpenAI, Claude, Gemini, xAI and 小米 MiMo —
+ * all read OpenRouter's USD model catalog so one model id has one international price; their own
+ * pages are RSC, id-mismatched, or absent in this region. Verified 2026-11-13 against the live
+ * pages for the domestic rows.
  */
 export const DEFAULT_VENDOR_SOURCES: Record<string, VendorSource> = {
-  // OpenAI: platform.openai.com 301-redirects here, and that redirect is what a transparent
-  // proxy tends to break. The page embeds each row as [0,"model"],[0,in],[0,cache],[0,write],[0,out],
-  // which is stable enough to pull with one regex (verified against the live page).
-  OpenAI: {
-    url: "https://developers.openai.com/api/docs/pricing",
-    currency: "USD",
-    regex:
-      "\\[0,&quot;(?<model>[^&]+)&quot;\\],\\[0,(?<input>[0-9.]+)\\],\\[0,(?<cached>[0-9.]+)\\],\\[0,(?:[0-9.]+|&quot;-&quot;)\\],\\[0,(?<output>[0-9.]+)\\]"
-  },
+  // International vendors: one model id, one OpenRouter USD price. The parser keeps the bare id
+  // for a single prefix, so `openai/gpt-6.1-sol` refreshes the curated `gpt-6.1-sol` row.
+  OpenAI: { url: OPENROUTER_MODELS, currency: "USD", regex: "", openrouter: "openai" },
   // Anthropic / xAI: their own pages are an RSC payload and an id format (`grok-4-7`) no flat
   // table exposes. OpenRouter's JSON is reachable and quotes both, so these read from it
   // (USD per token → per-1M).
@@ -600,6 +609,7 @@ export const DEFAULT_VENDOR_SOURCES: Record<string, VendorSource> = {
     regex:
       "(?<model>GLM-5\\.3-FlashX|GLM-5\\.3-Flash|GLM-5\\.3)</td><td[^>]*>1M</td><td[^>]*>(?<input>[\\d.]+)</td><td[^>]*>(?<output>[\\d.]+)</td><td>[^<]*</td><td[^>]*>(?<cached>[\\d.]+)</td>"
   },
+  Gemini: { url: OPENROUTER_MODELS, currency: "USD", regex: "", openrouter: "google" },
   xAI: { url: OPENROUTER_MODELS, currency: "USD", regex: "", openrouter: "x-ai" },
   // MiniMax: a plain HTML table — model, input, output, cache-read (元/百万). Restricted to the
   // M series so the per-image/video H3 rows (different column meaning) stay out of the LLM table.
@@ -627,7 +637,7 @@ export const DEFAULT_VENDOR_SOURCES: Record<string, VendorSource> = {
     url: OPENROUTER_MODELS,
     currency: "USD",
     regex: "",
-    openrouter: "moonshotai,minimax,z-ai,deepseek,qwen,x-ai"
+    openrouter: "openai,anthropic,google,x-ai,moonshotai,minimax,z-ai,deepseek,qwen"
   }
 }
 
@@ -815,10 +825,14 @@ export function matchesModel(price: ModelPrice, model: string): boolean {
 }
 
 export function findPrice(prices: ModelPrice[], model: string): ModelPrice | undefined {
+  const actual = modelPriceKey(model)
   const matching = prices.filter((price) => matchesModel(price, model))
+  // Model id wins over a bare-name alias when both exist (e.g. `openai/gpt-6.1-sol` and
+  // `gpt-6.1-sol`), so a route prefix can never select a different vendor's price.
+  const exact = matching.find((price) => modelPriceKey(price.model) === actual && hasPrice(price))
   // A zero placeholder must never shadow the curated row it duplicated. Prefer a row that
   // actually has prices; only fall back to the first match when every match is still empty.
-  return matching.find(hasPrice) ?? matching[0]
+  return exact ?? matching.find(hasPrice) ?? matching[0]
 }
 
 function minutesOf(value: string): number | null {

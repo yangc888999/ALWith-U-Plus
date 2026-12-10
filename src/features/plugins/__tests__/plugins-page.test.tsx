@@ -49,7 +49,7 @@ function plugin(id: string, installed = false): PluginSummary {
     remotePluginId: null,
     version: "1.0.0",
     localVersion: null,
-    source: { type: "remote" },
+    source: { type: "local", path: `/plugins/${id}` },
     installed,
     installedAt: null,
     enabled: installed,
@@ -611,4 +611,23 @@ test("opening the page asks only for the visible tab's catalog", async () => {
   // (插件 → 市场) needs the marketplace catalog only.
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
   expect(refresh).toHaveBeenLastCalledWith(["/work/project"], { slices: ["marketplace"] })
+})
+
+test("remote plugins expose uninstall but no client-side enable switch", async () => {
+  const target = {
+    ...plugin("Remote plugin", true),
+    source: { type: "remote" as const },
+    remotePluginId: "plugin_remote"
+  }
+  const marketplace: PluginMarketplaceEntry = {
+    name: "openai-curated-remote",
+    path: null,
+    interface: { displayName: "ChatGPT" },
+    plugins: [target]
+  }
+  pluginsStore.setState({ installed: [{ plugin: target, marketplace }] })
+  const view = render(<PluginsPage cwd={null} active />)
+  await act(() => Promise.try(() => fireEvent.click(view.getByRole("tab", { name: "Installed" }))))
+  expect(view.queryByRole("switch", { name: "Disable Remote plugin" })).toBeNull()
+  expect(view.getByRole("button", { name: "More actions" })).toBeDefined()
 })

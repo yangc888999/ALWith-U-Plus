@@ -1,11 +1,10 @@
 /**
- * The ids of hidden candidate forks.
+ * Legacy ids of hidden parallel-comparison forks.
  *
- * `state.drafts` is in-memory only, while a fork is a real Codex thread. Persisting the ids keeps
- * an interrupted comparison from surfacing as ordinary sidebar rows after a restart; the next
- * promotion/discard removes the marker. This is a UI visibility ledger, not conversation state.
+ * The feature has been removed. Keep only enough state to delete branches left behind by an older
+ * build once the engine connects; new code must never write this key.
  */
-export const CANDIDATE_BRANCHES_KEY = "alwith:candidate-branches-v1"
+const CANDIDATE_BRANCHES_KEY = "alwith:candidate-branches-v1"
 
 function read(): string[] {
   try {
@@ -17,26 +16,14 @@ function read(): string[] {
   }
 }
 
-function write(ids: string[]): void {
-  try {
-    localStorage.setItem(CANDIDATE_BRANCHES_KEY, JSON.stringify([...new Set(ids)]))
-  } catch {
-    // Visibility is best effort; the in-memory set still hides the fork for this launch.
-  }
-}
-
 export function loadCandidateIds(): string[] {
   return read()
 }
 
-export function rememberCandidateId(id: string): void {
-  write([...read(), id])
-}
-
-export function forgetCandidateId(id: string): void {
-  write(read().filter((entry) => entry !== id))
-}
-
 export function clearCandidateIds(): void {
-  write([])
+  try {
+    localStorage.removeItem(CANDIDATE_BRANCHES_KEY)
+  } catch {
+    // Cleanup is best effort in storage-restricted webviews.
+  }
 }

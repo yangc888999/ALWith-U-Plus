@@ -11,7 +11,6 @@ import { useTranslation } from "react-i18next"
 
 import { commands } from "@/bindings"
 import { openChatWindow } from "@/lib/chat-window"
-import { useBooleanSetting } from "@/lib/use-boolean-setting"
 
 import { CanvasContext } from "../lib/canvas-context"
 import { useRunningApps } from "../lib/use-running-apps"
@@ -42,8 +41,7 @@ export function TrailingBoard() {
   const [windows, setWindows] = useState<ToolWindow[]>([])
   const pane = useRef<HTMLDivElement>(null)
   const active = canvas?.trailingActive ?? false
-  const [highPerformance] = useBooleanSetting("general.performanceMode", false)
-  const runningApps = useRunningApps(active, highPerformance)
+  const runningApps = useRunningApps(active)
   const refresh = useCallback(async () => {
     const all = await WebviewWindow.getAll()
     const visible = await Promise.all(
@@ -73,7 +71,7 @@ export function TrailingBoard() {
     void check()
     const timer = setInterval(() => {
       if (active) void check()
-    }, highPerformance ? 5000 : 1000)
+    }, 1000)
     const stops = [
       getCurrentWebviewWindow().onFocusChanged(() => void check()),
       listen("tauri://destroyed", () => void check())
@@ -83,7 +81,7 @@ export function TrailingBoard() {
       clearInterval(timer)
       for (const stop of stops) void stop.then((unlisten) => unlisten()).catch(reportTrailingError)
     }
-  }, [active, highPerformance, refresh])
+  }, [active, refresh])
   return (
     <div
       ref={pane}

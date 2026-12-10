@@ -2,7 +2,6 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeAll, beforeEach, expect, test, vi } from "vitest"
 
 import { initI18n } from "@/lib/i18n"
-import { settingsFixture } from "@/lib/__tests__/settings-fixture"
 
 const mocks = vi.hoisted(() => ({
   open: vi.fn(),
@@ -29,7 +28,6 @@ vi.mock("@/features/chat/open-in-editor", () => ({
   ProjectAppIcon: () => null,
   useExternalApps: () => []
 }))
-vi.mock("@/features/drive/use-drive-visible", () => ({ useDriveVisible: () => false }))
 vi.mock("../autostart-row", () => ({ AutostartRow: () => null }))
 vi.mock("../prevent-sleep-row", () => ({ PreventSleepRow: () => null }))
 vi.mock("../sandbox-row", () => ({ SandboxRow: () => null }))
@@ -52,18 +50,6 @@ beforeEach(() => {
   })
   mocks.savePreference.mockReset().mockResolvedValue(undefined)
   mocks.primeQuickChatRoot.mockReset().mockResolvedValue(undefined)
-})
-
-test("high performance mode persists and reflects the saved setting", async () => {
-  const settings = settingsFixture()
-  render(<GeneralSection />)
-
-  const mode = screen.getByRole("switch", { name: "High performance mode" })
-  expect(mode).toHaveAttribute("aria-checked", "false")
-  fireEvent.click(mode)
-
-  await waitFor(() => expect(settings.values.get("general.performanceMode")).toBe(true))
-  await waitFor(() => expect(mode).toHaveAttribute("aria-checked", "true"))
 })
 
 test("choosing and resetting the default chat folder persists the preference", async () => {

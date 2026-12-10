@@ -1,14 +1,91 @@
 import { type SessionListClient, type SessionListHost, SessionListProvider } from "@alwith/module-chat/session-list"
-import { type ReactNode, useMemo } from "react"
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
 import { client } from "@/lib/client"
+import { SESSION_RENAME_EVENT } from "@/lib/session-list-events"
 
 import { ProjectPathAction } from "./project-path-action"
 
 function SessionPathAction({ cwd, onOpened }: { cwd: string; onOpened: () => void }) {
   return <ProjectPathAction cwd={cwd} onOpened={onOpened} appearance="session" />
+}
+
+type RenameRequest = { sessionId: string; title: string }
+
+function SessionRenameDialog() {
+  const { t } = useTranslation()
+  const [request, setRequest] = useState<RenameRequest | null>(null)
+  const [name, setName] = useState("")
+  const [pending, setPending] = useState(false)
+  const submitting = useRef(false)
+  useEffect(() => {
+    const open = (event: Event): void => {
+      const detail = (event as CustomEvent<RenameRequest>).detail
+      if (typeof detail?.sessionId !== "string") return
+      setRequest(detail)
+      setName(detail.title)
+    }
+    window.addEventListener(SESSION_RENAME_EVENT, open)
+    return () => window.removeEventListener(SESSION_RENAME_EVENT, open)
+  }, [])
+  const submit = async (): Promise<void> => {
+    const title = name.trim()
+    if (request === null || title === "" || submitting.current) return
+    submitting.current = true
+    setPending(true)
+    try {
+      await client.renameSession(request.sessionId, title)
+      setRequest(null)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
+    } finally {
+      submitting.current = false
+      setPending(false)
+    }
+  }
+  return (
+    <Dialog
+      open={request !== null}
+      onOpenChange={(open) => {
+        if (!open && !submitting.current) setRequest(null)
+      }}
+    >
+      <DialogContent>
+        <form
+          className="grid gap-4"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void submit()
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{t("sidebar.rename")}</DialogTitle>
+          </DialogHeader>
+          <Input
+            autoFocus
+            aria-label={t("sidebar.rename")}
+            value={name}
+            disabled={pending}
+            onFocus={(event) => event.target.select()}
+            onChange={(event) => setName(event.currentTarget.value)}
+          />
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={pending} onClick={() => setRequest(null)}>
+              {t("actions.cancel")}
+            </Button>
+            <Button type="submit" disabled={pending || name.trim() === ""}>
+              {t("sidebar.rename")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
 }
 
 /**
@@ -60,6 +137,7 @@ export function SessionListHostProvider({ children }: { children: ReactNode }) {
   return (
     <SessionListProvider host={host} client={listClient}>
       {children}
+      <SessionRenameDialog />
     </SessionListProvider>
   )
 }

@@ -236,8 +236,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
             const floating = useChatWindowSurface.getState().sessionId
             if (floating !== null) ids.add(floating)
             return ids
-          },
-          performanceMode: () => settingsStore.get<boolean>("general.performanceMode") === true
+          }
         },
         (error) => console.warn("[memory] cache cleanup failed", error)
       ),
@@ -1896,7 +1895,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
                 </div>
               ) : leadingPage === "extensions" ? (
                 <div className="min-h-0 flex-1 overflow-auto">
-                  <div className="mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
+                  <div className="settings-content mx-auto w-full max-w-6xl min-w-0 px-4 py-6 sm:px-8 sm:py-8">
                     <Suspense fallback={null}>
                       <ExtensionsSection onOpenSurface={openExtension} />
                     </Suspense>

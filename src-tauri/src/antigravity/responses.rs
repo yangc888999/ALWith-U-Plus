@@ -84,14 +84,38 @@ fn compaction_text(item: &Value) -> Option<String> {
     None
 }
 
+fn has_codex_tools(body: &Value) -> bool {
+    body["tools"].as_array().is_some_and(|tools| !tools.is_empty())
+}
+
+/// Antigravity exposes native file and terminal actions that the bridge deliberately cancels.
+/// State the only valid execution path explicitly; otherwise models can answer from memory or
+/// attempt a native action instead of calling the Codex-hosted MCP tools.
+fn prepend_tool_policy(body: &Value, prompt: &mut Vec<Value>) {
+    if !has_codex_tools(body) {
+        return;
+    }
+    prompt.insert(
+        0,
+        json!({"type":"text", "text":concat!(
+            "Codex host tool policy:\n",
+            "- The `codex-tools` MCP server exposes the host's file, shell, patch, connector, and verification tools.\n",
+            "- When the request requires reading or changing files, running commands or tests, inspecting local state, or using a connected capability, you must call the relevant `codex-tools` tool and wait for its result.\n",
+            "- Do not use Antigravity-native file, terminal, or browser tools; they are disabled in this environment.\n",
+            "- Never claim that an action or verification succeeded unless the corresponding `codex-tools` call returned a successful result.\n",
+            "- Answer directly without a tool when the conversation already contains everything needed."
+        )}),
+    );
+}
+
 fn request_prompt(body: &Value) -> Result<Vec<Value>, &'static str> {
-    // Regression guard: Gemini runs inside the shared Codex router. It must receive the same
-    // system/tool instructions as every other routed model; the old text-only sentence here
-    // silently disabled the MCP loop and made tool support depend on which model was selected.
+    // Gemini runs inside the shared Codex router and must receive the same host-tool contract as
+    // every other routed model.
     let mut prompt = vec![json!({"type":"text", "text":concat!(
         "You are answering in an existing conversation. The labeled messages below are its history. ",
-        "Reply to the latest user message directly. Use the supplied context."
+        "Reply to the latest user message. Use the supplied context and follow the Codex host tool policy when present."
     )})];
+    prepend_tool_policy(body, &mut prompt);
     if let Some(instructions) = body["instructions"].as_str().filter(|text| !text.trim().is_empty()) {
         prompt.push(json!({"type":"text", "text":format!("System instructions:\n{instructions}")}));
     }
@@ -187,8 +211,7 @@ fn history_user_count(body: &Value) -> usize {
     messages
         .iter()
         .filter(|message| {
-            message["role"].as_str() == Some("user")
-                && matches!(message["type"].as_str(), None | Some("message"))
+            message["role"].as_str() == Some("user") && matches!(message["type"].as_str(), None | Some("message"))
         })
         .count()
 }
@@ -198,16 +221,19 @@ fn history_user_count(body: &Value) -> usize {
 fn latest_user_prompt(body: &Value) -> Option<Vec<Value>> {
     let input = &body["input"];
     if let Some(text) = input.as_str().filter(|text| !text.trim().is_empty()) {
-        return Some(vec![json!({"type":"text", "text":text})]);
+        let mut prompt = vec![json!({"type":"text", "text":text})];
+        prepend_tool_policy(body, &mut prompt);
+        return Some(prompt);
     }
     let messages = input.as_array()?;
-    let latest = messages
-        .iter()
-        .rev()
-        .find(|message| matches!(message["role"].as_str(), Some("user")) && matches!(message["type"].as_str(), None | Some("message")))?;
+    let latest = messages.iter().rev().find(|message| {
+        matches!(message["role"].as_str(), Some("user")) && matches!(message["type"].as_str(), None | Some("message"))
+    })?;
     let content = &latest["content"];
     if let Some(text) = content.as_str().filter(|text| !text.trim().is_empty()) {
-        return Some(vec![json!({"type":"text", "text":text})]);
+        let mut prompt = vec![json!({"type":"text", "text":text})];
+        prepend_tool_policy(body, &mut prompt);
+        return Some(prompt);
     }
     let parts = content.as_array()?;
     let mut blocks = Vec::new();
@@ -232,7 +258,11 @@ fn latest_user_prompt(body: &Value) -> Option<Vec<Value>> {
             _ => {}
         }
     }
-    (!blocks.is_empty()).then_some(blocks)
+    if blocks.is_empty() {
+        return None;
+    }
+    prepend_tool_policy(body, &mut blocks);
+    Some(blocks)
 }
 
 fn tool_results(body: &Value) -> Vec<Value> {
@@ -657,12 +687,42 @@ mod tests {
     }
 
     #[test]
+    fn tells_models_to_use_codex_tools_when_host_tools_are_available() {
+        let body = json!({
+            "tools":[{"type":"function","name":"exec_command","parameters":{"type":"object"}}],
+            "input":[{"role":"user","content":"Inspect the project and run the tests."}]
+        });
+        let prompt = request_prompt(&body).unwrap();
+        let opening = prompt[0]["text"].as_str().unwrap();
+        assert!(opening.contains("Codex host tool policy"));
+        assert!(opening.contains("`codex-tools`"));
+        assert!(opening.contains("Do not use Antigravity-native"));
+
+        let delta = latest_user_prompt(&body).unwrap();
+        assert!(delta[0]["text"].as_str().unwrap().contains("`codex-tools`"));
+        assert!(delta[1]["text"].as_str().unwrap().contains("Inspect the project"));
+    }
+
+    #[test]
+    fn does_not_force_tool_use_for_an_answerable_conversation() {
+        let body = json!({"input":[{"role":"user","content":"Summarize the previous reply."}]});
+        let prompt = request_prompt(&body).unwrap();
+        assert_eq!(prompt.len(), 2);
+        assert!(!prompt.iter().any(|block| {
+            block["text"].as_str().is_some_and(|text| text.contains("Codex host tool policy:"))
+        }));
+        let delta = latest_user_prompt(&body).unwrap();
+        assert_eq!(delta, vec![json!({"type":"text","text":"Summarize the previous reply."})]);
+    }
+
+    #[test]
     fn keeps_compaction_summaries_and_the_user_tail_attached_to_a_legacy_packet() {
         let prompt = request_prompt(&json!({"input":[
             {"type":"compaction","summary":"The earlier work built Orchid and kept its API stable."},
             {"role":"user","content":"【跨厂商上下文包 v1｜仅含可见对话】\n预算：12000 tokens\n旧摘要"},
             {"role":"user","content":"现在继续。"}
-        ]})).unwrap();
+        ]}))
+        .unwrap();
         let wire = json!(prompt).to_string();
         assert!(wire.contains("Orchid and kept its API stable"));
         // A legacy packet was concatenated with the real prompt in one ACP user message. Dropping

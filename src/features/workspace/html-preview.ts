@@ -28,6 +28,21 @@ export type HtmlPreviewHost = NonNullable<PreviewHost["htmlPreview"]> & HtmlPrev
 
 /** How long a self-write suppresses the matching watch event. */
 const SELF_WRITE_WINDOW = 1200
+/** A native preview handshake must not leave the editor spinning forever. */
+const PREVIEW_OPEN_TIMEOUT = 15_000
+
+function openWithTimeout<T>(promise: Promise<T>, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), PREVIEW_OPEN_TIMEOUT)
+    })
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer)
+  })
+}
+
 
 /** Native capabilities share the workspace's authorization and existing filesystem watcher. */
 export function createHtmlPreviewHost(
@@ -66,7 +81,10 @@ export function createHtmlPreviewHost(
     },
     async open(path, source) {
       try {
-        const result = await invoke("html_preview_open", { root, path, source })
+        const result = await openWithTimeout(
+          invoke("html_preview_open", { root, path, source }),
+          "PREVIEW_IFRAME_LOAD_TIMEOUT: the HTML preview did not open in time"
+        )
         if (
           result === null ||
           typeof result !== "object" ||

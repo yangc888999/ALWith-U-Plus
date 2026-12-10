@@ -47,34 +47,40 @@ export function useDriveConnection(start = true): void {
   useEffect(() => {
     if (!isTauri()) return
     let disposed = false
-    void (async () => {
-      // 先问一次快照，用契约版本给这次启动定性，再决定要不要 start。
-      //
-      // 旧顺序是 `attach()` 之后读 `getSnapshot().configured`：attach 会先订阅事件流，而
-      // start / refreshClientConfig 会推进 generation —— 消费者因此可能挂在上一代快照上，
-      // 首帧显示「未配置」，随后被一次推送改回来。先校验再启动，订阅只发生在定稿之后。
-      if (start) {
-        try {
-          const response = await driveTransport.request({ type: "snapshot" })
-          if (disposed) return
-          if (response.type !== "snapshot" || response.data.version !== CONTRACT_VERSION)
-            throw new Error("Incompatible Drive contract")
-          if (response.data.configured) {
-            await driveTransport.request({ type: "start" })
+    let retry: ReturnType<typeof setTimeout> | undefined
+    const connect = async (): Promise<void> => {
+      try {
+        // Ask for one snapshot before subscribing: start/refreshClientConfig advances the
+        // generation, and attaching first makes the first paint read the previous generation.
+        if (start) {
+          try {
+            const response = await driveTransport.request({ type: "snapshot" })
             if (disposed) return
-            await driveTransport.request({ type: "refreshClientConfig" })
+            if (response.type !== "snapshot" || response.data.version !== CONTRACT_VERSION)
+              throw new Error("Incompatible Drive contract")
+            if (response.data.configured) {
+              await driveTransport.request({ type: "start" })
+              if (disposed) return
+              await driveTransport.request({ type: "refreshClientConfig" })
+            }
+          } catch (error) {
+            if (!disposed) logBackgroundError("drive-startup", error)
           }
-        } catch (error) {
-          if (!disposed) logBackgroundError("drive-startup", error)
         }
+        // Even a failed start must attach: otherwise the status panel has no error to show.
+        if (!disposed) await drive.attach()
+      } catch (error) {
+        if (disposed) return
+        logBackgroundError("drive-startup", error)
+        // The native event stream can drop while the app is running. Retry instead of leaving
+        // the tree permanently without a Drive snapshot.
+        retry = setTimeout(() => void connect(), 3_000)
       }
-      // 启动失败也要 attach：否则云盘状态面板连错误都显示不出来，只剩一个空壳。
-      if (!disposed) await drive.attach()
-    })().catch((error: unknown) => {
-      if (!disposed) logBackgroundError("drive-startup", error)
-    })
+    }
+    void connect()
     return () => {
       disposed = true
+      if (retry !== undefined) clearTimeout(retry)
       drive.dispose()
     }
   }, [start])
@@ -356,7 +362,21 @@ export function DriveStatus(): ReactNode {
       active = false
     }
   }, [connected, snapshot?.generation, snapshot?.running, snapshot?.status?.failed, snapshot?.status?.lastSyncAt])
-  if (!visible || !snapshot?.configured) return null
+  if (!visible) return null
+  if (!snapshot) {
+    return (
+      <Button variant="ghost" size="sm" className="h-6 text-xs" onClick={openDriveSettings}>
+        {t("panel.connecting")}
+      </Button>
+    )
+  }
+  if (!snapshot.configured) {
+    return (
+      <Button variant="ghost" size="sm" className="h-6 text-xs" onClick={openDriveSettings}>
+        {t("panel.signIn")}
+      </Button>
+    )
+  }
   const summaryStatus =
     snapshot.status === null || !failuresReady ? snapshot.status : { ...snapshot.status, failed: failures.length }
   const summary = summarize(summaryStatus, failuresReady ? failures : undefined)

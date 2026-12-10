@@ -7,9 +7,10 @@
 // 曾导致"切换到原生模型仍打网关"和"老会话模型被改成原生"两类故障。
 import { readFileSync } from "fs";
 import { expect, test } from "bun:test";
-import { patchAdapter } from "../lib/adapter-patch";
+import { patchRuntimeRouting } from "../lib/adapter-patch-runtime";
+import { patchVendorAdapter } from "../lib/adapter-patch-vendor";
 
-const src = patchAdapter(readFileSync(new URL("../../node_modules/@nyssance/codex-acp-v2/dist/index.js", import.meta.url), "utf8"));
+const src = patchVendorAdapter(patchRuntimeRouting(readFileSync(new URL("../../vendor/codex-acp-v2-0.7.103.mjs", import.meta.url), "utf8")));
 
 // 从真实 bundle 中抽取 ProviderRouting 类与 gatewayModelId，用桩替换外部依赖后实例化
 const classStart = src.indexOf("class ProviderRouting {");
@@ -57,9 +58,9 @@ test("原生模型选择：不继承全局网关（修复切换报错的核心�
   registerGateway(routing);
   // 修复前：getResumeModelProvider() 会返回全局网关 → 原生模型名发给网关 → 400
   // 修复后：modelProvider 回落原生
-  const gatewayId = routing.gatewayIdFor("gpt-6.1-terra") ?? routing.gatewayForModelSlug("gpt-6.1-terra");
+  const gatewayId = routing.gatewayIdFor("gpt-6.1-terra");
   expect(gatewayId).toBeNull();
-  expect(routing.nativeModelProvider()).toBe("openai");
+  expect(routing.configuredProvider).toBeNull();
 });
 
 test("网关模型（命名空间 id）正确路由", () => {
@@ -69,12 +70,11 @@ test("网关模型（命名空间 id）正确路由", () => {
   expect(selection).toBe("ds-gw");
 });
 
-test("网关模型（裸 slug）也能找回网关", () => {
+test("网关模型必须通过命名空间 ID 路由", () => {
   const routing = makeRouting();
   registerGateway(routing);
-  expect(routing.gatewayIdFor("deepseek-flash")).toBeNull(); // catalog 模式只认命名空间
-  expect(routing.gatewayForModelSlug("deepseek-flash")).toBe("ds-gw");
-  expect(routing.gatewayForModelSlug("gpt-6.1-terra")).toBeNull();
+  expect(routing.gatewayIdFor("deepseek-flash")).toBeNull();
+  expect(routing.gatewayIdFor("gateway:ds-gw:deepseek-flash")).toBe("ds-gw");
 });
 
 test("an explicit bare selection stays native even when a dedicated gateway sells the same slug", async () => {
@@ -85,9 +85,11 @@ test("an explicit bare selection stays native even when a dedicated gateway sell
   expect(start).toBeGreaterThan(0);
   expect(end).toBeGreaterThan(start);
   const { sessionRoute } = new Function("isRecord3", "appendFileSync", "RequestError", `return ({${src.slice(start, end)}})`)(isRecord3, () => {}, RequestError);
-  const route = (model: string) => sessionRoute.call({ providerCatalog: routing, getModelProvider: () => null }, { _meta: { alwith: { model } } });
-  expect(await route("gateway:ds-gw:deepseek-flash")).toEqual({ gatewayId: "ds-gw", model: "deepseek-flash", modelProvider: "ds-gw" });
-  expect(await route("deepseek-flash")).toEqual({ gatewayId: null, model: "deepseek-flash", modelProvider: null });
+  const route = (model: string) => sessionRoute.call({ providerCatalog: routing, getModelProvider: () => null, getResumeModelProvider: async () => "openai" }, { _meta: { alwith: { model } } });
+  expect(await route("gateway:ds-gw:deepseek-flash")).toMatchObject({ gatewayId: "ds-gw", modelProvider: "ds-gw" });
+  expect(await route("deepseek-flash")).toEqual({
+    catalog: true, gatewayId: null, model: "native:deepseek-flash", modelProvider: "openai"
+  });
 });
 
 test("upstreamModel 解命名空间", () => {
@@ -105,6 +107,6 @@ test("停止对话会 resolve 本地 turn 并显式回到 idle", () => {
   expect(cancelStart).toBeGreaterThan(0);
   expect(cancelEnd).toBeGreaterThan(cancelStart);
   const cancelSrc = src.slice(cancelStart, cancelEnd);
-  expect(cancelSrc).toContain('interruptSessionTurn(sessionState, "Cancel", true)');
-  expect(cancelSrc).toContain('state: "idle", stopReason: "cancelled"');
+  expect(cancelSrc).toContain('interruptSessionTurn(sessionState, "Cancel", false)');
+  expect(cancelSrc).toContain("activePrompt.cancelRequested = true");
 });

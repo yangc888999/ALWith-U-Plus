@@ -286,3 +286,24 @@ test.each([null, "/other-account/private.md"])(
     expect(mocks.external).not.toHaveBeenCalled()
   }
 )
+
+
+test("workspace-local stat opens a file under the Drive root even when it is not an indexed project", async () => {
+  mocks.snapshot.mockImplementation(() => ({
+    snapshot: {
+      generation: 1,
+      webBaseUrl: "https://drive.example.test",
+      configured: true,
+      localRoot: "/drive",
+      files: []
+    }
+  }))
+  const stat = vi.fn().mockResolvedValue({ kind: "file", size: 123, version: "1" })
+  const readFile = vi.fn()
+  const openTarget = vi.fn()
+  await expect(prepareWorkspaceFile("/drive/report.md", { readFile, openTarget, stat })).resolves.toBe(
+    "/drive/report.md"
+  )
+  expect(stat).toHaveBeenCalledWith("/drive/report.md")
+  expect(mocks.stat).not.toHaveBeenCalled()
+})

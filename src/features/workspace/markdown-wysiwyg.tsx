@@ -32,26 +32,21 @@ import { isInTable } from "@milkdown/prose/tables"
 import { $prose } from "@milkdown/utils"
 import {
   Bold,
-  Check,
   Code,
   IndentDecrease,
   IndentIncrease,
   Italic,
   List,
   ListOrdered,
-  Pencil,
   Quote,
   SquareCode,
   Strikethrough,
-  Underline,
-  X
+  Underline
 } from "lucide-react"
 import type { ReactNode } from "react"
-import { useContext, useEffect, useState, useSyncExternalStore } from "react"
-import { createPortal } from "react-dom"
+import { useEffect, useSyncExternalStore } from "react"
 
-import { Toolbar, ToolbarButton, type ToolbarItem } from "./components/Toolbar"
-import { WorkspacePreviewActionsContext } from "./context"
+import { Toolbar, type ToolbarItem } from "./components/Toolbar"
 import {
   deleteTableColumnCommand,
   deleteTableRowCommand,
@@ -80,7 +75,7 @@ import {
 } from "./wysiwyg-types"
 
 /**
- * Marks the live ProseMirror root while the reader is in Markdown edit mode.
+ * Marks the live ProseMirror root while the Markdown document is writable.
  *
  * The selection pill and the translated right-click menu live in the workspace host, outside this
  * integration, so they cannot read React state. A DOM attribute is the only channel that survives
@@ -88,13 +83,6 @@ import {
  * (`HTML_EDITING_ATTRIBUTE`). Host surfaces must treat `"true"` as "hands off, native editing".
  */
 export const MARKDOWN_EDITING_ATTRIBUTE = "data-alwith-markdown-editing"
-
-/**
- * The size at which the module swaps its static read-only Markdown surface for a pencil that
- * mounts Milkdown. Mirrors `@alwith/module-editor`'s own threshold (1 MiB): reaching this path
- * means the reader explicitly pressed "Edit Markdown", so the mounted editor starts editable.
- */
-export const LARGE_MARKDOWN_BYTES = 1_048_576
 
 /**
  * The schema types the toolbar compares against, resolved once per editor.
@@ -307,48 +295,33 @@ function MarkdownToolbar({
   store,
   editor,
   labels,
-  readOnly,
-  startEditing,
-  onEditingChange
+  readOnly
 }: {
   store: SnapshotStore<FormatState>
   editor: () => Editor | null
   labels: WysiwygLabels
   readOnly: boolean
-  startEditing: boolean
-  onEditingChange: (editing: boolean) => void
 }): ReactNode {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
-  // Preview first: markdown opens read-only and the reader opts into editing through the labelled
-  // "Edit" button. Starting editable made a preview indistinguishable from an editor and let the
-  // selection pill / context menu fire while typing. The one exception is the large-document
-  // surface, which only mounts this editor after the reader pressed its own "Edit Markdown".
-  const [editing, setEditing] = useState(startEditing && !readOnly)
-
-  // A document that turns read-only (or is replaced) must leave edit mode.
-  useEffect(() => {
-    if (readOnly) setEditing(false)
-  }, [readOnly])
+  const editing = !readOnly
   useEffect(() => {
     const instance = editor()
     if (instance === null) return
-    const editable = editing && !readOnly
     // The host reads `integration.editable()` when it mounts and on read-only changes. Keeping
-    // that contract in sync is what stops the preview from being typable while the toolbar says
-    // "Edit" — the previous constant `true` re-enabled the view right after `ready()` pinned it.
-    onEditingChange(editable)
+    // this contract in sync keeps permission changes and the live ProseMirror state aligned.
     instance.action((ctx) => {
       const view = ctx.get(editorViewCtx)
-      view.setProps({ editable: () => editable })
-      view.dom.setAttribute(MARKDOWN_EDITING_ATTRIBUTE, editable ? "true" : "false")
-      if (!editable) view.dom.blur()
+      view.setProps({ editable: () => editing })
+      view.dom.setAttribute(MARKDOWN_EDITING_ATTRIBUTE, editing ? "true" : "false")
+      if (!editing) view.dom.blur()
     })
-  }, [editing, readOnly, editor, onEditingChange])
+  }, [editing, editor])
 
-  const canEdit = state.canEdit
-  const formatDisabled = !editing || !canEdit
-  const applyTextStyle = (attrs: { fontSize?: string; color?: string }): void => {
-    if (!editing) return
+  // A transient Drive collaboration probe is not a document permission. The host's readOnly
+  // contract is authoritative, so formatting stays available while that lease is establishing.
+  const formatDisabled = readOnly
+  const applyTextStyle = (attrs: { fontSize?: string; fontWeight?: string; color?: string }): void => {
+    if (readOnly) return
     const instance = editor()
     if (instance === null) return
     instance.action((ctx) => {
@@ -356,46 +329,6 @@ function MarkdownToolbar({
     })
     focusEditor(instance)
   }
-  // `canEdit` is supplied by the optional Drive collaboration integration. It starts as false while
-  // that integration establishes its write lease, even for an otherwise writable Markdown file.
-  // It must gate formatting commands, but not the reader's entry into edit mode: the authoritative
-  // document-level permission is `readOnly`, and using the transient collaboration state here left
-  // the 编辑 button permanently greyed out after the probe completed without another editor update.
-  const editDisabled = readOnly
-
-  const editIcon = editing ? <Check /> : <Pencil />
-  const editLabel = editing ? labels.finishEditHtml : labels.editHtml
-
-  // Markdown writes through the editor controller and keeps its own Save/Cmd+S path; the mode
-  // button says 完成 rather than 保存, so no dirty dot is shown here.
-  const modeItems: ToolbarItem[] = [
-    {
-      key: "edit-markdown",
-      variant: "primary",
-      icon: editIcon,
-      label: editLabel,
-      title: readOnly ? labels.htmlEditBlocked : editLabel,
-      ariaLabel: editLabel,
-      pressed: editing,
-      disabled: editDisabled,
-      keepSelection: false,
-      onClick: () => setEditing((value) => !value)
-    },
-    ...(editing
-      ? [
-          {
-            key: "cancel-markdown-edit",
-            variant: "ghost" as const,
-            icon: <X />,
-            label: labels.cancelEdit ?? "Cancel",
-            title: labels.cancelEdit ?? "Cancel",
-            ariaLabel: labels.cancelEdit ?? "Cancel",
-            keepSelection: false,
-            onClick: () => setEditing(false)
-          }
-        ]
-      : [])
-  ]
   const formatItems: ToolbarItem[] = buttonSpecs(labels).map((spec) => ({
     key: spec.command,
     icon: spec.icon,
@@ -429,7 +362,31 @@ function MarkdownToolbar({
           <option value="12px">12 px</option>
           <option value="14px">14 px</option>
           <option value="16px">16 px</option>
+          <option value="18px">18 px</option>
           <option value="20px">20 px</option>
+          <option value="24px">24 px</option>
+        </select>
+      )
+    },
+    {
+      key: "font-weight",
+      disabled: formatDisabled,
+      node: (
+        <select
+          className="alwith-wysiwyg-font-control"
+          aria-label={labels.fontWeight ?? "Font weight"}
+          title={labels.fontWeight ?? "Font weight"}
+          disabled={formatDisabled}
+          defaultValue=""
+          onChange={(event) => applyTextStyle({ fontWeight: event.currentTarget.value })}
+        >
+          <option value="" disabled>
+            {labels.fontWeight ?? "Font weight"}
+          </option>
+          <option value="400">400</option>
+          <option value="500">500</option>
+          <option value="600">600</option>
+          <option value="700">700</option>
         </select>
       )
     },
@@ -443,27 +400,15 @@ function MarkdownToolbar({
           aria-label={labels.textColor ?? "Text color"}
           title={labels.textColor ?? "Text color"}
           disabled={formatDisabled}
-          defaultValue="#d4d4d4"
+          defaultValue="#111827"
           onChange={(event) => applyTextStyle({ color: event.currentTarget.value })}
         />
       )
     }
   )
-  const slot = useContext(WorkspacePreviewActionsContext)?.target ?? null
-  if (slot !== null) {
-    return (
-      <>
-        <Toolbar ariaLabel="Markdown formatting" items={formatItems} editing={editing} />
-        {createPortal(
-          modeItems.map(({ key, separator: _separator, ...props }) =>
-            "node" in props ? null : <ToolbarButton key={key} {...props} />
-          ),
-          slot
-        )}
-      </>
-    )
-  }
-  return <Toolbar ariaLabel="Markdown formatting" items={[...modeItems, ...formatItems]} editing={editing} />
+  // Markdown has no preview/edit mode switch anymore. Keep the complete formatting bar visible in
+  // every state; only the controls themselves become disabled for a read-only document.
+  return <Toolbar ariaLabel="Markdown formatting" items={formatItems} editing />
 }
 
 /**
@@ -474,23 +419,14 @@ function MarkdownToolbar({
 export function createWysiwygMarkdownIntegration(
   base: MarkdownIntegration | undefined,
   context: PreviewContext,
-  labels: WysiwygLabels,
-  options: { startEditing?: boolean } = {}
+  labels: WysiwygLabels
 ): MarkdownIntegration {
-  const startEditing = options.startEditing ?? false
-  // Mirrors the toolbar's edit state for the integration's `editable()` contract, which the host
-  // samples outside React (mount, read-only changes, autosave/publish guards).
-  let editingRef = startEditing && !context.readOnly
   const store = createSnapshotStore<FormatState>(EMPTY_FORMAT_STATE, formatStateEqual)
   let editorRef: Editor | null = null
   let disposed = false
   // Stable identities: the toolbar effect must run only when the edit state changes, not on every
   // format-state publish (which would re-apply `editable` on each keystroke).
   const getEditor = (): Editor | null => editorRef
-  const setEditingFlag = (active: boolean): void => {
-    editingRef = active
-  }
-
   const formatPlugin = $prose((ctx) => {
     // Resolved once when the plugin is built (after SchemaReady), not on every view update: the
     // types are stable for the editor's lifetime and this runs on each keystroke.
@@ -499,7 +435,7 @@ export function createWysiwygMarkdownIntegration(
       view: () => ({
         update: (view) => {
           if (disposed) return
-          store.publish(computeFormatState(schema, view.state, !context.readOnly && (base?.editable() ?? true)))
+          store.publish(computeFormatState(schema, view.state, !context.readOnly))
         }
       })
     })
@@ -528,15 +464,10 @@ export function createWysiwygMarkdownIntegration(
       editorRef = editor
       editor.action((ctx) => {
         const view = ctx.get(editorViewCtx)
-        // The base integration may have mounted editable; the preview contract is read-only until
-        // the reader presses Edit, so pin both the view and the host-visible marker now.
-        const editable = startEditing && !context.readOnly
-        editingRef = editable
+        const editable = !context.readOnly
         view.setProps({ editable: () => editable })
         view.dom.setAttribute(MARKDOWN_EDITING_ATTRIBUTE, editable ? "true" : "false")
-        store.publish(
-          computeFormatState(resolveToolbarSchema(ctx), view.state, !context.readOnly && (base?.editable() ?? true))
-        )
+        store.publish(computeFormatState(resolveToolbarSchema(ctx), view.state, editable))
       })
     },
     dispose() {
@@ -544,9 +475,9 @@ export function createWysiwygMarkdownIntegration(
       editorRef = null
       base?.dispose()
     },
-    // The host samples this when it mounts and whenever read-only changes; it must report the
-    // toolbar's real state, otherwise the preview becomes typable again right after `ready()`.
-    editable: () => (base?.editable() ?? true) && editingRef && !context.readOnly,
+    // The document-level permission is authoritative. Drive's initial collaboration probe may be
+    // transiently false even for a writable file and must not leave Markdown permanently read-only.
+    editable: () => !context.readOnly,
     serialize: (markdown) => base?.serialize(markdown) ?? markdown,
     applyExternal: (editor, next) => base?.applyExternal(editor, next) ?? false,
     render: () => (
@@ -557,8 +488,6 @@ export function createWysiwygMarkdownIntegration(
           editor={getEditor}
           labels={labels}
           readOnly={context.readOnly}
-          startEditing={startEditing}
-          onEditingChange={setEditingFlag}
         />
       </>
     )

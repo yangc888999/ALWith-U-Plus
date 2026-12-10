@@ -708,22 +708,7 @@
     "selectionComment": "Comment",
     "providerQuotaFallback": "{{from}} is out of quota; switched to {{to}}",
     "crossVendorSwitchDisabled": "Cross-provider switching is off. Re-enable it in Settings → Diagnostics.",
-    "parallelDisabled": "Parallel comparison is off. Re-enable it in Settings → Diagnostics.",
-    "parallelNeedsTwo": "Parallel comparison needs at least two different models.",
-    "parallelEmpty": "That candidate returned no content.",
-    "parallelUnknown": "That candidate branch no longer exists.",
-    "parallelTitle": "Compare in parallel",
-    "parallelDesc": "Run several models from the same checkpoint. The main chat is not written; keep one branch and delete the rest.",
-    "parallelModel": "Candidate {{count}}",
-    "parallelNoModels": "No models available",
-    "parallelPrompt": "Prompt",
-    "parallelRun": "Run comparison",
-    "parallelRunning": "Generating…",
-    "parallelKeep": "Keep this branch",
-    "parallelDiscardAll": "Discard all candidates",
-    "parallelKept": "Kept the branch from {{model}}",
-    "promptHint": "Type /compact or use Tidy history to tidy this conversation; the summary becomes a note.",
-    "performanceWindow": "Performance mode: showing the latest {{count}} turns"
+    "promptHint": "Type /compact or use Tidy history to tidy this conversation; the summary becomes a note."
   },
   "composer": {
     "mode": "Permissions",
@@ -911,8 +896,6 @@
     "startSurfaceChat": "Chat",
     "startSurfaceWork": "Work",
     "composerPredictionsDesc": "Suggest your next message after a reply. Press Tab to insert it as an editable draft.",
-    "performanceMode": "High performance mode",
-    "performanceModeDesc": "Prioritize responsiveness on memory-constrained or busy devices: retain one inactive conversation cache and release other inactive projections after one minute. History replays show the latest 10 turns and refresh less often. Running tasks, drafts, original images, and saved history are never removed.",
     "externalEditor": "Open projects with",
     "externalEditorDesc": "The app used by \"Open in\" on a chat's project folder.",
     "account": "Account",
@@ -934,8 +917,8 @@
     "version": "Version {{version}}",
     "codexVersion": "Codex CLI {{version}}",
     "codexCli": "Codex CLI",
-    "claude": "Claude",
-    "claudeAdapterValue": "codex-acp-v2 {{version}}",
+    "acpAdapter": "ACP adapter",
+    "acpAdapterValue": "codex-acp-v2 {{version}}",
     "antigravityAcp": "agy_acp_server",
     "licenses": "Bundles the OpenAI Codex CLI (Apache-2.0) and codex-acp-v2 (Apache-2.0). Not affiliated with OpenAI.",
     "editor": "Editor",
@@ -981,10 +964,6 @@
     "sandboxWebHint": "Pre-approves web search and browser tools.",
     "layoutFixedFour": "Fixed four-column layout",
     "layoutFixedFourDesc": "Show the session list, chat, file tree and preview together by default for every project.",
-    "yupDrive": "YUP Drive",
-    "yupDriveDesc": "Turning this off hides the Drive sidebar and stops Drive synchronization.",
-    "yupDriveCloseTitle": "Turn off YUP Drive",
-    "yupDriveCloseDesc": "Turn it off? This stops all Drive sync and ends the Drive process.",
     "model": "Model",
     "buildTime": "Build time",
     "buildInfo": "Build",
@@ -1055,8 +1034,8 @@
     "cardOpenWithDesc": "The app used when opening a project folder from a conversation.",
     "cardStartup": "Startup & runtime",
     "cardStartupDesc": "How ALWith starts, and how the machine behaves during long runs.",
-    "cardMemory": "Memory & cloud drive",
-    "cardMemoryDesc": "Context new sessions start with, plus the cloud-drive switch.",
+    "cardMemory": "Memory",
+    "cardMemoryDesc": "Context new sessions start with.",
     "cardSession": "Sign-in & devices",
     "cardSessionDesc": "The account you are signed in with, and the phone hand-off.",
     "cardProfile": "Profile",
@@ -1120,8 +1099,6 @@
     "featureFlags": {
       "crossVendorSwitch": "Cross-provider switching",
       "crossVendorSwitchDesc": "Allow one session to move to another provider. Off keeps switches within the same provider.",
-      "parallelCandidates": "Parallel candidate branches",
-      "parallelCandidatesDesc": "Run one checkpoint on several models as read-only hidden candidates; the main chat is not written.",
       "observability": "Switch and retry metrics",
       "observabilityDesc": "Keep local switch outcomes, retry counts and timings for the usage dashboard.",
       "repairAudit": "Session repair audit",
@@ -2024,6 +2001,9 @@
       "upgradeLocal": "Only Git marketplaces can be upgraded",
       "upgradeAll": "Upgrade",
       "upgradeAllTooltip": "Upgrade all marketplaces",
+      "loadMore": "Load more",
+      "chatgptCatalog": "From your ChatGPT plugin catalog; installation is handled by Codex.",
+      "chatgptUnavailable": "ChatGPT is not signed in; showing local and configured marketplaces only.",
       "remove": "Remove marketplace",
       "removeBuiltIn": "Built-in marketplaces cannot be removed",
       "removeConfigured": "Only configured marketplaces can be removed",
@@ -2061,7 +2041,28 @@
       "onlineLoad": "Load online marketplace"
     },
     "previousPage": "Previous",
-    "nextPage": "Next"
+    "nextPage": "Next",
+    "remoteSections": {
+      "popular": "Popular",
+      "newAndNoteworthy": "New & Noteworthy",
+      "smallBusiness": "Small Business",
+      "realEstate": "Real Estate",
+      "productivity": "Productivity",
+      "communication": "Communication",
+      "creativity": "Creativity",
+      "developerTools": "Developer Tools",
+      "healthcare": "Healthcare",
+      "finance": "Finance",
+      "travel": "Travel",
+      "entertainment": "Entertainment",
+      "educationAndResearch": "Education & Research",
+      "sales": "Sales",
+      "businessAndOperations": "Business & Operations",
+      "dataAndAnalytics": "Data & Analytics",
+      "scientificResearch": "Scientific Research",
+      "security": "Security",
+      "other": "Other"
+    }
   },
   "shortcuts": {
     "title": "Keyboard shortcuts",
@@ -2404,6 +2405,7 @@
     "markdownDraftCopySaved": "Draft saved",
     "markdownDraftCopyFailed": "Draft save failed",
     "textColor": "Text color",
+    "fontWeight": "Font weight",
     "expand": "Expand"
   },
   "voice": {
@@ -3403,6 +3405,8 @@
     "freeResetVendor": "resets in {{time}}",
     "freeResetUtcDay": "resets in {{time}} (daily at 00:00 UTC)",
     "freeResetUtcDayRule": "resets daily at 00:00 UTC",
-    "resetNow": "Reset time reached"
+    "resetNow": "Reset time reached",
+    "freeCallsToday": "Calls today",
+    "freeLocalCallsHint": "{{count}} counted on this machine"
   }
 }

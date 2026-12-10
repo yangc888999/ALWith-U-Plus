@@ -43,6 +43,7 @@ import { newChatDirectory } from "@/features/chat/new-chat-directory"
 import { client, useApp } from "@/lib/client"
 
 import { CatalogSkeleton } from "./catalog-skeleton"
+import { CHATGPT_MARKETPLACE_NAME } from "./chatgpt-marketplace"
 import { pluginsStore } from "./instance"
 import { PluginDetailPage } from "./plugin-detail-page"
 import { PluginIcon, PluginIconDefinitions } from "./plugin-icon"
@@ -61,7 +62,10 @@ function pluginDescription(plugin: PluginSummary): string {
 function PluginActionButton({ plugin, marketplace }: { plugin: PluginSummary; marketplace: PluginMarketplaceEntry }) {
   const { t } = useTranslation()
   const installing = useStore(pluginsStore, (state) => plugin.id in state.busyIds)
-  const installed = useStore(pluginsStore, (state) => state.installed.some((entry) => entry.plugin.id === plugin.id))
+  const installed = useStore(
+    pluginsStore,
+    (state) => plugin.installed || state.installed.some((entry) => entry.plugin.id === plugin.id)
+  )
   const install = useStore(pluginsStore, (state) => state.install)
   const unavailable = plugin.availability !== "AVAILABLE" || plugin.installPolicy === "NOT_AVAILABLE"
   if (installing) {
@@ -151,6 +155,9 @@ function MarketplaceSection({
 }) {
   const { t } = useTranslation()
   const removeMarketplace = useStore(pluginsStore, (state) => state.removeMarketplace)
+  const remote = useStore(pluginsStore, (state) => state.remote)
+  const loadMoreRemote = useStore(pluginsStore, (state) => state.loadMoreRemote)
+  const isRemote = marketplace.name === CHATGPT_MARKETPLACE_NAME && marketplace.path === null
 
   const [selectedPage, setPage] = useState(0)
   const page = Math.min(selectedPage, Math.max(0, Math.ceil(plugins.length / PAGE_SIZE) - 1))
@@ -214,7 +221,89 @@ function MarketplaceSection({
           </Button>
         </div>
       )}
+      {isRemote && remote.query === "" && remote.nextCursor && (
+        <div className="flex justify-center px-2 py-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={remote.loadingMore}
+            aria-busy={remote.loadingMore}
+            onClick={() => void loadMoreRemote()}
+          >
+            {remote.loadingMore && <Spinner />}
+            {t("plugins.marketplace.loadMore")}
+          </Button>
+        </div>
+      )}
+      {isRemote && remote.error && (
+        <p role="alert" className="px-2 text-xs text-destructive">
+          {remote.error}
+        </p>
+      )}
     </section>
+  )
+}
+
+/** ChatGPT returns English editorial titles; translate the known sections by slug. */
+const REMOTE_SECTION_KEYS: Record<string, string> = {
+  featured: "popular",
+  "new-and-noteworthy": "newAndNoteworthy",
+  "small-business": "smallBusiness",
+  "real-estate": "realEstate",
+  productivity: "productivity",
+  communication: "communication",
+  creativity: "creativity",
+  "developer-tools": "developerTools",
+  healthcare: "healthcare",
+  finance: "finance",
+  travel: "travel",
+  entertainment: "entertainment",
+  "education-and-research": "educationAndResearch",
+  sales: "sales",
+  "business-and-operations": "businessAndOperations",
+  "data-and-analytics": "dataAndAnalytics",
+  "scientific-research": "scientificResearch",
+  security: "security",
+  other: "other"
+}
+
+function remoteSectionTitle(
+  section: { id: string; title: string; slug: string | null },
+  t: (key: string, options?: { defaultValue?: string }) => string
+): string {
+  const key = REMOTE_SECTION_KEYS[section.slug ?? section.id] ?? REMOTE_SECTION_KEYS[section.id]
+  return key === undefined ? section.title : t(`plugins.remoteSections.${key}`, { defaultValue: section.title })
+}
+
+function RemoteHighlights({ onOpen }: { onOpen: (entry: PluginEntry) => void }) {
+  const { t } = useTranslation()
+  const remote = useStore(pluginsStore, (state) => state.remote)
+  const marketplace = remote.marketplace
+  if (remote.status !== "ready" || marketplace === null) return null
+  const visible = remote.sections.filter((section) => section.plugins.length > 0).slice(0, 4)
+  if (visible.length === 0) return null
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3">
+      {visible.map((section) => (
+        <section key={section.id} className="flex flex-col gap-1.5">
+          <h2 className="text-xs font-medium text-muted-foreground">{remoteSectionTitle(section, t)}</h2>
+          <div className="flex flex-wrap gap-1.5">
+            {section.plugins.slice(0, 6).map((plugin) => (
+              <Button
+                key={plugin.id}
+                variant="outline"
+                size="sm"
+                className="max-w-full justify-start"
+                onClick={() => onOpen({ plugin, marketplace })}
+              >
+                <span className="truncate">{plugin.interface?.displayName ?? plugin.name}</span>
+              </Button>
+            ))}
+          </div>
+        </section>
+      ))}
+      <p className="text-[10px] text-muted-foreground">{t("plugins.marketplace.chatgptCatalog")}</p>
+    </div>
   )
 }
 
@@ -228,6 +317,7 @@ const MarketplaceResults = memo(function MarketplaceResults({
   const { t } = useTranslation()
   const marketplaces = useStore(pluginsStore, (state) => state.marketplaces)
   const featuredIds = useStore(pluginsStore, (state) => state.featuredPluginIds)
+  const remoteQuery = useStore(pluginsStore, (state) => state.remote.query)
   const index = useMemo(
     () =>
       marketplaces.map((marketplace) => ({
@@ -249,15 +339,22 @@ const MarketplaceResults = memo(function MarketplaceResults({
   )
   const sections = useMemo(() => {
     const featured = new Set(featuredIds)
-    return index.map(({ marketplace, entries }) => ({
-      marketplace,
-      plugins: entries
-        .filter(({ plugin, text }) =>
-          query === "" ? marketplace.path !== null || featured.has(plugin.id) : text.includes(query)
-        )
-        .map(({ plugin }) => plugin)
-    }))
-  }, [index, featuredIds, query])
+    return index.map(({ marketplace, entries }) => {
+      const chatgpt = marketplace.name === CHATGPT_MARKETPLACE_NAME && marketplace.path === null
+      return {
+        marketplace,
+        plugins: entries
+          .filter(({ plugin, text }) =>
+            query === ""
+              ? chatgpt || marketplace.path !== null || featured.has(plugin.id)
+              : chatgpt && remoteQuery !== ""
+                ? true
+                : text.includes(query)
+          )
+          .map(({ plugin }) => plugin)
+      }
+    })
+  }, [index, featuredIds, query, remoteQuery])
   return (
     <>
       {sections.map(({ marketplace, plugins }) => (
@@ -370,16 +467,32 @@ function MarketplaceTab({ onOpen, query }: { onOpen: (entry: PluginEntry) => voi
   const ready = usePluginsReady()
   const refresh = useStore(pluginsStore, (state) => state.refresh)
   const loadErrors = useStore(pluginsStore, (state) => state.marketplaceLoadErrors)
-  // The remote catalog is skipped on purpose (a ~4.5 MB compact index over a 37 MB raw one). That
-  // is a note with a way to load it, not a failure, so it must not read like one.
-  const onlinePending = loadErrors.filter((error) => error.message === "ONLINE_MARKETPLACE_UNLOADED")
-  const otherErrors = loadErrors.filter((error) => error.message !== "ONLINE_MARKETPLACE_UNLOADED")
   const failed = useStore(pluginsStore, (state) => state.error !== null)
   // A failed load shows the error banner, not an endless skeleton: the skeleton is only for the
   // first load (or a reconnect that has not produced data yet). While an error stands, the page
   // waits for the reader's Retry or the connection owner's next ready transition.
   const loading = useStore(pluginsStore, (state) => state.loading) || (!ready && !failed)
+  const remoteStatus = useStore(pluginsStore, (state) => state.remote.status)
+  const remoteError = useStore(pluginsStore, (state) => state.remote.error)
+  // The remote catalog is skipped on purpose (a ~4.5 MB compact index over a 37 MB raw one). That
+  // is a note with a way to load it, not a failure, so it must not read like one. ChatGPT's HTTP
+  // catalog is already present, so the compact-index prompt would be noise in that case.
+  const onlinePending =
+    remoteStatus === "ready"
+      ? []
+      : loadErrors.filter((error) => error.message === "ONLINE_MARKETPLACE_UNLOADED")
+  const otherErrors = loadErrors.filter((error) => error.message !== "ONLINE_MARKETPLACE_UNLOADED")
+  const searchRemote = useStore(pluginsStore, (state) => state.searchRemote)
   const q = useDeferredValue(query.trim().toLowerCase())
+
+  useEffect(() => {
+    if (remoteStatus !== "ready") return
+    // Type-ahead hits the service instead of filtering the first 50 rows. The store drops stale
+    // responses by sequence, so a slow earlier query cannot replace the newest one.
+    const timer = window.setTimeout(() => void searchRemote(query), 250)
+    return () => window.clearTimeout(timer)
+  }, [query, remoteStatus, searchRemote])
+
   return (
     <Pane>
       <div className="flex flex-col gap-4">
@@ -404,7 +517,22 @@ function MarketplaceTab({ onOpen, query }: { onOpen: (entry: PluginEntry) => voi
             {error.marketplacePath}: {error.message}
           </p>
         ))}
-        {loading ? <CatalogSkeleton /> : <MarketplaceResults query={q} onOpen={onOpen} />}
+        {remoteStatus === "unavailable" && (
+          <p className="px-2 text-xs text-muted-foreground">{t("plugins.marketplace.chatgptUnavailable")}</p>
+        )}
+        {remoteStatus === "error" && remoteError && (
+          <p role="alert" className="px-2 text-xs text-destructive">
+            ChatGPT: {remoteError}
+          </p>
+        )}
+        {loading ? (
+          <CatalogSkeleton />
+        ) : (
+          <>
+            {query.trim() === "" && <RemoteHighlights onOpen={onOpen} />}
+            <MarketplaceResults query={q} onOpen={onOpen} />
+          </>
+        )}
       </div>
     </Pane>
   )
@@ -413,7 +541,18 @@ function MarketplaceTab({ onOpen, query }: { onOpen: (entry: PluginEntry) => voi
 function InstalledTab({ onOpen, query }: { onOpen: (entry: PluginEntry) => void; query: string }) {
   const { t } = useTranslation()
   const ready = usePluginsReady()
-  const installed = useStore(pluginsStore, (state) => state.installed)
+  const localInstalled = useStore(pluginsStore, (state) => state.installed)
+  const remote = useStore(pluginsStore, (state) => state.remote)
+  const installed = useMemo(() => {
+    const entries = [...localInstalled]
+    const seen = new Set(entries.map(({ plugin }) => plugin.id))
+    for (const plugin of remote.marketplace?.plugins ?? []) {
+      if (!plugin.installed || seen.has(plugin.id)) continue
+      entries.push({ plugin, marketplace: remote.marketplace as PluginMarketplaceEntry })
+      seen.add(plugin.id)
+    }
+    return entries
+  }, [localInstalled, remote.marketplace])
   const busyIds = useStore(pluginsStore, (state) => state.busyIds)
   const uninstall = useStore(pluginsStore, (state) => state.uninstall)
   const setPluginEnabled = useStore(pluginsStore, (state) => state.setPluginEnabled)
@@ -447,14 +586,16 @@ function InstalledTab({ onOpen, query }: { onOpen: (entry: PluginEntry) => void;
                   actions={
                     <>
                       {plugin.id in busyIds && <Spinner className="size-3.5 text-muted-foreground" />}
-                      <Switch
-                        checked={plugin.enabled}
-                        disabled={plugin.id in busyIds || plugin.availability !== "AVAILABLE"}
-                        aria-label={t(plugin.enabled ? "plugins.card.disable" : "plugins.card.enable", {
-                          pluginName: pluginTitle(plugin)
-                        })}
-                        onCheckedChange={(enabled) => void setPluginEnabled(plugin, enabled)}
-                      />
+                      {plugin.source.type === "remote" ? null : (
+                        <Switch
+                          checked={plugin.enabled}
+                          disabled={plugin.id in busyIds || plugin.availability !== "AVAILABLE"}
+                          aria-label={t(plugin.enabled ? "plugins.card.disable" : "plugins.card.enable", {
+                            pluginName: pluginTitle(plugin)
+                          })}
+                          onCheckedChange={(enabled) => void setPluginEnabled(plugin, enabled)}
+                        />
+                      )}
                       <DropdownMenu>
                         <DropdownMenuTrigger
                           render={

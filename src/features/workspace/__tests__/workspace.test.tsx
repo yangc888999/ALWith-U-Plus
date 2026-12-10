@@ -1011,6 +1011,33 @@ test("single-click replaces a clean preview, double-click pins it, and editing p
   expect(document.body).toContainOneByRole("tab", { name: "alpha.txt •" })
 })
 
+test("Markdown and HTML open directly even when a transient stat preflight reports zero bytes", async () => {
+  const root = "/a/指标&分析/2610_交易北极星指标拆解"
+  adapter = createMemoryAdapter({
+    [`${root}/ALWITH.md`]: "# Project memory\n",
+    [`${root}/report.html`]: "<body><h1>Report</h1></body>"
+  })
+  const originalStat = adapter.stat
+  const preflighted = new Set<string>()
+  adapter.stat = async (path: string) => {
+    const stat = await originalStat(path)
+    if (!path.endsWith("ALWITH.md") && !path.endsWith("report.html")) return stat
+    // The old tree opener gave up after this one bad preflight. Opening the real editor performs
+    // its own stat against the untouched adapter and must not inherit this transient result again.
+    if (!preflighted.has(path)) {
+      preflighted.add(path)
+      return stat === null ? null : { ...stat, size: 0 }
+    }
+    return stat
+  }
+  render(<Surface cwd={root} />)
+  fireEvent.click(screen.getByRole("button", { name: "Open preview area" }))
+  fireEvent.click(await screen.findByRole("treeitem", { name: "ALWITH.md" }))
+  await screen.findByRole("tab", { name: "ALWITH.md" })
+  fireEvent.click(await screen.findByRole("treeitem", { name: "report.html" }))
+  await screen.findByRole("tab", { name: "report.html" })
+})
+
 test("workspace switch opens and closes the preview while retaining the chat", async () => {
   render(<Surface cwd="/a" />)
   const closed = screen.getByRole("button", { name: "Open preview area" })

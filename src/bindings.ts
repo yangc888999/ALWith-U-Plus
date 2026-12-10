@@ -110,7 +110,7 @@ export const commands = {
    *  The bundled ACP adapter that carries Claude subscription traffic. Its version is part of the
    *  core runtime story, like the Codex CLI version, so 关于 can show which adapter is running.
    */
-  claudeAdapterVersion: (): Promise<string> => __t3Invoke<string>("claude_adapter_version"),
+  acpAdapterVersion: (): Promise<string> => __t3Invoke<string>("acp_adapter_version"),
   claudeLogin: (): Promise<ClaudeStatus_Serialize> => __t3Invoke<ClaudeStatus_Serialize>("claude_login"),
   claudeLogout: (): Promise<ClaudeStatus_Serialize> => __t3Invoke<ClaudeStatus_Serialize>("claude_logout"),
   claudeUsage: (): Promise<ClaudeUsage_Serialize> => __t3Invoke<ClaudeUsage_Serialize>("claude_usage"),
@@ -297,6 +297,29 @@ export const commands = {
   voiceDeleteCredential: (args: { input: CredentialProvider }): Promise<null> =>
     __t3Invoke<null>("voice_delete_credential", args),
   drivePathExists: (args: { path: string }): Promise<boolean> => __t3Invoke<boolean>("drive_path_exists", args),
+  /**
+   *  Read the active Drive profile's SQLite index, without asking the Drive service or the network.
+   *
+   *  This deliberately reads the same local rows the sync engine writes. A synced file therefore
+   *  has a deterministic web link even when the knowledge server is slow, offline, or configured
+   *  with the wrong public base URL.
+   */
+  driveLocalWebTarget: (args: {
+    path: string
+  }): Promise<{
+    syncState: string
+    remoteFileId: string | null
+    webBaseUrl: string
+    /**  `profile` when the configured address is usable; `fallback` when the built-in host was used. */
+    webBaseUrlSource: string
+  } | null> =>
+    __t3Invoke<{
+      syncState: string
+      remoteFileId: string | null
+      webBaseUrl: string
+      /**  `profile` when the configured address is usable; `fallback` when the built-in host was used. */
+      webBaseUrlSource: string
+    } | null>("drive_local_web_target", args),
   chatSaveFile: (args: { name: string; data: string }): Promise<boolean> => __t3Invoke<boolean>("chat_save_file", args),
   chatWriteTextAttachment: (args: { name: string; text: string }): Promise<string> =>
     __t3Invoke<string>("chat_write_text_attachment", args),
@@ -613,6 +636,16 @@ export const commands = {
    */
   sessionFirstModel: (args: { sessionId: string }): Promise<string | null> =>
     __t3Invoke<string | null>("session_first_model", args),
+  pluginServiceAuthFallback: (): Promise<{
+    backendOrigin: string
+    accountId: string
+    accessToken: string
+  } | null> =>
+    __t3Invoke<{
+      backendOrigin: string
+      accountId: string
+      accessToken: string
+    } | null>("plugin_service_auth_fallback"),
   /**
    *  Removes the `reasoning` items from a session's rollout so its history can be replayed by a
    *  different provider.
@@ -945,7 +978,7 @@ export type CommandErrors = {
   providerQuotaClear: string
   openrouterFreeUsage: string
   claudeStatus: string
-  claudeAdapterVersion: string
+  acpAdapterVersion: string
   claudeLogin: string
   claudeLogout: string
   claudeUsage: string
@@ -1012,6 +1045,7 @@ export type CommandErrors = {
   voiceSaveCredential: string
   voiceDeleteCredential: string
   drivePathExists: string
+  driveLocalWebTarget: string
   chatSaveFile: string
   chatWriteTextAttachment: string
   chatWriteImageAttachment: string
@@ -1081,6 +1115,7 @@ export type CommandErrors = {
   skillDocumentRead: string
   sessionOrigin: string
   sessionFirstModel: string
+  pluginServiceAuthFallback: string
   repairSessionRollout: string
   repairAuditReport: string
   migrateThreadsToRouter: string
@@ -1743,6 +1778,27 @@ export type DiscoverInput_Serialize = {
   providerId: string | null
 }
 
+/**  The local Drive index entry needed to build a web link without another network request. */
+export type DriveLocalWebTarget = DriveLocalWebTarget_Serialize | DriveLocalWebTarget_Deserialize
+
+/**  The local Drive index entry needed to build a web link without another network request. */
+export type DriveLocalWebTarget_Deserialize = {
+  syncState: string
+  remoteFileId?: string | null
+  webBaseUrl: string
+  /**  `profile` when the configured address is usable; `fallback` when the built-in host was used. */
+  webBaseUrlSource: string
+}
+
+/**  The local Drive index entry needed to build a web link without another network request. */
+export type DriveLocalWebTarget_Serialize = {
+  syncState: string
+  remoteFileId: string | null
+  webBaseUrl: string
+  /**  `profile` when the configured address is usable; `fallback` when the built-in host was used. */
+  webBaseUrlSource: string
+}
+
 export type EditRedo = null
 
 export type EditUndo = null
@@ -1819,6 +1875,8 @@ export type FreeUsage_Deserialize = {
   date: string
   /**  `:free` calls made by this machine today. */
   calls: number
+  /**  The vendor's own count of free-model requests used in the current UTC day. */
+  used?: number | null
   /**  The free-model allowance for the current day, from the vendor when it answered. */
   limit?: number | null
   remaining?: number | null
@@ -1843,6 +1901,8 @@ export type FreeUsage_Serialize = {
   date: string
   /**  `:free` calls made by this machine today. */
   calls: number
+  /**  The vendor's own count of free-model requests used in the current UTC day. */
+  used: number | null
   /**  The free-model allowance for the current day, from the vendor when it answered. */
   limit: number | null
   remaining: number | null
@@ -2262,6 +2322,20 @@ export type PlaywrightUpdateCheck_Serialize = {
   latestVersion: string | null
   message: string
   url: string | null
+}
+
+/**
+ *  Minimal ChatGPT credentials for the plugin service, read directly from Codex's auth file.
+ *
+ *  The ACP adapter's `plugin_service_auth` also requires `workspaceRouting`, which a personal
+ *  ChatGPT login does not always publish. The token itself is still valid for the plugin service;
+ *  this fallback keeps the market usable instead of reporting "not signed in" while the account
+ *  panel clearly shows a ChatGPT login. It is only consulted after the adapter declines.
+ */
+export type PluginServiceAuthFallback = {
+  backendOrigin: string
+  accountId: string
+  accessToken: string
 }
 
 export type PreparedImport = {

@@ -131,6 +131,8 @@ pub struct FreeUsage {
     pub date: String,
     /// `:free` calls made by this machine today.
     pub calls: u32,
+    /// The vendor's own count of free-model requests used in the current UTC day.
+    pub used: Option<u32>,
     /// The free-model allowance for the current day, from the vendor when it answered.
     pub limit: Option<u32>,
     pub remaining: Option<u32>,
@@ -523,7 +525,7 @@ fn seed_free_budget(body: &str) {
     let (Some(limit), Some(remaining)) = (count(budget.get("limit")), count(budget.get("remaining"))) else {
         return;
     };
-    adopt_vendor_daily_budget(limit, remaining);
+    adopt_vendor_daily_budget(limit, remaining, count(budget.get("used")));
 }
 
 // ---------------------------------------------------------------------------
@@ -940,6 +942,8 @@ struct FreeState {
     #[serde(default)]
     calls: u32,
     #[serde(default)]
+    daily_used: Option<u32>,
+    #[serde(default)]
     daily_limit: Option<u32>,
     #[serde(default)]
     daily_remaining: Option<u32>,
@@ -1031,6 +1035,7 @@ fn roll_day(state: &mut FreeState, now: i64) -> bool {
     }
     state.date = today;
     state.calls = 0;
+    state.daily_used = None;
     true
 }
 
@@ -1186,6 +1191,7 @@ pub fn free_usage() -> FreeUsage {
     let usage = FreeUsage {
         date: state.date.clone(),
         calls: state.calls,
+        used: counters.used,
         limit: counters.limit,
         remaining: counters.remaining,
         reset_at: counters.reset_at,
@@ -1199,6 +1205,7 @@ pub fn free_usage() -> FreeUsage {
 }
 
 struct DisplayCounters {
+    used: Option<u32>,
     limit: Option<u32>,
     remaining: Option<u32>,
     reset_at: Option<i64>,
@@ -1212,6 +1219,7 @@ fn daily_counters(state: &FreeState, now: i64) -> DisplayCounters {
         // much of it is left is unknown until the card is refreshed again. Report the limit only.
         let remaining = if same_utc_day { state.daily_remaining } else { None };
         return DisplayCounters {
+            used: if same_utc_day { state.daily_used } else { None },
             limit: state.daily_limit,
             remaining,
             reset_at: Some(next_utc_midnight(now)),
@@ -1220,13 +1228,14 @@ fn daily_counters(state: &FreeState, now: i64) -> DisplayCounters {
     }
     if state.window_at.is_some() {
         return DisplayCounters {
+            used: None,
             limit: state.window_limit,
             remaining: state.window_remaining,
             reset_at: state.window_reset_at,
             source: Some("vendor"),
         };
     }
-    DisplayCounters { limit: None, remaining: None, reset_at: None, source: None }
+    DisplayCounters { used: None, limit: None, remaining: None, reset_at: None, source: None }
 }
 
 /// Adopts OpenRouter's own `free_model_daily_requests` numbers, but only where we have nothing
@@ -1238,13 +1247,14 @@ fn daily_counters(state: &FreeState, now: i64) -> DisplayCounters {
 /// It always overwrites: this is the documented counter, `bridge`'s local tally counts one machine
 /// on a local calendar day, and the header window counts a different one. Display reads this first;
 /// blocking ignores it entirely (see `free_quota_blocked`).
-fn adopt_vendor_daily_budget(limit: u32, remaining: u32) {
+fn adopt_vendor_daily_budget(limit: u32, remaining: u32, used: Option<u32>) {
     let now = now_unix();
     let mut state = lock_free();
     let before = state.clone();
     roll_day(&mut state, now);
     state.daily_limit = Some(limit);
     state.daily_remaining = Some(remaining);
+    state.daily_used = used;
     state.daily_at = Some(now);
     if *state != before {
         save_free_state(&state);
@@ -2219,6 +2229,7 @@ mod tests {
         let usage = free_usage();
         assert_eq!(usage.limit, Some(1_000), "the vendor's tier limit wins over the 20/request window");
         assert_eq!(usage.remaining, Some(988), "the vendor's remaining wins over the header window");
+        assert_eq!(usage.used, Some(12), "the vendor's own used count is displayed, not the local tally");
         assert_eq!(usage.calls, 3, "the local tally is still reported, it just no longer outranks");
         assert_eq!(usage.reset_source.as_deref(), Some("utcDay"), "computed rollover, not a vendor timestamp");
         let midnight = (now_unix().div_euclid(86_400) + 1) * 86_400;

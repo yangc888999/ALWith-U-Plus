@@ -97,6 +97,7 @@ export interface WysiwygLabels {
   /** Optional formatting controls; hosts that do not provide them keep the original toolbar. */
   textColor?: string
   fontSize?: string
+  fontWeight?: string
   editHtml: string
   finishEditHtml: string
   /** HTML-only: leaving edit mode writes the draft to disk. Markdown keeps its own Save path. */

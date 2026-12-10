@@ -74,6 +74,8 @@ export type FreeUsage = {
   date: string
   /** `:free` calls made by this machine today. Local tally — not the vendor's counter. */
   calls: number
+  /** The vendor's own count of free-model requests used today, when it answered. */
+  used: number | null
   /** The vendor's free-model allowance for the current day, when it answered. */
   limit: number | null
   /** What the vendor says is left of that allowance. `null` means it did not say. */

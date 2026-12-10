@@ -43,6 +43,10 @@ import { applyUiFont } from "@/lib/ui-font"
 import { hydrateZoom } from "@/lib/zoom"
 import { startZoomViewport } from "@/lib/zoom-viewport"
 import "./index.css"
+// The extension/components page renders the same settings cards as the settings window.
+// Without this stylesheet in the main window, `.settings-card-title` fell back to the browser's
+// h2 size (1.5em) and the first visit looked zoomed in until another page happened to load it.
+import "@/features/settings/settings.css"
 import { primeQuickChatRoot } from "@/lib/quick-chat"
 import { installScrollActivity } from "@/lib/scroll-activity"
 import { installWindowDrag } from "@/lib/window-drag"

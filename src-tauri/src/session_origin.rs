@@ -695,3 +695,50 @@ mod tests {
         std::fs::remove_dir_all(home).unwrap();
     }
 }
+
+/// Minimal ChatGPT credentials for the plugin service, read directly from Codex's auth file.
+///
+/// The ACP adapter's `plugin_service_auth` also requires `workspaceRouting`, which a personal
+/// ChatGPT login does not always publish. The token itself is still valid for the plugin service;
+/// this fallback keeps the market usable instead of reporting "not signed in" while the account
+/// panel clearly shows a ChatGPT login. It is only consulted after the adapter declines.
+#[derive(Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginServiceAuthFallback {
+    pub backend_origin: String,
+    pub account_id: String,
+    pub access_token: String,
+}
+
+#[tauri3_specta::command]
+pub fn plugin_service_auth_fallback() -> Result<Option<PluginServiceAuthFallback>, String> {
+    let path = codex_home()?.join("auth.json");
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+    if value.get("auth_mode").and_then(|mode| mode.as_str()) != Some("chatgpt") {
+        return Ok(None);
+    }
+    let tokens = value.get("tokens").and_then(|tokens| tokens.as_object());
+    let account_id = tokens
+        .and_then(|tokens| tokens.get("account_id"))
+        .and_then(|id| id.as_str())
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let access_token = tokens
+        .and_then(|tokens| tokens.get("access_token"))
+        .and_then(|token| token.as_str())
+        .map(str::trim)
+        .filter(|token| !token.is_empty());
+    match (account_id, access_token) {
+        (Some(account_id), Some(access_token)) => Ok(Some(PluginServiceAuthFallback {
+            backend_origin: "https://chatgpt.com".to_string(),
+            account_id: account_id.to_string(),
+            access_token: access_token.to_string(),
+        })),
+        _ => Ok(None),
+    }
+}

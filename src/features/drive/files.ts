@@ -15,6 +15,8 @@ const isPdfPreview = (path: string): boolean => /\.pdf(?:\.yupcloud)?$/i.test(pa
 export interface WorkspaceFileHost {
   readFile: (path: string) => Promise<Uint8Array>
   openTarget: (path: string) => Promise<void>
+  /** Workspace-local stat; avoids requiring a Drive index entry for a local project file. */
+  stat?: (path: string) => Promise<{ kind: "file" | "directory"; size: number; version: string } | null>
 }
 
 export function safeDriveWebUrl(raw: string): string {
@@ -49,8 +51,9 @@ export async function prepareWorkspaceFile(path: string, host?: WorkspaceFileHos
       if (indexed?.state === "forbidden" || indexed?.state === "cloudOnly")
         throw new Error("This file is available only in the cloud")
       // Local previews must not wait for synchronization or a potentially blocked index request.
-      const fs = await driveFileSystem(path)
-      const stat = await fs.stat(path)
+      // A workspace-local host can stat the file even when this folder is under the Drive
+      // `local_root` but is not itself an indexed Drive project.
+      const stat = host?.stat !== undefined ? await host.stat(path) : await (await driveFileSystem(path)).stat(path)
       checkProfile()
       if (stat?.kind === "file") {
         if (stat.size > maxEditorBytes && !isPdfPreview(path)) {

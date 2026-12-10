@@ -94,7 +94,7 @@ async fn apply_after_change(app: &AppHandle, client: &std::sync::Arc<alwith_api:
 /// The bundled ACP adapter that carries Claude subscription traffic. Its version is part of the
 /// core runtime story, like the Codex CLI version, so 关于 can show which adapter is running.
 #[tauri3_specta::command]
-pub async fn claude_adapter_version(app: AppHandle) -> Result<String, String> {
+pub async fn acp_adapter_version(app: AppHandle) -> Result<String, String> {
     let script = crate::antigravity::resource_root(&app)?.join("adapter").join("codex-acp-v2.mjs");
     let bun = crate::runtime::sidecar_path("bun")?;
     let output = tokio::time::timeout(

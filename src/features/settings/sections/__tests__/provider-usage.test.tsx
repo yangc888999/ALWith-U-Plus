@@ -226,6 +226,7 @@ function freeUsage(overrides: Partial<FreeUsage> = {}): FreeUsage {
   return {
     date: "2026-01-02",
     calls: 0,
+    used: null,
     limit: null,
     remaining: null,
     resetAt: null,
@@ -238,16 +239,17 @@ function freeUsage(overrides: Partial<FreeUsage> = {}): FreeUsage {
 test("the free line keeps the vendor's allowance and this machine's tally apart", async () => {
   bridge({
     live: quota({ status: "unsupported", remaining: null, limit: null, used: null }),
-    free: freeUsage({ calls: 3, limit: 1_000, remaining: 988, resetAt: nowSeconds() + 82_800, resetSource: "vendor" })
+    free: freeUsage({ calls: 3, used: 12, limit: 1_000, remaining: 988, resetAt: nowSeconds() + 82_800, resetSource: "vendor" })
   })
   const view = render(<ProviderUsageBlock providerId="openrouter" active />)
   expect(await view.findByText("今日免费额度")).toBeTruthy()
   // The ratio is the vendor's own pair, one source on both sides of the slash.
   expect(view.container.querySelector("[data-free-allowance]")?.textContent).toBe("988 / 1000")
-  // The local tally is its own labelled figure and never enters that ratio.
-  expect(view.getByText("本机今日调用")).toBeTruthy()
-  expect(view.container.querySelector("[data-free-calls]")?.textContent).toBe("3")
-  expect(view.container.textContent).not.toContain("3 / 1000")
+  // The vendor's call count is the figure; the local tally stays a separate hint.
+  expect(view.getByText("今日调用")).toBeTruthy()
+  expect(view.container.querySelector("[data-free-calls]")?.textContent).toBe("12")
+  expect(view.container.textContent).toContain("本机计数 3 次")
+  expect(view.container.textContent).not.toContain("12 / 1000")
   expect(view.queryByText(/已用完/)).toBeNull()
 })
 

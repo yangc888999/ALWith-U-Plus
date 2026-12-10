@@ -371,10 +371,15 @@ function FreeUsageRow({ free, now }: { free: FreeUsage; now: number }) {
         )}
       </div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-        <span className="text-muted-foreground">{t("providerUsage.freeLocalCalls")}</span>
+        <span className="text-muted-foreground">{t("providerUsage.freeCallsToday")}</span>
         <span className="tabular-nums text-foreground/80" data-free-calls="">
-          {free.calls}
+          {free.used ?? free.calls}
         </span>
+        {free.used !== null && free.used !== free.calls && (
+          <span className="text-[10px] text-muted-foreground">
+            {t("providerUsage.freeLocalCallsHint", { count: free.calls })}
+          </span>
+        )}
       </div>
     </div>
   )

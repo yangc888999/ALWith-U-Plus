@@ -29,6 +29,13 @@ import type {
 } from "@nyssance/codex-acp-v2/client"
 import i18n from "@/lib/i18n"
 
+import {
+  CHATGPT_MARKETPLACE_NAME,
+  type ChatGptPluginCatalog,
+  type RemoteCatalogSection,
+  type RemoteInstalledPlugin
+} from "./chatgpt-marketplace"
+
 /** The client methods the store needs; tests pass a fake. */
 export type PluginsApi = {
   listSkills: (cwds?: string[], forceReload?: boolean) => Promise<SkillsListResponse>
@@ -36,12 +43,28 @@ export type PluginsApi = {
   listPlugins: (params?: PluginListParams) => Promise<PluginListResponse>
   installedPlugins: (cwds?: string[]) => Promise<PluginInstalledResponse>
   installPlugin: (params: PluginInstallParams) => Promise<PluginInstallResponse>
-  setPluginEnabled: (pluginId: string, enabled: boolean, remotePluginId?: string) => Promise<{ enabled: boolean }>
+  setPluginEnabled: (pluginId: string, enabled: boolean) => Promise<{ enabled: boolean }>
   uninstallPlugin: (pluginId: string) => Promise<void>
   readPlugin: (params: PluginReadParams) => Promise<PluginReadResponse>
   addMarketplace: (params: MarketplaceAddParams) => Promise<MarketplaceAddResponse>
   removeMarketplace: (marketplaceName: string) => Promise<void>
   upgradeMarketplaces: (marketplaceName?: string) => Promise<MarketplaceUpgradeResponse>
+}
+
+export type PluginsStoreOptions = {
+  /** ChatGPT's account-scoped catalog. Absent in tests and in local-only builds. */
+  remoteCatalog?: ChatGptPluginCatalog
+}
+
+export type RemoteCatalogState = {
+  status: "idle" | "loading" | "ready" | "unavailable" | "error"
+  marketplace: PluginMarketplaceEntry | null
+  sections: RemoteCatalogSection[]
+  nextCursor: string | null
+  /** Server-side search term whose results are currently in `marketplace`. */
+  query: string
+  error: string | null
+  loadingMore: boolean
 }
 
 /** A plugin together with the marketplace it was listed under (needed to install and read). */
@@ -153,6 +176,8 @@ type PluginsState = {
   busySkills: Record<string, true>
   /** Marketplace names with an upgrade or removal in flight. */
   busyMarketplaces: Record<string, true>
+  /** ChatGPT's account-scoped catalog; local marketplaces remain when it is unavailable. */
+  remote: RemoteCatalogState
   refresh: (
     cwds?: string[],
     options?: {
@@ -163,6 +188,10 @@ type PluginsState = {
       includeRemote?: boolean
     }
   ) => Promise<void>
+  /** Appends the next page of ChatGPT's catalog to its synthetic marketplace. */
+  loadMoreRemote: () => Promise<void>
+  /** Runs ChatGPT's server-side search; an empty term restores the base catalog. */
+  searchRemote: (term: string) => Promise<void>
   /** Installs and returns Codex's answer (apps that still need auth); throws on failure. */
   install: (entry: PluginEntry) => Promise<PluginInstallResponse>
   setPluginEnabled: (plugin: PluginSummary, enabled: boolean) => Promise<void>
@@ -218,6 +247,54 @@ function installedEntries(response: PluginInstalledResponse): PluginEntry[] {
   return entries.toSorted((a, b) => (b.plugin.installedAt ?? 0) - (a.plugin.installedAt ?? 0))
 }
 
+function remoteMarketplace(plugins: PluginSummary[], installed: PluginEntry[]): PluginMarketplaceEntry {
+  const byRemoteId = new Map<string, PluginEntry>()
+  const byName = new Map<string, PluginEntry>()
+  for (const entry of installed) {
+    if (entry.plugin.remotePluginId) byRemoteId.set(entry.plugin.remotePluginId, entry)
+    byName.set(entry.plugin.name, entry)
+  }
+  return {
+    name: CHATGPT_MARKETPLACE_NAME,
+    path: null,
+    interface: { displayName: "ChatGPT" },
+    plugins: plugins.map((plugin) => {
+      const current = (plugin.remotePluginId ? byRemoteId.get(plugin.remotePluginId) : undefined) ?? byName.get(plugin.name)
+      return current
+        ? {
+            ...plugin,
+            installed: current.plugin.installed,
+            installedAt: current.plugin.installedAt,
+            enabled: current.plugin.enabled,
+            localVersion: current.plugin.localVersion
+          }
+        : plugin
+    })
+  }
+}
+
+function withRemoteMarketplace(
+  marketplaces: PluginMarketplaceEntry[],
+  remote: PluginMarketplaceEntry | null
+): PluginMarketplaceEntry[] {
+  const local = remote === null ? marketplaces : marketplaces.filter((entry) => entry.path !== null)
+  return remote === null ? local : [remote, ...local]
+}
+
+function mergePlugins(current: PluginSummary[], incoming: PluginSummary[]): PluginSummary[] {
+  const seen = new Set(current.map((plugin) => plugin.id))
+  return [...current, ...incoming.filter((plugin) => !seen.has(plugin.id))]
+}
+
+function replaceMarketplace(
+  marketplaces: PluginMarketplaceEntry[],
+  remote: PluginMarketplaceEntry
+): PluginMarketplaceEntry[] {
+  return marketplaces.map((entry) =>
+    entry.name === CHATGPT_MARKETPLACE_NAME && entry.path === null ? remote : entry
+  )
+}
+
 /** Where Codex should install from: the local marketplace file, else the remote catalog by name. */
 export function installParams(entry: PluginEntry): PluginInstallParams {
   const { plugin, marketplace } = entry
@@ -243,7 +320,8 @@ function readParams(entry: PluginEntry): PluginReadParams {
  * recovery loop that killed the engine it was trying to heal (2026-11-17). Engine lifecycle belongs
  * to the app-level connection owner; when it reconnects, the page's `ready` effect refreshes again.
  */
-export function createPluginsStore(api: PluginsApi): PluginsStore {
+export function createPluginsStore(api: PluginsApi, options: PluginsStoreOptions = {}): PluginsStore {
+  const remoteCatalog = options.remoteCatalog
   const store = createStore<PluginsState>((set, get) => {
     let pendingRefresh: {
       cwds: string[]
@@ -256,6 +334,28 @@ export function createPluginsStore(api: PluginsApi): PluginsStore {
     // store: a later background/visible-tab refresh must not overwrite the online catalog with the
     // local-only snapshot (which made the page fall back to the "简版" notice seconds after loading).
     let onlineMarketplaceRequested = false
+    let remoteBase: { plugins: PluginSummary[]; nextCursor: string | null; sections: RemoteCatalogSection[] } | null =
+      null
+    let remoteInstalled: RemoteInstalledPlugin[] = []
+    let remoteSearchSequence = 0
+    const markRemoteInstalled = (plugins: PluginSummary[]): PluginSummary[] => {
+      if (remoteInstalled.length === 0) return plugins
+      const byId = new Map(remoteInstalled.map((plugin) => [plugin.id, plugin]))
+      const byName = new Map(remoteInstalled.map((plugin) => [plugin.name, plugin]))
+      return plugins.map((plugin) => {
+        const match = byId.get(plugin.id) ?? byName.get(plugin.name)
+        return match
+          ? {
+              ...plugin,
+              installed: true,
+              installedAt: match.installedAt,
+              enabled: match.enabled
+            }
+          : plugin
+      })
+    }
+    const markSections = (sections: RemoteCatalogSection[]): RemoteCatalogSection[] =>
+      sections.map((section) => ({ ...section, plugins: markRemoteInstalled(section.plugins) }))
     const refreshAfterChange = async (forceRefetch = false) => {
       await get().refresh(undefined, { forceRefetch, background: true })
       if (get().error) throw new Error(i18n.t("plugins.toast.syncError", { message: get().error }))
@@ -291,6 +391,15 @@ export function createPluginsStore(api: PluginsApi): PluginsStore {
       busyIds: {},
       busySkills: {},
       busyMarketplaces: {},
+      remote: {
+        status: "idle",
+        marketplace: null,
+        sections: [],
+        nextCursor: null,
+        query: "",
+        error: null,
+        loadingMore: false
+      },
 
       refresh: (cwds = get().cwds, options = {}) => {
         // Concurrent asks merge: the visible tab and a background invalidation must not turn into
@@ -320,7 +429,13 @@ export function createPluginsStore(api: PluginsApi): PluginsStore {
               const wantSkills = request.slices.has("skills")
               const wantMarketplace = request.slices.has("marketplace")
               const wantInstalled = request.slices.has("installed")
-              const [skills, plugins, installed] = await Promise.all([
+              if (wantMarketplace && remoteCatalog) {
+                remoteSearchSequence += 1
+                set((state) => ({
+                  remote: { ...state.remote, status: "loading", error: null }
+                }))
+              }
+              const [skills, plugins, installed, remote, remoteInstalledResult] = await Promise.all([
                 wantSkills ? api.listSkills(request.cwds, request.forceRefetch) : null,
                 wantMarketplace
                   ? api.listPlugins({
@@ -329,8 +444,16 @@ export function createPluginsStore(api: PluginsApi): PluginsStore {
                       ...(request.includeRemote ? { includeRemote: true } : {})
                     } as PluginListParams)
                   : null,
-                wantInstalled ? api.installedPlugins(request.cwds) : null
+                wantInstalled ? api.installedPlugins(request.cwds) : null,
+                wantMarketplace && remoteCatalog
+                  ? remoteCatalog
+                      .load()
+                      .then((page) => ({ page, error: null as unknown }))
+                      .catch((error: unknown) => ({ page: null, error }))
+                  : null,
+                wantMarketplace && remoteCatalog ? remoteCatalog.installed().catch(() => []) : null
               ])
+              if (remoteInstalledResult !== null) remoteInstalled = remoteInstalledResult
               // A newer scope or invalidation must settle before exposing a snapshot.
               if (pendingRefresh) continue
               const merged = skills === null ? null : mergeSkills(skills)
@@ -338,6 +461,53 @@ export function createPluginsStore(api: PluginsApi): PluginsStore {
               if (merged !== null) loadedScopes.skills = scope
               if (plugins !== null) loadedScopes.marketplace = scope
               if (installed !== null) loadedScopes.installed = scope
+              const installedList = installed === null ? get().installed : installedEntries(installed)
+              let remoteMarket: PluginMarketplaceEntry | null = null
+              let remoteState = get().remote
+              if (remote !== null) {
+                if (remote.error !== null) {
+                  remoteBase = null
+                  remoteState = {
+                    ...remoteState,
+                    status: "error",
+                    marketplace: null,
+                    sections: [],
+                    nextCursor: null,
+                    query: "",
+                    error: describe(remote.error)
+                  }
+                } else if (remote.page === null) {
+                  remoteBase = null
+                  remoteState = {
+                    ...remoteState,
+                    status: "unavailable",
+                    marketplace: null,
+                    sections: [],
+                    nextCursor: null,
+                    query: "",
+                    error: null
+                  }
+                } else {
+                  const marked = markRemoteInstalled(remote.page.plugins)
+                  const markedSections = markSections(remote.page.sections)
+                  remoteBase = {
+                    plugins: marked,
+                    nextCursor: remote.page.nextCursor,
+                    sections: markedSections
+                  }
+                  remoteMarket = remoteMarketplace(marked, installedList)
+                  remoteState = {
+                    status: "ready",
+                    marketplace: remoteMarket,
+                    sections: markedSections,
+                    nextCursor: remote.page.nextCursor,
+                    query: "",
+                    error: null,
+                    loadingMore: false
+                  }
+                }
+              }
+              const marketplaces = (plugins?.marketplaces ?? []).map(normalizeMarketplace)
               set({
                 loadedScopes,
                 ...(merged === null
@@ -346,11 +516,12 @@ export function createPluginsStore(api: PluginsApi): PluginsStore {
                 ...(plugins === null
                   ? {}
                   : {
-                      marketplaces: (plugins.marketplaces ?? []).map(normalizeMarketplace),
+                      marketplaces: withRemoteMarketplace(marketplaces, remoteMarket),
                       marketplaceLoadErrors: plugins.marketplaceLoadErrors ?? [],
                       featuredPluginIds: plugins.featuredPluginIds ?? []
                     }),
-                ...(installed === null ? {} : { installed: installedEntries(installed) })
+                ...(remote === null ? {} : { remote: remoteState }),
+                ...(installed === null ? {} : { installed: installedList })
               })
             } catch (error) {
               // Report, never repair: a failed refresh leaves `loadedScopes` untouched so the
@@ -363,6 +534,89 @@ export function createPluginsStore(api: PluginsApi): PluginsStore {
           set({ loading: false })
         })
         return refreshing
+      },
+
+      loadMoreRemote: async () => {
+        const state = get().remote
+        const cursor = state.nextCursor
+        if (!remoteCatalog || state.status !== "ready" || !cursor || state.loadingMore) return
+        set((current) => ({ remote: { ...current.remote, loadingMore: true, error: null } }))
+        try {
+          const page = await remoteCatalog.more(cursor)
+          if (get().remote.nextCursor !== cursor) {
+            set((snapshot) => ({ remote: { ...snapshot.remote, loadingMore: false } }))
+            return
+          }
+          const current = get().remote.marketplace
+          if (current === null) {
+            set((snapshot) => ({ remote: { ...snapshot.remote, loadingMore: false } }))
+            return
+          }
+          const plugins = mergePlugins(current.plugins, markRemoteInstalled(page.plugins))
+          const market = remoteMarketplace(plugins, get().installed)
+          if (get().remote.query === "" && remoteBase !== null) {
+            remoteBase = { ...remoteBase, plugins, nextCursor: page.nextCursor }
+          }
+          set((snapshot) => ({
+            remote: {
+              ...snapshot.remote,
+              marketplace: market,
+              nextCursor: page.nextCursor,
+              loadingMore: false
+            },
+            marketplaces: replaceMarketplace(snapshot.marketplaces, market)
+          }))
+        } catch (error) {
+          set((snapshot) => ({
+            remote: { ...snapshot.remote, loadingMore: false, error: describe(error) }
+          }))
+        }
+      },
+
+      searchRemote: async (term) => {
+        if (!remoteCatalog || get().remote.status !== "ready") return
+        const query = term.trim()
+        if (query === get().remote.query) return
+        const sequence = ++remoteSearchSequence
+        if (query === "") {
+          if (remoteBase === null) return
+          const market = remoteMarketplace(remoteBase.plugins, get().installed)
+          set((snapshot) => ({
+            remote: {
+              ...snapshot.remote,
+              marketplace: market,
+              nextCursor: remoteBase?.nextCursor ?? null,
+              query: "",
+              error: null,
+              loadingMore: false
+            },
+            marketplaces: replaceMarketplace(snapshot.marketplaces, market)
+          }))
+          return
+        }
+        set((snapshot) => ({
+          remote: { ...snapshot.remote, query, error: null }
+        }))
+        try {
+          const page = await remoteCatalog.search(query)
+          if (sequence !== remoteSearchSequence) return
+          const market = remoteMarketplace(markRemoteInstalled(page.plugins), get().installed)
+          set((snapshot) => ({
+            remote: {
+              ...snapshot.remote,
+              marketplace: market,
+              nextCursor: page.nextCursor,
+              query,
+              error: null
+            },
+            marketplaces: replaceMarketplace(snapshot.marketplaces, market)
+          }))
+        } catch (error) {
+          if (sequence !== remoteSearchSequence) return
+          set((snapshot) => ({
+            remote: { ...snapshot.remote, error: describe(error) }
+          }))
+        }
       },
 
       install: async (entry) => {
@@ -385,6 +639,7 @@ export function createPluginsStore(api: PluginsApi): PluginsStore {
 
       setPluginEnabled: async (plugin, enabled) => {
         if (plugin.id in get().busyIds) return
+        if (plugin.source.type === "remote") return
         busy(plugin.id, "toggling")
         const update = (value: boolean) =>
           set((state) => ({
@@ -395,9 +650,7 @@ export function createPluginsStore(api: PluginsApi): PluginsStore {
         update(enabled)
         let effectiveEnabled = plugin.enabled
         try {
-          const remotePluginId = plugin.source.type === "remote" ? plugin.remotePluginId : undefined
-          if (remotePluginId === null) throw new Error(i18n.t("plugins.error.remotePluginIdMissing"))
-          const response = await api.setPluginEnabled(plugin.id, enabled, remotePluginId)
+          const response = await api.setPluginEnabled(plugin.id, enabled)
           effectiveEnabled = response.enabled
           update(response.enabled)
           await refreshAfterChange()
@@ -440,8 +693,31 @@ export function createPluginsStore(api: PluginsApi): PluginsStore {
       },
 
       readPlugin: async (entry) => {
-        const detail = (await api.readPlugin(readParams(entry))).plugin
-        if (!detail) throw new Error("Invalid plugin detail response")
+        let detail: PluginDetail | null = null
+        try {
+          detail = (await api.readPlugin(readParams(entry))).plugin
+        } catch (error) {
+          // ChatGPT's HTTP catalog is not codex's own remote list. An entry that has not been
+          // installed yet is still readable from the account catalog card; Codex cannot read it
+          // by `remoteMarketplaceName` until it exists on the engine side.
+          if (entry.marketplace.name !== CHATGPT_MARKETPLACE_NAME) throw error
+        }
+        if (!detail) {
+          if (entry.marketplace.name !== CHATGPT_MARKETPLACE_NAME) throw new Error("Invalid plugin detail response")
+          return {
+            marketplaceName: entry.marketplace.name,
+            marketplacePath: null,
+            summary: entry.plugin,
+            shareUrl: entry.plugin.shareContext?.shareUrl ?? null,
+            description:
+              entry.plugin.interface?.longDescription ?? entry.plugin.interface?.shortDescription ?? null,
+            skills: [],
+            hooks: [],
+            apps: [],
+            mcpServers: [],
+            scheduledTasks: null
+          }
+        }
         return {
           ...detail,
           summary: normalizePlugin(detail.summary ?? entry.plugin, entry.marketplace),

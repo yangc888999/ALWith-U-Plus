@@ -84,6 +84,22 @@
   padding-block: 0;
   background: var(--workspace-surface);
 }
+/* Markdown preview uses the same size as the source editor. The shared package hard-codes 14px,
+   and its em-based headings amplified that mismatch across the whole document. */
+.file-workspace-editor .alwith-markdown-view .ProseMirror,
+.file-workspace-editor .alwith-markdown-readonly {
+  font-size: var(--workspace-markdown-font-size, 13px);
+  line-height: 1.65;
+}
+.file-workspace-editor .alwith-markdown-view .ProseMirror :where(h1) {
+  font-size: 1.7em;
+}
+.file-workspace-editor .alwith-markdown-view .ProseMirror :where(h2) {
+  font-size: 1.35em;
+}
+.file-workspace-editor .alwith-markdown-view .ProseMirror :where(h3) {
+  font-size: 1.15em;
+}
 .file-workspace-editor .alwith-workspace-tabbar {
   height: var(--workspace-chrome-height);
 }
@@ -415,8 +431,8 @@
   min-width: 0;
 }
 
-/* Preview is a reading surface first. Keep the compact action row that owns the 编辑 button,
-   but hide the breadcrumb and the formatting toolbar until the reader enters edit mode. */
+/* Markdown is writable by default, so its formatting toolbar remains visible even when a
+   read-only document disables the controls. HTML keeps its explicit edit-mode chrome. */
 .file-workspace-editor
   .alwith-editor:has(.alwith-editor-content .alwith-markdown-readonly)
   > .alwith-editor-toolbar
@@ -424,8 +440,7 @@
 .file-workspace-editor
   .alwith-editor:has(.alwith-editor-content .alwith-preview-html iframe:not([data-alwith-html-editing="true"]))
   > .alwith-editor-toolbar
-  .alwith-editor-breadcrumbs,
-.file-workspace-editor .alwith-wysiwyg-toolbar[data-editing="false"] {
+  .alwith-editor-breadcrumbs {
   display: none;
 }
 /* The package renders Preview / Source as a toggle group and fills the selected icon with

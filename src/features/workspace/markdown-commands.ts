@@ -59,10 +59,10 @@ function inListItem(state: EditorState, listItem: ProseNode["type"]): boolean {
 /** Toggle underline on the selection (Mod-u). */
 export const toggleUnderlineCommand = $command("ToggleUnderline", (ctx) => () => toggleMark(underlineType(ctx)))
 
-/** Apply a font size / color span to the selected text. */
+/** Apply font size, weight and color to the selected text. */
 export const setTextStyleCommand = $command(
   "SetTextStyle",
-  (ctx) => (attrs?: { fontSize?: string; color?: string }) => (state, dispatch) => {
+  (ctx) => (attrs?: { fontSize?: string; fontWeight?: string; color?: string }) => (state, dispatch) => {
     const type = textStyleType(ctx)
     const { from, to } = state.selection
     if (from >= to) return false

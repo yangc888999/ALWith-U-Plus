@@ -2,15 +2,63 @@ import path from "node:path"
 
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
-import { defineConfig, type UserConfig } from "vite"
+import { defineConfig, type Plugin, type UserConfig } from "vite"
 
+import { patchEditableMarkdownThreshold } from "./scripts/lib/editable-markdown.ts"
+import { patchTreeClick } from "./scripts/lib/file-tree-patch.ts"
 import { productionJsxGuard } from "./scripts/lib/production-jsx.ts"
+import { patchSessionHoverDismiss, patchSessionRenameAction } from "./scripts/lib/session-list-patch.ts"
 
 const host = process.env.TAURI_DEV_HOST
 const debug = process.env.TAURI_ENV_DEBUG === "true"
 
+function editableMarkdownPlugin(): Plugin {
+  return {
+    name: "editable-markdown",
+    enforce: "pre",
+    transform(source, id) {
+      if (!/[\\/]previews[\\/]markdown\.js(?:\?|$)/.test(id)) return
+      return { code: patchEditableMarkdownThreshold(source), map: null }
+    }
+  }
+}
+
+function sessionListPlugin(): Plugin {
+  return {
+    name: "session-list-actions",
+    enforce: "pre",
+    transform(source, id) {
+      if (/[\\/]chunk-npjw8dm5\.js(?:\?|$)/.test(id)) {
+        return { code: patchSessionRenameAction(source), map: null }
+      }
+      if (/[\\/]chunk-n3raktzz\.js(?:\?|$)/.test(id)) {
+        return { code: patchSessionHoverDismiss(source), map: null }
+      }
+    }
+  }
+}
+
+function fileTreeClickPlugin(): Plugin {
+  return {
+    name: "file-tree-click",
+    enforce: "pre",
+    transform(source, id) {
+      if (/[\\/]chunk-z5cpz6ff\.js(?:\?|$)/.test(id)) {
+        return { code: patchTreeClick(source), map: null }
+      }
+    }
+  }
+}
+
 export const config = (): UserConfig => ({
-  plugins: [react(), tailwindcss(), productionJsxGuard()],
+  plugins: [
+    editableMarkdownPlugin(),
+    fileTreeClickPlugin(),
+    sessionListPlugin(),
+    react(),
+    tailwindcss(),
+    productionJsxGuard()
+  ],
   define: {
     // Frozen at bundle time: the About page shows when this build was made, and the packaged
     // file name carries a yymmddhhmm stamp of the same moment.

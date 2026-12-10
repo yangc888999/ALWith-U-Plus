@@ -102,16 +102,14 @@ test("Markdown outline lives in the header popover and closes after jumping to a
   expect(props.context.onChange).not.toHaveBeenCalled()
 })
 
-test("large UTF-8 Markdown is read-only until the pencil explicitly mounts Milkdown", async () => {
+test("large UTF-8 Markdown opens with Milkdown and is editable by default", async () => {
   const make = vi.spyOn(Editor, "make")
   const props = fixture(`# Large\n\n${"文".repeat(350_000)}`)
   const view = render(<Workbench props={props} />)
-  await screen.findByRole("heading", { name: "Large" })
-  expect(make).not.toHaveBeenCalled()
-  expect(view.container.querySelector(".ProseMirror") === null).toBe(true)
-  fireEvent.click(screen.getByRole("button", { name: "Edit Markdown" }))
   await waitFor(() => expect(view.container.querySelector(".ProseMirror")).toHaveAttribute("contenteditable", "true"))
   expect(make).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole("button", { name: "Edit Markdown" })).toBeNull()
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull()
   expect(props.context.onChange).not.toHaveBeenCalled()
 }, 15000)
 
@@ -222,7 +220,7 @@ test("Markdown image resolution never writes object URLs into the Markdown and l
   expect(revoke).toHaveBeenCalledWith("blob:resolved-image")
 })
 
-test("large preview sanitizes HTML, renders formulas and leaves persisted text untouched", async () => {
+test("large editable Markdown keeps unsafe HTML inert, renders formulas and stays clean", async () => {
   const props = fixture(
     `# Safe\n\n$x^2$\n\n<script>window.bad=true</script>\n<img src="https://example.com/a.png" onerror="window.bad=true">\n\n${"a".repeat(1024 * 1024)}`
   )
@@ -233,9 +231,6 @@ test("large preview sanitizes HTML, renders formulas and leaves persisted text u
   expect(view.container.querySelector(".katex")).not.toBeNull()
   expect(view.container.querySelector('img[src^="https:"]')).toBeNull()
   expect(props.context.onChange).not.toHaveBeenCalled()
-  expect(props.context.onError).toHaveBeenCalledWith(
-    expect.objectContaining({ message: expect.stringContaining("blocked") as string }) as Error
-  )
 })
 
 test("legacy Plate snapshots are stripped from preview while actual Markdown stays authoritative", async () => {
@@ -246,21 +241,6 @@ test("legacy Plate snapshots are stripped from preview while actual Markdown sta
   await screen.findByRole("heading", { name: "Current text" })
   expect(view.container.textContent).not.toContain("plate-metadata")
   expect(props.context.onChange).not.toHaveBeenCalled()
-})
-
-test("readonly code blocks preserve raw copy text, line numbers and wrap controls", async () => {
-  const writeText = vi.fn(async () => {})
-  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
-  const props = fixture(`\`\`\`text\nfirst line\nsecond line\n\`\`\`\n\n${"a".repeat(1024 * 1024)}`)
-  const view = render(<Workbench props={props} />)
-  const copy = await screen.findByRole("button", { name: "Copy code" })
-  expect(view.container.querySelectorAll(".alwith-markdown-line-number")).toHaveLength(2)
-  fireEvent.click(copy)
-  await waitFor(() => expect(writeText).toHaveBeenCalledWith("first line\nsecond line\n"))
-  const wrap = screen.getByRole("button", { name: "Toggle line wrapping" })
-  fireEvent.click(wrap)
-  expect(wrap).toHaveAttribute("aria-pressed", "true")
-  expect(view.container.querySelector(".alwith-markdown-code-block")).toHaveAttribute("data-wrap", "true")
 })
 
 test("WYSIWYG toolbar coexists with the outline: the toolbar survives the outline's revision", async () => {
@@ -300,8 +280,7 @@ test("Drive + WYSIWYG double wrapping keeps the Drive surface, frontmatter and t
     createWysiwygMarkdownIntegration(base, context, wysiwygLabels)
   const view = render(<Workbench props={props} />)
   await screen.findByRole("heading", { name: "Drive" }, { timeout: 5000 })
-  // Preview is read-only; the publish path only runs after the reader opts into editing.
-  fireEvent.click(screen.getByRole("button", { name: "Edit" }))
+  // Markdown is writable by default and publishes through the Drive serializer.
   await waitFor(() => expect(screen.getByRole("button", { name: "Bold" })).not.toBeDisabled())
   expect(screen.getByText("Drive comments")).toBeInTheDocument()
   expect(view.container.querySelector(".alwith-wysiwyg-toolbar")).not.toBeNull()

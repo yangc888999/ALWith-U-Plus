@@ -78,3 +78,28 @@ test("a replaying chat paints the first page, counts progress, and refreshes on 
     client.store.setState(original, true)
   }
 })
+
+test("a long replay mounts only the recent turn window", () => {
+  const original = client.state
+  client.store.setState({ connection: "ready" })
+  try {
+    let session = { ...createSession("long-replay", "/tmp/replay"), restoring: true }
+    for (let index = 1; index <= 30; index += 1) {
+      session = applyUpdate(session, {
+        sessionUpdate: "user_message",
+        messageId: `q${index}`,
+        content: [{ type: "text", text: `Question ${index}` }]
+      })
+    }
+    const view = render(
+      <ThemeProvider>
+        <ChatView session={session} onNewChat={() => {}} onDeleted={() => {}} />
+      </ThemeProvider>
+    )
+    expect(view.getByText("Question 30")).toBeInTheDocument()
+    expect(view.queryByText("Question 1")).toBeNull()
+    view.unmount()
+  } finally {
+    client.store.setState(original, true)
+  }
+})

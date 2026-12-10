@@ -39,6 +39,7 @@ test("main chat header exposes rename and find without the old overflow or favou
   try {
     const renameButton = view.getByRole("button", { name: "Rename" })
     expect(view.queryByRole("button", { name: "More actions" })).toBeNull()
+    expect(view.queryByRole("button", { name: "Compare in parallel" })).toBeNull()
     await act(() => Promise.try(() => renameButton.click()))
     const dialog = within(view.getByRole("dialog"))
     const input = dialog.getByRole("textbox", { name: "Rename" })

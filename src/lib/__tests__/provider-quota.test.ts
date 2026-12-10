@@ -167,6 +167,7 @@ function freeUsage(overrides: Partial<FreeUsage> = {}): FreeUsage {
   return {
     date: "2026-01-02",
     calls: 0,
+    used: null,
     limit: null,
     remaining: null,
     resetAt: null,

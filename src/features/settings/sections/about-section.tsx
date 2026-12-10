@@ -24,7 +24,7 @@ const UPSTREAM_PROJECT_URL = "https://github.com/ALwith-ai/alwith-u"
 export function AboutSection() {
   const [clientVersion, setClientVersion] = useState<string | null>(null)
   const [cliVersion, setCliVersion] = useState<string | null>(null)
-  const [claudeVersion, setClaudeVersion] = useState<string | null>(null)
+  const [acpVersion, setAcpVersion] = useState<string | null>(null)
   const [antigravityVersion, setAntigravityVersion] = useState<string | null>(null)
   // `antigravity_version` installs on demand and can fail for a missing runtime or a broken one.
   // The badge must say which, instead of a bare dash that reads like "not supported".
@@ -49,13 +49,13 @@ export function AboutSection() {
     void Promise.allSettled([
       getVersion(),
       invoke<string>("codex_version"),
-      invoke<string>("claude_adapter_version"),
+      invoke<string>("acp_adapter_version"),
       invoke<string>("antigravity_version")
-    ]).then(async ([client, cli, claude, antigravity]) => {
+    ]).then(async ([client, cli, acp, antigravity]) => {
       if (disposed) return
       if (client.status === "fulfilled") setClientVersion(client.value)
       if (cli.status === "fulfilled") setCliVersion(cli.value)
-      if (claude.status === "fulfilled") setClaudeVersion(claude.value)
+      if (acp.status === "fulfilled") setAcpVersion(acp.value)
       if (antigravity.status === "fulfilled") {
         setAntigravityVersion(antigravity.value)
         setAntigravityState("ready")
@@ -63,7 +63,7 @@ export function AboutSection() {
         const status = await invoke<{ installed?: boolean }>("antigravity_status").catch(() => null)
         setAntigravityState(status?.installed === false ? "missing" : "unreadable")
       }
-      for (const result of [client, cli, claude]) {
+      for (const result of [client, cli, acp]) {
         if (result.status === "rejected") {
           const error: unknown = result.reason
           toast.error(error instanceof Error ? error.message : String(error))
@@ -193,9 +193,9 @@ export function AboutSection() {
 
         <SettingsCard title={t("settings.buildInfo")}>
           <EngineUpdateRow cliVersion={cliVersion} />
-          <SettingRow compact title={t("settings.claude")}>
+          <SettingRow compact title={t("settings.acpAdapter")}>
             <span className="text-sm text-muted-foreground">
-              {t("settings.claudeAdapterValue", { version: claudeVersion ?? "—" })}
+              {t("settings.acpAdapterValue", { version: acpVersion ?? "—" })}
             </span>
           </SettingRow>
           <SettingRow compact title={t("settings.antigravityAcp")}>

@@ -1,9 +1,13 @@
+import { readFileSync } from "node:fs"
+
 import { render, within } from "@testing-library/react"
 import { expect, test } from "vitest"
 
 import type { Theme } from "@/components/theme-provider"
 import type { AccentId } from "../../accent-store"
 import { AccentPicker, AppearanceThemePicker } from "../appearance-section"
+
+const css = readFileSync("src/features/settings/settings.css", "utf8")
 
 function renderThemes(theme: Theme) {
   const view = render(<AppearanceThemePicker theme={theme} onSelect={() => {}} />)
@@ -44,6 +48,17 @@ test("only the stored accent is selected", () => {
     "false",
     "true"
   ])
+})
+
+test("theme and accent choices use the compact settings layout instead of oversized preview cards", () => {
+  const themes = renderThemes("light").container
+  const accents = renderAccents("yup-red").container
+  expect(themes.querySelector(".appearance-theme-grid")).not.toBeNull()
+  expect(themes.querySelector(".appearance-mini-window")).not.toBeNull()
+  expect(accents.querySelector(".appearance-accent-grid")).not.toBeNull()
+  expect(css).toContain(".appearance-choice-layout")
+  expect(css).toContain("aspect-ratio: 16 / 9")
+  expect(css).not.toContain("aspect-[4/3]")
 })
 
 test("the selected option carries the check badge", () => {

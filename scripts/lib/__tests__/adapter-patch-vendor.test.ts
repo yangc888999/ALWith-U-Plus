@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { patchRuntimeRouting } from "../adapter-patch-runtime"
 import { patchVendorAdapter } from "../adapter-patch-vendor"
 
-const source = readFileSync(join(import.meta.dir, "../../../vendor/codex-acp-v2-0.7.102.mjs"), "utf8")
+const source = readFileSync(join(import.meta.dir, "../../../vendor/codex-acp-v2-0.7.103.mjs"), "utf8")
 const patched = patchVendorAdapter(patchRuntimeRouting(source))
 
 function method(start: string, end: string, dependencies: Record<string, unknown> = {}) {
@@ -21,6 +21,43 @@ function method(start: string, end: string, dependencies: Record<string, unknown
 const sessionRoute = method("  async sessionRoute(request) {", "  getCollaborationMode(", {
   MODEL_CONFIG_ID: "model"
 }).sessionRoute as (this: object, request: Record<string, unknown>) => Promise<Record<string, unknown>>
+const alwithRequest = method("  async alwithRequest(method, params, signal, requestId) {", "  async nativeRequest", {
+  RequestError: {
+    invalidParams: (_data: unknown, message: string) => new Error(message),
+    invalidRequest: (_data: unknown, message: string) => new Error(message)
+  }
+}).alwithRequest as (
+  this: object,
+  method: string,
+  params: Record<string, unknown>,
+  signal: AbortSignal,
+  requestId: string
+) => Promise<Record<string, unknown>>
+
+test("the vendor adapter renames through its adapter client", async () => {
+  const calls: Array<[string, string]> = []
+  const owner = {
+    codexAcpClient: {
+      initialized: true,
+      renameSession: async (id: string, name: string) => {
+        calls.push([id, name])
+      }
+    },
+    providerUpdate: null,
+    ensureAppServer: () => null
+  }
+
+  await expect(
+    alwithRequest.call(
+      owner,
+      "_codex/session_rename",
+      { sessionId: "thread", name: " Renamed " },
+      new AbortController().signal,
+      "request"
+    )
+  ).resolves.toEqual({ title: "Renamed" })
+  expect(calls).toEqual([["thread", "Renamed"]])
+})
 
 test("the vendor adapter keeps local retract, plugin compaction and bounded replay", () => {
   expect(patched).toContain('"_codex/session_retract"')

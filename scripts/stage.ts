@@ -29,7 +29,6 @@ import { stageRuntime } from "@alwith/runtime/stage"
 import { $ } from "bun"
 
 import manifest from "../package.json"
-import { patchAdapter } from "./lib/adapter-patch"
 import { patchRuntimeRouting } from "./lib/adapter-patch-runtime"
 import { patchVendorAdapter } from "./lib/adapter-patch-vendor"
 import { bridgeSource, stageBridge } from "./lib/bridge-artifact"
@@ -187,7 +186,6 @@ const adapterPackage = JSON.parse(
 ) as {
   version: string
 }
-const adapterEntry = join(root, "node_modules/@nyssance/codex-acp-v2/dist/index.js")
 const adapterDirectory = join(root, "src-tauri/resources/adapter")
 mkdirSync(adapterDirectory, { recursive: true })
 const adapterDestination = join(adapterDirectory, "codex-acp-v2.mjs")
@@ -195,15 +193,14 @@ const adapterDestination = join(adapterDirectory, "codex-acp-v2.mjs")
 // The vendor bundle carries the adapter-owned Claude subscription flow (OAuth + usage) that the
 // pinned npm build does not. It stays a runtime-only replacement so the client protocol and every
 // existing gateway keep their current versions. ALWITH_ADAPTER_VENDOR still overrides it.
-const vendorAdapterVersion = "0.7.102"
-const vendorAdapter = join(root, `vendor/codex-acp-v2-${vendorAdapterVersion}.mjs`)
-const adapterVendor =
-  process.env.ALWITH_ADAPTER_VENDOR ?? (existsSync(vendorAdapter) ? `vendor/codex-acp-v2-${vendorAdapterVersion}.mjs` : undefined)
+const vendorAdapterVersion = "0.7.103"
+const adapterVendor = process.env.ALWITH_ADAPTER_VENDOR ?? `vendor/codex-acp-v2-${vendorAdapterVersion}.mjs`
+if (!existsSync(join(root, adapterVendor))) {
+  throw new Error(`Missing required patched ACP vendor bundle: ${adapterVendor}`)
+}
 await Bun.write(
   adapterDestination,
-  adapterVendor
-    ? patchVendorAdapter(patchRuntimeRouting(readFileSync(join(root, adapterVendor), "utf8")))
-    : patchAdapter(readFileSync(adapterEntry, "utf8"))
+  patchVendorAdapter(patchRuntimeRouting(readFileSync(join(root, adapterVendor), "utf8")))
 )
 const bootstrapBuild = await Bun.build({
   entrypoints: [join(root, "scripts/codex-bootstrap.ts")],

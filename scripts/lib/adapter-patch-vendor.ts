@@ -1,10 +1,9 @@
 /**
  * Local fixes that must survive the Claude-enabled adapter bundle.
  *
- * The pinned npm adapter (0.7.39) is patched by `adapter-patch.ts`. The vendor bundle is a much
- * newer adapter used only for its adapter-owned Claude subscription flow, so the original anchors
- * moved. These patches re-apply the three locally-owned behaviours whose absence would be a real
- * regression: message retract, the compact plugin catalog, and bounded history replay.
+ * The pinned vendor bundle is the only staged adapter: it contains the adapter-owned Claude
+ * subscription flow and all locally maintained fixes. These patches fail closed if an upstream
+ * update moves an anchor, so a release can never silently stage an unpatched ACP bundle.
  */
 export function patchVendorAdapter(source: string): string {
   const replace = (before: string, after: string) => {
@@ -12,7 +11,10 @@ export function patchVendorAdapter(source: string): string {
     source = source.replace(before, after)
   }
 
-  replace('  "_codex/session_retry"\n];', '  "_codex/session_retry",\n  "_codex/session_retract"\n];')
+  replace(
+    '  "_codex/session_retry"\n];',
+    '  "_codex/session_retry",\n  "_codex/session_rename",\n  "_codex/session_retract"\n];'
+  )
 
   replace(
     "  async alwithRequest(method, params, signal, requestId) {",
@@ -51,7 +53,16 @@ export function patchVendorAdapter(source: string): string {
 
   replace(
     '    if (method === "_codex/session_retry") {',
-    '    if (method === "_codex/session_retract") return this.runWithProcessCheck(() => this.retractSession(params));\n    if (method === "_codex/session_retry") {'
+    `    if (method === "_codex/session_rename") {
+      const id = params["sessionId"];
+      const name = params["name"];
+      if (typeof id !== "string" || !id || typeof name !== "string" || !name.trim())
+        throw RequestError.invalidParams(undefined, "Expected sessionId and name");
+      await this.codexAcpClient.renameSession(id, name.trim());
+      return { title: name.trim() };
+    }
+    if (method === "_codex/session_retract") return this.runWithProcessCheck(() => this.retractSession(params));
+    if (method === "_codex/session_retry") {`
   )
 
   replace(
@@ -477,7 +488,7 @@ function encodeModelConfigOption(option) {
   // appeared to switch in the picker but prompts still ran on the old model. Force the existing
   // safe rebind path whenever the requested model changes; it waits for idle and verifies the
   // resumed thread before publishing the config update.
-  // 0.7.102 owns the same-provider model switch through `thread/settings/update` already, but the
+  // 0.7.103 owns the same-provider model switch through `thread/settings/update` already, but the
   // prompt still has to carry the newly selected routed model. Keep one implementation that reads
   // the runtime id the same way in both bundles.
   replace(

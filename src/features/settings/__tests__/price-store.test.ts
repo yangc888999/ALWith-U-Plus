@@ -220,14 +220,16 @@ describe("parseVendorPrices", () => {
     ])
   })
 
-  test("OpenAI rows regex extracts the embedded row array", () => {
-    // The live page embeds `[0,"model"],[0,in],[0,cache],[0,write],[0,out]`, HTML-escaped.
-    const html =
-      '<script>{"rows":[1,[[1,[[0,&quot;gpt-6-astra&quot;],[0,10],[0,1],[0,12.5],[0,50]]],[1,[[0,&quot;gpt-6.1-sol&quot;],[0,2],[0,0.1],[0,2.5],[0,10]]]]]}</script>'
-    expect(parseVendorPrices(html, DEFAULT_VENDOR_SOURCES.OpenAI.regex)).toEqual([
-      { model: "gpt-6-astra", input: 10, cached: 1, output: 50 },
-      { model: "gpt-6.1-sol", input: 2, cached: 0.1, output: 10 }
-    ])
+  test("routing prefixes are stripped before a model id is matched", () => {
+    expect(displayModelName("native:gpt-6.1-terra")).toBe("gpt-6.1-terra")
+    expect(displayModelName("gateway:openrouter:openai%2Fgpt-6.1-terra")).toBe("openai/gpt-6.1-terra")
+    expect(displayModelName("gateway:hakimi:claude-opus-5-5")).toBe("claude-opus-5-5")
+    expect(displayModelName("gateway:google-antigravity:gemini-3.1-pro")).toBe("gemini-3.1-pro")
+    expect(displayModelName("native:custom-audit/GLM-5.3")).toBe("GLM-5.3")
+    const row = { ...blankPrice("OpenAI"), model: "gpt-6.1-sol", input: 2 }
+    expect(findPrice([row], "native:gpt-6.1-sol")).toBe(row)
+    expect(findPrice([row], "gateway:openai:gpt-6.1-sol")).toBe(row)
+    expect(findPrice([row], "gateway:openrouter:openai%2Fgpt-6.1-sol")).toBe(row)
   })
 
   test("MiniMax tiered M3 row matches through the badge and <del> list prices, deduped", () => {
@@ -243,7 +245,7 @@ describe("parseVendorPrices", () => {
   })
 
   test("empty result throws so a bad regex can never wipe a vendor", () => {
-    expect(() => parseVendorPrices("<p>nothing here</p>", DEFAULT_VENDOR_SOURCES.OpenAI.regex)).toThrow(
+    expect(() => parseVendorPrices("<p>nothing here</p>", DEFAULT_VENDOR_SOURCES.Kimi.regex)).toThrow(
       /matched no models/
     )
   })

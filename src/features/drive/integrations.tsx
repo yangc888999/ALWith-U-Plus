@@ -7,7 +7,6 @@ import { useTranslation } from "react-i18next"
 
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
-import { useBooleanSetting } from "@/lib/use-boolean-setting"
 
 import { drive } from "./controller"
 
@@ -16,7 +15,6 @@ export function DriveIntegrations(): ReactNode {
   const zh = i18n.language.startsWith("zh")
   const t = driveTranslator(zh ? "zh-CN" : "en", "settings")
   const { connected, snapshot } = useDrive(drive)
-  const [highPerformance] = useBooleanSetting("general.performanceMode", false)
   const [preferences, setPreferences] = useState<Preferences | null>(null)
   const [archive, setArchive] = useState<ArchiveStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -47,12 +45,12 @@ export function DriveIntegrations(): ReactNode {
       })
     }
     refresh()
-    const timer = setInterval(refresh, highPerformance ? 15_000 : 5000)
+    const timer = setInterval(refresh, 5000)
     return () => {
       active = false
       clearInterval(timer)
     }
-  }, [connected, highPerformance, snapshot?.configured, snapshot?.generation])
+  }, [connected, snapshot?.configured, snapshot?.generation])
   const change = (key: keyof Preferences, value: boolean): void => {
     if (!preferences || busy) return
     setBusy(true)

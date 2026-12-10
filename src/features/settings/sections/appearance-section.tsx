@@ -1,5 +1,5 @@
 import { Slider } from "@base-ui/react/slider"
-import { CheckIcon, MonitorIcon } from "lucide-react"
+import { CheckIcon } from "lucide-react"
 import { useEffect, useState, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
@@ -122,46 +122,33 @@ function LayoutShareRow({
 type AppearancePreview = "light" | "dark" | "split"
 
 function ThemePreview({ preview }: { preview: AppearancePreview }) {
+  const frame = (tone: "light" | "dark") => (
+    <span className="appearance-mini-window" data-tone={tone}>
+      <span className="appearance-mini-rail">
+        <span className="appearance-mini-mark" />
+        <span className="appearance-mini-nav is-active" />
+        <span className="appearance-mini-nav" />
+        <span className="appearance-mini-nav is-short" />
+      </span>
+      <span className="appearance-mini-main">
+        <span className="appearance-mini-topbar" />
+        <span className="appearance-mini-heading" />
+        <span className="appearance-mini-card">
+          <span />
+          <span />
+        </span>
+      </span>
+    </span>
+  )
   return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        "relative block aspect-[4/3] w-full overflow-hidden rounded-lg border",
-        preview === "dark" ? "border-white/10 bg-[#2b2b2b]" : "border-black/10 bg-[#f4f4f4]"
-      )}
-    >
+    <span aria-hidden="true" className="appearance-theme-preview" data-preview={preview}>
       {preview === "split" ? (
-        <>
-          <span className="absolute inset-y-0 right-0 w-1/2 bg-[#2b2b2b]" />
-          <MonitorIcon className="absolute left-1/2 top-1/2 size-5 -translate-x-1/2 -translate-y-1/2 text-muted-foreground" />
-        </>
+        <span className="appearance-theme-split">
+          {frame("light")}
+          {frame("dark")}
+        </span>
       ) : (
-        <>
-          <span
-            className={cn(
-              "absolute left-2 top-2 h-1.5 w-8 rounded-full",
-              preview === "dark" ? "bg-white/25" : "bg-black/10"
-            )}
-          />
-          <span
-            className={cn(
-              "absolute left-2 top-5 h-7 w-9 rounded-md",
-              preview === "dark" ? "bg-white/10" : "bg-black/5"
-            )}
-          />
-          <span
-            className={cn(
-              "absolute left-[3.25rem] right-2 top-5 h-1.5 rounded-full",
-              preview === "dark" ? "bg-white/20" : "bg-black/10"
-            )}
-          />
-          <span
-            className={cn(
-              "absolute left-[3.25rem] right-2 top-8 h-1.5 rounded-full",
-              preview === "dark" ? "bg-white/10" : "bg-black/5"
-            )}
-          />
-        </>
+        frame(preview)
       )}
     </span>
   )
@@ -182,33 +169,28 @@ export function AppearanceThemePicker({
     { id: "system", label: t("settings.themeSystem"), preview: "split" }
   ]
   return (
-    <div role="group" aria-label={t("settings.theme")}>
-      <p className="mb-2 text-xs font-medium text-foreground">{t("settings.theme")}</p>
-      <div className="grid grid-cols-3 gap-3">
+    <div role="group" aria-label={t("settings.theme")} className="appearance-choice-group">
+      <p className="appearance-choice-heading">{t("settings.theme")}</p>
+      <div className="appearance-theme-grid">
         {presets.map((preset) => {
           const active = theme === preset.id
           return (
             <button
               key={preset.id}
               type="button"
+              title={preset.label}
               aria-pressed={active}
               onClick={() => onSelect(preset.id)}
               className={cn(
-                "group flex min-w-0 flex-col gap-2 rounded-xl border p-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                active
-                  ? "border-[var(--settings-accent)] bg-muted text-foreground shadow-sm"
-                  : "border-transparent text-foreground/80 hover:border-border hover:bg-muted/55 hover:text-foreground"
+                "appearance-theme-option focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                active ? "is-active" : ""
               )}
             >
-              <span className="relative block w-full">
-                <ThemePreview preview={preset.preview} />
-                {active && (
-                  <span className="absolute right-1.5 top-1.5 grid size-5 place-items-center rounded-full bg-[var(--settings-accent)] text-[var(--settings-accent-ink)] shadow-sm">
-                    <CheckIcon className="size-3.5" strokeWidth={3} aria-hidden="true" />
-                  </span>
-                )}
+              <ThemePreview preview={preset.preview} />
+              <span className="appearance-theme-label">
+                <span>{preset.label}</span>
+                {active && <CheckIcon className="size-3.5" strokeWidth={2.8} aria-hidden="true" />}
               </span>
-              <span className="truncate text-center">{preset.label}</span>
             </button>
           )
         })}
@@ -227,31 +209,32 @@ export function AccentPicker({
 }) {
   const { t } = useTranslation()
   return (
-    <div role="group" aria-label={t("settings.accentTitle")}>
-      <p className="mb-2 text-xs font-medium text-foreground">{t("settings.accentTitle")}</p>
-      <div className="grid grid-cols-5 gap-2">
+    <div role="group" aria-label={t("settings.accentTitle")} className="appearance-choice-group">
+      <p className="appearance-choice-heading">{t("settings.accentTitle")}</p>
+      <div className="appearance-accent-grid">
         {ACCENT_PRESETS.map((preset) => {
           const active = accent === preset.id
           return (
             <button
               key={preset.id}
               type="button"
+              title={t(preset.labelKey)}
               aria-pressed={active}
               onClick={() => onSelect(preset.id)}
               className={cn(
-                "flex min-w-0 flex-col items-center gap-1.5 rounded-xl border px-1.5 py-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                active
-                  ? "border-[var(--settings-accent)] bg-muted text-foreground shadow-sm"
-                  : "border-transparent text-foreground/80 hover:border-border hover:bg-muted/55 hover:text-foreground"
+                "appearance-accent-option focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                active ? "is-active" : ""
               )}
             >
               <span
-                className="grid size-7 place-items-center rounded-full ring-1 ring-black/10 dark:ring-white/15"
+                className="appearance-accent-swatch"
                 style={{ background: preset.swatch }}
               >
-                {active && <CheckIcon className="size-4" strokeWidth={3} style={{ color: preset.ink }} aria-hidden="true" />}
+                {active && (
+                  <CheckIcon className="size-3.5" strokeWidth={3} style={{ color: preset.ink }} aria-hidden="true" />
+                )}
               </span>
-              <span className="w-full truncate text-center">{t(preset.labelKey)}</span>
+              <span className="truncate">{t(preset.labelKey)}</span>
             </button>
           )
         })}
@@ -359,67 +342,69 @@ export function AppearanceSection() {
       {/* Contrast and brand colour are independent choices: the theme cards never change the
           accent, and picking an accent never flips light/dark. */}
       <SettingsCard title={t("settings.appearanceCard")}>
-        <div className="px-4 pb-3">
-          <div className="space-y-4">
+        <div className="appearance-choice-panel">
+          <div className="appearance-choice-layout">
             <AppearanceThemePicker theme={theme} onSelect={setTheme} />
             <AccentPicker accent={accent} onSelect={setAccent} />
           </div>
-          <p className="mt-3 text-xs leading-5 text-muted-foreground">{t("settings.themePresetDesc")}</p>
+          <p className="appearance-choice-note">{t("settings.themePresetDesc")}</p>
         </div>
-        <SettingRow compact title={t("settings.uiFont")} desc={t("settings.uiFontDesc")}>
-          <Select
-            value={uiFont}
-            onValueChange={(value) => {
-              if (value === null || !isUiFont(value)) return
-              setUiFont(value)
-              applyUiFont(value)
-              void savePreference("uiFont", value).catch((error: unknown) =>
-                toast.error(error instanceof Error ? error.message : String(error))
-              )
-            }}
-            items={UI_FONT_OPTIONS.map((option) => ({
-              label: t(option.labelKey),
-              value: option.id
-            }))}
-          >
-            <SelectTrigger className="w-[170px]" aria-label={t("settings.uiFont")}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {UI_FONT_OPTIONS.map((option) => (
-                  <SelectItem key={option.id} value={option.id}>
-                    {t(option.labelKey)}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </SettingRow>
-        <SettingRow compact title={t("zoom.label")} desc={t("settings.zoomDesc")}>
-          <Select
-            value={String(zoom)}
-            onValueChange={(value) => {
-              if (value === null) throw new Error("Zoom level cannot be empty")
-              void setZoomLevel(Number(value)).catch((error: unknown) =>
-                toast.error(error instanceof Error ? error.message : String(error))
-              )
-            }}
-          >
-            <SelectTrigger className="w-[170px]" aria-label={t("zoom.label")}>
-              <SelectValue>{Math.round(zoom * 100)}%</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {ZOOM_LEVELS.map((level) => (
-                  <SelectItem key={level} value={String(level)}>
-                    {Math.round(level * 100)}%
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </SettingRow>
+        <div className="appearance-display-rows">
+          <SettingRow compact title={t("settings.uiFont")} desc={t("settings.uiFontDesc")}>
+            <Select
+              value={uiFont}
+              onValueChange={(value) => {
+                if (value === null || !isUiFont(value)) return
+                setUiFont(value)
+                applyUiFont(value)
+                void savePreference("uiFont", value).catch((error: unknown) =>
+                  toast.error(error instanceof Error ? error.message : String(error))
+                )
+              }}
+              items={UI_FONT_OPTIONS.map((option) => ({
+                label: t(option.labelKey),
+                value: option.id
+              }))}
+            >
+              <SelectTrigger className="w-[170px]" aria-label={t("settings.uiFont")}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {UI_FONT_OPTIONS.map((option) => (
+                    <SelectItem key={option.id} value={option.id}>
+                      {t(option.labelKey)}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </SettingRow>
+          <SettingRow compact title={t("zoom.label")} desc={t("settings.zoomDesc")}>
+            <Select
+              value={String(zoom)}
+              onValueChange={(value) => {
+                if (value === null) throw new Error("Zoom level cannot be empty")
+                void setZoomLevel(Number(value)).catch((error: unknown) =>
+                  toast.error(error instanceof Error ? error.message : String(error))
+                )
+              }}
+            >
+              <SelectTrigger className="w-[170px]" aria-label={t("zoom.label")}>
+                <SelectValue>{Math.round(zoom * 100)}%</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {ZOOM_LEVELS.map((level) => (
+                    <SelectItem key={level} value={String(level)}>
+                      {Math.round(level * 100)}%
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </SettingRow>
+        </div>
       </SettingsCard>
 
       <SettingsCard title={t("settings.fontSizes")} desc={t("settings.fontSizesDesc")}>

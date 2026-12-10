@@ -69,7 +69,6 @@ import { UpdateStatusButton } from "@/features/updater/components/update-status-
 import { usePreviewExtension } from "@/features/workspace/preview-extension"
 import { automationSessionRows, automationTitleOf, subscribeAutomationSessionRows } from "@/lib/automation-sessions"
 import { useApp } from "@/lib/client"
-import { useDriveEnabledPreference } from "@/lib/drive-visible-preference"
 import { isGroupDirectory } from "@/lib/groups"
 import { cn } from "@/lib/utils"
 import { openSettingsWindow, toggleSettingsWindow } from "@/lib/window-manager"
@@ -389,11 +388,6 @@ function SidebarPanels({
   // 收藏 / 活动 are title-bar buttons now; the panel still clears the badge when it is opened.
   useActivityNotification(view)
   const driveVisible = useDriveVisible()
-  // Two different reasons the row can be unusable, and they need opposite treatments: the reader
-  // switching Drive off means "I do not want this here" → hide it. Missing an account means "this
-  // exists but you cannot use it yet" → keep it, dimmed. Collapsing both into one flag left the row
-  // sitting in the sidebar after the switch was turned off (2026-11-08).
-  const driveEnabled = useDriveEnabledPreference()
   const closePreviewExtension = usePreviewExtension((state) => state.close)
   const [driveVisited, setDriveVisited] = useState(false)
   useEffect(() => {
@@ -535,26 +529,22 @@ function SidebarPanels({
       active: screen === "leading" && leadingPage === "automation",
       onSelect: () => (screen === "leading" && leadingPage === "automation" ? onSwitchScreen() : onOpenAutomation())
     },
-    ...(driveEnabled
-      ? [
-          {
-            id: "drive",
-            label: t("sidebar.driveLibrary"),
-            icon: CloudIcon,
-            active: view === "drive",
-            muted: !driveVisible,
-            hint: driveVisible ? undefined : t("sidebar.driveNeedsAccount"),
-            onSelect: () => {
-              if (!driveVisible) {
-                void openSettingsWindow("account")
-                return
-              }
-              closePreviewExtension()
-              openWithSidebar(view === "drive" ? "sessions" : "drive")
-            }
-          }
-        ]
-      : []),
+    {
+      id: "drive",
+      label: t("sidebar.driveLibrary"),
+      icon: CloudIcon,
+      active: view === "drive",
+      muted: !driveVisible,
+      hint: driveVisible ? undefined : t("sidebar.driveNeedsAccount"),
+      onSelect: () => {
+        if (!driveVisible) {
+          void openSettingsWindow("account")
+          return
+        }
+        closePreviewExtension()
+        openWithSidebar(view === "drive" ? "sessions" : "drive")
+      }
+    },
     {
       id: "groups",
       label: t("sidebar.groups"),
@@ -716,23 +706,21 @@ function SidebarPanels({
             {/* Kept in place without an account: hiding it made a working destination look broken.
               Dimmed, with the reason on hover, and a click lands on the page that can fix it —
               opening the panel itself would only show a wall of failed requests. */}
-            {driveEnabled && (
-              <SidebarMenuRow
-                label={t("sidebar.driveLibrary")}
-                icon={CloudIcon}
-                active={view === "drive"}
-                muted={!driveVisible}
-                hint={driveVisible ? undefined : t("sidebar.driveNeedsAccount")}
-                onPrimary={() => {
-                  if (!driveVisible) {
-                    void openSettingsWindow("account")
-                    return
-                  }
-                  closePreviewExtension()
-                  setView(view === "drive" ? "sessions" : "drive")
-                }}
-              />
-            )}
+            <SidebarMenuRow
+              label={t("sidebar.driveLibrary")}
+              icon={CloudIcon}
+              active={view === "drive"}
+              muted={!driveVisible}
+              hint={driveVisible ? undefined : t("sidebar.driveNeedsAccount")}
+              onPrimary={() => {
+                if (!driveVisible) {
+                  void openSettingsWindow("account")
+                  return
+                }
+                closePreviewExtension()
+                setView(view === "drive" ? "sessions" : "drive")
+              }}
+            />
             {/* 群 is its own destination: a discussion has its own project, its own document and
               its own roster, so it gets a panel instead of a folder in the session list. */}
             <SidebarMenuRow

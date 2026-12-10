@@ -10,7 +10,6 @@ export const FEATURE_FLAG_KEY = "alwith:feature-flags"
 
 export type FeatureFlag =
   | "crossVendorSwitch"
-  | "parallelCandidates"
   | "observability"
   | "repairAudit"
 
@@ -18,7 +17,6 @@ export type FeatureFlags = Record<FeatureFlag, boolean>
 
 const DEFAULTS: FeatureFlags = {
   crossVendorSwitch: true,
-  parallelCandidates: true,
   observability: true,
   repairAudit: true
 }
@@ -35,7 +33,6 @@ function read(): FeatureFlags {
     const entry = parsed as Record<string, unknown>
     cache = {
       crossVendorSwitch: entry.crossVendorSwitch !== false,
-      parallelCandidates: entry.parallelCandidates !== false,
       observability: entry.observability !== false,
       repairAudit: entry.repairAudit !== false
     }

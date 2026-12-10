@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
 import { commands, type RepairAuditEntry, type RuntimeDiagnostics } from "@/bindings"
+import { SwitchHealthCard } from "@/features/usage/switch-health-card"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import {
@@ -79,6 +80,7 @@ export function DiagnosticsSection() {
         </div>
         <SettingsNote>{t("settings.diagnosticsNote")}</SettingsNote>
       </SettingsCard>
+      <SwitchHealthCard />
       {flags.repairAudit && (
         <SettingsCard
           title={t("settings.repairAuditTitle")}
@@ -136,7 +138,6 @@ export function DiagnosticsSection() {
 
 const FLAGS: FeatureFlag[] = [
   "crossVendorSwitch",
-  "parallelCandidates",
   "observability",
   "repairAudit"
 ]
