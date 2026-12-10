@@ -60,6 +60,7 @@ test("the vendor adapter renames through its adapter client", async () => {
 })
 
 test("the vendor adapter keeps local retract, plugin compaction and bounded replay", () => {
+  expect(patched).toContain("rename: true,")
   expect(patched).toContain('"_codex/session_retract"')
   expect(patched).toContain("async retractSession(params)")
   expect(patched).toContain("ONLINE_MARKETPLACE_UNLOADED")

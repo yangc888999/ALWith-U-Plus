@@ -1,5 +1,4 @@
 import type { Session } from "@alwith/api"
-import { hasRename } from "@nyssance/codex-acp-v2/client"
 import { PencilIcon, SearchIcon } from "lucide-react"
 import { useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -20,7 +19,6 @@ import { openChatSearch } from "./dialogs/chat-search"
  *  full overflow menu. */
 export function ChatHeaderActions({ session }: { session: Session }) {
   const { t } = useTranslation()
-  const canRename = useApp((state) => hasRename(state.agent))
   const connected = useApp((state) => state.connection === "ready")
   const [renameOpen, setRenameOpen] = useState(false)
   const [name, setName] = useState("")
@@ -58,7 +56,7 @@ export function ChatHeaderActions({ session }: { session: Session }) {
                 size="icon-sm"
                 aria-label={t("sidebar.rename")}
                 title={t("sidebar.rename")}
-                disabled={!canRename || !canMutate}
+                disabled={!canMutate}
                 onClick={() => {
                   setName(session.title ?? "")
                   setRenameOpen(true)

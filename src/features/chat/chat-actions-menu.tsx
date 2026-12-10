@@ -1,6 +1,5 @@
 import type { Session } from "@alwith/api"
 import { OverflowMarquee } from "@alwith/module-chat/session-list"
-import { hasRename } from "@nyssance/codex-acp-v2/client"
 import {
   ArrowUpRightIcon,
   FolderPlusIcon,
@@ -66,7 +65,6 @@ export function ChatActionsMenu({
   onDeleted?: (sessionId: string, cwd: string) => void
 }) {
   const { t } = useTranslation()
-  const canRename = useApp((state) => hasRename(state.agent))
   const connected = useApp((state) => state.connection === "ready")
   // Keep the apps outside the popup lifecycle, including on the empty main chat.
   const editor = useProjectApps(cwd)
@@ -179,7 +177,7 @@ export function ChatActionsMenu({
                     {t("chatWindow.returnToMain")}
                   </DropdownMenuItem>
                 )}
-                {canMutate && canRename && (
+                {canMutate && (
                   <DropdownMenuItem
                     onClick={() => {
                       skipMenuFocus.current = true

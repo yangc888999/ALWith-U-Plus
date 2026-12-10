@@ -16,6 +16,14 @@ export function patchVendorAdapter(source: string): string {
     '  "_codex/session_retry",\n  "_codex/session_rename",\n  "_codex/session_retract"\n];'
   )
 
+  // The 0.7.103 vendor handles `_codex/session_rename`, but omitted the legacy capability flag
+  // consumed by the desktop's session chrome. That made a working rename route look unavailable:
+  // the header pencil was disabled and the session-card action was not rendered at all.
+  replace(
+    '            account: true,\n            rateLimitReset: true,',
+    '            account: true,\n            rename: true,\n            rateLimitReset: true,'
+  )
+
   replace(
     "  async alwithRequest(method, params, signal, requestId) {",
     `  async retractSession(params) {

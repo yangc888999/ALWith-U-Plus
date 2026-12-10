@@ -15,7 +15,8 @@ test("session rename leaves the hover lifecycle and opens the host dialog", () =
   const patched = patchSessionRenameAction(source)
   expect(patched).toContain(SESSION_RENAME_EVENT)
   expect(patched).toContain("sessionId:e.sessionId")
-  expect(patched).not.toContain('label:c("sessionList.rename"),onClick:()=>l(!0)')
+  expect(patched).not.toContain('m&&n(H,{icon:n(x,{}),label:c("sessionList.rename"),onClick:()=>l(!0)})')
+  expect(patched).toContain('n(H,{icon:n(x,{}),label:c("sessionList.rename")')
 })
 
 test("session hover cards close after the pointer leaves their popup", () => {
@@ -23,6 +24,7 @@ test("session hover cards close after the pointer leaves their popup", () => {
   const patched = patchSessionHoverDismiss(source)
   expect(patched).toContain("__alwithSessionHoverClose")
   expect(patched).toContain("onMouseLeave")
+  expect(patched).toContain("onClick:()=>t(!1)")
   expect(patched).toContain("setTimeout(()=>t(!1),160)")
 })
 

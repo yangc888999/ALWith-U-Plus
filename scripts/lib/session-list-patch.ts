@@ -15,8 +15,8 @@ function replaceOnce(source: string, before: string, after: string, label: strin
 export function patchSessionRenameAction(source: string): string {
   return replaceOnce(
     source,
-    'label:c("sessionList.rename"),onClick:()=>l(!0)',
-    `label:c("sessionList.rename"),onClick:()=>globalThis.dispatchEvent(new CustomEvent("${SESSION_RENAME_EVENT}",{detail:{sessionId:e.sessionId,title:e.title??""}}))`,
+    'm&&n(H,{icon:n(x,{}),label:c("sessionList.rename"),onClick:()=>l(!0)})',
+    `n(H,{icon:n(x,{}),label:c("sessionList.rename"),onClick:()=>globalThis.dispatchEvent(new CustomEvent("${SESSION_RENAME_EVENT}",{detail:{sessionId:e.sessionId,title:e.title??""}}))})`,
     "Session rename"
   )
 }
@@ -26,7 +26,7 @@ export function patchSessionHoverDismiss(source: string): string {
   return replaceOnce(
     source,
     '"data-slot":"codex-hover-card",className:',
-    '"data-slot":"codex-hover-card",onMouseEnter:()=>clearTimeout(globalThis.__alwithSessionHoverClose),onMouseLeave:()=>{clearTimeout(globalThis.__alwithSessionHoverClose),globalThis.__alwithSessionHoverClose=setTimeout(()=>t(!1),160)},className:',
+    '"data-slot":"codex-hover-card",onMouseEnter:()=>clearTimeout(globalThis.__alwithSessionHoverClose),onMouseLeave:()=>{clearTimeout(globalThis.__alwithSessionHoverClose),globalThis.__alwithSessionHoverClose=setTimeout(()=>t(!1),160)},onClick:()=>t(!1),className:',
     "Session hover-card dismissal"
   )
 }

@@ -14,14 +14,14 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function readyClient(): () => void {
+function readyClient(capabilities: Record<string, unknown> = {}): () => void {
   const state = client.state
   client.store.setState({
     connection: "ready",
     agent: {
       protocolVersion: 2,
       info: { name: "fake-codex", version: "1" },
-      capabilities: { _meta: { codex: { rename: true } } }
+      capabilities: { _meta: { codex: capabilities } }
     }
   })
   return () => act(() => client.store.setState(state, true))
@@ -48,6 +48,17 @@ test("main chat header exposes rename and find without the old overflow or favou
     await waitFor(() => expect(rename).toHaveBeenCalledWith("header-actions", "Renamed chat"))
     await waitFor(() => expect(view.queryByRole("dialog")).toBeNull())
     await waitFor(() => expect(renameButton).toHaveFocus())
+  } finally {
+    view.unmount()
+    restore()
+  }
+})
+
+test("rename stays enabled while a compatible adapter is reconnecting its capability metadata", () => {
+  const restore = readyClient()
+  const view = render(<ChatHeaderActions session={createSession("header-rename-fallback", "/tmp/project")} />)
+  try {
+    expect(view.getByRole("button", { name: "Rename" })).not.toBeDisabled()
   } finally {
     view.unmount()
     restore()

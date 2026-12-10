@@ -264,6 +264,25 @@ test("floating chat returns to main immediately before Rename and the main menu 
   }
 })
 
+test("session menu keeps Rename available when an upgraded adapter has not published its legacy capability flag", async () => {
+  const state = client.state
+  client.store.setState({ connection: "ready", agent: null })
+  try {
+    const view = render(
+      <ChatActionsMenu
+        surface="main"
+        session={createSession("capabilityless-rename", "/tmp/project")}
+        cwd="/tmp/project"
+        onNewChat={() => {}}
+      />
+    )
+    await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "More actions" }))))
+    expect(view.getByRole("menuitem", { name: "Rename" })).toBeDefined()
+  } finally {
+    act(() => client.store.setState(state, true))
+  }
+})
+
 test.each(["main", "floating"] as const)("MCP startup diagnostics stay hidden in the %s menu", async (surface) => {
   const session = applyUpdate(createSession("mcp-diagnostic", "/tmp"), {
     sessionUpdate: "tool_call_update",
