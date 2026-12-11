@@ -143,10 +143,10 @@ test("the model menu keeps the compact trigger's type scale", () => {
   // made the model control jump a full size above its 12px trigger. Keep the whole menu on the
   // 13px chrome scale, including header, rows and the settings footer.
   expect(styles).toMatch(
-    /\[data-slot="dropdown-menu-content"\]:has\(\[data-model-menu-list\]\)\s*\{[^}]*font-size: 0\.8125rem;/
+    /\[data-slot="dropdown-menu-content"\]:has\(\[data-model-menu-list\]\)\s*\{[^}]*font-size: 13px;/
   )
   expect(styles).toMatch(
-    /\[data-slot="dropdown-menu-content"\]:has\(\[data-model-menu-list\]\)\s+:is\(\[data-model-menu-header\], \[data-model-menu-footer\], \[data-model-menu-list\]\)\s*\{[^}]*font-size: 0\.8125rem;/
+    /\[data-slot="dropdown-menu-content"\]:has\(\[data-model-menu-list\]\)\s+:is\(\[data-model-menu-header\], \[data-model-menu-footer\], \[data-model-menu-list\]\)\s*\{[^}]*font-size: 13px;/
   )
   expect(styles).toMatch(/\[data-model-menu-list\] \[role="menuitemradio"\]\s*\{[^}]*min-height: 2rem;/)
 })

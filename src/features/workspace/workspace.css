@@ -253,7 +253,10 @@
   --sash-hover-size: 2px;
 }
 .alwith-tree-menu [role="menuitem"] {
-  font: inherit;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
   padding: 5px 8px;
 }
 .workspace-page-arrow {

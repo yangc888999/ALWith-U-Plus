@@ -421,6 +421,51 @@ html[data-window-backdrop="acrylic"]
 html {
   font-size: clamp(16px, calc(0.5vw + 7px), 22px);
 }
+
+/* Menus are application chrome, not document content. Keep every portal-backed menu on the same
+   pixel scale even when the high-density root font grows rem-based utilities elsewhere. This also
+   covers submenu popups, which are mounted outside the file-tree scope. */
+:is(
+  [data-slot="context-menu-content"],
+  [data-slot="context-menu-sub-content"],
+  [data-slot="dropdown-menu-content"],
+  [data-slot="dropdown-menu-sub-content"],
+  [data-slot="select-content"]
+) {
+  font-size: 13px;
+  line-height: 20px;
+}
+:is(
+  [data-slot="context-menu-item"],
+  [data-slot="context-menu-checkbox-item"],
+  [data-slot="context-menu-radio-item"],
+  [data-slot="context-menu-sub-trigger"],
+  [data-slot="dropdown-menu-item"],
+  [data-slot="dropdown-menu-checkbox-item"],
+  [data-slot="dropdown-menu-radio-item"],
+  [data-slot="dropdown-menu-sub-trigger"],
+  [data-slot="select-item"],
+  [data-slot="command-item"]
+) {
+  font-size: 13px;
+  line-height: 20px;
+}
+:is(
+  [data-slot="context-menu-label"],
+  [data-slot="dropdown-menu-label"],
+  [data-slot="select-label"],
+  [data-slot="command-group"] [cmdk-group-heading],
+  [data-slot="context-menu-shortcut"],
+  [data-slot="dropdown-menu-shortcut"],
+  [data-slot="command-shortcut"]
+) {
+  font-size: 11px;
+  line-height: 16px;
+}
+:is([data-slot="select-trigger"], [data-slot="command-input"]) {
+  font-size: 13px;
+  line-height: 20px;
+}
 [data-session-actions],
 [data-turn-progress],
 [data-group-bar] {
@@ -1804,19 +1849,19 @@ html.dark[data-appearance="solid"] #root {
   /* The trigger is 12px. The package menu inherited 16px on its chrome and 14px on its rows,
      which made the picker read a full size above the composer it opens from. Keep the list compact
      and reduce the row height with it, without changing the surrounding dropdown primitive. */
-  font-size: 0.8125rem;
-  line-height: 1.125rem;
+  font-size: 13px;
+  line-height: 20px;
 }
 [data-slot="dropdown-menu-content"]:has([data-model-menu-list])
   :is([data-model-menu-header], [data-model-menu-footer], [data-model-menu-list]) {
-  font-size: 0.8125rem;
-  line-height: 1.125rem;
+  font-size: 13px;
+  line-height: 20px;
 }
 [data-slot="dropdown-menu-content"]:has([data-model-menu-list])
   :is([data-model-menu-header], [data-model-menu-footer], [data-model-menu-list])
   :is(div, span, p, button) {
-  font-size: 0.8125rem;
-  line-height: 1.125rem;
+  font-size: 13px;
+  line-height: 20px;
 }
 [data-model-menu-list] [role="menuitemradio"] {
   position: relative;

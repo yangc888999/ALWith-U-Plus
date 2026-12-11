@@ -81,6 +81,21 @@ test("toolbar CSS keeps the mode label horizontal and hides unused preview actio
   expect(css).toContain('.alwith-wysiwyg-toolbar[data-editing="false"] .alwith-wysiwyg-separator')
 })
 
+test("file-tree menu rows keep one fixed type scale across portal submenus", () => {
+  const rowRule = workspaceCss.match(/\.alwith-tree-menu \[role="menuitem"\]\s*\{[\s\S]*?\}/)?.[0]
+  expect(rowRule).toContain("font-size: 13px")
+  expect(rowRule).toContain("line-height: 20px")
+  expect(rowRule).not.toContain("font: inherit")
+})
+
+test("portal menus keep a fixed chrome type scale", () => {
+  expect(css).toContain('[data-slot="context-menu-sub-content"]')
+  expect(css).toContain('[data-slot="dropdown-menu-sub-content"]')
+  expect(css).toContain("font-size: 13px")
+  expect(css).toContain("line-height: 20px")
+  expect(css).toContain("font-size: 11px")
+})
+
 test("the edit button follows the selected appearance accent", () => {
   expect(css).toContain("--wysiwyg-accent: var(--settings-accent)")
   expect(css).toContain("--wysiwyg-accent: var(--foreground)")
