@@ -339,6 +339,14 @@ function report(error: unknown): void {
   toast.error(describeError(error))
 }
 
+/** A persisted tab may outlive a project rename, cleanup, or restored worktree. Missing files are
+ * stale state, not a user-visible preview failure; the restore pass drops them and re-saves the
+ * surviving tabs. Permission and transport errors still go through `report`. */
+export function isMissingWorkspaceFileError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return /(?:no such file|os error\s*2|\bENOENT\b|file does not exist)/i.test(message)
+}
+
 /** Which empty-state message a directory resolution calls for; `null` means "workspace is loading". */
 function emptyReasonFor(reason: ProjectDirectoryReason, cwd: string | null): WorkspaceEmptyReason | null {
   if (cwd === null) return reason === "invalid" ? "invalid" : "missing"
@@ -1523,7 +1531,7 @@ export function FileWorkspace({
             Effect.catch((error) =>
               Effect.sync(() => {
                 signal.throwIfAborted()
-                report(error)
+                if (!isMissingWorkspaceFileError(error)) report(error)
                 return null
               })
             )

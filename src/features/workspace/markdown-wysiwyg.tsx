@@ -348,7 +348,9 @@ function MarkdownToolbar({
       separator: true,
       disabled: formatDisabled,
       node: (
-        <select
+        <span className="alwith-wysiwyg-control-group">
+          <span className="alwith-wysiwyg-control-label">{labels.fontSize ?? "Font size"}</span>
+          <select
           className="alwith-wysiwyg-font-control"
           aria-label={labels.fontSize ?? "Font size"}
           title={labels.fontSize ?? "Font size"}
@@ -365,14 +367,17 @@ function MarkdownToolbar({
           <option value="18px">18 px</option>
           <option value="20px">20 px</option>
           <option value="24px">24 px</option>
-        </select>
+          </select>
+        </span>
       )
     },
     {
       key: "font-weight",
       disabled: formatDisabled,
       node: (
-        <select
+        <span className="alwith-wysiwyg-control-group">
+          <span className="alwith-wysiwyg-control-label">{labels.fontWeight ?? "Font weight"}</span>
+          <select
           className="alwith-wysiwyg-font-control"
           aria-label={labels.fontWeight ?? "Font weight"}
           title={labels.fontWeight ?? "Font weight"}
@@ -387,14 +392,17 @@ function MarkdownToolbar({
           <option value="500">500</option>
           <option value="600">600</option>
           <option value="700">700</option>
-        </select>
+          </select>
+        </span>
       )
     },
     {
       key: "text-color",
       disabled: formatDisabled,
       node: (
-        <input
+        <span className="alwith-wysiwyg-control-group alwith-wysiwyg-color-group">
+          <span className="alwith-wysiwyg-control-label">{labels.textColor ?? "Text color"}</span>
+          <input
           className="alwith-wysiwyg-color-control"
           type="color"
           aria-label={labels.textColor ?? "Text color"}
@@ -402,10 +410,12 @@ function MarkdownToolbar({
           disabled={formatDisabled}
           defaultValue="#111827"
           onChange={(event) => applyTextStyle({ color: event.currentTarget.value })}
-        />
+          />
+        </span>
       )
     }
   )
+  formatItems.unshift(...formatItems.splice(-3))
   // Markdown has no preview/edit mode switch anymore. Keep the complete formatting bar visible in
   // every state; only the controls themselves become disabled for a read-only document.
   return <Toolbar ariaLabel="Markdown formatting" items={formatItems} editing />

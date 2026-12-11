@@ -76,6 +76,7 @@ export type WysiwygCommand =
   | "deleteImage"
   | "foreColor"
   | "fontSize"
+  | "fontWeight"
 
 /** Translated toolbar strings; resolved once by the host so the bridge script stays locale-free. */
 export interface WysiwygLabels {

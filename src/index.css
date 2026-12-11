@@ -1596,12 +1596,27 @@ pre::-webkit-scrollbar-thumb {
    live under <body>, so the .main-sidebar-panel rules cannot reach them; this scope carries the
    same text-size variables and base size into each popup. */
 [data-sidebar-popover],
+[data-sidebar-menu-popover],
 [data-slot="codex-hover-card"] {
   --text-xs: max(11px, calc(var(--sidebar-font-size, 13px) - 1px));
   --text-xs--line-height: calc(var(--sidebar-font-size, 13px) + 3px);
   --text-sm: var(--sidebar-font-size, 13px);
   --text-sm--line-height: calc(var(--sidebar-font-size, 13px) + 5px);
   font-size: var(--sidebar-font-size, 13px);
+}
+
+/* Automation runs reuse the shared session row, but their section is rendered by this host. Keep
+   the row and its heading explicitly on the sidebar scale instead of relying on a descendant
+   `text-sm` utility to happen to inherit the right value. Completed rows may still use semibold to
+   communicate their state; this rule only fixes the type size and rhythm. */
+[data-automation-runs] [data-slot="navigation-session-item"] {
+  font-size: var(--sidebar-font-size, 13px);
+  line-height: calc(var(--sidebar-font-size, 13px) + 5px);
+}
+[data-automation-runs] > button:first-child,
+[data-automation-runs] > button:last-child {
+  font-size: max(11px, calc(var(--sidebar-font-size, 13px) - 1px));
+  line-height: calc(var(--sidebar-font-size, 13px) + 3px);
 }
 
 /* The session row already shows its title and age; repeating them above the action menu only

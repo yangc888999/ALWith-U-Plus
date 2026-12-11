@@ -150,6 +150,14 @@ test("font size and color commands write real CSS spans around the selection", (
   expect(styles.some((style) => style.includes("font-size: 16px"))).toBe(true)
 })
 
+test("font weight command writes a real CSS span around the selection", () => {
+  const bridge = mountBridge("<!DOCTYPE html><html><body><p>Hello</p></body></html>")
+  bridge.select("p")
+  bridge.send("command", { command: "fontWeight", value: "600" })
+  vi.runAllTimers()
+  expect(bridge.doc.querySelector("p span")?.getAttribute("style")).toContain("font-weight: 600")
+})
+
 test("the shipped bridge runs, announces readiness and guards against double injection", () => {
   const bridge = mountBridge("<!DOCTYPE html><html><body><p>hi</p></body></html>")
   expect(bridge.last("ready")?.editable).toBe(true)

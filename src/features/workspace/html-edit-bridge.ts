@@ -111,10 +111,11 @@ export const HTML_EDIT_BRIDGE_SOURCE = String.raw`
     var selection = window.getSelection();
     if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return false;
     var safe = String(value || "").trim();
-    if (!/^(?:[0-9.]+(?:px|pt|em|rem|%)|#[0-9a-f]{3,8}|rgba?\([^)]*\)|[a-z]+)$/i.test(safe)) return false;
+    if (!/^(?:[0-9.]+(?:px|pt|em|rem|%)|[0-9]{3}|#[0-9a-f]{3,8}|rgba?\([^)]*\)|[a-z]+)$/i.test(safe)) return false;
     var range = selection.getRangeAt(0);
     var wrapper = document.createElement("span");
     if (property === "fontSize") wrapper.style.fontSize = safe;
+    else if (property === "fontWeight") wrapper.style.fontWeight = safe;
     else if (property === "color") wrapper.style.color = safe;
     else return false;
     try { range.surroundContents(wrapper); }
@@ -339,6 +340,7 @@ export const HTML_EDIT_BRIDGE_SOURCE = String.raw`
         break;
       case "foreColor": changed = styleSelection("color", value); break;
       case "fontSize": changed = styleSelection("fontSize", value); break;
+      case "fontWeight": changed = styleSelection("fontWeight", value); break;
     }
     if (deletion) pendingUndo = deletion.undo;
     if (changed) scheduleFlush();

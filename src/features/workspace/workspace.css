@@ -410,18 +410,34 @@
 .file-workspace-editor .alwith-wysiwyg-toolbar .alwith-wysiwyg-font-control,
 .file-workspace-editor .alwith-wysiwyg-toolbar .alwith-wysiwyg-color-control {
   height: 24px;
-  border: 1px solid color-mix(in oklab, var(--foreground) 12%, transparent);
-  border-radius: 6px;
+  border: 0;
+  border-radius: 0;
   background: transparent;
+  color: var(--foreground);
+  font-size: 13px;
+}
+.file-workspace-editor .alwith-wysiwyg-control-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding-inline: 4px;
+  white-space: nowrap;
+}
+.file-workspace-editor .alwith-wysiwyg-control-label {
   color: var(--muted-foreground);
   font-size: 11px;
+  line-height: 16px;
 }
 .file-workspace-editor .alwith-wysiwyg-toolbar .alwith-wysiwyg-font-control {
-  padding-inline: 4px;
+  min-width: 54px;
+  padding: 0 14px 0 0;
+  appearance: auto;
 }
 .file-workspace-editor .alwith-wysiwyg-toolbar .alwith-wysiwyg-color-control {
-  width: 26px;
-  padding: 2px;
+  width: 22px;
+  padding: 0;
+  border-radius: 50%;
 }
 .file-workspace-editor .alwith-wysiwyg-toolbar .alwith-markdown-action.alwith-toolbar-btn--primary {
   height: 28px;

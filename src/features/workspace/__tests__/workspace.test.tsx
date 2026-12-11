@@ -19,7 +19,7 @@ import { initI18n } from "@/lib/i18n"
 import { settingsStore } from "@/lib/settings-store"
 
 import { WorkspaceHeaderContext } from "../context"
-import { FileWorkspace, ownsItsContextMenu, sourceReadOnlyForDocument } from "../file-workspace"
+import { FileWorkspace, isMissingWorkspaceFileError, ownsItsContextMenu, sourceReadOnlyForDocument } from "../file-workspace"
 import { DRAFT_DIRECTORY_KEY, projectDirectoryAttempt, type ProjectDirectoryReason } from "../project-directory"
 
 vi.mock("@/features/guide/guide-window", () => ({ openGuideWindow: vi.fn() }))
@@ -76,6 +76,11 @@ function required<T>(value: T | undefined | null): T {
   if (value === undefined || value === null) throw new Error("Missing native request field")
   return value
 }
+
+test("stale restored tabs are recognized as missing state instead of preview errors", () => {
+  expect(isMissingWorkspaceFileError(new Error("No such file or directory (os error 2)"))).toBe(true)
+  expect(isMissingWorkspaceFileError(new Error("permission denied"))).toBe(false)
+})
 let adapter: FsAdapter
 let authorize: ((path: string) => Promise<string>) | null
 // Task #5 / ④: the native group folder picker used by the invalid empty state.

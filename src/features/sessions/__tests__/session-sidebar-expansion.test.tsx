@@ -142,3 +142,27 @@ test("scheduled runs live in their own section instead of the project groups", a
   await settle()
   expect(view.queryByText("提额监控表盘每日更新任务")).toBeNull()
 })
+
+test("scheduled runs declare the sidebar typography surface", async () => {
+  client.store.setState({
+    sessionListLoaded: true,
+    connection: "ready",
+    agent: null,
+    sessionList: []
+  })
+  replaceAutomationSessionRows([
+    {
+      sessionId: "run-typography",
+      title: "# Typography monitor",
+      cwd: "/Users/leo/Documents/ALwith",
+      updatedAt: "2026-11-04T09:00:00Z",
+      archived: false
+    }
+  ])
+
+  const view = render(<Harness />)
+  await settle()
+  const section = view.container.querySelector("[data-automation-runs]")
+  expect(section).not.toBeNull()
+  expect(section?.querySelector('[data-slot="navigation-session-item"]')).not.toBeNull()
+})

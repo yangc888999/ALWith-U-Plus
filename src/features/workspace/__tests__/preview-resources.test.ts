@@ -31,3 +31,13 @@ test.each([
 ])("preview resource rejects external access: %s", async (reference) => {
   await expect(resolvePreviewResource(setup(), "/repo", "/repo/doc.html", reference)).rejects.toThrow()
 })
+
+test("a missing local image becomes a transparent placeholder instead of poisoning the preview", async () => {
+  const resource = await resolvePreviewResource(setup(), "/repo", "/repo/doc.html", "./assets/missing.png")
+  expect(resource.mimeType).toBe("image/png")
+  expect(resource.bytes.byteLength).toBeGreaterThan(32)
+})
+
+test("a missing non-image resource remains an explicit read failure", async () => {
+  await expect(resolvePreviewResource(setup(), "/repo", "/repo/doc.html", "./assets/missing.css")).rejects.toThrow()
+})

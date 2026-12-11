@@ -735,7 +735,9 @@ function HtmlToolbar({
       separator: true,
       disabled,
       node: (
-        <select
+        <span className="alwith-wysiwyg-control-group">
+          <span className="alwith-wysiwyg-control-label">{labels.fontSize ?? "Font size"}</span>
+          <select
           className="alwith-wysiwyg-font-control"
           aria-label={labels.fontSize ?? "Font size"}
           title={labels.fontSize ?? "Font size"}
@@ -750,14 +752,40 @@ function HtmlToolbar({
           <option value="14px">14 px</option>
           <option value="16px">16 px</option>
           <option value="20px">20 px</option>
-        </select>
+          </select>
+        </span>
+      )
+    },
+    {
+      key: "font-weight",
+      disabled,
+      node: (
+        <span className="alwith-wysiwyg-control-group">
+          <span className="alwith-wysiwyg-control-label">{labels.fontWeight ?? "Font weight"}</span>
+          <select
+            className="alwith-wysiwyg-font-control"
+            aria-label={labels.fontWeight ?? "Font weight"}
+            title={labels.fontWeight ?? "Font weight"}
+            disabled={disabled}
+            defaultValue=""
+            onChange={(event) => runCommand("fontWeight", event.currentTarget.value)}
+          >
+            <option value="" disabled>{labels.fontWeight ?? "Font weight"}</option>
+            <option value="400">400</option>
+            <option value="500">500</option>
+            <option value="600">600</option>
+            <option value="700">700</option>
+          </select>
+        </span>
       )
     },
     {
       key: "text-color",
       disabled,
       node: (
-        <input
+        <span className="alwith-wysiwyg-control-group alwith-wysiwyg-color-group">
+          <span className="alwith-wysiwyg-control-label">{labels.textColor ?? "Text color"}</span>
+          <input
           className="alwith-wysiwyg-color-control"
           type="color"
           aria-label={labels.textColor ?? "Text color"}
@@ -765,10 +793,13 @@ function HtmlToolbar({
           disabled={disabled}
           defaultValue="#d4d4d4"
           onChange={(event) => runCommand("foreColor", event.currentTarget.value)}
-        />
+          />
+        </span>
       )
     }
   ]
+  const styleItems = formatItems.splice(-3)
+  formatItems.unshift(...styleItems)
   const slot = useContext(WorkspacePreviewActionsContext)?.target ?? null
   const toolbarItems = editing ? (slot === null ? [...modeItems, ...formatItems] : formatItems) : slot === null ? modeItems : []
 

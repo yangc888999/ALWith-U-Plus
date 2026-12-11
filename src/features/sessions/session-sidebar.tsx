@@ -239,7 +239,12 @@ function SidebarRailButton({ label, icon: Icon, active, muted, hint, onSelect, d
         {/* A near-instant 120ms dwell: the card must feel attached to the pointer, and the
             close delay keeps it alive across the seam onto the menu itself. */}
         <HoverCardTrigger render={trigger} delay={120} closeDelay={150} />
-        <HoverCardContent side="inline-end" sideOffset={10} className="w-auto min-w-36 p-1.5">
+        <HoverCardContent
+          side="inline-end"
+          sideOffset={10}
+          data-sidebar-menu-popover=""
+          className="w-auto min-w-36 p-1.5"
+        >
           <div className="flex flex-col gap-0.5">
             {destinations.map((destination) => {
               const DestinationIcon = destination.icon

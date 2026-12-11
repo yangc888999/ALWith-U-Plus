@@ -25,6 +25,21 @@ const mimeTypes: Record<string, string> = {
   webm: "video/webm",
   ogg: "audio/ogg"
 }
+// A missing Markdown image must not poison the whole document preview. Milkdown reports resource
+// failures through the document's onError channel, which used to replace a readable 1 MB document
+// with a red ENOENT panel. Keep the image slot stable with a transparent 1x1 PNG instead.
+const EMPTY_IMAGE_PNG = Uint8Array.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+  0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x60, 0x60, 0x00,
+  0x00, 0x00, 0x04, 0x00, 0x01, 0x27, 0x34, 0x2d, 0xae, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+  0x44, 0xae, 0x42, 0x60, 0x82
+])
+
+function isMissingResourceError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return /(?:no such file|os error\s*2|\bENOENT\b|file does not exist|\bnot found\b)/i.test(message)
+}
 /** Native FS remains the authority for canonical and symlink boundaries. */
 export async function resolvePreviewResource(
   fs: FileSystem,
@@ -37,8 +52,16 @@ export async function resolvePreviewResource(
   const path = normalizePath(decoded.startsWith("/") ? `${root}/${decoded}` : `${dirname(documentPath)}/${decoded}`)
   if (!containsPath(root, documentPath) || !containsPath(root, path))
     throw new Error("Preview resource is outside the project")
-  const bytes = await fs.readFile(path)
   const extension = path.split(".").at(-1)?.toLowerCase() ?? ""
+  let bytes: Uint8Array
+  try {
+    bytes = await fs.readFile(path)
+  } catch (error) {
+    if (isMissingResourceError(error) && mimeTypes[extension]?.startsWith("image/")) {
+      return { bytes: EMPTY_IMAGE_PNG, path, mimeType: "image/png" }
+    }
+    throw error
+  }
   return { bytes, path, mimeType: mimeTypes[extension] ?? "application/octet-stream" }
 }
 
