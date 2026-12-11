@@ -1,0 +1,782 @@
+//! Application-owned Runtime connection. The shared SDK owns framing, request correlation,
+//! journal refill and process shutdown; each webview receives only its own request replies.
+use alwith_api::{ClientEvent, ResponseError, RuntimeClient, process::HideConsoleExt};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::Duration;
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri3_specta::Event;
+
+const READY_TIMEOUT: Duration = Duration::from_secs(20);
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
+
+#[derive(Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeDiagnostics {
+    pub engine_online: bool,
+    pub runtime_processes: u32,
+    pub runtime_rss_bytes: u64,
+    pub codex_processes: u32,
+    pub codex_rss_bytes: u64,
+}
+
+#[cfg(unix)]
+fn process_metrics() -> (u32, u64, u32, u64) {
+    let Ok(output) = std::process::Command::new("ps").args(["-axo", "comm=,rss="]).output() else {
+        return (0, 0, 0, 0);
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut runtime = (0u32, 0u64);
+    let mut codex = (0u32, 0u64);
+    for line in text.lines() {
+        let Some((command, rss)) = line.rsplit_once(char::is_whitespace) else {
+            continue;
+        };
+        let Ok(rss_kib) = rss.trim().parse::<u64>() else { continue };
+        let command = command.trim();
+        if command.ends_with("alwith-runtime") {
+            runtime.0 = runtime.0.saturating_add(1);
+            runtime.1 = runtime.1.saturating_add(rss_kib.saturating_mul(1024));
+        } else if command.ends_with("/codex") || command == "codex" {
+            codex.0 = codex.0.saturating_add(1);
+            codex.1 = codex.1.saturating_add(rss_kib.saturating_mul(1024));
+        }
+    }
+    (runtime.0, runtime.1, codex.0, codex.1)
+}
+
+#[cfg(not(unix))]
+fn process_metrics() -> (u32, u64, u32, u64) {
+    (0, 0, 0, 0)
+}
+
+#[tauri3_specta::command]
+pub async fn runtime_diagnostics(state: State<'_, RuntimeState>) -> Result<RuntimeDiagnostics, String> {
+    let engine_online = state.current().is_ok();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (runtime_processes, runtime_rss_bytes, codex_processes, codex_rss_bytes) = process_metrics();
+        RuntimeDiagnostics { engine_online, runtime_processes, runtime_rss_bytes, codex_processes, codex_rss_bytes }
+    })
+    .await
+    .map_err(|error| format!("runtime diagnostics task failed: {error}"))
+}
+
+#[derive(Default)]
+pub struct RuntimeState {
+    connections: Mutex<HashMap<String, String>>,
+    pub admission: tokio::sync::Mutex<()>,
+    client: Mutex<Option<Arc<RuntimeClient>>>,
+    starting: tokio::sync::Mutex<()>,
+    initializations: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    closing: AtomicBool,
+    shutdown_complete: AtomicBool,
+    close_signal: tokio::sync::Notify,
+}
+
+impl RuntimeState {
+    /// Webview reloads can overlap while the first ACP handshake is still in flight.
+    /// Only serialize admission: Runtime retains the initialization result and owns the process.
+    async fn initialize_guard(&self, request: &Request) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        let agent_id = initialization_agent(request)?;
+        let lock = self.initializations.lock().unwrap().entry(agent_id.into()).or_default().clone();
+        Some(lock.lock_owned().await)
+    }
+
+    pub fn is_closing(&self) -> bool {
+        self.closing.load(Ordering::Acquire)
+    }
+
+    /// Exit is blocked only while there is still cleanup to drain. A timed-out drain force-marks
+    /// completion so the `app.exit()` it triggers is not intercepted a second time.
+    fn blocks_exit(&self) -> bool {
+        !self.shutdown_complete.load(Ordering::Acquire)
+    }
+
+    pub fn current(&self) -> Result<Arc<RuntimeClient>, String> {
+        if self.is_closing() {
+            return Err("Application is closing".into());
+        }
+        let client = self.client.lock().unwrap().clone().ok_or("alwith-runtime is not running")?;
+        if let Some(reason) = client.closed() {
+            return Err(reason);
+        }
+        Ok(client)
+    }
+
+    fn owns(&self, client: &Arc<RuntimeClient>) -> bool {
+        self.client.lock().unwrap().as_ref().is_some_and(|current| Arc::ptr_eq(current, client))
+    }
+
+    fn begin_shutdown(&self) -> bool {
+        if self.closing.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        self.close_signal.notify_waiters();
+        true
+    }
+
+    async fn shutdown(&self) {
+        let _starting = self.starting.lock().await;
+        let client = self.client.lock().unwrap().take();
+        if let Some(client) = client {
+            client.close(SHUTDOWN_GRACE).await;
+        }
+        self.shutdown_complete.store(true, Ordering::Release);
+        log::info!("Runtime shutdown complete");
+    }
+
+    /// Last-resort cleanup for a native termination that bypasses ExitRequested.
+    pub fn kill_on_exit(&self) {
+        if let Some(client) = self.client.lock().unwrap().take() {
+            log::warn!("Native termination bypassed graceful Runtime shutdown");
+            client.kill();
+        }
+    }
+}
+
+/// Restarts the Codex engine in place, without relaunching the app.
+///
+/// codex fixes its provider per process, so switching providers only takes effect after the
+/// engine respawns. This closes the current engine (the webview then calls connect(), which
+/// starts a fresh one), leaving the app window, settings and layout untouched.
+async fn teardown_engine(app: &AppHandle) {
+    crate::power::sync(app, false);
+    if let Err(error) = app.state::<alwith_computer::ComputerHost>().stop_current().await {
+        log::error!("Computer cleanup after Runtime exit failed: {error}");
+    }
+    app.state::<crate::computer::ComputerGateway>().gateway.stop_all();
+}
+
+#[tauri3_specta::command]
+pub async fn restart_runtime_engine(app: AppHandle, state: State<'_, RuntimeState>) -> Result<(), String> {
+    let client = state.client.lock().unwrap().take();
+    if let Some(client) = client {
+        client.close(SHUTDOWN_GRACE).await;
+    }
+    teardown_engine(&app).await;
+    crate::providers::repair_router_provider();
+    state.shutdown_complete.store(false, Ordering::Release);
+    log::info!("Runtime engine closed for a provider switch");
+    // The event loop intentionally ignores clients that this state no longer owns. A manual
+    // restart removes ownership before the close event arrives, so it must publish the same
+    // invalidation here or webviews keep a port for an engine that no longer exists.
+    let _ = RuntimeExit { code: None, signal: None }.emit(&app);
+    // The webview reconnects next (its connect() owns the runtime identity); spawning another one
+    // here replaced the window connection and every later request failed with that error.
+    Ok(())
+}
+
+/// Keep the native event loop alive while IPC replies and Runtime shutdown drain.
+/// Blocking this thread can strand a Tokio worker waiting for a WebKit response.
+pub fn prevent_exit(app: &AppHandle, code: Option<i32>) -> bool {
+    let state = app.state::<RuntimeState>();
+    if !state.blocks_exit() {
+        return false;
+    }
+    if state.begin_shutdown() {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            // Every step is bounded: a wedged sidecar must not keep a windowless process alive.
+            let drain = async {
+                if let Err(error) = app.state::<alwith_computer::ComputerHost>().shutdown().await {
+                    log::error!("Computer shutdown failed: {error}");
+                }
+                if let Err(error) = crate::mobile::shutdown().await {
+                    log::error!("Mobile shutdown failed: {error}");
+                }
+                if let Err(reason) = app.state::<crate::enterprise::Enterprise>().close().await {
+                    log::error!("Enterprise shutdown failed: {reason}");
+                }
+                app.state::<RuntimeState>().shutdown().await;
+            };
+            if tokio::time::timeout(std::time::Duration::from_secs(5), drain).await.is_err() {
+                log::error!("Runtime shutdown timed out; exiting anyway");
+                // The drain was abandoned, so shutdown() never set the completion flag. Force it
+                // now: app.exit() re-enters ExitRequested, and a second prevent_exit() must not
+                // block the quit forever. Cleanup is necessarily partial after this point.
+                app.state::<RuntimeState>().shutdown_complete.store(true, Ordering::Release);
+            }
+            app.exit(code.unwrap_or(0));
+        });
+    }
+    true
+}
+
+pub(crate) fn sidecar_path(name: &str) -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let directory = exe.parent().ok_or("executable has no parent directory")?;
+    let file = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
+    let path = directory.join(file);
+    if !path.is_file() {
+        return Err(format!("sidecar {name} missing at {}", path.display()));
+    }
+    Ok(path)
+}
+
+/// The Codex executable the app runs: always the bundled sidecar.
+///
+/// This used to prefer `<app data>/codex-override/codex` — the copy the removed "engine update"
+/// flow downloaded. The engine launch had already dropped that path, but this function kept
+/// reading it, so 「构建信息 → 引擎」 reported whatever stale binary was left in the user's data
+/// directory instead of the version actually running (0.167.0 shown while 0.170.0 was executing,
+/// 2026-11-19). It takes no `AppHandle` on purpose: nothing here may consult app data again.
+pub fn bundled_codex_path() -> PathBuf {
+    sidecar_path("codex").unwrap_or_else(|_| PathBuf::from("codex"))
+}
+
+/// Read the same bundled executable used by the Runtime, not the ACP adapter's package version.
+#[tauri3_specta::command]
+pub async fn codex_version() -> Result<String, String> {
+    let mut command = tokio::process::Command::new(bundled_codex_path());
+    command.arg("--version").kill_on_drop(true).hide_console();
+    let output = tokio::time::timeout(Duration::from_secs(5), command.output())
+        .await
+        .map_err(|_| "Codex version check timed out")?
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(format!("Codex version check failed: {}", output.status));
+    }
+    let stdout = String::from_utf8(output.stdout).map_err(|error| error.to_string())?;
+    stdout
+        .trim()
+        .strip_prefix("codex-cli ")
+        .filter(|version| !version.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "Unexpected Codex version output".into())
+}
+
+/// The integrated GPT catalog straight from the bundled binary (`codex debug models --bundled`).
+///
+/// The settings window's default-model picker normally reads it from a live session's config
+/// options; right after a fresh install (or with every conversation closed) no session exists
+/// and the picker would be empty, so it falls back to this.
+#[derive(Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BundledModelEntry {
+    pub slug: String,
+    pub name: String,
+    pub efforts: Vec<String>,
+    pub default_effort: Option<String>,
+}
+
+#[tauri3_specta::command]
+pub async fn codex_bundled_models() -> Result<Vec<BundledModelEntry>, String> {
+    let mut command = tokio::process::Command::new(bundled_codex_path());
+    command.args(["debug", "models", "--bundled"]).kill_on_drop(true).hide_console();
+    let output = tokio::time::timeout(Duration::from_secs(10), command.output())
+        .await
+        .map_err(|_| "Codex catalog check timed out".to_string())?
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(format!("Codex catalog failed: {}", String::from_utf8_lossy(&output.stderr)));
+    }
+    let stdout = String::from_utf8(output.stdout).map_err(|error| error.to_string())?;
+    let parsed: serde_json::Value = serde_json::from_str(&stdout).map_err(|error| format!("catalog JSON: {error}"))?;
+    let mut entries = Vec::new();
+    if let Some(models) = parsed.get("models").and_then(serde_json::Value::as_array) {
+        for model in models {
+            let slug = model.get("slug").and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
+            if slug.is_empty() {
+                continue;
+            }
+            let name = model.get("display_name").and_then(serde_json::Value::as_str).unwrap_or(&slug).to_string();
+            let efforts = model
+                .get("supported_reasoning_levels")
+                .and_then(serde_json::Value::as_array)
+                .map(|levels| {
+                    levels
+                        .iter()
+                        .filter_map(|level| level.get("effort").and_then(serde_json::Value::as_str).map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let default_effort =
+                model.get("default_reasoning_level").and_then(serde_json::Value::as_str).map(str::to_string);
+            entries.push(BundledModelEntry { slug, name, efforts, default_effort });
+        }
+    }
+    Ok(entries)
+}
+
+fn engines_table(app: &AppHandle) -> Result<String, String> {
+    #[cfg(debug_assertions)]
+    let resources = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources");
+    #[cfg(not(debug_assertions))]
+    let resources = app.path().resource_dir().map_err(|error| error.to_string())?;
+    let _ = app;
+    let adapter = resources.join("adapter/codex-bootstrap.mjs");
+    if !adapter.is_file() {
+        return Err(format!("ACP adapter missing at {}", adapter.display()));
+    }
+    let catalogs = std::env::join_paths(crate::providers::bundled_model_catalogs(&resources)?)
+        .map_err(|error| error.to_string())?;
+    // Every model the app has described, folded into one catalog the engine can boot with.
+    let model_catalog = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .and_then(|directory| crate::providers::merged_catalog_path(&directory))
+        .map(|path| path.to_string_lossy().to_string())
+        .unwrap_or_default();
+    // 引擎只用**随包发布**的那一份 Codex CLI（`binaries/codex`，由 package.json 的
+    // `@openai/codex` 精确锁版、`bun run stage` 从平台包复制而来）。
+    //
+    // 曾经这里优先用 `app_data/codex-override/codex`（设置页「更新引擎」下载的那份）。那条路
+    // 让同一台机器上的 CLI 版本与应用版本脱钩：包里的 0.169.0 与用户目录里的旧版并存，出问题的
+    // 时候任何一方都无法解释「我明明升级了」。产品决定（2026-11-17）：组件升级一律由发版带动，
+    // 应用不再接受外部投递的引擎二进制。
+    let codex_path_for_engine = |_app: &AppHandle| -> Result<String, String> {
+        // Same single source as the version display: one function, so 「引擎」 can never show a
+        // binary the Runtime does not spawn.
+        let codex = bundled_codex_path();
+        if !codex.is_file() {
+            return Err(format!("bundled Codex missing at {}", codex.display()));
+        }
+        Ok(codex.to_string_lossy().to_string())
+    };
+    let mut engines = json!({"codex": {
+        "command": sidecar_path("bun")?,
+        "args": ["--no-install", adapter],
+        // `ALWITH_U_ROUTER_BASE` / `_TOKEN` let the launcher hand Codex the router *table* on the
+        // command line. Without them the engine depends on `[model_providers.alwith]` still being
+        // present in the shared `~/.codex/config.toml` at boot, which no other Codex client
+        // respects: dropping it makes Codex exit 1 with "Model provider `alwith` not found"
+        // before ACP can answer (reproduced against codex-cli 0.167.0).
+        //
+        // `ALWITH_U_MODEL_CATALOG` carries the merged model catalog. Model info is resolved once,
+        // from a catalog the engine reads at boot: the per-thread `model_catalog_json` the ACP
+        // adapter sends is ignored for the context window (measured on 0.167.2 — a 1M model kept
+        // Codex's 272000 × 95% = 258400 default), so the 70% compaction limit never applied.
+        "env": {"CODEX_PATH": sidecar_path("alwith-codex-launcher")?, "ALWITH_U_CODEX_PATH": codex_path_for_engine(app)?, "CODEX_ACP_MODEL_CATALOGS": catalogs.to_string_lossy(), "ALWITH_U_ROUTER_BASE": crate::bridge::router_base_url().unwrap_or_default(), "ALWITH_U_ROUTER_TOKEN": crate::providers::ROUTER_TOKEN, "ALWITH_U_MODEL_CATALOG": model_catalog, "PLAYWRIGHT_BROWSERS_PATH": crate::playwright_component::browsers_path(), "ALWITH_PLAYWRIGHT_CORE": crate::playwright_component::core_path()}
+    }});
+    // Development seam: `ALWITH_U_DSH_AGENT` names a dsh-agent entry (`.../dsh-agent/src/main.ts`) run with
+    // bundled Bun (`ALWITH_U_BUN` explicitly overrides it). Never discover Desktop's Bun through PATH.
+    if let Ok(entry) = std::env::var("ALWITH_U_DSH_AGENT") {
+        if !PathBuf::from(&entry).is_file() {
+            return Err(format!("ALWITH_U_DSH_AGENT is not a file: {entry}"));
+        }
+        let bun = match std::env::var_os("ALWITH_U_BUN") {
+            Some(path) => {
+                let path = PathBuf::from(path);
+                if !path.is_absolute() || !path.is_file() {
+                    return Err("ALWITH_U_BUN must be an absolute path to a file".into());
+                }
+                path
+            }
+            None => sidecar_path("bun")?,
+        };
+        engines["dsh"] = json!({"command": bun, "args": [entry]});
+    }
+    Ok(engines.to_string())
+}
+
+/// Where the Runtime finds modules (`alwith-module.json` packages): `ALWITH_MODULES_DIR` when set, else this
+/// checkout's `node_modules` in development builds. Release builds without the variable load no modules.
+fn modules_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("ALWITH_MODULES_DIR") {
+        return Some(PathBuf::from(dir));
+    }
+    if cfg!(debug_assertions) {
+        return Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../node_modules"));
+    }
+    None
+}
+
+#[tauri3_specta::command]
+pub async fn runtime_start(
+    app: AppHandle, window: WebviewWindow, state: State<'_, RuntimeState>, connection_id: String,
+) -> Result<(), String> {
+    if connection_id.is_empty() {
+        return Err("Missing connection identity".into());
+    }
+    state.connections.lock().unwrap().insert(window.label().into(), connection_id);
+    let _starting = state.starting.lock().await;
+    let closing = state.close_signal.notified();
+    tokio::pin!(closing);
+    closing.as_mut().enable();
+    if state.closing.load(Ordering::Acquire) {
+        return Err("Application is closing".into());
+    }
+    if state.current().is_ok() {
+        return Ok(());
+    }
+    let stale = state.client.lock().unwrap().take();
+    if let Some(stale) = stale {
+        stale.close(SHUTDOWN_GRACE).await;
+        crate::power::sync(&app, false);
+    }
+    let journal = app.path().app_cache_dir().map_err(|error| error.to_string())?.join("runtime/sessions");
+    // An in-app engine restart (provider switch) must not inherit a config.toml that another
+    // Codex client rewrote while the app was running.
+    crate::providers::repair_router_provider();
+    let mut command = tokio::process::Command::new(sidecar_path("alwith-runtime")?);
+    command
+        .args(["--listen", "stdio://"])
+        .env("ALWITH_RUNTIME_ENGINES", engines_table(&app)?)
+        .env("ALWITH_RUNTIME_JOURNAL", journal)
+        .env("ALWITH_RUNTIME_PARENT_PID", std::process::id().to_string())
+        .env("RUST_LOG", "info")
+        .hide_console();
+    // The adapter owns the Claude subscription OAuth and refreshes tokens with plain
+    // fetch. Launched by Finder, the app inherits no shell proxy variables, so those requests
+    // would hang on networks that require the macOS system proxy. Pass it down to the Runtime
+    // and its adapter child, preserving an explicitly supplied environment (same as Antigravity).
+    let has_proxy_env = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
+        .iter()
+        .any(|key| std::env::var_os(key).is_some());
+    if !has_proxy_env && let Some(proxy) = crate::providers::system_proxy() {
+        command.env("HTTPS_PROXY", &proxy).env("HTTP_PROXY", &proxy).env("ALL_PROXY", &proxy);
+        // Local bridge/router traffic must never go through the outbound proxy.
+        let no_proxy = ["localhost", "127.0.0.1", "::1"];
+        let existing = std::env::var("NO_PROXY").or_else(|_| std::env::var("no_proxy")).unwrap_or_default();
+        let merged =
+            if existing.trim().is_empty() { no_proxy.join(",") } else { format!("{existing},{}", no_proxy.join(",")) };
+        command.env("NO_PROXY", &merged).env("no_proxy", &merged);
+        log::info!("[runtime] routing adapter outbound through the macOS system proxy");
+    }
+    if let Some(dir) = modules_dir() {
+        command.env("ALWITH_MODULES_DIR", dir);
+    }
+    let client = tokio::select! {
+        result = tokio::time::timeout(READY_TIMEOUT, RuntimeClient::spawn(command)) => {
+            Arc::new(result.map_err(|_| "alwith-runtime did not report ready in time")?.map_err(|error| error.to_string())?)
+        }
+        _ = closing => return Err("Application closed during Runtime startup".into())
+    };
+    let mut events = client.events();
+    *state.client.lock().unwrap() = Some(Arc::clone(&client));
+    app.state::<crate::providers::Providers>().reset().await;
+    crate::enterprise::reset(&app);
+    let identity = Arc::downgrade(&client);
+    tauri::async_runtime::spawn(async move {
+        // Every emit is one script evaluation on the app's main thread. A session replay
+        // arrives as thousands of frames within milliseconds; forwarding them one event
+        // each stalls the whole app, so a burst is drained here and delivered as one
+        // `LINES_EVENT` payload, in order, which the webview folds in a single task.
+        'events: while let Some(first) = events.recv().await {
+            let mut burst = vec![first];
+            while let Ok(event) = events.try_recv() {
+                burst.push(event);
+            }
+            let Some(client) = identity.upgrade() else {
+                break;
+            };
+            let state = app.state::<RuntimeState>();
+            if !state.owns(&client) {
+                break;
+            }
+            let mut lines = Vec::with_capacity(burst.len());
+            for event in burst {
+                match event {
+                    ClientEvent::Closed { reason } => {
+                        teardown_engine(&app).await;
+                        if !lines.is_empty() {
+                            let _ = RuntimeLines(std::mem::take(&mut lines)).emit(&app);
+                        }
+                        log::info!("alwith-runtime exited: {reason}");
+                        state.client.lock().unwrap().take();
+                        // Another Codex client can rewrite the shared config.toml while the app
+                        // runs. If that is what killed the engine, the reader's 重试 must not hit
+                        // the same wall: repair the router block now, before a new engine reads it.
+                        crate::providers::repair_router_provider();
+                        let _ = RuntimeExit { code: None, signal: None }.emit(&app);
+                        break 'events;
+                    }
+                    // Wire diagnostics belong to the native host. Private configuration frames
+                    // never enter a webview, including when using an older distributed Runtime.
+                    ClientEvent::Runtime(alwith_api::RuntimeEvent::Wire { .. }) => {}
+                    ClientEvent::Runtime(alwith_api::RuntimeEvent::Outbound { ref line, .. })
+                        if private_request(line) => {}
+                    ClientEvent::Runtime(event) => {
+                        crate::providers::managed::observe_event(&app, &event);
+                        crate::enterprise::observe_event(&app, &event);
+                        crate::mobile::publish(&event);
+                        if let alwith_api::RuntimeEvent::Exit { agent_id } = &event {
+                            // The frontend loses its agent handle the moment this arrives, and every
+                            // reconnect that follows re-asks the Runtime for the same agent. Without
+                            // this line the exit is invisible in the app log — the trace that
+                            // identifies a reconnect loop has to include the exit that starts it.
+                            log::warn!("agent exited: agent={agent_id}");
+                        }
+                        if matches!(&event, alwith_api::RuntimeEvent::Exit { agent_id } if agent_id == "codex")
+                            && let Err(error) = app.state::<alwith_computer::ComputerHost>().stop_current().await
+                        {
+                            log::error!("Computer cleanup after Codex exit failed: {error}");
+                        }
+                        if let alwith_api::RuntimeEvent::RunStates { sessions } = &event {
+                            crate::power::sync(
+                                &app,
+                                crate::power::has_active_tasks(sessions.iter().map(|session| &session.state)),
+                            );
+                            app.state::<crate::computer::ComputerGateway>().gateway.sync_running(
+                                sessions
+                                    .iter()
+                                    .filter(|s| {
+                                        matches!(
+                                            s.state,
+                                            alwith_api::RunState::Running | alwith_api::RunState::RequiresAction
+                                        )
+                                    })
+                                    .map(|s| s.session_id.clone())
+                                    .collect(),
+                            );
+                        }
+                        if matches!(&event, alwith_api::RuntimeEvent::Exit {agent_id} if agent_id=="codex") {
+                            app.state::<crate::computer::ComputerGateway>().gateway.stop_all();
+                        }
+                        let retry = matches!(&event, alwith_api::RuntimeEvent::RunStates { .. });
+                        if resets_provider_catalog(&event) {
+                            app.state::<crate::providers::Providers>().reset().await;
+                        }
+                        if retry {
+                            crate::providers::schedule_apply(&app);
+                        }
+                        let value = serde_json::to_value(event).expect("serialize Runtime event");
+                        lines.push(value.to_string());
+                    }
+                    // The webview SDK performs its own sequence check and reports unrecoverable
+                    // gaps to its consumers. Prompt it to reconcile its journal cursor now.
+                    ClientEvent::Gap { .. } => {
+                        match client.run_states().await {
+                            Ok(states) => crate::power::sync(
+                                &app,
+                                crate::power::has_active_tasks(states.iter().map(|session| &session.state)),
+                            ),
+                            Err(error) => log::error!("Cannot reconcile sleep inhibition after Runtime gap: {error}"),
+                        }
+                        lines.push(json!({"type":"lagged"}).to_string());
+                    }
+                    ClientEvent::Other(value) => lines.push(value.to_string()),
+                }
+            }
+            if !lines.is_empty() {
+                let _ = RuntimeLines(lines).emit(&app);
+            }
+        }
+        if let Some(client) = identity.upgrade()
+            && app.state::<RuntimeState>().owns(&client)
+        {
+            crate::power::sync(&app, false);
+        }
+    });
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Request {
+    id: u64,
+    method: String,
+    params: Option<Value>,
+}
+
+#[tauri3_specta::command]
+pub async fn runtime_send(
+    window: WebviewWindow, state: State<'_, RuntimeState>, line: String, connection_id: String,
+) -> Result<(), String> {
+    let request: Request = serde_json::from_str(&line).map_err(|error| error.to_string())?;
+    let current_connection = || state.connections.lock().unwrap().get(window.label()) == Some(&connection_id);
+    if !current_connection() {
+        return Err("Window connection replaced".into());
+    }
+    let _initialization = state.initialize_guard(&request).await;
+    if !current_connection() {
+        return Err("Window connection replaced".into());
+    }
+    let client = state.current()?;
+    let lifecycle = is_admission(&request)
+        || crate::providers::managed::requires_admission(&request.method, request.params.as_ref());
+    // Lifecycle requests (new/resume/prompt) take admission only to flush pending provider
+    // changes below. Holding it across `client.request` let one stuck turn (a gateway that
+    // stalls mid-stream, say) block every provider save and every new conversation for
+    // minutes; the turn itself is protected by the adapter's busy-session pinning instead.
+    let admission = if lifecycle { Some(state.admission.lock().await) } else { None };
+    let active_prompt = if let Some(session_id) = prompt_session_id(&request) {
+        let states = client.run_states().await.map_err(request_error)?;
+        is_active_prompt_target(session_id, states.iter().map(|session| (session.session_id.as_str(), &session.state)))
+    } else {
+        false
+    };
+    // Busy providers retain their applied routing; unrelated sessions can continue.
+    if requires_provider_application(&request)
+        && !active_prompt
+        && let Err(error) = crate::providers::apply_locked(window.app_handle(), &client).await
+        && !crate::providers::application_pending(&error)
+    {
+        return Err(error);
+    }
+    drop(admission);
+    if !current_connection() {
+        return Err("Window connection replaced".into());
+    }
+    // The account-managed provider pins each session to the generation it was admitted under, so a
+    // logout or account switch cannot silently re-route a conversation that is already running.
+    let generation = crate::providers::managed::check(window.app_handle(), &request.method, request.params.as_ref())?;
+    crate::enterprise::check(window.app_handle(), &request.method, request.params.as_ref())?;
+    if crate::enterprise::uses_enterprise(window.app_handle(), &request.method, request.params.as_ref()) {
+        let agent = request.params.as_ref().and_then(|params| params["agentId"].as_str()).unwrap_or("codex");
+        crate::enterprise::apply(window.app_handle(), &client, agent).await?;
+    }
+    let enterprise_generation =
+        crate::enterprise::check(window.app_handle(), &request.method, request.params.as_ref())?;
+    let initialized_agent = initialization_agent(&request).map(str::to_owned);
+    let original = request.params.clone();
+    let outcome = client.request(&request.method, request.params).await;
+    if let (Some(agent), Ok(_)) = (initialized_agent.as_deref(), &outcome) {
+        crate::enterprise::ready(window.app_handle(), agent);
+        let _configuration = state.admission.lock().await;
+        if let Err(reason) = crate::enterprise::apply(window.app_handle(), &client, agent).await {
+            log::warn!("Enterprise route initialization deferred: {reason}");
+        }
+    }
+    if let (Some(params), Ok(value)) = (&original, &outcome) {
+        crate::providers::managed::observe_realtime(window.app_handle(), &request.method, params);
+        crate::enterprise::observe_realtime(window.app_handle(), &request.method, params);
+        let body = if request.method == "acpRequest" { &params["params"] } else { params };
+        if let Some(session) = value["sessionId"].as_str().or_else(|| body["sessionId"].as_str()) {
+            let agent = params["agentId"].as_str().unwrap_or("codex");
+            let confirmed = crate::providers::managed::confirms_model(&request.method, params).then_some(generation);
+            crate::providers::managed::observe(window.app_handle(), agent, session, value, confirmed);
+            crate::enterprise::observe(
+                window.app_handle(),
+                agent,
+                session,
+                value,
+                confirmed.map(|_| enterprise_generation),
+            );
+        }
+    }
+    if !state.owns(&client) {
+        return Err("Runtime instance replaced".into());
+    }
+    if !current_connection() {
+        return Err("Window connection replaced".into());
+    }
+    if lifecycle {
+        crate::providers::schedule_apply(window.app_handle());
+    }
+    let response = match outcome {
+        Ok(result) => json!({"connectionId":connection_id,"id":request.id,"result":result,"error":null}),
+        Err(error) => json!({"connectionId":connection_id,"id":request.id,"error":error}),
+    };
+    RuntimeLines(vec![response.to_string()]).emit(&window).map_err(|error| error.to_string())
+}
+
+/// Auxiliary agents own separate catalogs and cannot invalidate the main Codex catalog.
+fn resets_provider_catalog(event: &alwith_api::RuntimeEvent) -> bool {
+    matches!(event, alwith_api::RuntimeEvent::Exit { agent_id } if agent_id == "codex")
+}
+
+pub fn request_error(error: ResponseError) -> String {
+    let details = error.data.filter(|data| !data.is_null()).map(|data| format!("; data: {data}")).unwrap_or_default();
+    format!("Runtime request failed ({}): {}{details}", error.code, error.message)
+}
+
+fn initialization_agent(request: &Request) -> Option<&str> {
+    let params = request.params.as_ref()?;
+    match request.method.as_str() {
+        "initialize" => params.get("agentId")?.as_str(),
+        "acpRequest" if params.get("method")?.as_str()? == "initialize" => params.get("agentId")?.as_str(),
+        _ => None,
+    }
+}
+
+fn is_admission(request: &Request) -> bool {
+    match request.method.as_str() {
+        "sessionNew" => !is_draft_session_new(request.params.as_ref()),
+        "sessionResume" | "sessionLoad" | "sessionFork" | "prompt" => true,
+        "acpRequest" => match request.params.as_ref().and_then(|p| p.get("method")).and_then(Value::as_str) {
+            Some("session/new") => !is_draft_session_new(request.params.as_ref().and_then(|p| p.get("params"))),
+            Some("session/resume" | "session/load" | "session/fork" | "session/prompt") => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn is_active_prompt_target<'a>(
+    session_id: &str, states: impl IntoIterator<Item = (&'a str, &'a alwith_api::RunState)>,
+) -> bool {
+    states.into_iter().any(|(id, state)| {
+        id == session_id && matches!(state, alwith_api::RunState::Running | alwith_api::RunState::RequiresAction)
+    })
+}
+
+/// Replies and steering use the active turn's catalog, even when a new revision is pending.
+fn prompt_session_id(request: &Request) -> Option<&str> {
+    let params = request.params.as_ref()?;
+    let prompt = match request.method.as_str() {
+        "prompt" => params,
+        "acpRequest" if params.get("method")?.as_str()? == "session/prompt" => params.get("params")?,
+        _ => return None,
+    };
+    prompt.get("sessionId")?.as_str()
+}
+
+/// Restoring history keeps the applied catalog and still serializes with provider updates.
+/// A pending revision must not prevent the user from opening an existing conversation.
+fn requires_provider_application(request: &Request) -> bool {
+    let restoring = match request.method.as_str() {
+        "sessionResume" | "sessionLoad" => true,
+        "acpRequest" => matches!(
+            request.params.as_ref().and_then(|params| params.get("method")).and_then(Value::as_str),
+            Some("session/resume" | "session/load")
+        ),
+        _ => false,
+    };
+    is_admission(request) && !restoring
+}
+
+/// Empty draft sessions may be created on the currently applied provider. The first prompt
+/// retries saved changes while busy providers retain their previously applied routing.
+fn is_draft_session_new(params: Option<&Value>) -> bool {
+    let Some(params) = params else { return false };
+    let meta = params.get("_meta").or_else(|| params.get("meta"));
+    meta.and_then(|value| value.get("alwith").or_else(|| value.get("_meta").and_then(|nested| nested.get("alwith"))))
+        .and_then(|value| value.get("draft"))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+fn private_request(line: &str) -> bool {
+    serde_json::from_str::<Value>(line).ok().is_some_and(|frame| {
+        matches!(frame.get("method").and_then(Value::as_str), Some("providers/set" | "auth/login"))
+    })
+}
+
+#[derive(Clone, serde::Serialize, specta::Type, tauri3_specta::Event)]
+#[serde(transparent)]
+#[event(name = "runtime:lines")]
+pub struct RuntimeLines(pub Vec<String>);
+
+#[derive(Clone, serde::Serialize, specta::Type, tauri3_specta::Event)]
+#[event(name = "runtime:exit")]
+pub struct RuntimeExit {
+    pub code: Option<i32>,
+    pub signal: Option<i32>,
+}
+
+#[cfg(test)]
+#[path = "__tests__/runtime.rs"]
+mod tests;
+
+#[cfg(test)]
+mod binding_tests {
+    use super::*;
+
+    #[test]
+    fn runtime_events_preserve_the_shared_sdk_wire_contract() {
+        assert_eq!(RuntimeLines::NAME, "runtime:lines");
+        assert_eq!(RuntimeExit::NAME, "runtime:exit");
+        assert_eq!(serde_json::to_value(RuntimeLines(vec!["frame".into()])).unwrap(), json!(["frame"]));
+        assert_eq!(
+            serde_json::to_value(RuntimeExit { code: None, signal: None }).unwrap(),
+            json!({"code": null, "signal": null})
+        );
+    }
+}

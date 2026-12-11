@@ -1,0 +1,140 @@
+import { prepareDriveFile } from "@alwith/module-drive"
+import { driveFileWebUrl, isYuplinkName, parseYuplink } from "@alwith/module-drive/content"
+import { containsPath } from "@alwith/module-fs/core"
+import { confirm } from "@tauri-apps/plugin-dialog"
+import { toast } from "sonner"
+
+import { openExternal } from "@/lib/open"
+
+import { drive } from "./controller"
+import { driveFileSystem } from "./filesystem"
+
+const maxEditorBytes = 16 * 1024 * 1024
+const isPdfPreview = (path: string): boolean => /\.pdf(?:\.yupcloud)?$/i.test(path)
+
+export interface WorkspaceFileHost {
+  readFile: (path: string) => Promise<Uint8Array>
+  openTarget: (path: string) => Promise<void>
+  /** Workspace-local stat; avoids requiring a Drive index entry for a local project file. */
+  stat?: (path: string) => Promise<{ kind: "file" | "directory"; size: number; version: string } | null>
+}
+
+export function safeDriveWebUrl(raw: string): string {
+  const url = new URL(raw)
+  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) {
+    throw new Error("Drive shortcut has no safe web destination")
+  }
+  return url.href
+}
+
+/** Resolve shortcut identity from the native index; shortcut names and stored URLs may be stale. */
+export async function prepareWorkspaceFile(path: string, host?: WorkspaceFileHost): Promise<string | null> {
+  const generation = drive.getSnapshot().snapshot?.generation
+  const checkProfile = (): void => {
+    if (drive.getSnapshot().snapshot?.generation !== generation) {
+      throw new Error("Drive profile changed while opening the file")
+    }
+  }
+  const visitedPaths = new Set<string>()
+  const visitedIds = new Set<string>()
+  let redirected = false
+  for (let hops = 0; hops < 16; hops++) {
+    const snapshot = drive.getSnapshot().snapshot
+    let availableLocally = false
+    if (
+      snapshot?.configured &&
+      containsPath(snapshot.localRoot, path) &&
+      !path.endsWith(".yupcloud") &&
+      !isYuplinkName(path)
+    ) {
+      const indexed = snapshot.files.find((file) => file.localPath === path)
+      if (indexed?.state === "forbidden" || indexed?.state === "cloudOnly")
+        throw new Error("This file is available only in the cloud")
+      // Local previews must not wait for synchronization or a potentially blocked index request.
+      // A workspace-local host can stat the file even when this folder is under the Drive
+      // `local_root` but is not itself an indexed Drive project.
+      const stat = host?.stat !== undefined ? await host.stat(path) : await (await driveFileSystem(path)).stat(path)
+      checkProfile()
+      if (stat?.kind === "file") {
+        if (stat.size > maxEditorBytes && !isPdfPreview(path)) {
+          await openExternal(path)
+          return null
+        }
+        availableLocally = true
+      }
+    }
+    const local = availableLocally
+      ? path
+      : await prepareDriveFile(drive, path, {
+          maxEditorBytes,
+          // 超大 PDF 留在预览标签里：只有非 PDF 才交给系统应用。上一版无条件外开，一句
+          // 「Files larger than 16 MiB open in the system application.」把这条写成了既定
+          // 行为，于是几十页的 PDF 每次双击都跑到 Preview.app，回来还得重新找位置。
+          openLargeFilesExternally: !isPdfPreview(path),
+          confirmDownload: async (name, bytes) => {
+            const accepted = await confirm(
+              `Download ${name} (${bytes} bytes)?${isPdfPreview(path) ? "" : " Files larger than 16 MiB open in the system application."}`,
+              {
+                title: "Drive"
+              }
+            )
+            checkProfile()
+            return accepted
+          },
+          openExternal: async (destination) => {
+            checkProfile()
+            await openExternal(destination)
+          }
+        })
+    if (local === null) return null
+    if (redirected || isYuplinkName(local)) checkProfile()
+    if (!isYuplinkName(local)) {
+      if (redirected && host) {
+        await host.openTarget(local)
+        return null
+      }
+      return local
+    }
+    const key = local.replaceAll("\\", "/")
+    if (visitedPaths.has(key)) throw new Error("Drive shortcut loop detected")
+    visitedPaths.add(key)
+    const fs = host ?? (await driveFileSystem(local))
+    checkProfile()
+    const bytes = await fs.readFile(local)
+    checkProfile()
+    if (bytes.byteLength > 64 * 1024) throw new Error("Drive shortcut exceeds the size limit")
+    const target = parseYuplink(new TextDecoder().decode(bytes))
+    if (!target) throw new Error("Drive shortcut is damaged")
+    const id = String(target.targetFileId)
+    if (visitedIds.has(id)) throw new Error("Drive shortcut loop detected")
+    visitedIds.add(id)
+    let destination: string | null = null
+    let lookupError: unknown
+    try {
+      const response = await drive.request({ type: "localPath", fileId: target.targetFileId })
+      if (response.type !== "path") throw new Error("Invalid Drive local path response")
+      destination = response.data
+    } catch (error) {
+      lookupError = error
+    }
+    checkProfile()
+    if (destination !== null) {
+      redirected = true
+      path = destination
+      continue
+    }
+    const webBase = drive.getSnapshot().snapshot?.webBaseUrl
+    const webUrl = webBase ? driveFileWebUrl(webBase, target.targetFileId) : target.webUrl
+    if (!webUrl)
+      throw new Error("Drive shortcut target is unavailable locally and has no web destination", { cause: lookupError })
+    const safe = safeDriveWebUrl(webUrl)
+    toast.info(
+      lookupError
+        ? "Drive lookup is unavailable; opening the file on the web"
+        : "This file is not available locally; opening it on the web"
+    )
+    await openExternal(safe)
+    return null
+  }
+  throw new Error("Drive shortcut chain exceeds the limit")
+}

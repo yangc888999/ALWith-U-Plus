@@ -1,0 +1,34 @@
+{
+  "id": "google-antigravity",
+  "name": "Antigravity",
+  "models": [
+    {
+      "id": "gemini-4-neon",
+      "label": "Gemini 4 Neon",
+      "contextWindow": 512000
+    },
+    {
+      "id": "gemini-4-carbon",
+      "label": "Gemini 4 Carbon",
+      "contextWindow": 512000
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "label": "Gemini 4 Hydrogen",
+      "contextWindow": 512000
+    },
+    {
+      "id": "claude-opus-5-5",
+      "label": "Claude Opus 5.5",
+      "contextWindow": 1000000
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "label": "Claude Sonnet 5.5",
+      "contextWindow": 1000000
+    }
+  ],
+  "efforts": ["low", "medium", "high"],
+  "defaultEffort": "high",
+  "contextWindow": 512000
+}

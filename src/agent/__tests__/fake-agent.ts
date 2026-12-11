@@ -1,0 +1,634 @@
+// In-process ACP v2 agent with just enough behaviour to exercise the client:
+// async prompts, steering, permissions, cancellation, replay and archive.
+import * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable"
+
+export type FakeAgent = {
+  app: acp.AgentApp
+  archived: Set<string>
+  deleted: Set<string>
+  /** The last `providers/set` params, `null` after every gateway is disabled. */
+  gateway: { current: acp.SetProviderRequest | null }
+  /** Registered gateways by `_meta.codex.id` (the adapter's catalog mode). */
+  gateways: Map<string, acp.SetProviderRequest>
+  /** `_meta.alwith.model` hints seen on session/new, session/resume and session/fork. */
+  modelHints: Map<string, string | null>
+  /** `_meta.codex.mode` (sandbox preset) seen on session/new and session/resume. */
+  modes: Map<string, string | null>
+  forks: acp.ForkSessionRequest[]
+  configDelay: { current: (() => Promise<void>) | null }
+  newSessionDelay: { current: ((cwd: string) => Promise<void>) | null }
+  sessionOptions: {
+    current: ((model: string | null, meta?: acp.NewSessionRequest["_meta"]) => acp.SessionConfigOption[]) | null
+  }
+  sessionCommands: { current: acp.AvailableCommand[] | undefined }
+  configResponse: {
+    current: ((request: acp.SetSessionConfigOptionRequest) => acp.SetSessionConfigOptionResponse) | null
+  }
+  /** Rejects a prompt with the returned error (e.g. a retired model) when set. */
+  promptError: { current: ((text: string) => Error | null) | null }
+  /** Lets the prompt resolve on acceptance but withholds the terminal `idle`, simulating a turn
+   * that was accepted and then stays silent (e.g. a long tool call). A cancel still ends it. */
+  promptHoldIdle: { current: ((text: string) => boolean) | null }
+  /** Session ids the client asked to cancel (proves a hung turn is aborted). */
+  cancels: string[]
+  fullListRequests: unknown[]
+  listSessions: {
+    current: ((request: acp.ListSessionsRequest) => acp.ListSessionsResponse | Promise<acp.ListSessionsResponse>) | null
+  }
+  configChanges: string[]
+  /** Text of every `session/prompt` request, in order (what the agent actually received). */
+  prompts: string[]
+  /** Text of every `_session/steering` request, in order. */
+  steers: string[]
+  /** Forces the raw steering receipt, so tests can exercise malformed or legacy responses. */
+  steeringResponse: { current: ((text: string) => Record<string, unknown>) | null }
+  /** Configuration writes and prompts in the order the agent received them. */
+  events: Array<
+    { type: "config"; request: acp.SetSessionConfigOptionRequest } | { type: "prompt"; sessionId: string; text: string }
+  >
+  /** Names set through `_codex/session_rename`. */
+  renamed: Map<string, string>
+  /** File search queries the client sent (`_codex/fuzzy_file_search`). */
+  fileSearches: string[]
+  /** Pushes a `_codex/rate_limits_updated` notification to the connected client. */
+  pushRateLimits: (usedPercent: number) => Promise<void>
+  pushUpdate: (sessionId: string, update: acp.SessionUpdate) => Promise<void>
+  requestForm: (params: acp.CreateElicitationRequest) => Promise<acp.CreateElicitationResponse>
+  resumeResponse: { current: ((signal: AbortSignal) => Promise<acp.ResumeSessionResponse>) | null }
+  replayUpdates: acp.SessionUpdate[]
+  historyRequests: Array<Record<string, unknown>>
+  historyResponse: { current: ((params: Record<string, unknown>) => unknown) | null }
+}
+
+function modelHintOf(params: { _meta?: unknown }): string | null {
+  const alwith = (params._meta as { alwith?: { model?: unknown } } | undefined)?.alwith
+  return typeof alwith?.model === "string" ? alwith.model : null
+}
+
+/** The sandbox preset the client asked for, as `_meta.codex.mode`. */
+function modeHintOf(params: { _meta?: unknown }): string | null {
+  const codex = (params._meta as { codex?: { mode?: unknown } } | undefined)?.codex
+  return typeof codex?.mode === "string" ? codex.mode : null
+}
+
+type GatewayGroup = { id: string; name: string; models: string[] }
+
+/** The native models this fake Codex offers; a client only writes a model the catalog offers, so the tests' picks must be here. */
+const NATIVE_MODELS = [
+  "gpt-6.1-sol",
+  "picked",
+  "main-picked",
+  "chosen-model",
+  "another-model",
+  "broken-model",
+  "unavailable",
+  "main-model",
+  "chat-model"
+]
+
+/** The adapter publishes each native model's own effort ladder with its model option. */
+const NATIVE_MODEL_EFFORTS: Record<string, { efforts: string[]; defaultEffort: string }> = {
+  "gpt-6.1-sol": { efforts: ["low", "medium", "high", "max"], defaultEffort: "medium" },
+  picked: { efforts: ["low", "medium", "high"], defaultEffort: "low" }
+}
+
+function nativeModelOption(value: string) {
+  const reasoning = NATIVE_MODEL_EFFORTS[value] ?? {
+    efforts: ["low", "medium", "high", "max"],
+    defaultEffort: "medium"
+  }
+  return {
+    value,
+    name: value === "gpt-6.1-sol" ? "GPT-6.1 Sol" : value,
+    _meta: {
+      alwith: {
+        supportedReasoningEfforts: reasoning.efforts,
+        defaultReasoningEffort: reasoning.defaultEffort
+      }
+    }
+  }
+}
+
+/** Model option as the adapter's catalog mode shapes it: a Codex group plus one group per gateway. */
+function modelOption(current: string, gateways: GatewayGroup[]): acp.SessionConfigOption {
+  const nativeOptions: Array<{ value: string; name: string; _meta?: Record<string, unknown> }> =
+    NATIVE_MODELS.map(nativeModelOption)
+  // The real adapter preserves unknown current values in the selector as synthetic choices.
+  if (
+    !nativeOptions.some((option) => option.value === current) &&
+    !gateways.some((group) => group.models.includes(current))
+  )
+    nativeOptions.unshift({ value: current, name: current })
+  return {
+    configId: "model",
+    name: "Model",
+    category: "model",
+    type: "select",
+    currentValue: current,
+    options: [
+      { groupId: "chatgpt", name: "ChatGPT", options: nativeOptions },
+      ...gateways.map((gateway) => ({
+        groupId: gateway.id,
+        name: gateway.name,
+        options: gateway.models.map((value) => ({ value, name: value }))
+      }))
+    ]
+  }
+}
+
+function gatewayIdOf(params: acp.SetProviderRequest | { _meta?: unknown }): string {
+  const codex = (params._meta as { codex?: { id?: unknown } } | undefined)?.codex
+  return typeof codex?.id === "string" ? codex.id : "custom-gateway"
+}
+
+export function createFakeAgent(): FakeAgent {
+  const app = new acp.AgentApp()
+  const active = new Map<string, AbortController>()
+  const archived = new Set<string>()
+  const deleted = new Set<string>()
+  const gateway: FakeAgent["gateway"] = { current: null }
+  const gateways: FakeAgent["gateways"] = new Map()
+  const modelHints = new Map<string, string | null>()
+  const modes = new Map<string, string | null>()
+  const forks: acp.ForkSessionRequest[] = []
+  const origins = new Map<string, { nativeSessionId: string; forkedFromId: string; forkedAtTurnId: string | null }>()
+  const configDelay: FakeAgent["configDelay"] = { current: null }
+  const newSessionDelay: FakeAgent["newSessionDelay"] = { current: null }
+  const sessionOptions: FakeAgent["sessionOptions"] = { current: null }
+  const sessionCommands: FakeAgent["sessionCommands"] = { current: undefined }
+  const configResponse: FakeAgent["configResponse"] = { current: null }
+  const promptError: FakeAgent["promptError"] = { current: null }
+  const promptHoldIdle: FakeAgent["promptHoldIdle"] = { current: null }
+  const cancels: string[] = []
+  const listSessions: FakeAgent["listSessions"] = { current: null }
+  const configChanges: string[] = []
+  const prompts: string[] = []
+  const steers: string[] = []
+  const steeringResponse: FakeAgent["steeringResponse"] = { current: null }
+  const events: FakeAgent["events"] = []
+  const changingConfig = new Set<string>()
+  const renamed = new Map<string, string>()
+  const fileSearches: string[] = []
+  const resumeResponse: FakeAgent["resumeResponse"] = { current: null }
+  const replayUpdates: acp.SessionUpdate[] = []
+  const historyRequests: Array<Record<string, unknown>> = []
+  const historyResponse: FakeAgent["historyResponse"] = { current: null }
+  let link: acp.AgentContext | null = null
+  const gatewayGroups = (): GatewayGroup[] =>
+    [...gateways.entries()].map(([id, params]) => {
+      const meta = params._meta as
+        { codex?: { name?: string }; alwith?: { models?: Array<{ id: string }> } } | undefined
+      return { id, name: meta?.codex?.name ?? id, models: (meta?.alwith?.models ?? []).map((model) => model.id) }
+    })
+  const optionsFor = (hint: string | null, meta?: acp.NewSessionRequest["_meta"]) =>
+    sessionOptions.current?.(hint, meta) ?? [modelOption(hint ?? "gpt-6.1-sol", gatewayGroups())]
+  let next = 0
+  const sessionId = () => `s${next++}`
+  app.onRequest("initialize", ({ client }) => {
+    link = client
+    return {
+      protocolVersion: 2,
+      info: { name: "fake-codex", version: "1" },
+      capabilities: {
+        session: { fork: {}, systemPrompt: {} },
+        _meta: {
+          codex: {
+            forkAtTurn: true,
+            sessionLineage: true,
+            archive: true,
+            providerCatalog: true,
+            rename: true,
+            account: true,
+            fuzzyFileSearch: true,
+            sessionHistory: { version: 2, items: true, modes: ["browse", "export"] },
+            sessionRetry: { version: 1 }
+          }
+        }
+      },
+      authMethods: [{ type: "agent", methodId: "chat-gpt", name: "ChatGPT" }]
+    }
+  })
+  const rateLimits = (usedPercent: number) => ({
+    limitId: "weekly",
+    limitName: "Weekly",
+    primary: { usedPercent, windowDurationMins: 10080, resetsAt: 1_800_000_000 },
+    secondary: null,
+    credits: null,
+    spendControlReached: null,
+    planType: "plus"
+  })
+  app.onRequest(
+    "_codex/session_rename",
+    (value: unknown) => value as { sessionId: string; name: string },
+    async ({ params, client }) => {
+      renamed.set(params.sessionId, params.name)
+      await client.notify("session/update", {
+        sessionId: params.sessionId,
+        update: { sessionUpdate: "session_info_update", title: params.name }
+      })
+      return {}
+    }
+  )
+  app.onRequest(
+    "_codex/account_read",
+    () => ({}),
+    () => ({ account: { type: "chatgpt", email: "ny@example.com", planType: "plus" }, requiresOpenaiAuth: true })
+  )
+  app.onRequest(
+    "_codex/rate_limits",
+    () => ({}),
+    () => ({ rateLimits: rateLimits(40) })
+  )
+  app.onRequest(
+    "_codex/fuzzy_file_search",
+    (value: unknown) => value as { query: string; roots: string[] },
+    ({ params }) => {
+      fileSearches.push(params.query)
+      const root = params.roots[0] ?? "/"
+      const all = ["src/app.tsx", "src/agent/client.ts", "README.md"]
+      const files = all
+        .filter((path) => path.toLowerCase().includes(params.query.toLowerCase()))
+        .map((path) => ({ root, path, match_type: "file", file_name: path.split("/").pop(), score: 1, indices: null }))
+      return { files }
+    }
+  )
+  const pushRateLimits = async (usedPercent: number) => {
+    if (link === null) throw new Error("no client connected")
+    await link.notify("_codex/rate_limits_updated" as never, { rateLimits: rateLimits(usedPercent) } as never)
+  }
+  app.onRequest("providers/set", ({ params }) => {
+    gateway.current = params
+    gateways.set(gatewayIdOf(params), params)
+    return {}
+  })
+  app.onRequest("providers/disable", ({ params }) => {
+    const codex = (params._meta as { codex?: { id?: unknown } } | undefined)?.codex
+    if (typeof codex?.id === "string") gateways.delete(codex.id)
+    else gateways.clear()
+    if (gateways.size === 0) gateway.current = null
+    return {}
+  })
+  app.onRequest("session/new", async ({ params }) => {
+    await newSessionDelay.current?.(params.cwd)
+    const hint = modelHintOf(params)
+    const configuredGateway = hint !== null && gatewayGroups().some((group) => group.models.includes(hint))
+    if (hint?.startsWith("gateway:") && !configuredGateway && sessionOptions.current === null)
+      throw acp.RequestError.invalidParams({ model: hint }, "The selected provider connection or model is unavailable")
+    if (params.cwd === "/needs-auth" && !configuredGateway) throw acp.RequestError.authRequired()
+    const id = sessionId()
+    modelHints.set(id, hint)
+    modes.set(id, modeHintOf(params))
+    return { sessionId: id, configOptions: optionsFor(hint, params._meta), availableCommands: sessionCommands.current }
+  })
+  app.onRequest("session/fork", async ({ params, client }) => {
+    forks.push(params)
+    const id = sessionId()
+    const hint = modelHintOf(params)
+    modelHints.set(id, hint)
+    const codex = {
+      nativeSessionId: id,
+      forkedFromId: params.sessionId,
+      forkedAtTurnId: (params._meta?.codex as { lastTurnId?: string })?.lastTurnId ?? null
+    }
+    origins.set(id, codex)
+    for (const update of replayUpdates) await client.notify("session/update", { sessionId: id, update })
+    return {
+      sessionId: id,
+      configOptions: optionsFor(hint, params._meta),
+      availableCommands: sessionCommands.current,
+      _meta: { codex }
+    }
+  })
+  const fullListRequests: unknown[] = []
+  const list = (params: acp.ListSessionsRequest) => {
+    if (listSessions.current !== null) return listSessions.current(params)
+    const wantArchived =
+      typeof params._meta?.codex === "object" && (params._meta.codex as { archived?: boolean }).archived === true
+    return {
+      sessions: [
+        {
+          sessionId: "h1",
+          cwd: "/tmp/one",
+          title: "First",
+          _meta: { codex: { archived: false } }
+        },
+        {
+          sessionId: "h2",
+          cwd: "/tmp/two",
+          title: "Second",
+          _meta: { codex: { archived: true } }
+        }
+      ].filter((item) => item._meta.codex.archived === wantArchived && !deleted.has(item.sessionId))
+    }
+  }
+  app.onRequest("session/list", ({ params }) => {
+    fullListRequests.push(params)
+    return list(params)
+  })
+  app.onRequest(
+    "_codex/session_list",
+    (value) => {
+      if (typeof value !== "object" || value === null || Array.isArray(value))
+        throw acp.RequestError.invalidParams(undefined, "Expected an object")
+      return value
+    },
+    ({ params }) => {
+      fullListRequests.push(params)
+      return list({})
+    }
+  )
+  app.onRequest("session/close", async ({ params }) => {
+    active.get(params.sessionId)?.abort()
+    while (active.has(params.sessionId)) await new Promise((resolve) => setTimeout(resolve, 1))
+    return {}
+  })
+  app.onRequest("session/resume", async ({ params, client, signal }) => {
+    const hint = modelHintOf(params)
+    modelHints.set(params.sessionId, hint)
+    modes.set(params.sessionId, modeHintOf(params))
+    if (params.replayFrom != null) {
+      for (const update of replayUpdates) await client.notify("session/update", { sessionId: params.sessionId, update })
+      await client.notify("session/update", {
+        sessionId: params.sessionId,
+        update: {
+          sessionUpdate: "user_message",
+          messageId: "u",
+          content: [{ type: "text", text: "history" }]
+        }
+      })
+      await client.notify("session/update", {
+        sessionId: params.sessionId,
+        update: {
+          sessionUpdate: "agent_message",
+          messageId: "m",
+          content: [{ type: "text", text: `restored:${params.sessionId}` }]
+        }
+      })
+    }
+    if (resumeResponse.current) return resumeResponse.current(signal)
+    const origin = origins.get(params.sessionId)
+    return {
+      configOptions: optionsFor(hint, params._meta),
+      availableCommands: sessionCommands.current,
+      ...(origin ? { _meta: { codex: origin } } : {})
+    }
+  })
+  app.onRequest(
+    "_codex/session_history",
+    (value) => value as Record<string, unknown>,
+    ({ params }) => {
+      historyRequests.push(params)
+      if (historyResponse.current) return historyResponse.current(params)
+      const sessionId = params.sessionId
+      if (typeof sessionId !== "string") throw new Error("History requests require a session id")
+      return {
+        sessionId,
+        consistency: "live",
+        revision: null,
+        nextCursor: null,
+        complete: true,
+        turns: [
+          {
+            turnId: "history",
+            itemsView: "full",
+            updates: [
+              ...replayUpdates,
+              { sessionUpdate: "user_message", messageId: "u", content: [{ type: "text", text: "history" }] },
+              {
+                sessionUpdate: "agent_message",
+                messageId: "m",
+                content: [{ type: "text", text: `restored:${sessionId}` }]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  )
+  app.onRequest("session/set_config_option", async ({ params }) => {
+    events.push({ type: "config", request: params })
+    if (changingConfig.has(params.sessionId))
+      throw acp.RequestError.invalidRequest(
+        { sessionId: params.sessionId },
+        "Session lifecycle or configuration work is in progress"
+      )
+    changingConfig.add(params.sessionId)
+    try {
+      await configDelay.current?.()
+      if (configResponse.current) return configResponse.current(params)
+      if (params.configId !== "model" || typeof params.value !== "string") throw acp.RequestError.invalidParams()
+      configChanges.push(params.value)
+      return { configOptions: optionsFor(params.value) }
+    } finally {
+      changingConfig.delete(params.sessionId)
+    }
+  })
+  // Receipt ids per session: the first prompt is "u" (the tests name it), later ones "u2", "u3"…
+  const promptSequence = new Map<string, number>()
+  const steeringSequence = new Map<string, number>()
+  app.onRequest(
+    "_session/steering",
+    (value: unknown) => {
+      if (typeof value !== "object" || value === null || Array.isArray(value))
+        throw acp.RequestError.invalidParams(undefined, "Expected steering params")
+      const { sessionId, prompt } = value as { sessionId?: unknown; prompt?: unknown }
+      if (typeof sessionId !== "string" || !Array.isArray(prompt))
+        throw acp.RequestError.invalidParams(undefined, "Expected sessionId and prompt")
+      return { sessionId, prompt: prompt as acp.ContentBlock[] }
+    },
+    async ({ params, client }) => {
+      const text = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("")
+      steers.push(text)
+      const override = steeringResponse.current?.(text)
+      if (override !== null && override !== undefined) return override
+      if (!active.has(params.sessionId)) return { outcome: "startedNewTurn" as const }
+      const sequence = (steeringSequence.get(params.sessionId) ?? 0) + 1
+      steeringSequence.set(params.sessionId, sequence)
+      await client.notify("session/update", {
+        sessionId: params.sessionId,
+        update: {
+          sessionUpdate: "user_message",
+          messageId: `steer-${sequence}`,
+          content: params.prompt
+        }
+      })
+      return { outcome: "injected" as const }
+    }
+  )
+  app.onRequest("session/prompt", async ({ params, client }) => {
+    const id = params.sessionId
+    const text = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("")
+    prompts.push(text)
+    events.push({ type: "prompt", sessionId: id, text })
+    const holdIdle = promptHoldIdle.current?.(text) ?? false
+    const failure = promptError.current?.(text)
+    if (failure) throw failure
+    const sequence = (promptSequence.get(id) ?? 0) + 1
+    promptSequence.set(id, sequence)
+    const messageId = sequence === 1 ? "u" : `u${sequence}`
+    if (active.has(id)) return { messageId, _meta: { codex: { steered: "turn" } } }
+    const controller = new AbortController()
+    active.set(id, controller)
+    const emit = (update: acp.SessionUpdate) => client.notify("session/update", { sessionId: id, update })
+    await emit({ sessionUpdate: "state_update", state: "running" })
+    // `session/prompt` resolves on acceptance. A silent turn then withholds the terminal `idle`
+    // until a cancel, so the client's live-turn guards are what must keep the session busy.
+    void (async () => {
+      try {
+        await emit({
+          sessionUpdate: "user_message",
+          messageId,
+          content: [{ type: "text", text }]
+        })
+        if (text === "permission") {
+          await emit({
+            sessionUpdate: "state_update",
+            state: "requires_action"
+          })
+          const answer = await client.request(
+            "session/request_permission",
+            {
+              sessionId: id,
+              title: "Run command?",
+              subject: { type: "tool_call", toolCall: { toolCallId: "permission-tool", status: "pending" } },
+              options: [
+                {
+                  optionId: "allow_once",
+                  name: "Allow once",
+                  kind: "allow_once"
+                },
+                { optionId: "decline", name: "Decline", kind: "reject_once" }
+              ]
+            },
+            { cancellationSignal: controller.signal }
+          )
+          await emit({ sessionUpdate: "state_update", state: "running" })
+          await emit({
+            sessionUpdate: "agent_message_chunk",
+            messageId: "m",
+            content: { type: "text", text: JSON.stringify(answer) }
+          })
+        } else if (text === "terminal") {
+          await emit({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "t1",
+            name: "shell",
+            title: "ls",
+            kind: "execute",
+            status: "in_progress",
+            content: [{ type: "terminal", terminalId: "t1" }]
+          })
+          await emit({
+            sessionUpdate: "terminal_update",
+            terminalId: "t1",
+            command: "ls"
+          })
+          const bytes = new TextEncoder().encode("héllo")
+          await emit({
+            sessionUpdate: "terminal_output_chunk",
+            terminalId: "t1",
+            data: btoa(String.fromCharCode(...bytes.slice(0, 2)))
+          })
+          await emit({
+            sessionUpdate: "terminal_output_chunk",
+            terminalId: "t1",
+            data: btoa(String.fromCharCode(...bytes.slice(2)))
+          })
+          await emit({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "t1",
+            status: "completed"
+          })
+        } else {
+          await new Promise((resolve) => setTimeout(resolve, 80))
+          if (!controller.signal.aborted)
+            await emit({
+              sessionUpdate: "agent_message_chunk",
+              messageId: "m",
+              content: { type: "text", text: `reply:${id}` }
+            })
+        }
+        if (holdIdle && !controller.signal.aborted) {
+          // The prompt was accepted but no completion is coming on its own; only a cancel ends it.
+          await new Promise<void>((resolve) => {
+            controller.signal.addEventListener("abort", () => resolve(), { once: true })
+          })
+        }
+      } catch {
+        // A prompt cancelled by the test rejects here; the finally block still reports idle.
+      } finally {
+        await emit({
+          sessionUpdate: "state_update",
+          state: "idle",
+          ...(controller.signal.aborted ? { stopReason: "cancelled" as const } : { stopReason: "end_turn" as const })
+        })
+        active.delete(id)
+      }
+    })()
+    return { messageId }
+  })
+  app.onNotification("session/cancel", ({ params }) => {
+    cancels.push(params.sessionId)
+    active.get(params.sessionId)?.abort()
+  })
+  app.onRequest(
+    "_codex/session_archive",
+    (value: unknown) => value as { sessionId: string },
+    ({ params }) => {
+      archived.add(params.sessionId)
+      return {}
+    }
+  )
+  app.onRequest("session/delete", ({ params }) => {
+    deleted.add(params.sessionId)
+    return {}
+  })
+  app.onRequest(
+    "_codex/session_unarchive",
+    (value: unknown) => value as { sessionId: string },
+    ({ params }) => {
+      archived.delete(params.sessionId)
+      return {}
+    }
+  )
+  return {
+    app,
+    archived,
+    deleted,
+    gateway,
+    gateways,
+    modelHints,
+    modes,
+    forks,
+    configDelay,
+    newSessionDelay,
+    sessionOptions,
+    sessionCommands,
+    configResponse,
+    promptError,
+    promptHoldIdle,
+    cancels,
+    listSessions,
+    fullListRequests,
+    configChanges,
+    prompts,
+    steers,
+    steeringResponse,
+    events,
+    renamed,
+    fileSearches,
+    replayUpdates,
+    historyRequests,
+    historyResponse,
+    resumeResponse,
+    pushRateLimits,
+    requestForm: async (params) => {
+      if (link === null) throw new Error("Fake agent is not connected")
+      return link.request("elicitation/create", params)
+    },
+    pushUpdate: async (sessionId, update) => {
+      if (link === null) throw new Error("Fake agent is not connected")
+      await link.notify("session/update", { sessionId, update })
+    }
+  }
+}

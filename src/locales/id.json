@@ -1,0 +1,450 @@
+{
+  "platformAuth": {
+    "code": "Kode verifikasi",
+    "signIn": "Masuk",
+    "signOut": "Keluar dari ALWith U⁺"
+  },
+  "guide": {
+    "help": "Dapatkan bantuan"
+  },
+  "errorBoundary": {
+    "retry": "Coba lagi"
+  },
+  "mcpDiagnostics": {
+    "pending": "Tertunda"
+  },
+  "actions": {
+    "confirm": "Konfirmasi",
+    "copy": "Salin",
+    "copied": "Disalin",
+    "cancel": "Batal",
+    "close": "Tutup",
+    "retry": "Coba lagi",
+    "send": "Kirim",
+    "stop": "Hentikan",
+    "activity": "Aktivitas",
+    "background": "Latar",
+    "submit": "Kirim",
+    "open": "Buka",
+    "reveal": "Tampilkan di Manajer File",
+    "decline": "Tolak",
+    "more": "Tindakan lainnya",
+    "foreground": "Latar depan"
+  },
+  "connection": {
+    "reconnect": "Hubungkan kembali",
+    "connecting": "Memulai layanan obrolan",
+    "disconnected": "Layanan obrolan tidak berjalan",
+    "failed": "Gagal memulai layanan obrolan",
+    "signIn": "Masuk dengan ChatGPT",
+    "signInDevice": "Masuk dengan kode perangkat",
+    "signInApiKey": "Gunakan kunci API"
+  },
+  "sidebar": {
+    "quickChats": "Chat cepat",
+    "plugins": "Plugin",
+    "activity": "Aktivitas",
+    "background": "Latar",
+    "newChat": "Obrolan baru",
+    "chats": "Obrolan",
+    "untitled": "Obrolan baru",
+    "delete": "Hapus",
+    "rename": "Ganti nama",
+    "search": "Cari Obrolan…",
+    "stop": "Hentikan",
+    "settings": "Pengaturan",
+    "pin": "Sematkan bilah samping",
+    "unpin": "Ciutkan bilah samping",
+    "toggleRight": "Alihkan bilah samping kanan",
+    "showRight": "Tampilkan bilah samping kanan",
+    "hideRight": "Sembunyikan bilah samping kanan",
+    "backToMain": "Kembali ke layar utama",
+    "loadMore": "Muat lebih banyak",
+    "deleteTitle": "Hapus obrolan ini?",
+    "deleteDescription": "Obrolan ini akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.",
+    "noResults": "Tidak ada obrolan ditemukan"
+  },
+  "welcome": {
+    "chooseFolder": "Pilih folder",
+    "title": "Apa yang ingin Anda buat?",
+    "description": "Pilih folder proyek untuk memulai obrolan."
+  },
+  "chat": {
+    "thinking": "Berpikir",
+    "interrupted": "Berhenti",
+    "commands": "Perintah",
+    "input": {
+      "image": "Gambar",
+      "removeAttachment": "Hapus lampiran",
+      "imageTooLargeTitle": "Lampiran gambar terlalu besar",
+      "imageTooLargeDesc": "Total ukuran gambar tidak boleh melebihi {{mb}}MB. Hapus beberapa gambar lalu coba lagi.",
+      "unsupportedAttachmentTitle": "Hanya lampiran gambar yang didukung",
+      "unsupportedAttachmentDesc": "File non-gambar tidak bisa dikirim ke model dan telah diabaikan"
+    },
+    "model": {
+      "switchModel": "Ganti model",
+      "switchPermissionMode": "Ganti mode izin"
+    },
+    "tokens": {
+      "openDetails": "Penggunaan token",
+      "cachedRead": "Pembacaan cache",
+      "cachedWrite": "Penulisan cache",
+      "context": "Jendela konteks"
+    },
+    "tool": {
+      "running": "Berjalan",
+      "stopped": "Berhenti",
+      "failed": "Gagal"
+    },
+    "working": "Sedang bekerja",
+    "thought": "Selesai berpikir",
+    "steerPlaceholder": "Tambahkan arahan untuk giliran saat ini",
+    "permissionModes": {
+      "readOnly": {
+        "name": "Hanya baca",
+        "description": "Baca berkas ruang kerja; pengeditan atau akses internet memerlukan persetujuan"
+      },
+      "workspaceAccess": {
+        "name": "Minta persetujuan",
+        "description": "Baca dan edit berkas ruang kerja serta jalankan perintah; akses internet atau pengeditan di luar ruang kerja memerlukan persetujuan"
+      },
+      "agent": {
+        "name": "Setujui untuk saya",
+        "description": "Hanya tanyakan tindakan yang terdeteksi berpotensi tidak aman"
+      },
+      "fullAccess": {
+        "name": "Akses penuh",
+        "description": "Gunakan dengan hati-hati: Codex dapat mengedit berkas di luar ruang kerja ini dan mengakses internet tanpa persetujuan"
+      },
+      "heading": "Bagaimana tindakan ALWith U⁺ disetujui?"
+    },
+    "turnProgress": {
+      "quietFor": "· no output for {{seconds}}s",
+      "autoNudged": "· nudged {{count}}×"
+    },
+    "retryAlertTitle": "“{{model}}” has been retried {{count}} times with no response; the system is still retrying in the background.",
+    "retryAlertJump": "Open conversation",
+    "retryAlertDescription": "Open the conversation to check progress, or switch to another model.",
+    "selectionComment": "Comment"
+  },
+  "composer": {
+    "mode": "Izin",
+    "effort": "Penalaran",
+    "collaboration": "Kolaborasi",
+    "fastMode": "Mode cepat",
+    "hint": "Enter untuk mengirim · Shift+Enter untuk baris baru"
+  },
+  "approval": {
+    "answerOther": "Lainnya",
+    "needed": "Masukan Anda diperlukan"
+  },
+  "zoom": {
+    "reset": "Atur ulang"
+  },
+  "settings": {
+    "general": "Umum",
+    "versionLabel": "Versi",
+    "title": "Pengaturan",
+    "appearance": "Tampilan",
+    "theme": "Tema",
+    "themeLight": "Terang",
+    "themeDark": "Gelap",
+    "themeSystem": "Sistem",
+    "navigationSoundMode": "Melodi navigasi",
+    "navigationSoundModes": {
+      "none": "Tidak ada",
+      "scale": "Tangga nada",
+      "auto": "Otomatis"
+    },
+    "navigationInstrument": "Warna suara",
+    "navigationInstrumentGroups": {
+      "chromaticPercussion": "Perkusi kromatik",
+      "guitar": "Gitar",
+      "bass": "Bas",
+      "strings": "Alat musik gesek",
+      "ensemble": "Ansambel",
+      "brass": "Alat musik tiup logam",
+      "reed": "Alat musik buluh",
+      "pipe": "Alat musik tiup",
+      "synthLead": "Lead synthesizer",
+      "synthPad": "Pad synthesizer",
+      "synthEffects": "Efek synthesizer",
+      "ethnic": "Alat musik dunia",
+      "percussive": "Perkusi",
+      "soundEffects": "Efek suara"
+    },
+    "language": "Bahasa",
+    "about": "Tentang",
+    "drive": "Drive",
+    "extensions": "Ekstensi aplikasi",
+    "account": "Akun",
+    "provider": "Penyedia model",
+    "externalEditor": "Buka proyek dengan",
+    "licensesTitle": "Lisensi",
+    "version": "Versi {{version}}",
+    "threeFingerSwipe": "Usapan horizontal tiga jari",
+    "threeFingerSwipeGuidance": {
+      "mac": "Beralih halaman dengan tiga jari. Gestur Mission Control atau App Exposé macOS dapat mengganggu usapan; sesuaikan di Pengaturan Sistem.",
+      "windows": "Beralih halaman dengan tiga jari pada touchpad presisi. Gestur sistem juga dapat berjalan; pilih Tidak ada untuk usapan tiga jari di Pengaturan Windows > Bluetooth & perangkat > Touchpad.",
+      "unsupported": "Tidak didukung di Linux. Gunakan tombol navigasi atau seret dengan tombol tengah mouse."
+    },
+    "trackpad": "Trackpad",
+    "trackpadEnabled": "Aktifkan gestur trackpad",
+    "threeFingerSwipeDesc": "Geser horizontal dengan tiga jari untuk menggeser kanvas",
+    "providerReliability": "Connection reliability",
+    "autoRetry": "Retry interrupted connections",
+    "autoRetryDesc": "When a provider connection times out or drops, the same request is sent again instead of ending the turn.",
+    "autoNudge": "Nudge a silent turn",
+    "autoNudgeDesc": "When a model has produced nothing for 90 seconds, one “continue” is sent automatically — at most twice per turn."
+  },
+  "usage": {
+    "usage": "Penggunaan",
+    "resetsAt": "Atur ulang {{time}}",
+    "notSignedIn": "Belum masuk",
+    "accountUnavailable": "Tidak dapat membaca status akun"
+  },
+  "provider": {
+    "testButton": "Uji koneksi",
+    "customButton": "Kustom",
+    "saveButton": "Simpan",
+    "remove": "Hapus",
+    "companyDisplayName": "Display name"
+  },
+  "updater": {
+    "relaunchConfirmTitle": "Luncurkan ulang untuk memperbarui?",
+    "relaunchConfirmDesc": "Aplikasi akan ditutup dan dimulai ulang untuk menerapkan pembaruan.",
+    "relaunchNow": "Luncurkan ulang sekarang",
+    "relaunchLater": "Perbarui nanti",
+    "install": "Klik untuk memasang dan memulai ulang"
+  },
+  "plugins": {
+    "title": "Plugin",
+    "sections": {
+      "installed": "Terpasang"
+    },
+    "loadError": {
+      "retry": "Coba lagi"
+    },
+    "card": {
+      "install": "Instal",
+      "uninstall": "Hapus instalasi",
+      "installTooltip": "Pasang plugin"
+    },
+    "installModal": {
+      "about": "Tentang",
+      "includesSkills": "Skill",
+      "includesApps": "Aplikasi",
+      "includesMcpServers": "MCP server",
+      "connected": "Terhubung"
+    },
+    "detail": {
+      "root": "Plugin",
+      "install": "Pasang plugin",
+      "uninstall": "Hapus instalasi",
+      "skills": "Skill",
+      "apps": "Aplikasi",
+      "mcpServers": "MCP server",
+      "developer": "Pengembang",
+      "category": "Kategori",
+      "version": "Versi",
+      "website": "Situs web",
+      "privacyPolicy": "kebijakan privasi"
+    },
+    "manageTabs": {
+      "plugins": "Plugin",
+      "skills": "Skill"
+    },
+    "headings": {
+      "plugins": "Plugin",
+      "skills": "Skill"
+    },
+    "skills": {
+      "scope": {
+        "user": "Pengguna",
+        "system": "Sistem",
+        "repo": "Proyek"
+      },
+      "installed": "Terpasang",
+      "open": "Buka",
+      "revealInFinder": "Tampilkan di Finder",
+      "details": "Detail"
+    },
+    "marketplace": {
+      "loadErrorRetry": "Coba lagi",
+      "partialRetry": "Coba lagi",
+      "removeConfirm": "Hapus",
+      "removeCancel": "Batal",
+      "sourceLabel": "Sumber",
+      "addCancel": "Batal"
+    },
+    "previousPage": "Sebelumnya",
+    "nextPage": "Berikutnya"
+  },
+  "shortcuts": {
+    "title": "Pintasan",
+    "groups": {
+      "general": "Umum"
+    },
+    "items": {
+      "newChat": "Obrolan baru",
+      "commandPalette": "Palet perintah",
+      "openSettings": "Buka pengaturan",
+      "openHotkeys": "Pintasan",
+      "zoomIn": "Perbesar",
+      "zoomOut": "Perkecil",
+      "actualSize": "Ukuran asli",
+      "sendMessage": "Kirim pesan"
+    }
+  },
+  "palette": {
+    "hotkeys": "Pintasan",
+    "placeholder": "Cari chat",
+    "actions": "Tindakan",
+    "chats": "Obrolan",
+    "newChat": "Obrolan baru",
+    "settings": "Buka pengaturan"
+  },
+  "time": {
+    "today": "Hari ini",
+    "yesterday": "Kemarin"
+  },
+  "story": {
+    "open": "Buka",
+    "stop": "Hentikan",
+    "send": "Kirim",
+    "current": "saat ini"
+  },
+  "chatWindow": {
+    "shortcutOff": "Mati",
+    "returnToMain": "Kembali ke jendela utama",
+    "open": "Buka jendela obrolan",
+    "shortcut": "Pintasan jendela obrolan",
+    "shortcutSave": "Simpan pintasan"
+  },
+  "extensions": {
+    "details": {
+      "version": "Versi"
+    },
+    "install": "Instal dari folder",
+    "uninstall": "Hapus instalasi",
+    "status": {
+      "active": "Berjalan",
+      "failed": "Gagal"
+    },
+    "reload": "Muat ulang"
+  },
+  "workspace": {
+    "zoomIn": "Perbesar",
+    "zoomOut": "Perkecil",
+    "resetZoom": "Setel ulang zoom",
+    "page": "Halaman",
+    "closeOthers": "Tutup lainnya",
+    "closeRight": "Tutup ke kanan",
+    "closeSaved": "Tutup yang tersimpan",
+    "closeAll": "Tutup semua",
+    "retry": "Coba lagi",
+    "iconTheme": "Tema ikon berkas",
+    "collapse": "Ciutkan semua",
+    "copyPath": "Salin jalur",
+    "copyRelativePath": "Salin jalur relatif",
+    "reveal": "Tampilkan di file manager",
+    "open": "Buka",
+    "enterViewMode": "Maksimalkan",
+    "exitViewMode": "Pulihkan",
+    "files": "Berkas",
+    "loading": "Memuat…",
+    "newFile": "File baru",
+    "newFolder": "Folder baru",
+    "rename": "Ganti nama",
+    "remove": "Hapus",
+    "copy": "Salin",
+    "hidden": "Tampilkan file tersembunyi",
+    "save": "Simpan",
+    "saveAs": "Simpan sebagai",
+    "saving": "Menyimpan…",
+    "close": "Tutup",
+    "preview": "Pratinjau",
+    "reload": "Muat ulang",
+    "cancel": "Batal",
+    "confirm": "Konfirmasi",
+    "source": "Sumber",
+    "newTab": "Tab baru",
+    "emptyNewTab": "Tab baru",
+    "more": "Tindakan lainnya"
+  },
+  "app": {
+    "name": "ALWith U⁺"
+  },
+  "notify": {
+    "needsInput": "Masukan Anda diperlukan",
+    "finished": "Tugas selesai"
+  },
+  "canvas": {
+    "navigation": "Navigasi halaman",
+    "page": "Halaman {{number}}"
+  },
+  "computer": {
+    "connection": "Koneksi",
+    "reconnect": "Hubungkan ulang",
+    "verifying": "Memverifikasi…",
+    "reconnectHint": "Menghubungkan ulang menghentikan tindakan dan memeriksa tangkapan layar serta aksesibilitas. Tindakan tidak diulang. Kirim pesan lagi setelah terhubung.",
+    "diagnostics": "Diagnostik (sesi aplikasi saat ini)",
+    "phases": {
+      "disabled": "Nonaktif",
+      "verifying": "Memeriksa akses",
+      "ready": "Siap",
+      "stopping": "Menghentikan",
+      "failed": "Perlu pemulihan"
+    }
+  },
+  "voice": {
+    "realtimeStart": "Mulai panggilan suara Codex",
+    "realtimeStop": "Akhiri panggilan suara",
+    "realtimeCancel": "Batalkan koneksi suara"
+  },
+  "usageReport": {
+    "resetCardTitle": "Reset kuota",
+    "resetCardDesc": "Kapan jendela penggunaan paket direset.",
+    "resetCardEmpty": "Belum ada waktu reset",
+    "resetCardExpiresAt": "Reset pada {{time}}",
+    "resetCardRemaining": "Sisa {{time}}",
+    "resetCardReset": "Waktu reset tercapai",
+    "resetCardUse": "Gunakan"
+  },
+  "providerUsage": {
+    "title": "Quota",
+    "refresh": "Refresh",
+    "remaining": "Remaining",
+    "limit": "Limit {{value}}",
+    "unlimited": "unlimited",
+    "resetAt": "Resets {{time}}",
+    "expiresAt": "Valid until {{time}}",
+    "plan": "Plan {{name}}",
+    "updatedAt": "Updated {{time}}",
+    "consoleOnly": "This provider's plan usage is only visible in its own console.",
+    "openConsole": "Open console",
+    "unsupported": "This provider publishes no usage endpoint.",
+    "unsupportedDisabled": "This provider is switched off, so no quota was read.",
+    "unsupportedNoBaseUrl": "This provider has no API base URL, so there is nowhere to ask.",
+    "unauthorized": "The key is invalid or has expired.",
+    "unreachable": "Usage is unavailable right now.",
+    "stale": "cached",
+    "freeAllowance": "Free allowance today",
+    "freeLocalCalls": "Calls today on this Mac",
+    "freeRemainingUnknown": "limit {{limit}} (remaining unknown)",
+    "freeBlocked": "Today's free calls are used up",
+    "freeResetVendor": "resets in {{time}}",
+    "freeResetUtcDay": "resets in {{time}} (daily at 00:00 UTC)",
+    "freeResetUtcDayRule": "resets daily at 00:00 UTC",
+    "resetNow": "Reset time reached"
+  },
+  "error": {
+    "accountCleanupFailed": "Pembersihan penyedia ALwith sebelumnya gagal ({{code}}). Coba lagi sebentar.",
+    "accountModelRequired": "Model akun untuk obrolan ini sudah tidak tersedia. Pilih model di pemilih model di bawah, lalu kirim lagi.",
+    "enterpriseModelNotReady": "The enterprise model is not ready yet. Sign in to your enterprise account in Settings → Account, then try again.",
+    "accountChanged": "Akun ALwith berubah saat proses berjalan. Coba lagi.",
+    "accountModelConfigFailed": "Konfigurasi model ALwith gagal dimuat. Coba lagi atau masuk kembali.",
+    "accountCleanupPending": "Pembersihan akun ALwith sebelumnya belum selesai. Coba lagi sebentar.",
+    "enterpriseLogoutFailed": "Keluar di server gagal, tetapi akses komputer ini sudah dicabut."
+  }
+}

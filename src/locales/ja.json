@@ -1,0 +1,464 @@
+{
+  "platformAuth": {
+    "email": "メールアドレス",
+    "code": "認証コード",
+    "signIn": "サインイン",
+    "signOut": "ALWith U⁺ からログアウト"
+  },
+  "guide": {
+    "help": "ヘルプを取得"
+  },
+  "errorBoundary": {
+    "retry": "再試行"
+  },
+  "mcpDiagnostics": {
+    "pending": "保留中"
+  },
+  "actions": {
+    "confirm": "確認",
+    "copy": "コピー",
+    "copied": "コピーしました",
+    "cancel": "キャンセル",
+    "close": "閉じる",
+    "retry": "再試行",
+    "send": "送信",
+    "stop": "停止",
+    "activity": "アクティビティ",
+    "background": "背景",
+    "submit": "送信",
+    "open": "開く",
+    "reveal": "ファイルマネージャーで表示",
+    "decline": "拒否",
+    "more": "その他の操作",
+    "foreground": "フォアグラウンド"
+  },
+  "connection": {
+    "reconnect": "再接続",
+    "connecting": "チャットサービスを起動中",
+    "disconnected": "チャットサービスは停止しています",
+    "failed": "チャットサービスを起動できませんでした",
+    "signIn": "ChatGPT でログイン",
+    "signInDevice": "デバイスコードでログイン",
+    "signInApiKey": "API キーを使用"
+  },
+  "sidebar": {
+    "quickChats": "クイックチャット",
+    "plugins": "プラグイン",
+    "activity": "アクティビティ",
+    "background": "背景",
+    "newChat": "新しいチャット",
+    "chats": "チャット",
+    "untitled": "新しいチャット",
+    "delete": "削除",
+    "rename": "名前を変更",
+    "search": "チャットを検索",
+    "stop": "停止",
+    "settings": "設定",
+    "pin": "サイドバーを固定",
+    "unpin": "サイドバーを折りたたむ",
+    "toggleRight": "右サイドバーを切り替え",
+    "showRight": "右サイドバーを表示",
+    "hideRight": "右サイドバーを非表示",
+    "backToMain": "メイン画面に戻る",
+    "loadMore": "さらに読み込む",
+    "deleteTitle": "このチャットを削除しますか？",
+    "deleteDescription": "このチャットは完全に削除されます。この操作は取り消せません。",
+    "noResults": "チャットが見つかりません"
+  },
+  "welcome": {
+    "chooseFolder": "フォルダを選択",
+    "title": "何を作りたいですか？",
+    "description": "プロジェクトフォルダーを選択してチャットを開始します。"
+  },
+  "chat": {
+    "thinking": "考え中",
+    "interrupted": "停止済み",
+    "commands": "コマンド",
+    "input": {
+      "image": "画像",
+      "removeAttachment": "添付を削除",
+      "imageTooLargeTitle": "画像の添付ファイルが大きすぎます",
+      "imageTooLargeDesc": "画像の合計サイズは {{mb}}MB を超えてはいけません。一部の画像を削除して再試行してください。",
+      "unsupportedAttachmentTitle": "画像の添付ファイルのみサポート",
+      "unsupportedAttachmentDesc": "画像以外のファイルはモデルに送信できないため、無視されました"
+    },
+    "model": {
+      "model": "モデル",
+      "switchModel": "モデルを切り替え",
+      "switchPermissionMode": "権限モードを切り替え"
+    },
+    "tokens": {
+      "openDetails": "トークン使用量",
+      "input": "入力",
+      "output": "出力",
+      "cachedRead": "キャッシュ読み取り",
+      "cachedWrite": "キャッシュ書き込み",
+      "cacheHitRate": "キャッシュヒット",
+      "total": "合計",
+      "context": "context window"
+    },
+    "tool": {
+      "running": "実行中",
+      "stopped": "停止済み",
+      "failed": "失敗",
+      "output": "出力",
+      "input": "入力"
+    },
+    "working": "処理中",
+    "thought": "思考完了",
+    "steerPlaceholder": "現在のターンに指示を追加",
+    "permissionModes": {
+      "readOnly": {
+        "name": "読み取り専用",
+        "description": "ワークスペースのファイルを読み取れます。編集やインターネットへのアクセスには承認が必要です"
+      },
+      "workspaceAccess": {
+        "name": "承認を求める",
+        "description": "ワークスペースのファイルの読み書きとコマンドの実行が可能です。インターネットへのアクセスやワークスペース外の編集には承認が必要です"
+      },
+      "agent": {
+        "name": "代わりに承認",
+        "description": "安全でない可能性があると検出された操作についてのみ確認します"
+      },
+      "fullAccess": {
+        "name": "フルアクセス",
+        "description": "注意して使用してください：Codex は承認なしでワークスペース外のファイルを編集し、インターネットにアクセスできます"
+      },
+      "heading": "ALWith U⁺ の操作をどのように承認しますか？"
+    },
+    "turnProgress": {
+      "quietFor": "· no output for {{seconds}}s",
+      "autoNudged": "· nudged {{count}}×"
+    },
+    "retryAlertTitle": "“{{model}}” has been retried {{count}} times with no response; the system is still retrying in the background.",
+    "retryAlertJump": "Open conversation",
+    "retryAlertDescription": "Open the conversation to check progress, or switch to another model.",
+    "selectionComment": "Comment"
+  },
+  "composer": {
+    "mode": "権限",
+    "model": "モデル",
+    "effort": "推論",
+    "collaboration": "コラボレーション",
+    "fastMode": "高速モード",
+    "hint": "Enter で送信 · Shift+Enter で改行"
+  },
+  "approval": {
+    "answerOther": "その他",
+    "needed": "入力が必要です"
+  },
+  "zoom": {
+    "reset": "リセット"
+  },
+  "settings": {
+    "general": "一般",
+    "versionLabel": "バージョン",
+    "engine": "エンジン",
+    "title": "設定",
+    "appearance": "外観",
+    "theme": "テーマ",
+    "themeLight": "ライト",
+    "themeDark": "ダーク",
+    "themeSystem": "システム",
+    "navigationSoundMode": "ナビゲーションメロディ",
+    "navigationSoundModes": {
+      "none": "なし",
+      "scale": "音階",
+      "auto": "自動"
+    },
+    "navigationInstrument": "音色",
+    "navigationInstrumentGroups": {
+      "piano": "ピアノ",
+      "chromaticPercussion": "鍵盤打楽器",
+      "organ": "オルガン",
+      "guitar": "ギター",
+      "bass": "ベース",
+      "strings": "弦楽器",
+      "ensemble": "アンサンブル",
+      "brass": "金管楽器",
+      "reed": "リード楽器",
+      "pipe": "管楽器",
+      "synthLead": "シンセリード",
+      "synthPad": "シンセパッド",
+      "synthEffects": "シンセエフェクト",
+      "ethnic": "民族楽器",
+      "percussive": "打楽器",
+      "soundEffects": "効果音"
+    },
+    "language": "言語",
+    "about": "概要",
+    "editor": "エディタ",
+    "drive": "ドライブ",
+    "extensions": "アプリ拡張機能",
+    "account": "アカウント",
+    "provider": "モデルプロバイダー",
+    "externalEditor": "プロジェクトを開くアプリ",
+    "licensesTitle": "ライセンス",
+    "version": "バージョン {{version}}",
+    "threeFingerSwipe": "3本指の横スワイプ",
+    "threeFingerSwipeGuidance": {
+      "mac": "3本指でページを切り替えます。macOS の Mission Control やアプリケーション Exposé が操作を中断する場合は、システム設定で変更してください。",
+      "windows": "高精度タッチパッドで3本指の横スワイプを使用します。システム操作も実行される場合は、Windows の設定 > Bluetooth とデバイス > タッチパッドで3本指のスワイプを「何もしない」に設定してください。",
+      "unsupported": "Linux では未対応です。ナビゲーションボタンまたはマウスの中ボタンでドラッグしてください。"
+    },
+    "trackpad": "トラックパッド",
+    "trackpadEnabled": "トラックパッドのジェスチャを有効にする",
+    "threeFingerSwipeDesc": "3本指で横にスワイプしてキャンバスを移動",
+    "providerReliability": "Connection reliability",
+    "autoRetry": "Retry interrupted connections",
+    "autoRetryDesc": "When a provider connection times out or drops, the same request is sent again instead of ending the turn.",
+    "autoNudge": "Nudge a silent turn",
+    "autoNudgeDesc": "When a model has produced nothing for 90 seconds, one “continue” is sent automatically — at most twice per turn."
+  },
+  "usage": {
+    "usage": "使用量",
+    "resetsAt": "{{time}}にリセット",
+    "notSignedIn": "ログインしていません",
+    "accountUnavailable": "アカウントの状態を取得できません"
+  },
+  "provider": {
+    "testButton": "接続テスト",
+    "customButton": "カスタム",
+    "saveButton": "保存",
+    "remove": "削除",
+    "companyDisplayName": "Display name"
+  },
+  "updater": {
+    "relaunchConfirmTitle": "更新のため再起動しますか?",
+    "relaunchConfirmDesc": "更新を適用するためにアプリを閉じて再起動します。",
+    "relaunchNow": "今すぐ再起動",
+    "relaunchLater": "後で更新",
+    "install": "クリックしてインストールし、再起動"
+  },
+  "plugins": {
+    "title": "プラグイン",
+    "sections": {
+      "installed": "インストール済み"
+    },
+    "loadError": {
+      "retry": "再試行"
+    },
+    "card": {
+      "install": "インストール",
+      "uninstall": "アンインストール",
+      "installTooltip": "プラグインをインストール"
+    },
+    "installModal": {
+      "about": "概要",
+      "includesSkills": "スキル",
+      "includesApps": "アプリ",
+      "connected": "接続済み"
+    },
+    "detail": {
+      "root": "プラグイン",
+      "install": "プラグインをインストール",
+      "uninstall": "アンインストール",
+      "skills": "スキル",
+      "apps": "アプリ",
+      "developer": "開発者",
+      "category": "カテゴリ",
+      "version": "バージョン",
+      "website": "Webサイト",
+      "privacyPolicy": "プライバシーポリシー"
+    },
+    "manageTabs": {
+      "plugins": "プラグイン",
+      "skills": "スキル",
+      "marketplace": "マーケットプレイス"
+    },
+    "headings": {
+      "plugins": "プラグイン",
+      "skills": "スキル",
+      "marketplace": "マーケットプレイス"
+    },
+    "skills": {
+      "scope": {
+        "user": "ユーザー",
+        "system": "システム",
+        "repo": "プロジェクト"
+      },
+      "installed": "インストール済み",
+      "open": "開く",
+      "revealInFinder": "Finderで表示",
+      "details": "詳細"
+    },
+    "marketplace": {
+      "loadErrorRetry": "再試行",
+      "partialRetry": "再試行",
+      "removeConfirm": "削除",
+      "removeCancel": "キャンセル",
+      "sourceLabel": "ソース",
+      "addCancel": "キャンセル"
+    },
+    "previousPage": "前へ",
+    "nextPage": "次へ"
+  },
+  "shortcuts": {
+    "title": "ホットキー",
+    "groups": {
+      "general": "一般"
+    },
+    "items": {
+      "newChat": "新しいチャット",
+      "commandPalette": "コマンドパレット",
+      "openSettings": "設定を開く",
+      "openHotkeys": "ホットキー",
+      "zoomIn": "拡大",
+      "zoomOut": "縮小",
+      "actualSize": "実際のサイズ",
+      "sendMessage": "メッセージを送信"
+    }
+  },
+  "palette": {
+    "hotkeys": "ホットキー",
+    "placeholder": "チャットを検索",
+    "actions": "アクション",
+    "chats": "チャット",
+    "newChat": "新しいチャット",
+    "settings": "設定を開く"
+  },
+  "time": {
+    "today": "今日",
+    "yesterday": "昨日"
+  },
+  "story": {
+    "open": "開く",
+    "stop": "停止",
+    "send": "送信",
+    "current": "現在"
+  },
+  "chatWindow": {
+    "shortcutOff": "オフ",
+    "returnToMain": "メインウィンドウに戻る",
+    "open": "チャットウィンドウを開く",
+    "shortcut": "チャットウィンドウのショートカット",
+    "shortcutSave": "ショートカットを保存"
+  },
+  "extensions": {
+    "details": {
+      "version": "バージョン"
+    },
+    "install": "フォルダからインストール",
+    "uninstall": "アンインストール",
+    "status": {
+      "active": "実行中",
+      "failed": "失敗"
+    },
+    "reload": "再読み込み"
+  },
+  "workspace": {
+    "zoomIn": "拡大",
+    "zoomOut": "縮小",
+    "resetZoom": "ズームをリセット",
+    "page": "ページ",
+    "closeOthers": "他を閉じる",
+    "closeRight": "右側を閉じる",
+    "closeSaved": "保存済みを閉じる",
+    "closeAll": "すべて閉じる",
+    "retry": "再試行",
+    "iconTheme": "ファイルアイコンテーマ",
+    "collapse": "すべて折りたたむ",
+    "copyPath": "パスをコピー",
+    "copyRelativePath": "相対パスをコピー",
+    "reveal": "ファイルマネージャーで表示",
+    "open": "開く",
+    "enterViewMode": "最大化",
+    "exitViewMode": "元に戻す",
+    "files": "ファイル",
+    "loading": "読み込み中…",
+    "newFile": "新しいファイル",
+    "newFolder": "新しいフォルダ",
+    "rename": "名前を変更",
+    "remove": "削除",
+    "copy": "コピー",
+    "hidden": "隠しファイルを表示",
+    "save": "保存",
+    "saveAs": "名前を付けて保存",
+    "saving": "保存中…",
+    "close": "閉じる",
+    "edit": "編集",
+    "preview": "プレビュー",
+    "reload": "再読み込み",
+    "cancel": "キャンセル",
+    "confirm": "確認",
+    "source": "ソース",
+    "newTab": "新しいタブ",
+    "emptyNewTab": "新しいタブ",
+    "more": "その他の操作"
+  },
+  "app": {
+    "name": "ALWith U⁺"
+  },
+  "notify": {
+    "needsInput": "入力が必要です",
+    "finished": "タスク完了"
+  },
+  "canvas": {
+    "navigation": "ページナビゲーション",
+    "page": "ページ {{number}}"
+  },
+  "computer": {
+    "connection": "接続",
+    "reconnect": "再接続",
+    "verifying": "確認中…",
+    "reconnectHint": "再接続すると操作を停止し、画面取得とアクセシビリティを確認します。操作は再実行されません。接続後にメッセージを再送してください。",
+    "diagnostics": "診断（現在のアプリセッション）",
+    "phases": {
+      "disabled": "オフ",
+      "verifying": "アクセスを確認中",
+      "ready": "準備完了",
+      "stopping": "停止中",
+      "failed": "復旧が必要"
+    }
+  },
+  "voice": {
+    "realtimeStart": "Codex 音声通話を開始",
+    "realtimeStop": "音声通話を終了",
+    "realtimeCancel": "音声接続をキャンセル"
+  },
+  "usageReport": {
+    "resetCardTitle": "クォータのリセット",
+    "resetCardDesc": "プランの利用ウィンドウがリセットされる時刻。",
+    "resetCardEmpty": "リセット時刻はまだありません",
+    "resetCardExpiresAt": "{{time}} にリセット",
+    "resetCardRemaining": "残り {{time}}",
+    "resetCardReset": "リセット時刻になりました",
+    "resetCardUse": "使う"
+  },
+  "providerUsage": {
+    "title": "Quota",
+    "refresh": "Refresh",
+    "remaining": "Remaining",
+    "limit": "Limit {{value}}",
+    "unlimited": "unlimited",
+    "resetAt": "Resets {{time}}",
+    "expiresAt": "Valid until {{time}}",
+    "plan": "Plan {{name}}",
+    "updatedAt": "Updated {{time}}",
+    "consoleOnly": "This provider's plan usage is only visible in its own console.",
+    "openConsole": "Open console",
+    "unsupported": "This provider publishes no usage endpoint.",
+    "unsupportedDisabled": "This provider is switched off, so no quota was read.",
+    "unsupportedNoBaseUrl": "This provider has no API base URL, so there is nowhere to ask.",
+    "unauthorized": "The key is invalid or has expired.",
+    "unreachable": "Usage is unavailable right now.",
+    "stale": "cached",
+    "freeAllowance": "Free allowance today",
+    "freeLocalCalls": "Calls today on this Mac",
+    "freeRemainingUnknown": "limit {{limit}} (remaining unknown)",
+    "freeBlocked": "Today's free calls are used up",
+    "freeResetVendor": "resets in {{time}}",
+    "freeResetUtcDay": "resets in {{time}} (daily at 00:00 UTC)",
+    "freeResetUtcDayRule": "resets daily at 00:00 UTC",
+    "resetNow": "Reset time reached"
+  },
+  "error": {
+    "accountCleanupFailed": "前の ALwith プロバイダーの後片付けに失敗しました（{{code}}）。しばらくしてからもう一度お試しください。",
+    "accountModelRequired": "このチャットのアカウントモデルは利用できなくなりました。下のモデル選択でモデルを選び、もう一度送信してください。",
+    "enterpriseModelNotReady": "The enterprise model is not ready yet. Sign in to your enterprise account in Settings → Account, then try again.",
+    "accountChanged": "実行中に ALwith アカウントが変更されました。もう一度お試しください。",
+    "accountModelConfigFailed": "ALwith のモデル設定を読み込めませんでした。再試行するか、もう一度サインインしてください。",
+    "accountCleanupPending": "前の ALwith アカウントの後片付けがまだ終わっていません。しばらくしてからもう一度お試しください。",
+    "enterpriseLogoutFailed": "サーバー側のサインアウトに失敗しましたが、このコンピューターのアクセス権は取り消されました。"
+  }
+}

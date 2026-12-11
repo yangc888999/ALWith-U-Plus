@@ -1,0 +1,564 @@
+{
+  "platformAuth": {
+    "passwordLogin": "كلمة المرور",
+    "email": "بريد إلكتروني",
+    "code": "رمز التحقق",
+    "password": "كلمة المرور",
+    "signIn": "تسجيل الدخول",
+    "signOut": "تسجيل الخروج من ALWith U⁺"
+  },
+  "guide": {
+    "help": "احصل على المساعدة"
+  },
+  "errorBoundary": {
+    "retry": "أعد المحاولة"
+  },
+  "mcpDiagnostics": {
+    "pending": "قيد الانتظار"
+  },
+  "actions": {
+    "confirm": "تأكيد",
+    "copy": "نسخ",
+    "copied": "تم النسخ",
+    "cancel": "إلغاء",
+    "close": "إغلاق",
+    "retry": "إعادة المحاولة",
+    "send": "إرسال",
+    "stop": "إيقاف",
+    "activity": "النشاط",
+    "foreground": "المقدمة",
+    "background": "في الخلفية",
+    "submit": "إرسال",
+    "open": "فتح",
+    "reveal": "إظهار في مدير الملفات",
+    "showMore": "عرض المزيد",
+    "showLess": "عرض أقل",
+    "decline": "رفض",
+    "more": "المزيد من الإجراءات"
+  },
+  "connection": {
+    "reconnect": "أعد الاتصال",
+    "signOut": "تسجيل الخروج",
+    "apiKeyTitle": "مفتاح واجهة برمجة التطبيقات",
+    "connecting": "جارٍ بدء خدمة الدردشة",
+    "disconnected": "خدمة الدردشة لا تعمل",
+    "failed": "تعذر بدء خدمة الدردشة",
+    "signIn": "تسجيل الدخول باستخدام ChatGPT",
+    "signInDevice": "تسجيل الدخول برمز الجهاز",
+    "signInApiKey": "استخدام مفتاح API"
+  },
+  "sidebar": {
+    "quickChats": "دردشات سريعة",
+    "signOut": "تسجيل الخروج",
+    "plugins": "المكونات الإضافية",
+    "extensions": "ملحقات",
+    "newTask": "مهمة جديدة",
+    "newTaskWindow": "نافذة مهمة جديدة",
+    "toolbox": "الإضافات · الامتدادات · المهارات",
+    "activity": "نشاط",
+    "background": "الخلفية",
+    "newChat": "دردشة جديدة",
+    "chats": "الدردشات",
+    "untitled": "دردشة جديدة",
+    "delete": "حذف",
+    "rename": "إعادة تسمية",
+    "search": "البحث في الدردشات…",
+    "stop": "إيقاف",
+    "settings": "الإعدادات",
+    "pin": "تثبيت الشريط الجانبي",
+    "unpin": "طي الشريط الجانبي",
+    "toggleRight": "تبديل الشريط الجانبي الأيمن",
+    "showRight": "إظهار الشريط الجانبي الأيمن",
+    "hideRight": "إخفاء الشريط الجانبي الأيمن",
+    "backToMain": "العودة إلى الشاشة الرئيسية",
+    "loadMore": "تحميل المزيد",
+    "deleteTitle": "حذف هذه الدردشة؟",
+    "deleteDescription": "ستُحذف هذه الدردشة نهائيًا. لا يمكن التراجع عن هذا الإجراء.",
+    "noResults": "لم يتم العثور على دردشات"
+  },
+  "welcome": {
+    "chooseFolder": "اختر المجلد",
+    "title": "ماذا تريد أن تنشئ؟",
+    "description": "اختر مجلد مشروع لبدء دردشة."
+  },
+  "chat": {
+    "project": {
+      "chatCount_one": "{{count}} محادثة",
+      "chatCount_other": "{{count}} محادثات"
+    },
+    "draft": {
+      "selectProject": "حدد المشروع",
+      "newProject": "مشروع جديد"
+    },
+    "working": "جارٍ العمل",
+    "worked": "تم",
+    "workedFor": "تمت المعالجة لمدة {{duration}}",
+    "thinking": "جارٍ التفكير",
+    "thought": "اكتمل التفكير",
+    "thoughtFor": "قام بالتفكير لمدة {{duration}}",
+    "interrupted": "تم الإيقاف",
+    "contextCompacted": "تم ضغط السياق",
+    "commands": "الأوامر",
+    "input": {
+      "image": "صورة",
+      "removeAttachment": "إزالة المرفق",
+      "imageTooLargeTitle": "مرفقات الصور كبيرة جدًا",
+      "imageTooLargeDesc": "يجب ألا يتجاوز الحجم الإجمالي للصورة{{mb}}ميغابايت. قم بإزالة بعض الصور وحاول مرة أخرى.",
+      "unsupportedAttachmentTitle": "يتم دعم مرفقات الصور فقط",
+      "unsupportedAttachmentDesc": "لا يمكن إرسال الملفات غير الصورية إلى النموذج وتم تجاهلها"
+    },
+    "model": {
+      "model": "النموذج",
+      "switchModel": "نموذج التبديل",
+      "switchPermissionMode": "تبديل وضع الإذن"
+    },
+    "tokens": {
+      "openDetails": "استخدام الرمز المميّز",
+      "input": "المدخلات",
+      "output": "المخرجات",
+      "cachedRead": "قراءة مخبأة",
+      "cachedWrite": "الكتابة المخزنة مؤقتا",
+      "cacheHitRate": "ضرب ذاكرة التخزين المؤقت",
+      "total": "المجموع",
+      "notAvailable": "لا يوجد",
+      "context": "نافذة السياق",
+      "contextSummary": "{{used}} / {{limit}}الرموز المميزة ·{{percent}}%"
+    },
+    "tool": {
+      "running": "جري",
+      "ran": "تم التشغيل",
+      "ranCommand": "تم تشغيل أمر",
+      "searching": "جارٍ البحث",
+      "searched": "تم البحث",
+      "searchingWeb": "جارٍ البحث في الويب",
+      "searchedWeb": "تم البحث في الويب",
+      "forDetail": "عن {{detail}}",
+      "read": "قراءة",
+      "readFiles": "تمت قراءة الملفات",
+      "editing": "جارٍ تعديل",
+      "edited": "تم التحرير",
+      "editingFiles": "جارٍ تعديل الملفات",
+      "editedFiles": "تم تعديل الملفات",
+      "subagentFinished": "أكمل {{name}} المهمة",
+      "exitCode": "إنهاء الكود {{code}}",
+      "stopped": "تم الإيقاف",
+      "failed": "فشل",
+      "output": "الإخراج",
+      "input": "مدخل",
+      "audioOutput": "مخرج صوتي",
+      "summary": {
+        "read": {
+          "leading_other": "يقرأ{{count}}ملفات"
+        },
+        "edit": {
+          "leading_one": "تم تعديل {{count}} ملف",
+          "leading_other": "تم تحريره{{count}}ملفات"
+        },
+        "execute": {
+          "leading_other": "ركض{{count}}الأوامر"
+        }
+      }
+    },
+    "files": {
+      "editedCount_one": "تم تعديل {{count}} ملف",
+      "editedCount_other": "تم تحريره{{count}}ملفات",
+      "viewChanges": "عرض التغييرات",
+      "hideChanges": "إخفاء التغييرات",
+      "changedLines": "الأسطر المتغيرة"
+    },
+    "plan": {
+      "title": "الخطة"
+    },
+    "steerPlaceholder": "إضافة توجيه إلى الجولة الحالية",
+    "permissionModes": {
+      "readOnly": {
+        "name": "للقراءة فقط",
+        "description": "قراءة ملفات مساحة العمل؛ يتطلب التعديل أو الوصول إلى الإنترنت موافقة"
+      },
+      "workspaceAccess": {
+        "name": "طلب الموافقة",
+        "description": "قراءة ملفات مساحة العمل وتعديلها وتشغيل الأوامر؛ يتطلب الوصول إلى الإنترنت أو التعديل خارج مساحة العمل موافقة"
+      },
+      "agent": {
+        "name": "الموافقة نيابةً عني",
+        "description": "السؤال فقط عن الإجراءات المكتشفة بوصفها محتملة الخطورة"
+      },
+      "fullAccess": {
+        "name": "وصول كامل",
+        "description": "استخدم بحذر: يستطيع Codex تعديل الملفات خارج مساحة العمل هذه والوصول إلى الإنترنت دون موافقة"
+      },
+      "heading": "كيف تتم الموافقة على إجراءات ALWith U⁺؟"
+    },
+    "turnProgress": {
+      "quietFor": "· no output for {{seconds}}s",
+      "autoNudged": "· nudged {{count}}×"
+    },
+    "retryAlertTitle": "“{{model}}” has been retried {{count}} times with no response; the system is still retrying in the background.",
+    "retryAlertJump": "Open conversation",
+    "retryAlertDescription": "Open the conversation to check progress, or switch to another model.",
+    "selectionComment": "Comment"
+  },
+  "composer": {
+    "mode": "الأذونات",
+    "model": "النموذج",
+    "effort": "الاستدلال",
+    "collaboration": "التعاون",
+    "fastMode": "الوضع السريع",
+    "hint": "Enter للإرسال · Shift+Enter لسطر جديد"
+  },
+  "approval": {
+    "answerOther": "آخر",
+    "needed": "يلزم إدخالك"
+  },
+  "zoom": {
+    "reset": "إعادة ضبط"
+  },
+  "settings": {
+    "general": "عام",
+    "versionLabel": "الإصدار",
+    "engine": "المحرك",
+    "title": "الإعدادات",
+    "appearance": "المظهر",
+    "theme": "المظهر",
+    "themeLight": "ضوء",
+    "themeDark": "داكن",
+    "themeSystem": "النظام",
+    "navigationSoundMode": "لحن التنقل",
+    "navigationSoundModes": {
+      "none": "لا أحد",
+      "scale": "السلم الموسيقي",
+      "auto": "آلي"
+    },
+    "navigationInstrument": "الطابع الصوتي",
+    "navigationInstrumentGroups": {
+      "piano": "بيانو",
+      "chromaticPercussion": "إيقاع لحني",
+      "organ": "أورغن",
+      "guitar": "غيتار",
+      "bass": "باس",
+      "strings": "وتريات",
+      "ensemble": "مجموعة",
+      "brass": "نحاسيات",
+      "reed": "آلات القصب",
+      "pipe": "آلات النفخ",
+      "synthLead": "صوت رئيسي مركب",
+      "synthPad": "وسادة مركبة",
+      "synthEffects": "مؤثرات مركبة",
+      "ethnic": "آلات عالمية",
+      "percussive": "إيقاع",
+      "soundEffects": "مؤثرات صوتية"
+    },
+    "language": "اللغة",
+    "about": "عن",
+    "editor": "محرر",
+    "drive": "القرص",
+    "extensions": "إضافات التطبيق",
+    "account": "الحساب",
+    "provider": "مزود النماذج",
+    "externalEditor": "فتح المشاريع باستخدام",
+    "licensesTitle": "التراخيص",
+    "version": "الإصدار {{version}}",
+    "threeFingerSwipe": "السحب الأفقي بثلاثة أصابع",
+    "threeFingerSwipeGuidance": {
+      "mac": "انتقل بين الصفحات بثلاثة أصابع. قد تقاطع إيماءات Mission Control أو App Exposé في macOS السحب؛ اضبطها في إعدادات النظام.",
+      "windows": "انتقل بين الصفحات بثلاثة أصابع على لوحة لمس دقيقة. قد تعمل إيماءات النظام أيضًا؛ اختر «لا شيء» للسحب بثلاثة أصابع في إعدادات Windows > Bluetooth والأجهزة > لوحة اللمس.",
+      "unsupported": "غير مدعوم على Linux. استخدم أزرار التنقل أو اسحب بزر الفأرة الأوسط."
+    },
+    "trackpad": "لوحة التتبع",
+    "trackpadEnabled": "تمكين إيماءات لوحة التتبع",
+    "threeFingerSwipeDesc": "قم بتحريك اللوحة القماشية بتمريرة أفقية بثلاثة أصابع",
+    "providerReliability": "Connection reliability",
+    "autoRetry": "Retry interrupted connections",
+    "autoRetryDesc": "When a provider connection times out or drops, the same request is sent again instead of ending the turn.",
+    "autoNudge": "Nudge a silent turn",
+    "autoNudgeDesc": "When a model has produced nothing for 90 seconds, one “continue” is sent automatically — at most twice per turn."
+  },
+  "usage": {
+    "title": "حدود استخدام الخطة",
+    "usage": "الاستخدام",
+    "used": "{{percent}}٪ مستخدم",
+    "resetsAt": "يعيد{{time}}",
+    "notSignedIn": "لم يتم تسجيل الدخول",
+    "accountUnavailable": "تعذّر قراءة حالة الحساب",
+    "apiKey": "مفتاح واجهة برمجة التطبيقات",
+    "plan": {
+      "free": "حر",
+      "team": "الفريق"
+    }
+  },
+  "provider": {
+    "label": "مزود",
+    "apiKey": "مفتاح واجهة برمجة التطبيقات",
+    "baseUrl": "عنوان URL الأساسي لواجهة برمجة التطبيقات",
+    "testButton": "اتصال الاختبار",
+    "customButton": "مخصص",
+    "region": "منطقة",
+    "regions": {
+      "intl": "دولي",
+      "cn": "الصين"
+    },
+    "saveButton": "يحفظ",
+    "remove": "يزيل",
+    "companyDisplayName": "Display name"
+  },
+  "updater": {
+    "upToDate": "محدّث",
+    "relaunchConfirmTitle": "هل تريد إعادة التشغيل للتحديث؟",
+    "relaunchConfirmDesc": "سيتم إغلاق التطبيق وإعادة تشغيله لتطبيق التحديث.",
+    "relaunchNow": "أعد التشغيل الآن",
+    "relaunchLater": "التحديث لاحقًا",
+    "install": "أعد التشغيل للتحديث"
+  },
+  "plugins": {
+    "title": "المكونات الإضافية",
+    "search": "البحث عن plugins",
+    "sections": {
+      "installed": "تم التثبيت",
+      "showLess": "عرض أقل"
+    },
+    "loadError": {
+      "retry": "أعد المحاولة"
+    },
+    "card": {
+      "install": "ثَبَّتَ",
+      "uninstall": "إلغاء التثبيت",
+      "installTooltip": "تثبيت البرنامج المساعد"
+    },
+    "installModal": {
+      "about": "عن",
+      "includesSkills": "مهارات",
+      "includesApps": "تطبيقات",
+      "includesMcpServers": "خوادم MCP",
+      "connected": "متصل"
+    },
+    "detail": {
+      "root": "الإضافات",
+      "install": "تثبيت البرنامج المساعد",
+      "uninstall": "إلغاء التثبيت",
+      "loading": "تحميل",
+      "skills": "مهارات",
+      "apps": "تطبيقات",
+      "mcpServers": "خوادم MCP",
+      "developer": "المطور",
+      "category": "فئة",
+      "version": "إصدار",
+      "website": "موقع إلكتروني",
+      "privacyPolicy": "سياسة الخصوصية"
+    },
+    "manageTabs": {
+      "plugins": "الإضافات",
+      "skills": "مهارات",
+      "marketplace": "السوق"
+    },
+    "headings": {
+      "plugins": "الإضافات",
+      "skills": "مهارات",
+      "marketplace": "السوق"
+    },
+    "skills": {
+      "scope": {
+        "user": "مستخدم",
+        "repo": "المشروع",
+        "system": "نظام"
+      },
+      "installed": "تم التثبيت",
+      "refresh": "تحديث",
+      "open": "يفتح",
+      "revealInFinder": "كشف في الباحث",
+      "details": "تفاصيل"
+    },
+    "marketplace": {
+      "loadErrorRetry": "أعد المحاولة",
+      "partialRetry": "أعد المحاولة",
+      "removeConfirm": "يزيل",
+      "removeCancel": "يلغي",
+      "sourceLabel": "مصدر",
+      "addCancel": "يلغي"
+    },
+    "previousPage": "سابق",
+    "nextPage": "التالي"
+  },
+  "shortcuts": {
+    "title": "مفاتيح الاختصار",
+    "groups": {
+      "general": "عام",
+      "chat": "محادثة"
+    },
+    "items": {
+      "newChat": "محادثة جديدة",
+      "commandPalette": "لوحة الأوامر",
+      "openSettings": "افتح الإعدادات",
+      "openHotkeys": "مفاتيح الاختصار",
+      "zoomIn": "تكبير",
+      "zoomOut": "تصغير",
+      "actualSize": "الحجم الفعلي",
+      "sendMessage": "أرسل رسالة"
+    }
+  },
+  "palette": {
+    "hotkeys": "مفاتيح الاختصار",
+    "placeholder": "البحث في المحادثات",
+    "actions": "الإجراءات",
+    "chats": "الدردشات",
+    "newChat": "دردشة جديدة",
+    "settings": "فتح الإعدادات"
+  },
+  "time": {
+    "today": "اليوم",
+    "yesterday": "أمس"
+  },
+  "story": {
+    "open": "يفتح",
+    "stop": "قف",
+    "send": "يرسل",
+    "current": "حاضِر"
+  },
+  "chatWindow": {
+    "shortcutOff": "عن",
+    "returnToMain": "العودة إلى النافذة الرئيسية",
+    "open": "فتح نافذة الدردشة",
+    "shortcut": "اختصار نافذة الدردشة",
+    "shortcutSave": "حفظ الاختصار"
+  },
+  "extensions": {
+    "skills": {
+      "enabled": "مفعّل"
+    },
+    "details": {
+      "version": "إصدار"
+    },
+    "search": "ملحقات البحث",
+    "install": "التثبيت من المجلد",
+    "uninstall": "إلغاء التثبيت",
+    "status": {
+      "active": "جري",
+      "deactivating": "وقف",
+      "failed": "فشل"
+    },
+    "reload": "إعادة تحميل"
+  },
+  "workspace": {
+    "closePreview": "إغلاق المعاينة",
+    "zoomIn": "تكبير",
+    "zoomOut": "تصغير",
+    "resetZoom": "إعادة ضبط التكبير",
+    "page": "صفحة",
+    "closeOthers": "أغلق الآخرين",
+    "closeRight": "قريب من اليمين",
+    "closeSaved": "تم الحفظ",
+    "closeAll": "إغلاق الكل",
+    "retry": "أعد المحاولة",
+    "iconTheme": "موضوع أيقونة الملف",
+    "explorer": "إكسبلورر",
+    "search": "بحث في الملفات",
+    "collapse": "طي الكل",
+    "copyPath": "نسخ المسار",
+    "copyRelativePath": "نسخ المسار النسبي",
+    "reveal": "تكشف في مدير الملفات",
+    "open": "يفتح",
+    "enterViewMode": "تعظيم",
+    "exitViewMode": "استعادة",
+    "files": "ملفات",
+    "loading": "تحميل…",
+    "refresh": "تحديث",
+    "newFile": "ملف جديد",
+    "newFolder": "مجلد جديد",
+    "rename": "إعادة تسمية",
+    "remove": "يمسح",
+    "copy": "ينسخ",
+    "cut": "يقطع",
+    "paste": "لصق",
+    "hidden": "إظهار الملفات المخفية",
+    "save": "يحفظ",
+    "saveAs": "حفظ باسم",
+    "saving": "توفير…",
+    "close": "إغلاق",
+    "edit": "تعديل",
+    "preview": "معاينة",
+    "reload": "إعادة تحميل",
+    "cancel": "يلغي",
+    "confirm": "تأكيد",
+    "discard": "تجاهل",
+    "source": "مصدر",
+    "viewMode": "وضع العرض",
+    "move": "نقل",
+    "newTab": "علامة تبويب جديدة",
+    "emptyNewTab": "علامة تبويب جديدة",
+    "more": "المزيد من الإجراءات"
+  },
+  "app": {
+    "name": "ALWith U⁺"
+  },
+  "notify": {
+    "needsInput": "يلزم إدخالك",
+    "finished": "اكتملت المهمة"
+  },
+  "canvas": {
+    "navigation": "التنقل بين الصفحات",
+    "page": "الصفحة {{number}}"
+  },
+  "computer": {
+    "connection": "الاتصال",
+    "reconnect": "إعادة الاتصال",
+    "verifying": "جارٍ التحقق…",
+    "reconnectHint": "توقف إعادة الاتصال الإجراءات وتتحقق من التقاط الشاشة وإمكانية الوصول. لا تُكرر الإجراءات. أعد إرسال رسالتك بعد الاتصال.",
+    "diagnostics": "التشخيص (جلسة التطبيق الحالية)",
+    "phases": {
+      "disabled": "متوقف",
+      "verifying": "جارٍ التحقق من الوصول",
+      "ready": "جاهز",
+      "stopping": "جارٍ الإيقاف",
+      "failed": "يتطلب الاستعادة"
+    }
+  },
+  "voice": {
+    "realtimeStart": "بدء مكالمة صوتية مع Codex",
+    "realtimeStop": "إنهاء المكالمة الصوتية",
+    "realtimeCancel": "إلغاء الاتصال الصوتي"
+  },
+  "usageReport": {
+    "resetCardTitle": "إعادة ضبط الحصة",
+    "resetCardDesc": "متى تُعاد ضبط نوافذ استخدام الخطة.",
+    "resetCardEmpty": "لا يوجد وقت إعادة ضبط بعد",
+    "resetCardExpiresAt": "إعادة الضبط في {{time}}",
+    "resetCardRemaining": "المتبقي {{time}}",
+    "resetCardReset": "حان وقت إعادة الضبط",
+    "resetCardUse": "استخدام"
+  },
+  "providerUsage": {
+    "title": "Quota",
+    "refresh": "Refresh",
+    "remaining": "Remaining",
+    "limit": "Limit {{value}}",
+    "unlimited": "unlimited",
+    "resetAt": "Resets {{time}}",
+    "expiresAt": "Valid until {{time}}",
+    "plan": "Plan {{name}}",
+    "updatedAt": "Updated {{time}}",
+    "consoleOnly": "This provider's plan usage is only visible in its own console.",
+    "openConsole": "Open console",
+    "unsupported": "This provider publishes no usage endpoint.",
+    "unsupportedDisabled": "This provider is switched off, so no quota was read.",
+    "unsupportedNoBaseUrl": "This provider has no API base URL, so there is nowhere to ask.",
+    "unauthorized": "The key is invalid or has expired.",
+    "unreachable": "Usage is unavailable right now.",
+    "stale": "cached",
+    "freeAllowance": "Free allowance today",
+    "freeLocalCalls": "Calls today on this Mac",
+    "freeRemainingUnknown": "limit {{limit}} (remaining unknown)",
+    "freeBlocked": "Today's free calls are used up",
+    "freeResetVendor": "resets in {{time}}",
+    "freeResetUtcDay": "resets in {{time}} (daily at 00:00 UTC)",
+    "freeResetUtcDayRule": "resets daily at 00:00 UTC",
+    "resetNow": "Reset time reached"
+  },
+  "error": {
+    "accountCleanupFailed": "فشل تنظيف موفّر ALwith السابق ({{code}}). أعد المحاولة بعد قليل.",
+    "accountModelRequired": "لم يعد نموذج الحساب لهذه المحادثة متاحًا. اختر نموذجًا من محدّد النماذج أدناه، ثم أرسل مرة أخرى.",
+    "enterpriseModelNotReady": "The enterprise model is not ready yet. Sign in to your enterprise account in Settings → Account, then try again.",
+    "accountChanged": "تغيّر حساب ALwith أثناء التنفيذ. أعد المحاولة.",
+    "accountModelConfigFailed": "فشل تحميل إعدادات نماذج ALwith. أعد المحاولة أو سجّل الدخول مجددًا.",
+    "accountCleanupPending": "لم يكتمل تنظيف حساب ALwith السابق بعد. أعد المحاولة بعد قليل.",
+    "enterpriseLogoutFailed": "فشل تسجيل الخروج على الخادم، لكن تم إلغاء وصول هذا الجهاز."
+  }
+}

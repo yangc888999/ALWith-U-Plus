@@ -1,0 +1,45 @@
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react"
+import { toast } from "sonner"
+import { afterEach, expect, test, vi } from "vitest"
+
+import { initI18n } from "@/lib/i18n"
+
+import { GuideButton } from "../guide-button"
+import { openGuideWindow } from "../guide-window"
+
+vi.mock("../guide-window", () => ({ openGuideWindow: vi.fn() }))
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.mocked(openGuideWindow).mockReset()
+})
+
+test("help opens an ordered menu and keyboard shortcuts open the existing reference", async () => {
+  await initI18n("zh-CN")
+  const view = render(<GuideButton />)
+  await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "帮助" }))))
+  // The popup portals outside the sidebar, so it must carry the sidebar text scale itself.
+  expect(view.getByRole("menu")).toHaveAttribute("data-sidebar-popover", "")
+  expect(view.getAllByRole("menuitem")).toEqual(
+    ["键盘快捷键", "用户指南"].map((name) => view.getByRole("menuitem", { name }))
+  )
+  expect(openGuideWindow).not.toHaveBeenCalled()
+  await act(() => Promise.try(() => fireEvent.click(view.getByRole("menuitem", { name: "键盘快捷键" }))))
+  expect(view.getByRole("dialog", { name: "键盘快捷键" })).toBeVisible()
+  expect(view.getByText("新聊天")).toBeVisible()
+  expect(openGuideWindow).not.toHaveBeenCalled()
+})
+
+test("the user guide menu action opens the guide and reports failures", async () => {
+  await initI18n("en")
+  const open = vi.mocked(openGuideWindow).mockResolvedValueOnce()
+  const report = vi.spyOn(toast, "error").mockImplementation(() => "toast")
+  const view = render(<GuideButton />)
+  await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Help" }))))
+  await act(() => Promise.try(() => fireEvent.click(view.getByRole("menuitem", { name: "User guide" }))))
+  await waitFor(() => expect(open).toHaveBeenCalledOnce())
+  open.mockRejectedValueOnce(new Error("Cannot open guide"))
+  await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Help" }))))
+  await act(() => Promise.try(() => fireEvent.click(view.getByRole("menuitem", { name: "User guide" }))))
+  await waitFor(() => expect(report).toHaveBeenCalledWith(expect.stringContaining("Cannot open guide")))
+})

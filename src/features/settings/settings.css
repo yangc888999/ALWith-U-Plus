@@ -1,0 +1,961 @@
+.settings-window [class~="group/navigation-row"] {
+  column-gap: 0.5rem;
+}
+
+/* Sidebar: a whisper of the chosen 主题色 at the top, fading into the normal sidebar surface,
+   so the panel feels tied to the accent without competing with the cards. */
+.settings-sidebar {
+  background-image: none;
+  background-color: var(--sidebar);
+}
+
+/* Sidebar groups: a quiet label per question, so thirteen pages read as four. A taller row and a
+   little more group spacing take the cramped edge off the panel. */
+.settings-nav-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-nav-group + .settings-nav-group {
+  margin-top: 1rem;
+}
+
+.settings-nav-label {
+  padding: 0.5rem 0.5rem 0.375rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: color-mix(in oklab, var(--muted-foreground) 88%, transparent);
+  user-select: none;
+}
+
+.settings-content {
+  --settings-control-width: min(18rem, 60%);
+  /* The accent variables (--settings-accent / --settings-accent-ink / --settings-accent-soft)
+     are defined globally on :root and :root[data-accent] (see accent-tokens.css), so they
+     cascade into this page and everywhere else. The picker in 外观 sets data-accent on the
+     document root, so the same choice re-themes the whole app. */
+  --text-xs: calc(var(--settings-font-size, 14px) * 0.8571429);
+  --text-xs--line-height: calc(var(--settings-font-size, 14px) * 1.1428571);
+  --text-sm: var(--settings-font-size, 14px);
+  --text-sm--line-height: calc(var(--settings-font-size, 14px) * 1.4285714);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  font-size: var(--settings-font-size, 14px);
+  line-height: 1.5;
+}
+
+/* ---------- page header ---------- */
+.settings-page-header {
+  display: flex;
+  /* Centre the icon chip against the (title + desc) text block. The chip is a fixed square
+     (~two-line text height) so it never gets stretched into a tall rectangle. */
+  align-items: center;
+  gap: 0.75rem;
+  padding-bottom: 0.75rem;
+}
+
+.settings-icon-chip {
+  display: grid;
+  place-items: center;
+  width: 2.875rem;
+  height: 2.875rem;
+  flex-shrink: 0;
+  border-radius: 0.75rem;
+  background: var(--settings-accent-soft);
+  color: var(--settings-accent-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--settings-accent) 22%, transparent);
+}
+
+.settings-icon-chip svg {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+.settings-page-title {
+  font-size: calc(var(--settings-font-size, 14px) * 1.2142857);
+  font-weight: 600;
+  line-height: calc(var(--settings-font-size, 14px) * 1.7142857);
+  letter-spacing: -0.01em;
+}
+
+.settings-page-desc {
+  margin-top: 0.125rem;
+  max-width: 46rem;
+  font-size: calc(var(--settings-font-size, 14px) * 0.9285714);
+  line-height: calc(var(--settings-font-size, 14px) * 1.4285714);
+  color: var(--muted-foreground);
+}
+
+/* Cards and their rows stack with a single rhythm; sections only choose the order. */
+.settings-page-body {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  /* One vertical rhythm for every settings page. Pages that group several cards themselves
+     (model, provider, group chat) use the same 1rem, so no pair of cards reads as one box. */
+  gap: 1rem;
+}
+
+/* ---------- cards ---------- */
+/* WorkBuddy-style restraint: the card carries one outer border; its head is a plain label with
+   no gradient, no rule — rows are separated by spacing alone, not lines. */
+.settings-card {
+  overflow: hidden;
+  border: 1px solid color-mix(in oklab, var(--border) 90%, transparent);
+  border-radius: 0.875rem;
+  background: var(--card);
+  box-shadow:
+    0 1px 2px color-mix(in oklab, var(--foreground) 4%, transparent),
+    0 6px 16px -12px color-mix(in oklab, var(--foreground) 20%, transparent);
+}
+/* Nested groups use separation, not another heavy card frame. */
+.settings-card .settings-card {
+  border-color: color-mix(in oklab, var(--border) 58%, transparent);
+  background: color-mix(in srgb, var(--card) 72%, transparent);
+  box-shadow: none;
+}
+
+.settings-card-head {
+  display: flex;
+  /* Wrap the action onto its own line when the card is narrow. Without wrapping, a long
+     description was squeezed into a sliver beside two or three buttons and read as a pile of
+     single words ("收缩设置页就堆在一起"). */
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.625rem 0.875rem;
+}
+
+/* 应用扩展页原先只有 5.5% 的 accent 渐变，加上大面积 bg-muted 图标块，整页读起来是灰的。
+   只在这一页加强卡片头的主题色与左侧标识，不改动其它设置页的既有观感。 */
+.extensions-section .settings-card-head {
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--settings-accent) 14%, var(--card)),
+    color-mix(in oklab, var(--settings-accent) 5%, var(--card))
+  );
+  box-shadow: inset 3px 0 0 color-mix(in oklab, var(--settings-accent) 65%, transparent);
+  /* Keep the account/status block visually separate from the fact grid that follows. */
+  align-items: center;
+  padding-bottom: 0.875rem;
+}
+.extensions-section .settings-card-title {
+  color: var(--settings-accent-ink);
+}
+.extensions-section .settings-card-desc {
+  /* Card descriptions are metadata, not body copy. Match the 11px labels used inside the card. */
+  font-size: calc(var(--settings-font-size, 14px) * 0.7857143);
+  line-height: calc(var(--settings-font-size, 14px) * 1.1428571);
+}
+
+/* The title block claims a real minimum width instead of shrinking to a sliver: below ~24rem the
+   action drops to its own line and the description keeps a readable measure. Without the
+   flex-basis the block collapsed first and the wording stacked one short word per line. */
+.settings-card-head > :first-child {
+  flex: 1 1 15rem;
+  min-width: 0;
+}
+
+/* A wrapped action stays on the trailing edge instead of jumping to the start of its own line. */
+.settings-card-head > :last-child {
+  margin-inline-start: auto;
+}
+
+.settings-card-icon {
+  display: grid;
+  place-items: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 0.375rem;
+  color: var(--settings-accent-ink);
+}
+
+.settings-card-title {
+  font-size: calc(var(--settings-font-size, 14px) * 0.9285714);
+  font-weight: 600;
+  line-height: calc(var(--settings-font-size, 14px) * 1.4285714);
+}
+
+.settings-card-desc {
+  margin-top: 0.0625rem;
+  font-size: calc(var(--settings-font-size, 14px) * 0.8571429);
+  line-height: calc(var(--settings-font-size, 14px) * 1.2857143);
+  color: var(--muted-foreground);
+}
+
+.settings-card-body {
+  padding-inline: 0.875rem;
+}
+
+/* Rows carry their own vertical inset; a hand-built block (a table header, a grid of provider
+   chips, a legend) does not, and used to sit flush against the header rule. Give every block the
+   same breathing room so cards read alike. */
+.settings-card-body > :first-child:not(.settings-row):not(.settings-group):not(.settings-note):not(.settings-details) {
+  margin-block-start: 0.75rem;
+}
+
+/* The closing block gets the same inset as the opening one. Without this a nested card, table or
+   paragraph ended flush against the card's bottom edge — the "大模块套小模块框，底部都合在一起"
+   report. Rows, groups, notes and details already carry their own bottom padding. */
+.settings-card-body > :last-child:not(.settings-row):not(.settings-group):not(.settings-note):not(.settings-details) {
+  margin-block-end: 0.75rem;
+}
+
+/* Appearance is one compact choice surface followed by ordinary display rows. The previous
+   full-width 4:3 previews made three settings look like a landing-page gallery and pushed the
+   actual controls far below them. */
+.appearance-choice-panel {
+  padding: 0.875rem;
+  border: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
+  border-radius: 0.75rem;
+  background: color-mix(in oklab, var(--muted) 34%, var(--card));
+}
+.appearance-choice-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(16rem, 0.85fr);
+  gap: 1rem;
+}
+.appearance-choice-group {
+  min-width: 0;
+}
+.appearance-choice-heading {
+  margin-bottom: 0.5rem;
+  color: var(--foreground);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1rem;
+}
+.appearance-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.appearance-theme-option {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.375rem;
+  padding: 0.375rem;
+  border: 1px solid transparent;
+  border-radius: 0.625rem;
+  background: transparent;
+  color: color-mix(in oklab, var(--foreground) 78%, transparent);
+  cursor: pointer;
+  text-align: center;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+.appearance-theme-option:hover {
+  border-color: color-mix(in oklab, var(--border) 80%, transparent);
+  background: color-mix(in oklab, var(--card) 65%, transparent);
+  color: var(--foreground);
+}
+.appearance-theme-option.is-active {
+  border-color: color-mix(in oklab, var(--settings-accent) 52%, var(--border));
+  background: color-mix(in oklab, var(--settings-accent) 7%, var(--card));
+  color: var(--foreground);
+}
+.appearance-theme-preview {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 6.25rem;
+  overflow: hidden;
+  border: 1px solid color-mix(in oklab, var(--border) 78%, transparent);
+  border-radius: 0.5rem;
+  background: #f4f4f0;
+}
+.appearance-theme-split {
+  display: grid;
+  height: 100%;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  background: color-mix(in oklab, var(--border) 72%, transparent);
+}
+.appearance-mini-window {
+  display: grid;
+  height: 100%;
+  min-width: 0;
+  grid-template-columns: 24% minmax(0, 1fr);
+  --preview-bg: #f4f4f0;
+  --preview-chrome: #e9e9e4;
+  --preview-surface: #ffffff;
+  --preview-line: rgb(30 32 36 / 0.12);
+  background: var(--preview-bg);
+}
+.appearance-mini-window[data-tone="dark"] {
+  --preview-bg: #222322;
+  --preview-chrome: #2b2c2b;
+  --preview-surface: #303130;
+  --preview-line: rgb(255 255 255 / 0.14);
+}
+.appearance-mini-rail {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.4rem 0.3rem;
+  background: var(--preview-chrome);
+}
+.appearance-mini-mark,
+.appearance-mini-nav,
+.appearance-mini-topbar,
+.appearance-mini-heading,
+.appearance-mini-card span {
+  display: block;
+  border-radius: 999px;
+  background: var(--preview-line);
+}
+.appearance-mini-mark {
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-bottom: 0.25rem;
+  border-radius: 0.2rem;
+  background: color-mix(in oklab, var(--settings-accent) 68%, var(--preview-chrome));
+}
+.appearance-mini-nav {
+  width: 100%;
+  height: 0.25rem;
+}
+.appearance-mini-nav.is-active {
+  background: color-mix(in oklab, var(--settings-accent) 42%, var(--preview-line));
+}
+.appearance-mini-nav.is-short {
+  width: 68%;
+}
+.appearance-mini-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.4rem;
+  background: var(--preview-bg);
+}
+.appearance-mini-topbar {
+  width: 44%;
+  height: 0.28rem;
+}
+.appearance-mini-heading {
+  width: 62%;
+  height: 0.38rem;
+  background: color-mix(in oklab, var(--preview-line) 72%, var(--preview-bg));
+}
+.appearance-mini-card {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  align-content: start;
+  gap: 0.28rem;
+  padding: 0.38rem;
+  border: 1px solid var(--preview-line);
+  border-radius: 0.35rem;
+  background: var(--preview-surface);
+}
+.appearance-mini-card span {
+  width: 88%;
+  height: 0.25rem;
+}
+.appearance-mini-card span:last-child {
+  width: 62%;
+}
+.appearance-theme-label {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1rem;
+}
+.appearance-theme-label svg {
+  flex: none;
+  color: var(--settings-accent);
+}
+.appearance-accent-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.375rem;
+}
+.appearance-accent-option {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  padding: 0.35rem 0.2rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: color-mix(in oklab, var(--foreground) 78%, transparent);
+  cursor: pointer;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1rem;
+  text-align: center;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+.appearance-accent-option:hover {
+  border-color: color-mix(in oklab, var(--border) 80%, transparent);
+  background: color-mix(in oklab, var(--card) 65%, transparent);
+  color: var(--foreground);
+}
+.appearance-accent-option.is-active {
+  border-color: color-mix(in oklab, var(--settings-accent) 44%, var(--border));
+  background: color-mix(in oklab, var(--settings-accent) 7%, var(--card));
+  color: var(--foreground);
+}
+.appearance-accent-swatch {
+  display: grid;
+  width: 1.4rem;
+  height: 1.4rem;
+  flex: none;
+  place-items: center;
+  border-radius: 999px;
+  box-shadow:
+    inset 0 0 0 1px rgb(0 0 0 / 0.12),
+    0 1px 2px rgb(0 0 0 / 0.12);
+}
+.appearance-choice-note {
+  margin-top: 0.75rem;
+  padding-top: 0.625rem;
+  border-top: 1px solid color-mix(in oklab, var(--border) 68%, transparent);
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+  line-height: 1.125rem;
+}
+.appearance-display-rows {
+  margin-top: 0.25rem;
+  border-top: 1px solid color-mix(in oklab, var(--border) 58%, transparent);
+}
+.appearance-display-rows > .settings-row:first-child {
+  padding-block-start: 0.875rem;
+}
+
+@container settings-card (max-width: 48rem) {
+  .appearance-choice-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Inside a card the control column can be narrower than a full-width form row, which leaves the
+   label and its description enough room to stay on one line. */
+.settings-card .settings-row-aligned {
+  --settings-control-width: min(16rem, 52%);
+}
+
+/* Pages that still hand back a bare SettingGroup (provider list, mobile, extensions) get the
+   same card shell, so every section reads as a stack of cards instead of a form dump. */
+.settings-page-body > .settings-group {
+  overflow: hidden;
+  border: 1px solid color-mix(in oklab, var(--border) 90%, transparent);
+  border-radius: 0.875rem;
+  background: var(--card);
+  padding-inline: 0.875rem;
+  box-shadow:
+    0 1px 2px color-mix(in oklab, var(--foreground) 4%, transparent),
+    0 6px 16px -12px color-mix(in oklab, var(--foreground) 20%, transparent);
+}
+
+.settings-page-body > .settings-group > .settings-row:last-child {
+  border-bottom: 0;
+}
+
+/* Rows inside a card drop the full-width form rhythm for a compact list rhythm. Without
+   divider lines, the spacing alone separates rows (WorkBuddy-style), so the inset carries
+   the extra half-step the old hairline used to provide. */
+.settings-card-body > .settings-row,
+.settings-card-body > .settings-group > .settings-row {
+  min-height: 0;
+  padding-block: 0.875rem;
+}
+
+.settings-card-body > :where(.settings-row, .settings-group):last-child > .settings-row:last-child,
+.settings-card-body > .settings-row:last-child {
+  padding-block-end: 1rem;
+}
+
+.settings-card-body > .settings-row:has(.settings-row-description),
+.settings-card-body > .settings-group > .settings-row:has(.settings-row-description) {
+  align-items: center;
+}
+
+.settings-note {
+  padding-block: 0.625rem 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  color: var(--muted-foreground);
+}
+
+.settings-details {
+  padding-block: 0.625rem 0.75rem;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+
+.settings-details > summary {
+  display: inline-flex;
+  cursor: pointer;
+  align-items: center;
+  gap: 0.25rem;
+  list-style: none;
+  border-radius: 0.375rem;
+  padding: 0.125rem 0.25rem;
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+.settings-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-details > summary > svg {
+  transition: transform 150ms ease;
+}
+
+.settings-details[open] > summary > svg {
+  transform: rotate(180deg);
+}
+
+.settings-details-body {
+  margin-top: 0.375rem;
+  border-radius: 0.5rem;
+  background: var(--muted);
+  padding: 0.5rem 0.625rem;
+}
+
+/* Desktop settings keep the same control typography below the mobile breakpoint. */
+.settings-content :is(input, textarea, select) {
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.settings-row {
+  display: flex;
+  min-width: 0;
+  min-height: 4.5rem;
+  align-items: center;
+  /* Normal density is the default; compact/descriptive rows opt out below. */
+  justify-content: space-between;
+  gap: 1.5rem;
+  padding-block: 1rem;
+}
+
+.settings-row:has(.settings-row-description) {
+  align-items: start;
+}
+
+.settings-content > .settings-group:first-child > .settings-row:first-child {
+  min-height: 0;
+  align-items: start;
+  padding-block-start: 0.5rem;
+}
+
+.settings-row-aligned {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, var(--settings-control-width));
+}
+
+.settings-row-control {
+  display: flex;
+  min-width: 0;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.settings-row-aligned > .settings-row-control {
+  display: block;
+}
+
+.settings-row-aligned:has(> .settings-row-control > [data-slot="switch"]) {
+  display: flex;
+}
+
+.settings-row-aligned > .settings-row-control:has(> [data-slot="switch"]) {
+  display: flex;
+  width: auto;
+}
+
+/* Paint the progress as an explicit child. A gradient keyed by a custom property was invisible
+   in dark neutral accents once the accent was close to the track; the width is now inline and the
+   fill colour is guaranteed to lift away from the muted rail. */
+:root {
+  --layout-slider-fill: var(--settings-accent);
+  --layout-slider-rail: var(--muted);
+}
+.dark {
+  /* 65% foreground keeps a visible rail even for the elegant-black accent. */
+  --layout-slider-fill: color-mix(in oklab, var(--foreground) 65%, var(--settings-accent));
+  /* Base UI's track paints a transparent background in this settings surface; give the unfilled
+     rail an explicit tonal contrast so it cannot disappear into the card in dark mode. */
+  --layout-slider-rail: color-mix(in oklab, var(--foreground) 16%, transparent);
+}
+.layout-share-track {
+  background: var(--layout-slider-rail) !important;
+}
+.layout-share-fill {
+  background-color: var(--layout-slider-fill);
+}
+
+/* A switch belongs on its title's line. Centring the control against a two-line description put it
+   visually below the label it belongs to (2026-11-17); `align-self` also covers the grid rows that
+   `.settings-row-aligned` and the switch override turn back into flex. */
+.settings-row:has(.settings-row-description) > .settings-row-control {
+  align-self: start;
+}
+
+.settings-row-description {
+  overflow-wrap: anywhere;
+}
+
+/* About page: card rows opt into a compact rhythm instead of the shared 72px form row. */
+.settings-row[data-compact] {
+  min-height: 0;
+  padding-block: 0.75rem;
+  padding-inline: 1rem;
+}
+
+/* Density tiers: compact controls should not inherit the descriptive row's 72px rhythm. */
+.settings-row[data-density="compact"] {
+  min-height: 0;
+  padding-block: 0.625rem;
+}
+.settings-row[data-density="descriptive"] {
+  align-items: flex-start;
+  padding-block: 1.125rem;
+}
+.settings-row[data-density="descriptive"] .settings-row-description {
+  max-width: 48rem;
+}
+
+.settings-row[data-compact]:has(.settings-row-description) {
+  align-items: center;
+}
+
+.settings-row[data-compact] + p {
+  padding-bottom: 0.75rem;
+}
+
+/* Shared modules and extension SDK settings inherit the same host typography and spacing.
+   Keep the built-in page header out of this fallback: it has its own 17px/600 title, and
+   applying the form-row scale to it made the page title read like another field label. */
+.settings-page-body :where(h1, h2, h3, h4) {
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.settings-content .alwith-drive-settings {
+  padding: 0;
+  gap: 0;
+}
+
+.settings-content .alwith-drive-setting,
+.settings-content .alwith-legacy .setting-item {
+  min-height: 4.5rem;
+  gap: 1.5rem;
+  padding-block: 1rem;
+  border-color: var(--border);
+}
+
+.settings-content .alwith-drive-setting:last-child,
+.settings-content .alwith-legacy .setting-item:last-child {
+  border-bottom: 0;
+}
+
+/* Module-provided rows follow the same no-divider rule as host rows: spacing alone separates
+   them, so the Drive page reads like every other settings page instead of a form dump. */
+.settings-content .alwith-drive-setting,
+.settings-content .alwith-drive-row,
+.settings-content .alwith-legacy .setting-item {
+  border-bottom: 0;
+  padding-block: 0.875rem;
+}
+
+.settings-content .alwith-legacy .setting-item-info {
+  min-width: 0;
+}
+
+.settings-content .alwith-legacy .setting-item-description {
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  line-height: 1.6667;
+}
+
+.settings-content .alwith-legacy .setting-item-control {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* The settings shell owns outer spacing, including custom extension status blocks. */
+.settings-content .alwith-legacy.legacy-settings {
+  padding: 0;
+  overflow: visible;
+}
+.settings-content .legacy-settings > :not(.setting-item) {
+  margin-block: 1rem;
+}
+.settings-content .legacy-settings > :first-child {
+  margin-top: 0;
+}
+.settings-content .legacy-settings > :is(h1, h2, h3) {
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.settings-content .alwith-legacy .setting-item {
+  padding-inline: 0;
+  align-items: center;
+}
+.settings-content .alwith-legacy .setting-item-info {
+  flex: 1;
+}
+.settings-content .alwith-legacy .setting-item-control {
+  flex: 0 0 min(18rem, 50%);
+  min-width: 0;
+  gap: 0.5rem;
+}
+.settings-content .alwith-legacy .setting-item-name {
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.settings-content .alwith-legacy .setting-item-control > input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+}
+.extension-select-control {
+  display: block;
+  width: 100%;
+}
+.extension-switch-control {
+  display: inline-flex;
+}
+/* Drop unlayered legacy button rules so shadcn utility layers remain authoritative. */
+.settings-content .alwith-legacy [data-extension-control] button {
+  all: revert-layer;
+}
+
+.settings-content .alwith-legacy .setting-item {
+  display: flex;
+  justify-content: space-between;
+}
+.settings-content .alwith-legacy .setting-item-control {
+  display: flex;
+  align-items: center;
+}
+.settings-content .alwith-legacy .setting-item-description {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.settings-content .alwith-legacy .setting-item-control > input:not([type="checkbox"]) {
+  height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--foreground);
+  outline: none;
+}
+.settings-content .alwith-legacy .setting-item-control > input:not([type="checkbox"]):focus-visible {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent);
+}
+
+/* ---- Responsive settings layout -------------------------------------------------------------- */
+@media (max-width: 860px) {
+  .settings-window .settings-sidebar {
+    width: 13rem;
+  }
+  /* 自适应宽度：一行仍然是「标签 | 控件」两列，被压缩的是控件列本身，而不是把整行竖排。
+     竖排只留给真正的窄窗口（≤680）。这里给标签一个下限，否则控件自带固有宽度时中文会被
+     挤成一列单字（「显 / 示 / 输 / 入 / 建 / 议」）。 */
+  .settings-window .settings-content {
+    --settings-control-width: min(15rem, 44%);
+  }
+  .settings-window .settings-row > :first-child {
+    min-width: 11rem;
+  }
+  .settings-window .settings-row-control {
+    min-width: 0;
+    flex-shrink: 1;
+  }
+  .settings-window .settings-row-control > * {
+    max-width: 100%;
+  }
+  .settings-window .settings-row-aligned {
+    grid-template-columns: minmax(11rem, 1fr) minmax(0, var(--settings-control-width));
+  }
+}
+
+@media (max-width: 680px) {
+  .settings-window .settings-sidebar {
+    width: 10rem;
+  }
+  .settings-window .settings-card-head {
+    padding-inline: 0.75rem;
+  }
+  .settings-window .settings-card-body {
+    padding-inline: 0.75rem;
+  }
+  .settings-window .settings-content {
+    --settings-control-width: 100%;
+    padding-inline: 0;
+  }
+  .settings-window .settings-row-aligned,
+  .settings-window .settings-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.625rem;
+  }
+  .settings-window .settings-row-control {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .settings-window .settings-row-control > * {
+    max-width: 100%;
+  }
+}
+
+@container settings-card (max-width: 26rem) {
+  .settings-card .settings-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.625rem;
+  }
+  .settings-card .settings-row > :first-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .settings-card .settings-row-control {
+    width: 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .settings-card .settings-row-control > * {
+    max-width: 100%;
+  }
+  .settings-card .settings-row:has(> .settings-row-control [data-slot="switch"]) {
+    display: flex;
+  }
+  .settings-card .settings-row-control:has([data-slot="switch"]) {
+    width: auto;
+    flex-shrink: 0;
+  }
+}
+
+/* The Extensions page lives in the main window, not the settings window, so it did not inherit
+   the responsive row contract above. Its status/path controls are wider than ordinary settings
+   controls; without wrapping they overflowed the card in portrait and narrow windows. */
+.extensions-section .settings-row {
+  flex-wrap: wrap;
+}
+.extensions-section .settings-row > :first-child {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.extensions-section .settings-row-control {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.extensions-section .settings-card-body {
+  padding-top: 0.25rem;
+}
+@media (max-width: 760px) {
+  .extensions-section .settings-row {
+    align-items: flex-start;
+    gap: 0.75rem;
+  }
+  .extensions-section .settings-row-control {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+  .extensions-section .settings-card-head > :last-child {
+    margin-inline-start: 0;
+  }
+}
+
+/* ---- Word cloud (usage → what I ask about) ---------------------------------------------------
+   Frequency decides type size; hover lifts the word and floats its count above it. The entrance
+   animation only touches opacity so it never fights the hover transform. */
+.usage-word {
+  position: relative;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0 0.08em;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  cursor: default;
+  opacity: 0;
+  animation: usage-word-in 0.5s ease forwards;
+  transition:
+    transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1),
+    filter 0.22s ease,
+    text-shadow 0.22s ease;
+}
+
+@keyframes usage-word-in {
+  to {
+    opacity: 1;
+  }
+}
+
+.usage-word:hover,
+.usage-word:focus-visible {
+  z-index: 2;
+  outline: none;
+  transform: translateY(-3px) scale(1.16);
+  filter: saturate(1.3) brightness(1.06);
+  text-shadow: 0 6px 18px color-mix(in oklab, currentColor 28%, transparent);
+}
+
+.usage-word::after {
+  content: attr(data-count);
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  transform: translate(-50%, 5px);
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: 0;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.14);
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
+}
+
+.usage-word:hover::after,
+.usage-word:focus-visible::after {
+  opacity: 1;
+  transform: translate(-50%, -2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .usage-word {
+    animation-duration: 0.01ms;
+    transition-duration: 0.01ms;
+  }
+}

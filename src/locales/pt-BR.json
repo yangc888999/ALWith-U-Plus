@@ -1,0 +1,443 @@
+{
+  "platformAuth": {
+    "email": "E-mail",
+    "code": "Código de verificação",
+    "signIn": "Entrar",
+    "signOut": "Sair do ALWith U⁺"
+  },
+  "guide": {
+    "help": "Obter ajuda"
+  },
+  "errorBoundary": {
+    "retry": "Tentar novamente"
+  },
+  "mcpDiagnostics": {
+    "pending": "Pendente"
+  },
+  "actions": {
+    "confirm": "Confirmar",
+    "copy": "Copiar",
+    "copied": "Copiado",
+    "cancel": "Cancelar",
+    "close": "Fechar",
+    "retry": "Tentar novamente",
+    "send": "Enviar",
+    "stop": "Parar",
+    "activity": "Atividade",
+    "background": "Fundo",
+    "submit": "Enviar",
+    "open": "Abrir",
+    "reveal": "Mostrar no gerenciador de arquivos",
+    "decline": "Recusar",
+    "more": "Mais ações",
+    "foreground": "Primeiro plano"
+  },
+  "connection": {
+    "reconnect": "Reconectar",
+    "apiKeyTitle": "Chave de API",
+    "connecting": "Iniciando o serviço de chat",
+    "disconnected": "O serviço de chat não está em execução",
+    "failed": "Não foi possível iniciar o serviço de chat",
+    "signIn": "Entrar com ChatGPT",
+    "signInDevice": "Entrar com um código de dispositivo",
+    "signInApiKey": "Usar uma chave de API"
+  },
+  "sidebar": {
+    "quickChats": "Chats rápidos",
+    "activity": "Atividade",
+    "background": "Fundo",
+    "newChat": "Novo chat",
+    "untitled": "Novo chat",
+    "delete": "Excluir",
+    "rename": "Renomear",
+    "search": "Pesquisar chats…",
+    "stop": "Parar",
+    "settings": "Configurações",
+    "pin": "Fixar barra lateral",
+    "unpin": "Recolher barra lateral",
+    "toggleRight": "Alternar barra lateral direita",
+    "showRight": "Mostrar barra lateral direita",
+    "hideRight": "Ocultar barra lateral direita",
+    "backToMain": "Voltar à tela principal",
+    "loadMore": "Carregar mais",
+    "deleteTitle": "Excluir esta conversa?",
+    "deleteDescription": "Esta conversa será excluída permanentemente. Esta ação não pode ser desfeita.",
+    "noResults": "Nenhuma conversa encontrada"
+  },
+  "welcome": {
+    "chooseFolder": "Escolher pasta",
+    "title": "O que você gostaria de criar?",
+    "description": "Escolha uma pasta de projeto para iniciar uma conversa."
+  },
+  "chat": {
+    "thinking": "Pensando",
+    "interrupted": "Interrompido",
+    "commands": "Comandos",
+    "input": {
+      "image": "Imagem",
+      "removeAttachment": "Remover anexo",
+      "imageTooLargeTitle": "Anexos de imagem grandes demais",
+      "imageTooLargeDesc": "O tamanho total das imagens não deve exceder {{mb}} MB. Remova algumas imagens e tente novamente.",
+      "unsupportedAttachmentTitle": "Apenas anexos de imagem são suportados",
+      "unsupportedAttachmentDesc": "Arquivos que não são imagens não podem ser enviados ao modelo e foram ignorados"
+    },
+    "model": {
+      "model": "Modelo",
+      "switchModel": "Mudar modelo",
+      "switchPermissionMode": "Mudar modo de permissão"
+    },
+    "tokens": {
+      "openDetails": "Uso de tokens",
+      "input": "Entrada",
+      "output": "Saída",
+      "cachedRead": "Leitura em cache",
+      "cachedWrite": "Escrita em cache",
+      "cacheHitRate": "Acertos em cache",
+      "context": "Janela de contexto"
+    },
+    "tool": {
+      "running": "Em execução",
+      "stopped": "Interrompido",
+      "failed": "Falhou",
+      "output": "Saída",
+      "input": "Entrada"
+    },
+    "working": "Trabalhando",
+    "thought": "Raciocínio concluído",
+    "steerPlaceholder": "Adicione uma orientação à rodada atual",
+    "permissionModes": {
+      "readOnly": {
+        "name": "Somente leitura",
+        "description": "Leia arquivos da área de trabalho; alterações e acesso à internet exigem aprovação"
+      },
+      "workspaceAccess": {
+        "name": "Solicitar aprovação",
+        "description": "Leia e edite arquivos da área de trabalho e execute comandos; acesso à internet e alterações fora da área de trabalho exigem aprovação"
+      },
+      "agent": {
+        "name": "Aprovar por mim",
+        "description": "Pergunte apenas sobre ações identificadas como potencialmente inseguras"
+      },
+      "fullAccess": {
+        "name": "Acesso completo",
+        "description": "Use com cuidado: o Codex pode editar arquivos fora desta área de trabalho e acessar a internet sem aprovação"
+      },
+      "heading": "Como aprovar as ações do ALWith U⁺?"
+    },
+    "turnProgress": {
+      "quietFor": "· no output for {{seconds}}s",
+      "autoNudged": "· nudged {{count}}×"
+    },
+    "retryAlertTitle": "“{{model}}” has been retried {{count}} times with no response; the system is still retrying in the background.",
+    "retryAlertJump": "Open conversation",
+    "retryAlertDescription": "Open the conversation to check progress, or switch to another model.",
+    "selectionComment": "Comment"
+  },
+  "composer": {
+    "mode": "Permissões",
+    "model": "Modelo",
+    "effort": "Raciocínio",
+    "collaboration": "Colaboração",
+    "fastMode": "Modo rápido",
+    "hint": "Enter para enviar · Shift+Enter para nova linha"
+  },
+  "approval": {
+    "answerOther": "Outro",
+    "needed": "Sua intervenção é necessária"
+  },
+  "zoom": {
+    "reset": "Redefinir"
+  },
+  "settings": {
+    "general": "Geral",
+    "versionLabel": "Versão",
+    "title": "Configurações",
+    "appearance": "Aparência",
+    "theme": "Tema",
+    "themeLight": "Claro",
+    "themeDark": "Escuro",
+    "themeSystem": "Sistema",
+    "navigationSoundMode": "Melodia de navegação",
+    "navigationSoundModes": {
+      "none": "Nenhum",
+      "scale": "Escala",
+      "auto": "Automático"
+    },
+    "navigationInstrumentGroups": {
+      "chromaticPercussion": "Percussão cromática",
+      "organ": "Órgão",
+      "guitar": "Guitarra",
+      "bass": "Baixo",
+      "strings": "Cordas",
+      "ensemble": "Conjunto",
+      "brass": "Metais",
+      "reed": "Palhetas",
+      "pipe": "Flautas",
+      "synthLead": "Lead de sintetizador",
+      "synthPad": "Pad de sintetizador",
+      "synthEffects": "Efeitos de sintetizador",
+      "ethnic": "Instrumentos do mundo",
+      "percussive": "Percussão",
+      "soundEffects": "Efeitos sonoros"
+    },
+    "language": "Idioma",
+    "about": "Sobre",
+    "drive": "Unidade",
+    "extensions": "Extensões do aplicativo",
+    "account": "Conta",
+    "provider": "Provedor de modelos",
+    "externalEditor": "Abrir projetos com",
+    "licensesTitle": "Licenças",
+    "version": "Versão {{version}}",
+    "threeFingerSwipe": "Deslizar horizontalmente com três dedos",
+    "threeFingerSwipeGuidance": {
+      "mac": "Alterne entre páginas com três dedos. Os gestos do Mission Control ou App Exposé do macOS podem interromper o movimento; ajuste-os nos Ajustes do Sistema.",
+      "windows": "Alterne entre páginas com três dedos em um touchpad de precisão. Gestos do sistema também podem ser acionados; selecione Nada para gestos de três dedos em Configurações do Windows > Bluetooth e dispositivos > Touchpad.",
+      "unsupported": "Não disponível no Linux. Use os botões de navegação ou arraste com o botão do meio do mouse."
+    },
+    "trackpad": "Trackpad",
+    "trackpadEnabled": "Ativar gestos do trackpad",
+    "threeFingerSwipeDesc": "Deslize horizontalmente com três dedos para mover a tela",
+    "providerReliability": "Connection reliability",
+    "autoRetry": "Retry interrupted connections",
+    "autoRetryDesc": "When a provider connection times out or drops, the same request is sent again instead of ending the turn.",
+    "autoNudge": "Nudge a silent turn",
+    "autoNudgeDesc": "When a model has produced nothing for 90 seconds, one “continue” is sent automatically — at most twice per turn."
+  },
+  "usage": {
+    "usage": "Uso",
+    "resetsAt": "Reinicia {{time}}",
+    "notSignedIn": "Não conectado",
+    "accountUnavailable": "Não foi possível ler o status da conta",
+    "apiKey": "Chave de API"
+  },
+  "provider": {
+    "apiKey": "Chave de API",
+    "testButton": "Testar conexão",
+    "customButton": "Personalizado",
+    "saveButton": "Salvar",
+    "remove": "Remover",
+    "companyDisplayName": "Display name"
+  },
+  "updater": {
+    "relaunchConfirmTitle": "Reiniciar para atualizar?",
+    "relaunchConfirmDesc": "O app será fechado e reiniciado para aplicar a atualização.",
+    "relaunchNow": "Reiniciar agora",
+    "relaunchLater": "Atualizar depois",
+    "install": "Clique para instalar e reiniciar"
+  },
+  "plugins": {
+    "sections": {
+      "installed": "Instalado"
+    },
+    "loadError": {
+      "retry": "Tentar novamente"
+    },
+    "card": {
+      "install": "Instalar",
+      "uninstall": "Desinstalar",
+      "installTooltip": "Instalar plugin"
+    },
+    "installModal": {
+      "about": "Sobre",
+      "connected": "Conectado"
+    },
+    "detail": {
+      "install": "Instalar plugin",
+      "uninstall": "Desinstalar",
+      "developer": "Desenvolvedor",
+      "category": "Categoria",
+      "version": "Versão",
+      "website": "Site",
+      "privacyPolicy": "política de privacidade"
+    },
+    "skills": {
+      "scope": {
+        "user": "Usuário",
+        "system": "Sistema",
+        "repo": "Projeto"
+      },
+      "installed": "Instalado",
+      "open": "Abrir",
+      "revealInFinder": "Mostrar no Finder",
+      "details": "Detalhes"
+    },
+    "marketplace": {
+      "loadErrorRetry": "Tentar novamente",
+      "partialRetry": "Tentar novamente",
+      "removeConfirm": "Remover",
+      "removeCancel": "Cancelar",
+      "sourceLabel": "Código-fonte",
+      "addCancel": "Cancelar"
+    },
+    "previousPage": "Anterior",
+    "nextPage": "Próximo"
+  },
+  "shortcuts": {
+    "title": "Atalhos",
+    "groups": {
+      "general": "Geral"
+    },
+    "items": {
+      "newChat": "Novo chat",
+      "commandPalette": "Paleta de comandos",
+      "openSettings": "Abrir configurações",
+      "openHotkeys": "Atalhos",
+      "zoomIn": "Aumentar zoom",
+      "zoomOut": "Diminuir zoom",
+      "actualSize": "Tamanho real",
+      "sendMessage": "Enviar mensagem"
+    }
+  },
+  "palette": {
+    "hotkeys": "Atalhos",
+    "placeholder": "Buscar chats",
+    "actions": "Ações",
+    "newChat": "Novo chat",
+    "settings": "Abrir configurações"
+  },
+  "time": {
+    "today": "Hoje",
+    "yesterday": "Ontem"
+  },
+  "story": {
+    "open": "Abrir",
+    "stop": "Parar",
+    "send": "Enviar",
+    "current": "atual"
+  },
+  "chatWindow": {
+    "shortcutOff": "Desligado",
+    "returnToMain": "Voltar à janela principal",
+    "open": "Abrir janela de chat",
+    "shortcut": "Atalho da janela de chat",
+    "shortcutSave": "Salvar atalho"
+  },
+  "extensions": {
+    "details": {
+      "version": "Versão"
+    },
+    "install": "Instalar da pasta",
+    "uninstall": "Desinstalar",
+    "status": {
+      "active": "Em execução",
+      "failed": "Falhou"
+    },
+    "reload": "Recarregar"
+  },
+  "workspace": {
+    "zoomIn": "Aumentar zoom",
+    "zoomOut": "Diminuir zoom",
+    "resetZoom": "Redefinir zoom",
+    "page": "Página",
+    "closeOthers": "Fechar outras",
+    "closeRight": "Fechar à direita",
+    "closeSaved": "Fechar salvas",
+    "closeAll": "Fechar todas",
+    "retry": "Tentar novamente",
+    "iconTheme": "Tema de ícones de arquivo",
+    "collapse": "Recolher tudo",
+    "copyPath": "Copiar caminho",
+    "copyRelativePath": "Copiar caminho relativo",
+    "reveal": "Mostrar no gerenciador de arquivos",
+    "open": "Abrir",
+    "enterViewMode": "Maximizar",
+    "exitViewMode": "Restaurar",
+    "files": "Arquivos",
+    "loading": "Carregando…",
+    "newFile": "Novo arquivo",
+    "newFolder": "Nova pasta",
+    "rename": "Renomear",
+    "remove": "Excluir",
+    "copy": "Copiar",
+    "hidden": "Mostrar arquivos ocultos",
+    "save": "Salvar",
+    "saveAs": "Salvar como",
+    "saving": "Salvando…",
+    "close": "Fechar",
+    "edit": "Editar",
+    "preview": "Visualização",
+    "reload": "Recarregar",
+    "cancel": "Cancelar",
+    "confirm": "Confirmar",
+    "source": "Código-fonte",
+    "newTab": "Nova aba",
+    "emptyNewTab": "Nova aba",
+    "more": "Mais ações"
+  },
+  "app": {
+    "name": "ALWith U⁺"
+  },
+  "notify": {
+    "needsInput": "Sua intervenção é necessária",
+    "finished": "Tarefa concluída"
+  },
+  "canvas": {
+    "navigation": "Navegação de páginas",
+    "page": "Página {{number}}"
+  },
+  "computer": {
+    "connection": "Conexão",
+    "reconnect": "Reconectar",
+    "verifying": "Verificando…",
+    "reconnectHint": "A reconexão interrompe as ações e verifica a captura e a acessibilidade. As ações não são repetidas. Envie sua mensagem novamente após conectar.",
+    "diagnostics": "Diagnóstico (sessão atual)",
+    "phases": {
+      "disabled": "Desativado",
+      "verifying": "Verificando acesso",
+      "ready": "Pronto",
+      "stopping": "Parando",
+      "failed": "Precisa de recuperação"
+    }
+  },
+  "voice": {
+    "realtimeStart": "Iniciar chamada de voz com Codex",
+    "realtimeStop": "Encerrar chamada de voz",
+    "realtimeCancel": "Cancelar conexão de voz"
+  },
+  "usageReport": {
+    "resetCardTitle": "Redefinição de cota",
+    "resetCardDesc": "Quando as janelas de uso do plano são redefinidas.",
+    "resetCardEmpty": "Ainda sem horário de redefinição",
+    "resetCardExpiresAt": "Redefine em {{time}}",
+    "resetCardRemaining": "Faltam {{time}}",
+    "resetCardReset": "Horário de redefinição atingido",
+    "resetCardUse": "Usar"
+  },
+  "providerUsage": {
+    "title": "Quota",
+    "refresh": "Refresh",
+    "remaining": "Remaining",
+    "limit": "Limit {{value}}",
+    "unlimited": "unlimited",
+    "resetAt": "Resets {{time}}",
+    "expiresAt": "Valid until {{time}}",
+    "plan": "Plan {{name}}",
+    "updatedAt": "Updated {{time}}",
+    "consoleOnly": "This provider's plan usage is only visible in its own console.",
+    "openConsole": "Open console",
+    "unsupported": "This provider publishes no usage endpoint.",
+    "unsupportedDisabled": "This provider is switched off, so no quota was read.",
+    "unsupportedNoBaseUrl": "This provider has no API base URL, so there is nowhere to ask.",
+    "unauthorized": "The key is invalid or has expired.",
+    "unreachable": "Usage is unavailable right now.",
+    "stale": "cached",
+    "freeAllowance": "Free allowance today",
+    "freeLocalCalls": "Calls today on this Mac",
+    "freeRemainingUnknown": "limit {{limit}} (remaining unknown)",
+    "freeBlocked": "Today's free calls are used up",
+    "freeResetVendor": "resets in {{time}}",
+    "freeResetUtcDay": "resets in {{time}} (daily at 00:00 UTC)",
+    "freeResetUtcDayRule": "resets daily at 00:00 UTC",
+    "resetNow": "Reset time reached"
+  },
+  "error": {
+    "accountCleanupFailed": "Falha ao limpar o provedor ALwith anterior ({{code}}). Tente novamente em instantes.",
+    "accountModelRequired": "O modelo da conta desta conversa não está mais disponível. Escolha um modelo no seletor abaixo e envie novamente.",
+    "enterpriseModelNotReady": "The enterprise model is not ready yet. Sign in to your enterprise account in Settings → Account, then try again.",
+    "accountChanged": "A conta ALwith mudou durante a execução. Tente novamente.",
+    "accountModelConfigFailed": "Falha ao carregar a configuração de modelos da ALwith. Tente novamente ou entre de novo.",
+    "accountCleanupPending": "A limpeza da conta ALwith anterior ainda não terminou. Tente novamente em instantes.",
+    "enterpriseLogoutFailed": "Falha ao sair no servidor, mas o acesso deste computador foi revogado."
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main and settings windows: agent bridge, folder picker, external links, notifications, preferences and updates",
+  "windows": [
+    "main",
+    "settings",
+    "guide",
+    "chat"
+  ],
+  "permissions": [
+    "core:event:default",
+    "core:default",
+    "core:app:allow-set-app-theme",
+    "core:window:allow-set-title",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-close",
+    "core:window:allow-set-focus",
+    "core:window:allow-unminimize",
+    "core:webview:allow-create-webview-window",
+    "core:window:allow-start-dragging",
+    "core:webview:allow-set-webview-zoom",
+    "dialog:allow-ask",
+    "dialog:allow-open",
+    "clipboard-manager:allow-write-image",
+    "clipboard-manager:allow-write-text",
+    "log:default",
+    "os:default",
+    {
+      "identifier": "http:default",
+      "allow": [
+        {
+          "url": "http://localhost:12306/ping"
+        },
+        {
+          "url": "https://api.alwith.ai/service/**"
+        },
+        {
+          "url": "https://api-dev.alwith.ai/service/**"
+        },
+        {
+          "url": "https://chatgpt.com/backend-api/ps/plugins/list"
+        },
+        {
+          "url": "https://chatgpt.com/backend-api/ps/plugins/search"
+        },
+        {
+          "url": "https://*.chatgpt.com/backend-api/ps/plugins/list"
+        },
+        {
+          "url": "https://*.chatgpt.com/backend-api/ps/plugins/search"
+        },
+        {
+          "url": "https://chatgpt.com/backend-api/ps/plugins/home"
+        },
+        {
+          "url": "https://chatgpt.com/backend-api/ps/plugins/installed"
+        },
+        {
+          "url": "https://*.chatgpt.com/backend-api/ps/plugins/installed"
+        },
+        {
+          "url": "https://*.chatgpt.com/backend-api/ps/plugins/home"
+        },
+        {
+          "url": "https://chatgpt.com/backend-api/ps/plugin-categories/*/plugins"
+        },
+        {
+          "url": "https://*.chatgpt.com/backend-api/ps/plugin-categories/*/plugins"
+        }
+      ]
+    },
+    "notification:default",
+    "opener:default",
+    {
+      "identifier": "opener:allow-open-path",
+      "allow": [
+        {
+          "path": "**"
+        },
+        {
+          "path": "$HOME/.codex/generated_images/**"
+        }
+      ]
+    },
+    "process:allow-restart",
+    "updater:default",
+    "window-state:default",
+    "core:window:allow-start-resize-dragging",
+    "core:window:allow-set-position",
+    "core:window:allow-set-size",
+    "core:window:allow-set-decorations",
+    "core:window:allow-set-shadow",
+    "core:window:allow-set-always-on-top",
+    "core:window:allow-set-badge-count"
+  ]
+}

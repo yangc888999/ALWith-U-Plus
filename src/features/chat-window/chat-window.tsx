@@ -1,0 +1,379 @@
+import { exportDraft, importDraft } from "@alwith/module-chat/conversation"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { useTranslation } from "react-i18next"
+import { toast } from "sonner"
+
+import type { SessionSummary } from "@/agent/client"
+import { getCurrentWindow } from "@tauri-apps/api/window"
+import { events } from "@/bindings"
+import { Button } from "@/components/ui/button"
+import { ChatView } from "@/features/chat/chat-view"
+import { DRAFT_SESSION_ID, DraftChat } from "@/features/chat/draft-chat"
+import { chooseFolder } from "@/features/chat/draft-project-picker"
+import { newChatDirectory } from "@/features/chat/new-chat-directory"
+import { XIcon } from "lucide-react"
+
+import { useVoiceHandoff } from "@/features/voice/use-voice-handoff"
+import {
+  announceChatReady,
+  type ChatTransfer,
+  presentChatWindow,
+  publishChatWindowSurface,
+  requestChatSurface,
+  serveChatSurface
+} from "@/lib/chat-window"
+import { client, useApp, useSession } from "@/lib/client"
+import { describeError } from "@/lib/error-text"
+import { markStartupReady } from "@/lib/startup-window"
+import { useStartupSilent } from "@/lib/use-startup-silent"
+import type { Preferences } from "@/lib/preferences"
+import { ensureProjectMemory } from "@/lib/project-memory"
+import { deleteChatOwnDirectory } from "@/lib/quick-chat"
+import { useProjectMemory } from "@/lib/use-project-memory"
+import { useProviders } from "@/lib/use-providers"
+import { useSurfaceOperation } from "@/lib/use-surface-operation"
+import { useWindowFocus } from "@/lib/window-focus"
+import { openSettingsWindow } from "@/lib/window-manager"
+
+import { WindowResizeEdges } from "./window-resize-edges"
+
+function report(error: unknown): void {
+  toast.error(describeError(error))
+}
+
+export function ChatWindow({ preferences }: { preferences: Preferences }) {
+  const { t } = useTranslation()
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [submittingDraftId, setSubmittingDraftId] = useState<string | null>(null)
+  const [cwd, setCwd] = useState<string | null>(preferences.lastProjectDirectory)
+  const [generation, setGeneration] = useState(0)
+  const voiceHandoff = useVoiceHandoff(selectedId, generation)
+  useProjectMemory()
+  const [ready, setReady] = useState(false)
+  const [contentMounted, setContentMounted] = useState(false)
+  const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null)
+  const current = useRef({ selectedId, cwd })
+  current.current = { selectedId, cwd }
+  const connection = useApp((state) => state.connection)
+  // 浮窗是独立的 webview，静默窗要在这里单独推进（同一份模块状态，但另一个 JS 上下文）。
+  const startupSilent = useStartupSilent()
+  useEffect(() => {
+    if (connection === "ready") markStartupReady()
+  }, [connection])
+  const session = useSession(selectedId)
+  const draftSessions = useApp((state) => state.draftSessions)
+  // A replacement is published before its retired id disappears and before
+  // DraftChat receives the reply that binds the replacement to this surface.
+  const replacingDraft = session === null && Object.values(draftSessions).includes("chat")
+  const runState = useApp((state) => (selectedId === null ? null : state.runStates[selectedId]?.state))
+  const surfaceRevision = useRef(0)
+  const focused = useWindowFocus()
+  const providers = useProviders()
+  const { busy, operation } = useSurfaceOperation()
+
+  const capture = useCallback(async (): Promise<ChatTransfer> => {
+    const { selectedId, cwd } = current.current
+    return { sessionId: selectedId, cwd, draft: await exportDraft(selectedId ?? DRAFT_SESSION_ID) }
+  }, [])
+
+  const reconnect = useCallback(async (): Promise<void> => {
+    await client.connect()
+    const { selectedId, cwd } = current.current
+    // During replacement, the owner may already hold the new draft while the
+    // mounted surface is still awaiting its response. Do not resume the retired id.
+    const preparingDraft = Object.values(client.state.draftSessions).includes("chat")
+    if (selectedId !== null && !client.state.sessions[selectedId] && !preparingDraft) {
+      if (cwd === null) throw new Error("A chat session must have a working directory")
+      await client.open(selectedId, cwd)
+    }
+  }, [])
+
+  const hide = useCallback(async (): Promise<void> => {
+    surfaceRevision.current++
+    await getCurrentWindow().hide()
+    await publishChatWindowSurface(current.current.selectedId, false)
+    // Native hiding keeps the draft mounted so pending replacements still bind
+    // their new session and carry the input forward while the window is hidden.
+  }, [])
+  const returnToMain = useCallback(() => {
+    void operation
+      .run(async () => {
+        await requestChatSurface("main", { type: "present", transfer: await capture() })
+        await hide()
+        surfaceRevision.current++
+        current.current = { ...current.current, selectedId: null }
+        await publishChatWindowSurface(null, false)
+        setContentMounted(false)
+        setSelectedId(null)
+        setGeneration((value) => value + 1)
+      }, { handoff: true })
+      .catch(report)
+  }, [capture, hide, operation])
+  const newChat = useCallback(() => {
+    void operation
+      .run(async () => {
+        const directory = newChatDirectory(current.current.cwd)
+        await client.discardDraft("chat")
+        void ensureProjectMemory(directory)
+        setCwd(directory)
+        setSelectedId(null)
+        importDraft(DRAFT_SESSION_ID, null)
+        setGeneration((value) => value + 1)
+      }, { handoff: true })
+      .catch(report)
+  }, [operation])
+
+  const newProject = useCallback(() => {
+    void operation
+      .run(async () => {
+        const directory = await chooseFolder(current.current.cwd)
+        if (directory === null) return
+        void ensureProjectMemory(directory)
+        setCwd(directory)
+        if (current.current.selectedId === null || client.state.draftSessions[current.current.selectedId] === "chat")
+          return
+        setSelectedId(null)
+        importDraft(DRAFT_SESSION_ID, null)
+        setGeneration((value) => value + 1)
+      }, { handoff: true })
+      .catch(report)
+  }, [operation])
+
+  const deleted = useCallback(
+    (sessionId: string, cwd: string) => {
+      if (current.current.selectedId === sessionId) {
+        void deleteChatOwnDirectory(cwd).catch(report)
+        newChat()
+      }
+    },
+    [newChat]
+  )
+
+  const selectSession = useCallback(
+    (sessionRow: SessionSummary) => {
+      void operation
+        .run(async () => {
+          if (client.state.draftSessions[sessionRow.sessionId] !== "chat") await client.discardDraft("chat")
+          await client.open(sessionRow.sessionId, sessionRow.cwd)
+          setCwd(sessionRow.cwd)
+          setSelectedId(sessionRow.sessionId)
+        }, { handoff: true })
+        .catch(report)
+    },
+    [operation]
+  )
+
+  useEffect(() => {
+    let disposed = false
+    let stopSurface: (() => void) | undefined
+    const win = getCurrentWindow()
+    const close = win.onCloseRequested((event) => {
+      event.preventDefault()
+      void hide().catch(report)
+    })
+    const menu = win.listen<null>(events["menu:new-chat"].name, newChat)
+    const settings = win.listen<null>(events["menu:open-settings"].name, () => void openSettingsWindow().catch(report))
+    void (async () => {
+      // A hidden window must accept presents even after the main host reloads or
+      // the previous connection fails. Connect inside the request, once main is ready.
+      stopSurface = await serveChatSurface((action) =>
+        operation.run(async () => {
+          switch (action.type) {
+            case "present": {
+              if (action.sessionId !== undefined && action.sessionId !== current.current.selectedId) {
+                if (client.state.sessionWindows[action.sessionId] !== "chat")
+                  throw new Error("The chat window conversation changed")
+                const target = client.session(action.sessionId)
+                await client.discardDraft("chat")
+                await client.open(target.id, target.cwd)
+                current.current = { selectedId: target.id, cwd: target.cwd }
+                setCwd(target.cwd)
+                setSelectedId(target.id)
+              }
+              surfaceRevision.current++
+              if (action.transfer) await client.connect()
+              else await reconnect()
+              if (action.transfer) {
+                const transfer = action.transfer
+                if (transfer.sessionId !== null) {
+                  if (transfer.cwd === null) throw new Error("A chat session must have a working directory")
+                  await client.transferDraft(transfer.sessionId, "chat")
+                  await client.open(transfer.sessionId, transfer.cwd)
+                }
+                if (transfer.sessionId === null) await client.discardDraft("chat")
+                importDraft(transfer.sessionId ?? DRAFT_SESSION_ID, transfer.draft)
+                current.current = { selectedId: transfer.sessionId, cwd: transfer.cwd }
+                setCwd(transfer.cwd)
+                setSelectedId(transfer.sessionId)
+                setGeneration((value) => value + 1)
+              }
+              setContentMounted(true)
+              await presentChatWindow()
+              await publishChatWindowSurface(current.current.selectedId, true)
+              return null
+            }
+            case "release": {
+              if (current.current.selectedId !== action.sessionId) {
+                if (client.state.sessionWindows[action.sessionId] !== "chat") return null
+                const target = client.session(action.sessionId)
+                const transfer = { sessionId: target.id, cwd: target.cwd, draft: await exportDraft(target.id) }
+                await hide()
+                return transfer
+              }
+              const transfer = await capture()
+              await hide()
+              surfaceRevision.current++
+              current.current = { ...current.current, selectedId: null }
+              await publishChatWindowSurface(null, false)
+              // A handoff releases this surface; it must not prepare another draft.
+              setContentMounted(false)
+              setSelectedId(null)
+              setGeneration((value) => value + 1)
+              return transfer
+            }
+            default:
+              throw new Error("Unsupported chat window action")
+          }
+        }, { handoff: true })
+      )
+      if (disposed) {
+        stopSurface()
+        return
+      }
+      setReady(true)
+      await announceChatReady()
+    })().catch((error) => {
+      if (!disposed) report(error)
+    })
+    return () => {
+      disposed = true
+      stopSurface?.()
+      void close.then((stop) => stop())
+      void menu.then((stop) => stop())
+      void settings.then((stop) => stop())
+      client.disconnect()
+    }
+  }, [capture, hide, newChat, operation, reconnect])
+
+  useEffect(() => {
+    if (!ready) return
+    const window = getCurrentWindow()
+    let disposed = false
+    const refresh = async () => {
+      const revision = ++surfaceRevision.current
+      const visible = (await window.isVisible()) && !(await window.isMinimized())
+      if (disposed || revision !== surfaceRevision.current || current.current.selectedId !== selectedId) return
+      await publishChatWindowSurface(current.current.selectedId, visible)
+    }
+    void refresh().catch(report)
+    const stop = Promise.all([
+      window.onFocusChanged(() => void refresh().catch(report)),
+      window.onResized(() => void refresh().catch(report))
+    ])
+    return () => {
+      disposed = true
+      void stop
+        .then((listeners) => {
+          for (const unlisten of listeners) unlisten()
+        })
+        .catch(report)
+    }
+  }, [selectedId, ready])
+
+  useEffect(() => {
+    if (focused && selectedId !== null && runState === "done") {
+      void requestChatSurface("main", { type: "markRead", sessionId: selectedId }).catch(report)
+    }
+  }, [focused, selectedId, runState])
+
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent): void => {
+      // Dialogs and IME own Escape first; a plain Escape dismisses the window.
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !event.isComposing &&
+        !document.querySelector('[role="dialog"], [role="alertdialog"], [role="listbox"], [role="menu"]')
+      ) {
+        event.preventDefault()
+        void hide().catch(report)
+      }
+    }
+    window.addEventListener("keydown", keydown)
+    return () => window.removeEventListener("keydown", keydown)
+  }, [hide])
+
+  return (
+    <main
+      aria-busy={busy}
+      className="relative flex h-dvh flex-col overflow-hidden rounded-2xl border bg-background text-foreground"
+      data-chat-window=""
+    >
+      <WindowResizeEdges />
+      <header className="flex h-11 shrink-0 items-center gap-1 border-b border-border px-3" data-tauri-drag-region="deep">
+        <div ref={setHeaderTarget} className="flex min-w-0 flex-1 items-center gap-1" data-tauri-drag-region="deep" />
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t("chatWindow.close")}
+          title={t("chatWindow.close")}
+          onClick={() => void getCurrentWindow().close().catch(report)}
+        >
+          <XIcon className="size-4" />
+        </Button>
+      </header>
+      {ready &&
+        !startupSilent &&
+        (connection === "disconnected" || connection === "failed" || (selectedId !== null && session === null)) && (
+          <div className="flex items-center justify-between gap-2 px-4 py-2 text-sm" role="status">
+            <span>{t("connection.disconnected")}</span>
+            <Button variant="outline" size="sm" onClick={() => void operation.run(reconnect).catch(report)}>
+              {t("connection.reconnect")}
+            </Button>
+          </div>
+        )}
+      <div className="min-h-0 flex-1">
+        {ready &&
+          contentMounted &&
+          (selectedId === null ||
+          replacingDraft ||
+          draftSessions[selectedId] === "chat" ||
+          submittingDraftId === selectedId ? (
+            <DraftChat
+              owner="chat"
+              publishDraft={false}
+              startSurface={preferences.defaultStartSurface}
+              headerTarget={headerTarget}
+              onNewChat={newChat}
+              onNewProject={newProject}
+              onReturnToMain={returnToMain}
+              runOperation={operation.run}
+              key={`draft-${generation}`}
+              cwd={cwd}
+              onCwdChange={setCwd}
+              onCreated={setSelectedId}
+              onVoiceHandoff={voiceHandoff.accept}
+              onSendingChange={(id, sending) =>
+                setSubmittingDraftId((current) => (sending ? id : current === id ? null : current))
+              }
+              onAuthRequired={() => void openSettingsWindow("provider")}
+              providerSnapshot={providers}
+            />
+          ) : session !== null ? (
+            <ChatView
+              key={`${session.id}-${generation}`}
+              session={session}
+              voiceResume={voiceHandoff.resume}
+              headerTarget={headerTarget}
+              onNewChat={newChat}
+              onNewProject={newProject}
+              onClearContext={() => newChat()}
+              onReturnToMain={returnToMain}
+              onSelectSession={selectSession}
+              onDeleted={deleted}
+            />
+          ) : null)}
+      </div>
+    </main>
+  )
+}

@@ -1,0 +1,28 @@
+.voice-controls-layout {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+}
+.voice-controls-layout .voice-recording-button {
+  display: inline-flex;
+  width: 76px;
+  height: 28px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--foreground);
+}
+.voice-recording-button .voice-waveform-bars {
+  display: block;
+  width: 34px;
+  height: 12px;
+  flex-shrink: 0;
+  overflow: hidden;
+  fill: currentColor;
+  pointer-events: none;
+}

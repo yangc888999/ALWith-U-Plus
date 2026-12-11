@@ -1,0 +1,462 @@
+{
+  "platformAuth": {
+    "email": "ईमेल",
+    "code": "सत्यापन कोड",
+    "signIn": "साइन इन",
+    "signOut": "ALWith U⁺ से साइन आउट करें"
+  },
+  "guide": {
+    "help": "सहायता प्राप्त करें"
+  },
+  "errorBoundary": {
+    "retry": "पुनः प्रयास करें"
+  },
+  "mcpDiagnostics": {
+    "pending": "लंबित"
+  },
+  "actions": {
+    "confirm": "पुष्टि करें",
+    "copy": "कॉपी करें",
+    "copied": "कॉपी किया गया",
+    "cancel": "रद्द करें",
+    "close": "बंद करें",
+    "retry": "फिर से कोशिश करें",
+    "send": "भेजें",
+    "stop": "रोकें",
+    "activity": "गतिविधि",
+    "background": "पृष्ठभूमि",
+    "submit": "सबमिट करें",
+    "open": "खोलें",
+    "reveal": "फ़ाइल मैनेजर में दिखाएँ",
+    "decline": "अस्वीकार करें",
+    "more": "और कार्रवाइयाँ",
+    "foreground": "अग्रभूमि"
+  },
+  "connection": {
+    "reconnect": "फिर से कनेक्ट करें",
+    "connecting": "चैट सेवा शुरू हो रही है",
+    "disconnected": "चैट सेवा नहीं चल रही है",
+    "failed": "चैट सेवा शुरू नहीं हो सकी",
+    "signIn": "ChatGPT से साइन इन करें",
+    "signInDevice": "डिवाइस कोड से साइन इन करें",
+    "signInApiKey": "API कुंजी का उपयोग करें"
+  },
+  "sidebar": {
+    "quickChats": "त्वरित चैट",
+    "plugins": "प्लगइन्स",
+    "activity": "गतिविधि",
+    "background": "पृष्ठभूमि",
+    "newChat": "नई चैट",
+    "chats": "चैट",
+    "untitled": "नई चैट",
+    "delete": "हटाएं",
+    "rename": "नाम बदलें",
+    "search": "चैट खोजें",
+    "stop": "रोकें",
+    "settings": "सेटिंग्स",
+    "pin": "साइडबार पिन करें",
+    "unpin": "साइडबार समेटें",
+    "toggleRight": "दायाँ साइडबार टॉगल करें",
+    "showRight": "दायाँ साइडबार दिखाएँ",
+    "hideRight": "दायाँ साइडबार छिपाएँ",
+    "backToMain": "मुख्य स्क्रीन पर लौटें",
+    "loadMore": "और लोड करें",
+    "deleteTitle": "यह चैट हटाएँ?",
+    "deleteDescription": "यह चैट स्थायी रूप से हटा दी जाएगी। इसे पूर्ववत नहीं किया जा सकता।",
+    "noResults": "कोई चैट नहीं मिली"
+  },
+  "welcome": {
+    "chooseFolder": "फ़ोल्डर चुनें",
+    "title": "आप क्या बनाना चाहेंगे?",
+    "description": "चैट शुरू करने के लिए प्रोजेक्ट फ़ोल्डर चुनें।"
+  },
+  "chat": {
+    "thinking": "सोच रहा है",
+    "interrupted": "रोका गया",
+    "commands": "कमांड",
+    "input": {
+      "image": "छवि",
+      "removeAttachment": "अनुलग्नक हटाएं",
+      "imageTooLargeTitle": "इमेज अटैचमेंट बहुत बड़े हैं",
+      "imageTooLargeDesc": "कुल इमेज साइज़ {{mb}}MB से अधिक नहीं होना चाहिए। कुछ इमेज हटाएँ और पुनः प्रयास करें।",
+      "unsupportedAttachmentTitle": "केवल इमेज अटैचमेंट समर्थित",
+      "unsupportedAttachmentDesc": "गैर-इमेज फ़ाइलें मॉडल को नहीं भेजी जा सकतीं और उन्हें अनदेखा कर दिया गया है"
+    },
+    "model": {
+      "model": "मॉडल",
+      "switchModel": "मॉडल बदलें",
+      "switchPermissionMode": "अनुमति मोड बदलें"
+    },
+    "tokens": {
+      "openDetails": "टोकन इस्तेमाल",
+      "input": "इनपुट",
+      "output": "आउटपुट",
+      "cachedRead": "कैश पढ़ना",
+      "cachedWrite": "कैश लिखना",
+      "cacheHitRate": "कैश हिट",
+      "total": "कुल",
+      "context": "Context विंडो"
+    },
+    "tool": {
+      "running": "चल रहा है",
+      "stopped": "रोका गया",
+      "failed": "फेल हुआ",
+      "output": "आउटपुट",
+      "input": "इनपुट"
+    },
+    "working": "कार्य जारी है",
+    "thought": "विचार पूरा हुआ",
+    "steerPlaceholder": "वर्तमान चरण में निर्देश जोड़ें",
+    "permissionModes": {
+      "readOnly": {
+        "name": "केवल पढ़ें",
+        "description": "कार्यस्थान की फ़ाइलें पढ़ें; बदलाव या इंटरनेट एक्सेस के लिए स्वीकृति आवश्यक है"
+      },
+      "workspaceAccess": {
+        "name": "स्वीकृति माँगें",
+        "description": "कार्यस्थान की फ़ाइलें पढ़ें और संपादित करें तथा कमांड चलाएँ; इंटरनेट एक्सेस या कार्यस्थान के बाहर बदलाव के लिए स्वीकृति आवश्यक है"
+      },
+      "agent": {
+        "name": "मेरे लिए स्वीकृति दें",
+        "description": "केवल संभावित रूप से असुरक्षित पाए गए कार्यों के बारे में पूछें"
+      },
+      "fullAccess": {
+        "name": "पूर्ण पहुँच",
+        "description": "सावधानी से उपयोग करें: Codex बिना स्वीकृति के इस कार्यस्थान के बाहर की फ़ाइलें संपादित कर सकता है और इंटरनेट एक्सेस कर सकता है"
+      },
+      "heading": "ALWith U⁺ की कार्रवाइयों को कैसे अनुमति दी जाए?"
+    },
+    "turnProgress": {
+      "quietFor": "· no output for {{seconds}}s",
+      "autoNudged": "· nudged {{count}}×"
+    },
+    "retryAlertTitle": "“{{model}}” has been retried {{count}} times with no response; the system is still retrying in the background.",
+    "retryAlertJump": "Open conversation",
+    "retryAlertDescription": "Open the conversation to check progress, or switch to another model.",
+    "selectionComment": "Comment"
+  },
+  "composer": {
+    "mode": "अनुमतियाँ",
+    "model": "मॉडल",
+    "effort": "तर्क",
+    "collaboration": "सहयोग",
+    "fastMode": "तेज़ मोड",
+    "hint": "भेजने के लिए Enter · नई पंक्ति के लिए Shift+Enter"
+  },
+  "approval": {
+    "answerOther": "अन्य",
+    "needed": "आपके इनपुट की आवश्यकता है"
+  },
+  "zoom": {
+    "reset": "रीसेट करें"
+  },
+  "settings": {
+    "general": "सामान्य",
+    "versionLabel": "संस्करण",
+    "engine": "इंजन",
+    "title": "सेटिंग्स",
+    "appearance": "दिखावट",
+    "theme": "थीम",
+    "themeLight": "लाइट",
+    "themeDark": "गहरा",
+    "themeSystem": "सिस्टम",
+    "navigationSoundMode": "नेविगेशन धुन",
+    "navigationSoundModes": {
+      "none": "कोई नहीं",
+      "scale": "स्वरक्रम",
+      "auto": "स्वतः"
+    },
+    "navigationInstrument": "ध्वनि रंग",
+    "navigationInstrumentGroups": {
+      "piano": "पियानो",
+      "chromaticPercussion": "क्रोमैटिक तालवाद्य",
+      "organ": "ऑर्गन",
+      "guitar": "गिटार",
+      "bass": "बास",
+      "strings": "तार वाद्य",
+      "ensemble": "समूह",
+      "brass": "पीतल वाद्य",
+      "reed": "रीड वाद्य",
+      "pipe": "वायु वाद्य",
+      "synthLead": "सिंथ लीड",
+      "synthPad": "सिंथ पैड",
+      "synthEffects": "सिंथ प्रभाव",
+      "ethnic": "विश्व वाद्य",
+      "percussive": "तालवाद्य",
+      "soundEffects": "ध्वनि प्रभाव"
+    },
+    "language": "भाषा",
+    "about": "के बारे में",
+    "editor": "एडिटर",
+    "drive": "ड्राइव",
+    "extensions": "ऐप एक्सटेंशन",
+    "account": "खाता",
+    "provider": "मॉडल प्रदाता",
+    "externalEditor": "प्रोजेक्ट खोलने के लिए ऐप",
+    "licensesTitle": "लाइसेंस",
+    "version": "संस्करण {{version}}",
+    "threeFingerSwipe": "तीन उंगलियों से क्षैतिज स्वाइप",
+    "threeFingerSwipeGuidance": {
+      "mac": "तीन उंगलियों से पेज बदलें। macOS के Mission Control या App Exposé जेस्चर स्वाइप रोक सकते हैं; इन्हें सिस्टम सेटिंग में बदलें।",
+      "windows": "प्रिसिजन टचपैड पर तीन उंगलियों से पेज बदलें। सिस्टम जेस्चर भी चल सकते हैं; Windows सेटिंग > Bluetooth और डिवाइस > टचपैड में तीन उंगलियों के स्वाइप के लिए कुछ नहीं चुनें।",
+      "unsupported": "Linux पर समर्थित नहीं है। नेविगेशन बटन या माउस के बीच वाले बटन से खींचने का उपयोग करें।"
+    },
+    "trackpad": "ट्रैकपैड",
+    "trackpadEnabled": "ट्रैकपैड जेस्चर सक्षम करें",
+    "threeFingerSwipeDesc": "कैनवास खिसकाने के लिए तीन उंगलियों से क्षैतिज स्वाइप करें",
+    "providerReliability": "Connection reliability",
+    "autoRetry": "Retry interrupted connections",
+    "autoRetryDesc": "When a provider connection times out or drops, the same request is sent again instead of ending the turn.",
+    "autoNudge": "Nudge a silent turn",
+    "autoNudgeDesc": "When a model has produced nothing for 90 seconds, one “continue” is sent automatically — at most twice per turn."
+  },
+  "usage": {
+    "usage": "उपयोग",
+    "resetsAt": "{{time}} रीसेट होगा",
+    "notSignedIn": "साइन इन नहीं किया गया",
+    "accountUnavailable": "खाते की स्थिति पढ़ने में असमर्थ"
+  },
+  "provider": {
+    "testButton": "कनेक्शन परीक्षण",
+    "customButton": "कस्टम",
+    "saveButton": "सहेजें",
+    "remove": "हटाएँ",
+    "companyDisplayName": "Display name"
+  },
+  "updater": {
+    "relaunchConfirmTitle": "अपडेट के लिए फिर से लॉन्च करें?",
+    "relaunchConfirmDesc": "अपडेट लागू करने के लिए ऐप बंद होकर पुनः आरंभ होगा।",
+    "relaunchNow": "अभी फिर से लॉन्च करें",
+    "relaunchLater": "बाद में अपडेट करें",
+    "install": "इंस्टॉल करने और पुनरारंभ करने के लिए क्लिक करें"
+  },
+  "plugins": {
+    "title": "प्लगइन्स",
+    "sections": {
+      "installed": "इंस्टॉल किया गया"
+    },
+    "loadError": {
+      "retry": "पुनः प्रयास करें"
+    },
+    "card": {
+      "install": "इंस्टॉल करें",
+      "uninstall": "अनइंस्टॉल करें",
+      "installTooltip": "प्लगइन इंस्टॉल करें"
+    },
+    "installModal": {
+      "about": "के बारे में",
+      "includesSkills": "स्किल्स",
+      "includesApps": "ऐप्स",
+      "connected": "जुड़ा हुआ"
+    },
+    "detail": {
+      "root": "प्लगइन",
+      "install": "प्लगइन इंस्टॉल करें",
+      "uninstall": "अनइंस्टॉल करें",
+      "skills": "स्किल्स",
+      "apps": "ऐप्स",
+      "developer": "डेवलपर",
+      "category": "श्रेणी",
+      "version": "संस्करण",
+      "website": "वेबसाइट",
+      "privacyPolicy": "गोपनीयता नीति"
+    },
+    "manageTabs": {
+      "plugins": "प्लगइन",
+      "skills": "स्किल्स"
+    },
+    "headings": {
+      "plugins": "प्लगइन",
+      "skills": "स्किल्स"
+    },
+    "skills": {
+      "scope": {
+        "user": "उपयोगकर्ता",
+        "system": "सिस्टम",
+        "repo": "प्रोजेक्ट"
+      },
+      "installed": "इंस्टॉल किया गया",
+      "open": "खोलें",
+      "revealInFinder": "Finder में दिखाएं",
+      "details": "विवरण"
+    },
+    "marketplace": {
+      "loadErrorRetry": "पुनः प्रयास करें",
+      "partialRetry": "पुनः प्रयास करें",
+      "removeConfirm": "हटाएँ",
+      "removeCancel": "रद्द करें",
+      "sourceLabel": "सोर्स",
+      "addCancel": "रद्द करें"
+    },
+    "previousPage": "पिछला",
+    "nextPage": "अगला"
+  },
+  "shortcuts": {
+    "title": "हॉटकी",
+    "groups": {
+      "general": "सामान्य"
+    },
+    "items": {
+      "newChat": "नई चैट",
+      "commandPalette": "कमांड पैलेट",
+      "openSettings": "सेटिंग्स खोलें",
+      "openHotkeys": "हॉटकी",
+      "zoomIn": "ज़ूम इन करें",
+      "zoomOut": "ज़ूम आउट करें",
+      "actualSize": "वास्तविक आकार",
+      "sendMessage": "संदेश भेजें"
+    }
+  },
+  "palette": {
+    "hotkeys": "हॉटकी",
+    "placeholder": "चैट खोजें",
+    "actions": "क्रियाएँ",
+    "chats": "चैट",
+    "newChat": "नई चैट",
+    "settings": "सेटिंग्स खोलें"
+  },
+  "time": {
+    "today": "आज",
+    "yesterday": "कल"
+  },
+  "story": {
+    "open": "खोलें",
+    "stop": "रोकें",
+    "send": "भेजें",
+    "current": "वर्तमान"
+  },
+  "chatWindow": {
+    "shortcutOff": "बंद",
+    "returnToMain": "मुख्य विंडो पर लौटें",
+    "open": "चैट विंडो खोलें",
+    "shortcut": "चैट विंडो शॉर्टकट",
+    "shortcutSave": "शॉर्टकट सहेजें"
+  },
+  "extensions": {
+    "details": {
+      "version": "संस्करण"
+    },
+    "install": "फ़ोल्डर से इंस्टॉल करें",
+    "uninstall": "अनइंस्टॉल करें",
+    "status": {
+      "active": "चल रहा है",
+      "failed": "विफल"
+    },
+    "reload": "फिर से लोड करें"
+  },
+  "workspace": {
+    "zoomIn": "ज़ूम इन करें",
+    "zoomOut": "ज़ूम आउट करें",
+    "resetZoom": "ज़ूम रीसेट करें",
+    "page": "पेज",
+    "closeOthers": "अन्य बंद करें",
+    "closeRight": "दाईं ओर बंद करें",
+    "closeSaved": "सहेजे गए बंद करें",
+    "closeAll": "सभी बंद करें",
+    "retry": "पुनः प्रयास करें",
+    "iconTheme": "फ़ाइल आइकन थीम",
+    "collapse": "सभी संक्षिप्त करें",
+    "copyPath": "पथ कॉपी करें",
+    "copyRelativePath": "सापेक्ष पथ कॉपी करें",
+    "reveal": "फ़ाइल मैनेजर में दिखाएँ",
+    "open": "खोलें",
+    "enterViewMode": "बड़ा करें",
+    "exitViewMode": "पुनर्स्थापित करें",
+    "files": "फ़ाइलें",
+    "loading": "लोड हो रहा है…",
+    "newFile": "नई फ़ाइल",
+    "newFolder": "नया फ़ोल्डर",
+    "rename": "नाम बदलें",
+    "remove": "हटाएं",
+    "copy": "कॉपी करें",
+    "hidden": "छिपी हुई फ़ाइलें दिखाएं",
+    "save": "सहेजें",
+    "saveAs": "इस रूप में सहेजें",
+    "saving": "सहेजा जा रहा है…",
+    "close": "बंद करें",
+    "edit": "संपादित करें",
+    "preview": "पूर्वावलोकन",
+    "reload": "फिर से लोड करें",
+    "cancel": "रद्द करें",
+    "confirm": "पुष्टि करें",
+    "source": "सोर्स",
+    "newTab": "नया टैब",
+    "emptyNewTab": "नया टैब",
+    "more": "और कार्रवाइयाँ"
+  },
+  "app": {
+    "name": "ALWith U⁺"
+  },
+  "notify": {
+    "needsInput": "आपके इनपुट की आवश्यकता है",
+    "finished": "कार्य पूरा हुआ"
+  },
+  "canvas": {
+    "navigation": "पेज नेविगेशन",
+    "page": "पेज {{number}}"
+  },
+  "computer": {
+    "connection": "कनेक्शन",
+    "reconnect": "फिर से कनेक्ट करें",
+    "verifying": "जाँच जारी…",
+    "reconnectHint": "फिर से कनेक्ट करने पर कार्रवाइयाँ रुकती हैं और स्क्रीन कैप्चर व सुलभता की जाँच होती है। कार्रवाइयाँ दोहराई नहीं जातीं। कनेक्ट होने के बाद संदेश फिर भेजें।",
+    "diagnostics": "निदान (वर्तमान ऐप सत्र)",
+    "phases": {
+      "disabled": "बंद",
+      "verifying": "पहुँच की जाँच",
+      "ready": "तैयार",
+      "stopping": "रोक रहे हैं",
+      "failed": "पुनर्प्राप्ति आवश्यक"
+    }
+  },
+  "voice": {
+    "realtimeStart": "Codex वॉइस कॉल शुरू करें",
+    "realtimeStop": "वॉइस कॉल समाप्त करें",
+    "realtimeCancel": "वॉइस कनेक्शन रद्द करें"
+  },
+  "usageReport": {
+    "resetCardTitle": "कोटा रीसेट",
+    "resetCardDesc": "प्लान की उपयोग विंडो कब रीसेट होती हैं।",
+    "resetCardEmpty": "अभी कोई रीसेट समय नहीं",
+    "resetCardExpiresAt": "{{time}} पर रीसेट",
+    "resetCardRemaining": "{{time}} शेष",
+    "resetCardReset": "रीसेट समय आ गया",
+    "resetCardUse": "उपयोग करें"
+  },
+  "providerUsage": {
+    "title": "Quota",
+    "refresh": "Refresh",
+    "remaining": "Remaining",
+    "limit": "Limit {{value}}",
+    "unlimited": "unlimited",
+    "resetAt": "Resets {{time}}",
+    "expiresAt": "Valid until {{time}}",
+    "plan": "Plan {{name}}",
+    "updatedAt": "Updated {{time}}",
+    "consoleOnly": "This provider's plan usage is only visible in its own console.",
+    "openConsole": "Open console",
+    "unsupported": "This provider publishes no usage endpoint.",
+    "unsupportedDisabled": "This provider is switched off, so no quota was read.",
+    "unsupportedNoBaseUrl": "This provider has no API base URL, so there is nowhere to ask.",
+    "unauthorized": "The key is invalid or has expired.",
+    "unreachable": "Usage is unavailable right now.",
+    "stale": "cached",
+    "freeAllowance": "Free allowance today",
+    "freeLocalCalls": "Calls today on this Mac",
+    "freeRemainingUnknown": "limit {{limit}} (remaining unknown)",
+    "freeBlocked": "Today's free calls are used up",
+    "freeResetVendor": "resets in {{time}}",
+    "freeResetUtcDay": "resets in {{time}} (daily at 00:00 UTC)",
+    "freeResetUtcDayRule": "resets daily at 00:00 UTC",
+    "resetNow": "Reset time reached"
+  },
+  "error": {
+    "accountCleanupFailed": "पिछले ALwith प्रदाता की सफ़ाई विफल रही ({{code}})। थोड़ी देर बाद फिर से कोशिश करें।",
+    "accountModelRequired": "इस चैट का खाता मॉडल अब उपलब्ध नहीं है। नीचे मॉडल चयनकर्ता में एक मॉडल चुनें, फिर दोबारा भेजें।",
+    "enterpriseModelNotReady": "The enterprise model is not ready yet. Sign in to your enterprise account in Settings → Account, then try again.",
+    "accountChanged": "चलते समय ALwith खाता बदल गया। फिर से कोशिश करें।",
+    "accountModelConfigFailed": "ALwith मॉडल कॉन्फ़िगरेशन लोड नहीं हो सका। फिर से कोशिश करें या दोबारा साइन इन करें।",
+    "accountCleanupPending": "पिछले ALwith खाते की सफ़ाई अभी पूरी नहीं हुई है। थोड़ी देर बाद फिर से कोशिश करें।",
+    "enterpriseLogoutFailed": "सर्वर पर साइन आउट नहीं हो सका, लेकिन इस कंप्यूटर की पहुँच हटा दी गई है।"
+  }
+}

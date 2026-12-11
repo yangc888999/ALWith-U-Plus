@@ -1,0 +1,585 @@
+.main-chat-surface.main-workspace-surface {
+  /* Width and height are owned by the canvas resolver. Do not promote this surface to its own
+     flex-sizing context: doing so breaks the four-column track after a screen switch. */
+  background: var(--chat-surface);
+  border-radius: 0;
+  margin-inline: 0;
+  padding: 0;
+}
+
+.file-workspace-layout {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.file-workspace-viewport {
+  width: 100%;
+  overflow: hidden;
+}
+.file-workspace-track {
+  display: flex;
+  height: 100%;
+  touch-action: pan-y pinch-zoom;
+}
+.file-workspace-slide {
+  position: relative;
+  height: 100%;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+/* The resolver splits at a 320px floor; enforce it here too so a restored/transitioning layout
+   can never render the chat as an unreadable sliver while the preview stays beside it. */
+.file-workspace-slide:first-child:not([aria-hidden="true"]) {
+  min-width: 320px;
+}
+/* Every module spans its column edge-to-edge; the colour change is the only boundary. */
+.file-workspace-slab {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: clip;
+}
+.file-workspace-slide[aria-hidden="true"],
+.file-workspace-slab[aria-hidden="true"] {
+  visibility: hidden;
+}
+.file-workspace-chat,
+.file-workspace-panel {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: clip;
+  border-radius: 0;
+  background: var(--background);
+}
+.file-workspace-panel {
+  /* The preview wrapper belongs to column ③, not to the file-tree column ④ next to it. */
+  background: var(--workspace-surface);
+  border-radius: 0;
+}
+.file-workspace-chat {
+  padding-block: 0;
+}
+/* The outer blocks carry the radius; inner module roots must not paint another frame. */
+.file-workspace-editor,
+.file-workspace-tree,
+.file-workspace-editor > .alwith-editor,
+.file-workspace-tree > .alwith-file-tree {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.file-workspace-editor,
+.file-workspace-tree {
+  --background: var(--workspace-surface);
+  border-radius: 0;
+  overflow: clip;
+  box-sizing: border-box;
+  padding-block: 0;
+  background: var(--workspace-surface);
+}
+/* Markdown preview uses the same size as the source editor. The shared package hard-codes 14px,
+   and its em-based headings amplified that mismatch across the whole document. */
+.file-workspace-editor .alwith-markdown-view .ProseMirror,
+.file-workspace-editor .alwith-markdown-readonly {
+  font-size: var(--workspace-markdown-font-size, 13px);
+  line-height: 1.65;
+}
+.file-workspace-editor .alwith-markdown-view .ProseMirror :where(h1) {
+  font-size: 1.7em;
+}
+.file-workspace-editor .alwith-markdown-view .ProseMirror :where(h2) {
+  font-size: 1.35em;
+}
+.file-workspace-editor .alwith-markdown-view .ProseMirror :where(h3) {
+  font-size: 1.15em;
+}
+.file-workspace-editor .alwith-workspace-tabbar {
+  height: var(--workspace-chrome-height);
+}
+.file-workspace-tree {
+  /* Navigation uses the same quiet gray as the session sidebar. */
+  --background: var(--tree-surface);
+  margin-inline-start: 0;
+  background: var(--tree-surface);
+}
+.file-workspace-tree[data-collapsed="true"] {
+  margin-inline-start: 0;
+}
+/* Allotment inserts structural wrappers around each pane. Give the preview subtree a real
+   navigation background, otherwise the empty lower half of the file-tree column falls through to
+   the editor/workspace surface when no file rows are present. The editor explicitly owns its
+   pane again below. */
+.file-workspace-preview-surface,
+.file-workspace-preview-surface .allotment-module_splitView__L-yRc,
+.file-workspace-preview-surface .allotment-module_splitViewContainer__rQnVa,
+.file-workspace-preview-surface .allotment-module_splitViewView__MGZ6O {
+  height: 100%;
+  min-height: 0;
+  /* Structural split wrappers are still preview chrome; only .file-workspace-tree is column ④. */
+  background: var(--workspace-surface);
+}
+.file-workspace-preview-surface .file-workspace-editor,
+.file-workspace-preview-surface .file-workspace-editor > .alwith-editor {
+  background: var(--workspace-surface);
+}
+.file-workspace-preview-surface .file-workspace-tree,
+.file-workspace-preview-surface .file-workspace-tree > .alwith-file-tree {
+  background: var(--tree-surface);
+}
+.file-workspace-resize {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
+  z-index: 10;
+  height: 100%;
+  width: 2px;
+  transform: translateX(-50%);
+  border: 0;
+  margin: 0;
+  cursor: col-resize;
+  background: transparent;
+  touch-action: none;
+  user-select: none;
+}
+.file-workspace-resize:dir(rtl) {
+  transform: translateX(50%);
+}
+.file-workspace-resize:hover,
+.file-workspace-resize:focus-visible {
+  background: var(--ring);
+  outline: none;
+}
+.file-workspace-tree,
+.file-workspace-editor {
+  position: relative;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.file-workspace-tree > .alwith-file-tree {
+  height: 100%;
+  min-height: 0;
+}
+.file-workspace-tree {
+  --file-tree-row-height: 22px;
+  display: flex;
+  flex-direction: column;
+}
+.file-workspace-tree-header {
+  display: flex;
+  height: var(--workspace-chrome-height);
+  min-height: var(--workspace-chrome-height);
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding-inline: 8px 4px;
+  background: var(--tree-surface);
+}
+.file-workspace-tree-root {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: start;
+}
+.file-workspace-tree-root:hover {
+  color: var(--foreground);
+}
+.file-workspace-tree-root svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.file-workspace-tree-root svg:first-child {
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+}
+.file-workspace-tree-root span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-workspace-tree-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+}
+.file-workspace-tree-menu-spin {
+  width: 12px;
+  height: 12px;
+  animation: file-workspace-tree-spin 0.9s linear infinite;
+}
+@keyframes file-workspace-tree-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.file-workspace-tree-body {
+  min-height: 0;
+  flex: 1;
+}
+.file-workspace-tree-body > .alwith-file-tree {
+  height: 100%;
+}
+.file-workspace-tree-body .alwith-tree-row[aria-level="1"] {
+  display: none;
+}
+.file-workspace-tree-body .alwith-tree-row:not([aria-level="1"]) {
+  transform: translateY(calc(-1 * var(--file-tree-row-height)));
+}
+.file-workspace-tree-body .alwith-tree-rows {
+  padding-block-end: 0;
+}
+.file-workspace-panel {
+  /* The editor and tree share one colour block; the drag sash only paints while hovering. */
+  --separator-border: transparent;
+  --focus-border: var(--ring);
+  --sash-hover-size: 2px;
+}
+.alwith-tree-menu [role="menuitem"] {
+  font: inherit;
+  padding: 5px 8px;
+}
+.workspace-page-arrow {
+  position: absolute;
+  z-index: 20;
+  top: 50%;
+  border-radius: 50%;
+  opacity: 0;
+  transition: opacity 150ms;
+}
+.workspace-page-arrow:hover,
+.workspace-page-arrow:focus-visible,
+.file-workspace-layout[data-edge="start"] > .workspace-page-previous,
+.file-workspace-layout[data-edge="end"] > .workspace-page-next {
+  opacity: 1;
+}
+.workspace-page-previous {
+  inset-inline-start: 8px;
+}
+.workspace-page-next {
+  inset-inline-end: 8px;
+}
+.workspace-page-arrow:dir(rtl) svg {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-page-arrow {
+    transition: none;
+  }
+}
+
+.main-workspace-toolbar {
+  --spacing: 4px;
+  --radius: 10px;
+  position: absolute;
+  top: 0;
+  inset-inline-end: 12px;
+  z-index: 40;
+  height: 32px;
+  -webkit-app-region: no-drag;
+}
+.file-workspace-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+}
+[data-main-screen="main"] .main-extension-toolbar {
+  right: 84px;
+}
+
+/* Workspace controls follow the host toolbar rather than primary action styling. */
+.file-workspace-toolbar .workspace-sidebar-toggle {
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  color: var(--sidebar-foreground);
+}
+.windows-workspace-controls {
+  padding-inline: calc(4px / var(--main-window-zoom, 1));
+  justify-content: center;
+  -webkit-app-region: no-drag;
+}
+/* The native title bar owns positioning for its portalled workspace controls. */
+.windows-workspace-controls .main-workspace-toolbar {
+  position: static;
+  height: 100%;
+}
+.windows-workspace-controls .workspace-sidebar-toggle {
+  color: var(--sidebar-foreground);
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  flex-shrink: 0;
+}
+.windows-workspace-controls .file-workspace-toolbar {
+  zoom: calc(1 / var(--main-window-zoom, 1));
+}
+.windows-main-titlebar:has(+ .windows-main-content [data-main-screen="leading"]) .windows-workspace-controls {
+  visibility: hidden;
+}
+.file-workspace-toolbar .workspace-sidebar-toggle:hover,
+.windows-workspace-controls .workspace-sidebar-toggle:hover {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+/* The preview's file-tree toggle is a quiet chrome icon, not a selected button. The ghost
+   variant otherwise paints `aria-expanded:bg-muted` while the tree is open, which reads as an
+   unexplained rounded box around the icon. Keep the hit area but remove every surface. */
+.workspace-preview-tree-toggle,
+.workspace-preview-tree-toggle:hover,
+.workspace-preview-tree-toggle[aria-expanded="true"] {
+  border: 0 !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+.workspace-preview-tree-toggle[aria-expanded="true"] {
+  color: var(--foreground);
+}
+
+/* The HTML comment shortcut is an icon action, not a selected pill. Remove the ghost button's
+   pressed/hover surface so it sits in the same quiet chrome row as the tree toggle. */
+.workspace-preview-comments-toggle,
+.workspace-preview-comments-toggle:hover,
+.workspace-preview-comments-toggle[aria-pressed="true"] {
+  border: 0 !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
+/* The host toolbar and context menu own tree commands; never re-show the module toolbar below. */
+.file-workspace-tree .alwith-file-tree > .alwith-tree-toolbar {
+  display: none !important;
+}
+
+/* The editor's tabs, formatting controls and file tree form one quiet structural layer. The
+   document itself begins only after this layer; no heavy bars or hairlines compete with it. */
+.file-workspace-editor .alwith-workspace-tabbar,
+.file-workspace-editor .alwith-editor-toolbar,
+.file-workspace-editor .alwith-wysiwyg-toolbar {
+  background: var(--workspace-surface);
+  border-bottom: 0;
+  box-shadow: none;
+}
+.file-workspace-editor .alwith-wysiwyg-toolbar {
+  min-height: 36px;
+  padding: 4px 10px;
+  gap: 1px;
+  color: var(--muted-foreground);
+}
+.file-workspace-editor .alwith-wysiwyg-toolbar .alwith-wysiwyg-separator {
+  height: 12px;
+  margin-inline: 5px;
+  background: color-mix(in oklab, var(--foreground) 12%, transparent);
+}
+.file-workspace-editor .alwith-wysiwyg-toolbar .alwith-markdown-action {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--muted-foreground);
+}
+.file-workspace-editor .alwith-wysiwyg-toolbar .alwith-markdown-action svg {
+  width: 15px;
+  height: 15px;
+}
+.file-workspace-editor .alwith-wysiwyg-toolbar .alwith-wysiwyg-font-control,
+.file-workspace-editor .alwith-wysiwyg-toolbar .alwith-wysiwyg-color-control {
+  height: 24px;
+  border: 1px solid color-mix(in oklab, var(--foreground) 12%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.file-workspace-editor .alwith-wysiwyg-toolbar .alwith-wysiwyg-font-control {
+  padding-inline: 4px;
+}
+.file-workspace-editor .alwith-wysiwyg-toolbar .alwith-wysiwyg-color-control {
+  width: 26px;
+  padding: 2px;
+}
+.file-workspace-editor .alwith-wysiwyg-toolbar .alwith-markdown-action.alwith-toolbar-btn--primary {
+  height: 28px;
+  min-height: 28px;
+  padding-inline: 9px;
+  color: var(--wysiwyg-accent);
+  border-color: color-mix(in oklab, var(--wysiwyg-accent) 34%, transparent);
+}
+.file-workspace-editor .alwith-editor-toolbar {
+  min-width: 0;
+}
+
+/* Markdown is writable by default, so its formatting toolbar remains visible even when a
+   read-only document disables the controls. HTML keeps its explicit edit-mode chrome. */
+.file-workspace-editor
+  .alwith-editor:has(.alwith-editor-content .alwith-markdown-readonly)
+  > .alwith-editor-toolbar
+  .alwith-editor-breadcrumbs,
+.file-workspace-editor
+  .alwith-editor:has(.alwith-editor-content .alwith-preview-html iframe:not([data-alwith-html-editing="true"]))
+  > .alwith-editor-toolbar
+  .alwith-editor-breadcrumbs {
+  display: none;
+}
+/* The package renders Preview / Source as a toggle group and fills the selected icon with
+   `--muted`. In the compact preview chrome that reads as an unexplained grey square. Keep the
+   selected state visible through the accent ink and a small bottom rule instead, while preserving
+   a quiet hover affordance for both buttons. */
+.file-workspace-editor .alwith-editor-mode-toggle button,
+.file-workspace-editor .alwith-editor-mode-toggle button[aria-pressed="true"] {
+  position: relative;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.file-workspace-editor .alwith-editor-mode-toggle button:hover {
+  background: color-mix(in oklab, var(--foreground) 7%, transparent);
+  color: var(--foreground);
+}
+.file-workspace-editor .alwith-editor-mode-toggle button[aria-pressed="true"] {
+  color: var(--settings-accent);
+}
+.file-workspace-editor .alwith-editor-mode-toggle button[aria-pressed="true"]::after {
+  position: absolute;
+  right: 8px;
+  bottom: 2px;
+  left: 8px;
+  height: 2px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.62;
+  content: "";
+}
+.file-workspace-editor .alwith-editor-toolbar-actions {
+  display: flex;
+  min-width: 0;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+}
+.file-workspace-editor .workspace-document-actions {
+  display: flex;
+  min-width: 0;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+}
+.file-workspace-editor .workspace-document-actions > * {
+  flex: 0 0 auto;
+}
+.file-workspace-editor .alwith-editor-breadcrumbs {
+  min-width: 0;
+  overflow: hidden;
+}
+.file-workspace-editor .alwith-editor-breadcrumbs > span {
+  min-width: 0;
+}
+.file-workspace-editor .alwith-editor-breadcrumbs > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-workspace-editor .alwith-wysiwyg-toolbar:has(.alwith-toolbar-btn--primary[aria-pressed="true"]) {
+  box-shadow: inset 0 -2px 0 color-mix(in oklab, var(--settings-accent) 48%, transparent);
+}
+
+.workspace-new-tab-panel {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.workspace-empty-editor {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+}
+.workspace-empty-actions {
+  display: grid;
+  gap: 4px;
+}
+.workspace-empty-actions > button {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  height: 28px;
+  padding: 0 4px;
+  border: 0;
+  box-shadow: none;
+  color: var(--muted-foreground);
+  font-size: 14px;
+  font-weight: 400;
+}
+.file-workspace-panel {
+  background: var(--workspace-surface);
+}
+.file-workspace-panel .alwith-editor {
+  background: var(--workspace-surface);
+}
+.file-workspace-tree .alwith-file-tree {
+  background: var(--tree-surface);
+}
+.alwith-workspace-tabbar > [data-slot="button"] {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+.alwith-workspace-tabbar > [data-slot="button"]:hover {
+  background: var(--accent);
+}
+.alwith-workspace-tabbar > [data-slot="button"] svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* The main window's parent canvas supplies width and translation. Detached chats retain their local viewport. */
+[data-unified-canvas="true"] > .file-workspace-viewport {
+  overflow: visible;
+}
+
+/* The file tree popup is owned by @alwith/module-file-tree and mixes its 13px native rows with
+   app menu rows injected through renderActions. Pin both families to the same type scale; Base UI
+   checkbox rows otherwise inherit the larger form-label size instead of the menu's text style. */
+.alwith-tree-menu [data-slot="context-menu-item"],
+.alwith-tree-menu [data-slot="context-menu-checkbox-item"],
+.alwith-tree-menu [data-slot="context-menu-sub-trigger"] {
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* The Drive module always mounts a 32px rail or its drawer. Comments are collapsed by default and
+   are opened from the preview chrome, so the rail must never reserve layout space. */
+html [data-testid="comment-rail"] {
+  display: none !important;
+}
+/* The drawer itself is only present while the header icon says comments are open. */
+html[data-comments-hidden="true"] [data-testid="comment-drawer"] {
+  display: none !important;
+}
+
+body:has([data-workspace-selection-owner]) > [data-testid="comment-selection-button"] {
+  display: none !important;
+}

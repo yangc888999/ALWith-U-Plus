@@ -1,0 +1,11 @@
+{
+  "identifier": "ai.alwith.u.dev",
+  "productName": "ALWith U⁺ Dev",
+  "bundle": {
+    "createUpdaterArtifacts": false,
+    "macOS": {
+      "signingIdentity": "-",
+      "hardenedRuntime": false
+    }
+  }
+}

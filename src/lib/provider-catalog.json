@@ -1,0 +1,226 @@
+[
+  {
+    "id": "openai",
+    "name": "OpenAI",
+    "native": true,
+    "keyUrl": "https://platform.openai.com/api-keys",
+    "models": []
+  },
+  {
+    "id": "anthropic",
+    "name": "Anthropic",
+    "apiType": "anthropic",
+    "baseUrl": "https://api.anthropic.com",
+    "keyUrl": "https://platform.claude.com/settings/keys",
+    "models": [
+      {
+        "id": "claude-opus-5-5",
+        "label": "Opus 5.5",
+        "description": "Anthropic's default model for coding and agentic work."
+      },
+      {
+        "id": "claude-sonnet-5-5",
+        "label": "Sonnet 5.5",
+        "description": "Speed and capability for everyday coding and agent work."
+      },
+      {
+        "id": "claude-haiku-5-5",
+        "label": "Haiku 5.5",
+        "description": "Anthropic's fastest and lowest-cost model."
+      },
+      {
+        "id": "claude-fable-5-2",
+        "label": "Fable 5.2",
+        "description": "Anthropic's most capable model for the most demanding work."
+      }
+    ],
+    "catalog": "anthropic/models.json"
+  },
+  {
+    "id": "deepseek",
+    "name": "DeepSeek",
+    "baseUrl": "https://api.deepseek.com/",
+    "keyUrl": "https://platform.deepseek.com/api_keys",
+    "models": [
+      {
+        "id": "deepseek-flash",
+        "label": "DeepSeek-Flash",
+        "description": "Latest frontier agentic coding model with image input."
+      }
+    ],
+    "catalog": "deepseek/models.json",
+    "config": {
+      "web_search": "disabled"
+    }
+  },
+  {
+    "id": "openrouter",
+    "name": "OpenRouter",
+    "baseUrl": "https://openrouter.ai/api/v1",
+    "keyUrl": "https://openrouter.ai/keys",
+    "models": [
+      {
+        "id": "moonshotai/kimi-k3",
+        "label": "Kimi K3"
+      },
+      {
+        "id": "minimax/minimax-m3",
+        "label": "MiniMax M3"
+      },
+      {
+        "id": "z-ai/glm-5.3",
+        "label": "GLM 5.3"
+      },
+      {
+        "id": "deepseek/deepseek-v4-pro",
+        "label": "DeepSeek V4 Pro"
+      },
+      {
+        "id": "qwen/qwen3.8-max-0902",
+        "label": "Qwen 3.8 Max"
+      },
+      {
+        "id": "x-ai/grok-4.6",
+        "label": "Grok 4.6"
+      }
+    ],
+    "catalog": "openrouter/models.json"
+  },
+  {
+    "id": "qwen",
+    "name": "Qwen",
+    "regions": [
+      {
+        "id": "plan",
+        "baseUrl": "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+        "keyUrl": "https://bailian.console.aliyun.com/#/api-key"
+      },
+      {
+        "id": "intl",
+        "baseUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        "keyUrl": "https://modelstudio.console.alibabacloud.com/?tab=model#/api-key"
+      },
+      {
+        "id": "cn",
+        "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "keyUrl": "https://bailian.console.aliyun.com/#/api-key"
+      }
+    ],
+    "models": [
+      {
+        "id": "qwen4-max-preview",
+        "label": "4 Max Preview"
+      },
+      {
+        "id": "qwen3.8-max",
+        "label": "3.8 Max"
+      },
+      {
+        "id": "qwen3.8-flash",
+        "label": "3.8 Flash"
+      },
+      {
+        "id": "qwen3.7-max",
+        "label": "3.7 Max"
+      },
+      {
+        "id": "qwen3.7-plus",
+        "label": "3.7 Plus"
+      },
+      {
+        "id": "qwen3.6-flash",
+        "label": "3.6 Flash"
+      }
+    ],
+    "catalog": "qwen/models.json"
+  },
+  {
+    "id": "xai",
+    "name": "xAI",
+    "baseUrl": "https://api.x.ai/v1",
+    "keyUrl": "https://console.x.ai",
+    "models": [
+      {
+        "id": "grok-4.6",
+        "label": "Grok 4.6"
+      },
+      {
+        "id": "grok-4.5",
+        "label": "Grok 4.5"
+      },
+      {
+        "id": "grok-4.3",
+        "label": "Grok 4.3"
+      }
+    ],
+    "catalog": "xai/models.json"
+  },
+  {
+    "id": "kimi",
+    "name": "Kimi",
+    "baseUrl": "https://api.moonshot.cn/v1",
+    "keyUrl": "https://platform.moonshot.cn/console/api-keys",
+    "models": [
+      {
+        "id": "kimi-k3",
+        "label": "Kimi K3",
+        "description": "Moonshot flagship for long-context agentic work."
+      }
+    ],
+    "catalog": "kimi/models.json"
+  },
+  {
+    "id": "zhipu",
+    "name": "智谱 GLM",
+    "baseUrl": "https://open.bigmodel.cn/api/v1",
+    "keyUrl": "https://open.bigmodel.cn/usercenter/apikeys",
+    "favicon": "https://bigmodel.cn/static/images/favicon.png",
+    "models": [
+      {
+        "id": "glm-5.3",
+        "label": "GLM 5.3",
+        "description": "Z.ai GLM flagship for reasoning and tool use."
+      }
+    ],
+    "catalog": "zhipu/models.json"
+  },
+  {
+    "id": "minimax",
+    "name": "MiniMax",
+    "baseUrl": "https://api.minimax.chat/v1",
+    "keyUrl": "https://platform.minimaxi.com/user-center/basic-information/interface-key",
+    "models": [
+      {
+        "id": "minimax-m2",
+        "label": "MiniMax M2",
+        "description": "MiniMax flagship for coding and agentic work."
+      }
+    ],
+    "catalog": "minimax/models.json"
+  },
+  {
+    "id": "hakimi",
+    "name": "哈基米",
+    "apiType": "chat",
+    "baseUrl": "https://vip.aipro.love/v1",
+    "keyUrl": "https://aipro.love/",
+    "models": [
+      {
+        "id": "claude-opus-5-5",
+        "label": "Claude Opus 5.5",
+        "description": "Anthropic frontier model for demanding reasoning and agentic work."
+      },
+      {
+        "id": "claude-fable-5-1",
+        "label": "Claude Fable 5.1",
+        "description": "Anthropic flagship model for the most demanding long-horizon work."
+      },
+      {
+        "id": "claude-sonnet-5-5",
+        "label": "Claude Sonnet 5.5",
+        "description": "Anthropic balanced model for fast, capable everyday agentic work."
+      }
+    ],
+    "catalog": "hakimi/models.json"
+  }
+]

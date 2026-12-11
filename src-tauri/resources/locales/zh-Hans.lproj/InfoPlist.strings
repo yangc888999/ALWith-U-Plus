@@ -1,0 +1,14 @@
+"NSMicrophoneUsageDescription" = "ALWith U⁺ 仅会在你发起语音输入或语音通话时使用麦克风。";
+"NSCameraUsageDescription" = "ALWith U⁺ 仅会在你发起视频通话或视觉任务时使用摄像头。";
+"NSContactsUsageDescription" = "ALWith U⁺ 仅会在任务需要识别你提及的联系人时读取通讯录。";
+"NSCalendarsUsageDescription" = "ALWith U⁺ 仅会在你发起日程或会议任务时读取日历。";
+"NSRemindersUsageDescription" = "ALWith U⁺ 仅会在你明确关联提醒事项的任务中读取提醒。";
+"NSPhotosUsageDescription" = "ALWith U⁺ 仅会在你发起图片任务时访问照片。";
+"NSAppleMusicUsageDescription" = "ALWith U⁺ 仅会在你发起音乐任务时访问 Apple Music 中的音乐、视频活动和媒体资料库。";
+"NSAppleEventsUsageDescription" = "ALWith U⁺ 仅会在你要求执行电脑任务时控制其他应用。";
+"NSDesktopFolderUsageDescription" = "ALWith U⁺ 仅会读取你发起任务所需的桌面文件。";
+"NSDocumentsFolderUsageDescription" = "ALWith U⁺ 仅会读取你打开的项目和文件所需的文稿文件夹内容。";
+"NSDownloadsFolderUsageDescription" = "ALWith U⁺ 仅会读取你发起任务所需的下载文件。";
+"NSLocalNetworkUsageDescription" = "ALWith U⁺ 仅会访问你连接的本地设备和服务。";
+"NSBluetoothAlwaysUsageDescription" = "ALWith U⁺ 仅会在你连接设备时使用蓝牙。";
+"NSLocationUsageDescription" = "ALWith U⁺ 仅会在任务需要本地位置信息时使用定位。";

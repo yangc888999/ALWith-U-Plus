@@ -1,0 +1,58 @@
+# Default registry is npmmirror: this machine downloads from registry.npmjs.org at ~100 KB/s
+# (measured 2026-09-04: vitest's 2.2 MB manifest took 21 s, react's 5.6 MB timed out at 60 s), and
+# `bun update` refreshes every manifest, so one `fab u` stalled for minutes. npmmirror tracks npmjs's
+# latest and is 30x faster. The @alwith scope below points at npmjs directly and takes precedence.
+[install]
+registry = "https://registry.npmmirror.com"
+
+[install.scopes]
+"@alwith" = { url = "https://registry.npmjs.org" }
+"@nyssance" = { url = "https://registry.npmjs.org" }
+
+# Formatting uses Bun; built-in lint requires Bun Canary.
+[fmt]
+printWidth = 120
+semi = false
+trailingComma = "none"
+sortImports = true
+ignorePatterns = [
+  "bun.lock",
+  "**/*.svg",
+  ".vscode",
+  "dist",
+  "storybook-static",
+  "docs",
+  "node_modules",
+  "src-tauri",
+  "src/components/ui",
+  "vendor",
+  "src/features/chat/codex/markdown-renderer.tsx",
+  "src/features/chat/codex/markdown-rules.ts",
+  "src/features/chat/codex/styles.css",
+  "**/*.html",
+  "**/*.md",
+  "package.json",
+  # Cargo manifests belong to cargo fmt and hand editing; bunfig keeps its hand layout too
+  "**/*.toml",
+]
+
+[fmt.sortTailwindcss]
+stylesheet = "src/index.css"
+
+[lint]
+typeAware = true
+ignorePatterns = [
+  "src/bindings.ts",
+  "**/dist/**",
+  "**/node_modules/**",
+  "**/src-tauri/**",
+  "src/components/ui/**",
+  "docs/**",
+]
+
+[run]
+bun = true
+
+# Bun owns script tests; frontend and engine suites run through Vitest in `bun run test`.
+[test]
+root = "./scripts/lib"

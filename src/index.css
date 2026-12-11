@@ -1,0 +1,2855 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/inter";
+@import "diff2html/bundles/css/diff2html.min.css";
+@import "./features/chat/codex/styles.css";
+
+@source "../node_modules/@alwith/module-chat/dist";
+@source "../node_modules/@alwith/module-drive/dist";
+
+/* The turn rail down the transcript's leading edge is the library's own: it follows the scroll
+   position, previews a turn on hover and scrubs on drag. Do not hide or re-implement it. It only
+   renders once the transcript leaves it a 48px gutter, so cap the column a little short of the
+   pane instead of letting `max-w-3xl` fill it edge to edge. */
+[data-timeline-user-message-navigation-content] {
+  max-width: var(--chat-content-width);
+}
+
+/* The rail is an overlay, not a column. Move it to the very edge and narrow its hit lane so the
+   transcript can use the space the old 6rem gutter reserved. The marker itself keeps its size. */
+[data-timeline-user-message-navigation-content] .timeline-user-message-navigation {
+  inset-inline-start: 4px;
+}
+
+[data-timeline-user-message-navigation-content] .timeline-user-message-navigation-row {
+  width: 24px;
+}
+
+[data-timeline-user-message-navigation-content] .codex-timeline-content {
+  padding-inline-start: calc(var(--codex-timeline-inline-padding, 20px) + 10px);
+}
+
+/* Isolate technical notation from the interface direction. */
+[data-slot="kbd"],
+[data-slot="kbd-group"],
+pre,
+.d2h-wrapper {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+/* Keep diff metadata readable in both themes, including upstream diff2html styles. */
+[data-stream-style="codexUI"] .d2h-wrapper .d2h-info,
+[data-stream-style="codexUI"] .d2h-wrapper .d2h-tag {
+  color: var(--foreground);
+}
+
+[data-stream-style="codexUI"] .codex-markdown-link-label {
+  color: var(--link);
+  text-decoration: underline;
+}
+
+.codex-markdown-link,
+.codex-markdown-link .codex-markdown-link-mention {
+  color: var(--link);
+  cursor: pointer;
+}
+
+.codex-markdown-link:is(:hover, :focus-visible) .codex-markdown-link-label {
+  color: var(--link);
+  background-color: color-mix(in oklab, var(--link) 14%, transparent);
+  text-decoration: underline;
+}
+
+/* The package gives the header cell a 1rem line box on a 0.875rem font while body cells sit on
+   1.5rem. The header row therefore ends up shorter than its own cells and the two baselines drift
+   apart, which shows up as a cramped label above airy rows. Share the body rhythm instead. */
+.codex-markdown-table-header {
+  line-height: 1.5;
+}
+@custom-variant dark (&:is(.dark *));
+
+.permission-mode-menu [role="menuitemradio"] > svg {
+  color: var(--muted-foreground);
+}
+
+.permission-mode-menu [data-slot="dropdown-menu-radio-item-indicator"] svg {
+  width: 14px;
+  height: 14px;
+}
+
+.permission-mode-menu [data-slot="dropdown-menu-radio-item-indicator"] {
+  inset-block-end: 0.25rem;
+  height: 1rem;
+}
+
+.permission-mode-menu [role="menuitemradio"]:has([data-permission-warning]),
+.permission-mode-menu [role="menuitemradio"]:has([data-permission-warning]) * {
+  color: var(--permission-warning);
+}
+
+@theme inline {
+  --font-heading: var(--font-sans);
+  --font-sans: var(--app-font-family, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-send-interject: var(--send-interject);
+  --color-send-queue: var(--send-queue);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+  /* 外观透明度系数：1 = 原样，越小越透。由 `appearance-mode.ts` 写到 <html> 行内样式上。
+     只乘进底色 / 卡片 / 侧栏的 alpha，文字与边框不受影响。 */
+  /* 画布圆点在浅色底上必须是深色，深色底上才是白色 —— 反过来写就是「浅色模式下看不见」。 */
+  --canvas-page-indicator: oklch(0.25 0 0);
+  --background: #ffffff;
+  /* Four-column light ladder: navigation → chat → editor → tree. Keep adjacent surfaces far
+     enough apart for dim or low-contrast displays without bringing back divider lines. */
+  --chat-surface: #e9eef5;
+  --workspace-surface: #f4f7fb;
+  --tree-surface: #ffffff;
+  --foreground: #1a1d24;
+  --card: #ffffff;
+  --card-foreground: #1a1d24;
+  --popover: #ffffff;
+  --popover-foreground: #1a1d24;
+  --primary: #2f6bff;
+  --link: #2f6bff;
+  --send-interject: oklch(0.52 0.1 250);
+  --send-queue: oklch(0.55 0.08 70);
+  --primary-foreground: #ffffff;
+  --secondary: #f7f9fc;
+  --secondary-foreground: #1f2937;
+  --muted: #f7f9fc;
+  --muted-foreground: #667085;
+  --accent: #eef3fa;
+  --accent-foreground: #1f2937;
+  --destructive: oklch(0.577 0.245 27.325);
+  --permission-warning: #c2410c;
+  --border: #d3d9e4;
+  --input: #d3d9e4;
+  --ring: oklch(0.62 0.08 250);
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --radius: 0.625rem;
+  --sidebar: #d8dee8;
+  --main-sidebar-surface: #d8dee8;
+  --sidebar-foreground: #1f2937;
+  --sidebar-primary: #2f6bff;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e9eef6;
+  --sidebar-accent-foreground: #1f2937;
+  --sidebar-border: #ced5e1;
+  --sidebar-ring: oklch(0.62 0.08 250);
+  --sidebar-floating-shadow: oklch(0 0 0 / 16%);
+  /* Main chat panel: match Desktop's main-screen geometry. WorkBuddy separates the navigation from
+     the conversation with a block of colour, not a border. */
+  --main-surface-gutter: 12px;
+  --main-surface-border-width: 1px;
+  --main-surface-radius: 12px;
+  --main-titlebar-height: 32px;
+  --main-statusbar-height: 32px;
+  --workspace-chrome-height: 40px;
+  /* The composer is a floating control, not another cutout in the chat surface. Its fill is
+     independent of --card, so the transcript underneath stays one uninterrupted colour. */
+  --composer-surface: #ffffff;
+  --composer-surface-alpha: 0.97;
+}
+
+.dark {
+  --canvas-page-indicator: #a0a0a0;
+  /* WorkBuddy 深色体系：中性灰，不加蓝相；侧栏用略高一档的灰形成色块，不画分隔线。 */
+  --background: #1f1f1f;
+  /* Four-column dark ladder: navigation → chat → editor → tree. A +14 step remains visible on
+     low-brightness displays while keeping the whole application in a restrained neutral range. */
+  --chat-surface: #242424;
+  --workspace-surface: #323232;
+  --tree-surface: #404040;
+  --foreground: #ffffff;
+  --card: #343434;
+  --card-foreground: #ffffff;
+  --popover: #3a3a3a;
+  --popover-foreground: #ffffff;
+  --primary: #00c29a;
+  --link: #00c29a;
+  --send-interject: #00c29a;
+  --send-queue: #c7a25b;
+  --primary-foreground: #061e19;
+  --secondary: #343434;
+  --secondary-foreground: #ffffff;
+  --muted: #343434;
+  --muted-foreground: #ffffffa6;
+  --accent: #3a3a3a;
+  --accent-foreground: #ffffff;
+  --destructive: oklch(0.704 0.191 22.216);
+  --permission-warning: #ff9a62;
+  --border: #484848;
+  --input: #484848;
+  --ring: #00c29a;
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --sidebar: #161616;
+  --main-sidebar-surface: #161616;
+  --sidebar-foreground: #ffffff;
+  --sidebar-primary: #00c29a;
+  --sidebar-primary-foreground: #061e19;
+  --sidebar-accent: #343434;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #484848;
+  --sidebar-ring: #00c29a;
+  --sidebar-floating-shadow: oklch(0 0 0 / 24%);
+  --composer-surface: #343434;
+  --composer-surface-alpha: 1;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply text-foreground;
+  }
+  html {
+    @apply font-sans;
+    font-family: var(--app-font-family, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  }
+  /* The window is opaque (no vibrancy), so the page paints the theme background itself.
+     Keeping a real color also prevents a white flash in dark mode and black ghost frames. */
+  html,
+  body {
+    background: var(--background);
+  }
+}
+/* Stabilize contrast over Windows Acrylic while retaining the native backdrop texture. */
+html[data-window-backdrop="acrylic"] body {
+  background-color: color-mix(in srgb, var(--sidebar) 60%, transparent);
+}
+html[data-window-backdrop="acrylic"] {
+  --tauri-plugin-decoration-z-index: 60;
+}
+/* The native recovery frame already supplies its own title bar. */
+html[data-window-backdrop="acrylic"]:not(:has([data-tauri-plugin-decoration-active])) .windows-main-titlebar {
+  display: none;
+}
+html[data-window-backdrop="acrylic"] [data-tauri-plugin-decoration-root] [data-tauri-decoration-control] {
+  width: calc(46px / var(--main-window-zoom, 1));
+  min-width: 0;
+  height: var(--tauri-plugin-decoration-titlebar-height, 32px);
+  color: var(--foreground);
+}
+html[data-window-backdrop="acrylic"] [data-tauri-plugin-decoration-root] [data-tauri-decoration-control]:hover,
+html[data-window-backdrop="acrylic"] [data-tauri-plugin-decoration-root] [data-tauri-decoration-hover] {
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+}
+html[data-window-backdrop="acrylic"] [data-tauri-plugin-decoration-root] [data-tauri-decoration-control="close"]:hover,
+html[data-window-backdrop="acrylic"]
+  [data-tauri-plugin-decoration-root]
+  [data-tauri-decoration-control="close"][data-tauri-decoration-hover] {
+  color: var(--primary-foreground);
+  background: var(--destructive);
+}
+/* Login and startup screens share the space below the custom title bar. */
+.windows-main-content > :first-child {
+  height: 100%;
+}
+/* Match Desktop: native vibrancy shows through around the persistent navigation and main panel. */
+[data-slot="sidebar-wrapper"] {
+  background-color: transparent;
+}
+[data-slot="sidebar"] {
+  background-color: transparent;
+}
+/* Give floating navigation its own surface when it overlays chat, keeping content readable. */
+[data-sidebar-mode="floating"] [data-slot="sidebar"] {
+  background-color: var(--background);
+}
+[data-slot="sidebar-inner"],
+[data-slot="sidebar-inner"] > div {
+  background-color: transparent;
+}
+
+/* Window chrome owns full-width rows; only the middle row participates in screen layout. */
+.main-window-titlebar {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  z-index: 40;
+  height: var(--main-titlebar-height);
+  background: transparent;
+  /* This is a transparent overlay. It must not form an invisible click shield over the sidebar
+     utility row or the chat header below; only its mounted controls receive pointer events. */
+  pointer-events: none;
+  /* 故意不写 `-webkit-app-region: drag`：拖拽完全交给 window-drag.ts 的 mousedown。
+     CSS 拖动与 JS startDragging 同时存在时会互相抢手势，表现就是「一会儿能拖、一会儿不能」。 */
+}
+.windows-main-content .main-window-titlebar {
+  display: none;
+}
+.main-window-body {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: clip;
+  background-color: var(--chat-surface);
+}
+/* Surfaces are flush colour blocks in the WorkBuddy layout; the canvas owns the full window. */
+.main-canvas-viewport {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  margin-inline: 0;
+  overflow: clip;
+  background-color: var(--chat-surface);
+}
+.main-window-statusbar {
+  --statusbar-leading-inset: max(var(--active-sidebar-width), var(--canvas-rail-space));
+  position: absolute;
+  inset-block-end: 0;
+  /* The status strip is window chrome for the content surface, not a full-width transparent
+     click shield over the navigation column. Keeping its leading edge outside the sidebar stops
+     its (necessarily) root-level stacking context from sitting above the sidebar footer after
+     the canvas gets a transform, which made Settings and the account menu ignore clicks. */
+  inset-inline-start: var(--statusbar-leading-inset);
+  inset-inline-end: 0;
+  z-index: 40;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: var(--main-statusbar-height);
+  padding-inline: 12px 4px;
+  background: transparent;
+  /* Same rule at the bottom: the status strip sits above the layout visually, but blank space in
+     it must not block Settings or the sidebar footer below. */
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+  transition: inset-inline-start 280ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.main-window-titlebar > *,
+.main-window-statusbar > :not(.main-extension-status) {
+  pointer-events: auto;
+}
+/* Extension status is mounted in a full-width flex wrapper. Making the wrapper clickable turned
+   the empty part of the strip into an invisible hit target; only the actual controls opt in. */
+.main-window-statusbar > .main-extension-status {
+  pointer-events: none;
+}
+.main-extension-status :is(button, a, input, select, textarea, [role="button"]) {
+  pointer-events: auto;
+}
+.main-chat-surface {
+  /* The chat surface owns the full-height band. Window chrome overlays it, like WorkBuddy. */
+  --background: var(--chat-surface);
+  width: auto;
+  min-width: 0;
+  margin-inline: 0;
+  margin-block: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background-color: var(--chat-surface);
+  box-shadow: none;
+}
+
+/* The chat title shares the top row with the native window chrome, as in WorkBuddy. Traffic
+   lights live only over the sidebar; the chat column has its own unobstructed leading edge. */
+[data-chat-drop-zone] > [data-main-chat-header] {
+  margin-block-start: 0;
+}
+
+/* Pure-chat single column. The vendored chat package hard-caps every row — timeline, composer,
+   session actions — at `max-w-3xl` (48rem). On a wide window that leaves a dead band either side,
+   which reads as "the chat is too narrow" once the preview and file columns are closed. One shared
+   measure keeps all rows aligned; in split view the pane is narrower than the cap, so `w-full`
+   simply fills it and nothing changes. */
+:root {
+  --chat-column-width: 70rem; /* 1120px at the default 16px root */
+  /* The turn rail floats over the transcript's leading inset instead of reserving a 48px lane.
+     Only the breathing room at the pane edges is subtracted; the composer uses the full column. */
+  --chat-rail-gutter: 2rem;
+  --chat-content-width: min(var(--chat-column-width), calc(100% - var(--chat-rail-gutter)));
+  --chat-composer-width: min(var(--chat-column-width), 100%);
+}
+/* High-density desktops expose a much wider CSS viewport than a laptop (often 2560-3200px).
+   A fixed 16px root left every rem-based control physically small there. Scale the root with
+   the viewport, while keeping the familiar 16px baseline on 1280-1600px windows. */
+html {
+  font-size: clamp(16px, calc(0.5vw + 7px), 22px);
+}
+[data-session-actions],
+[data-turn-progress],
+[data-group-bar] {
+  max-width: var(--chat-content-width);
+}
+[data-chat-drop-zone] {
+  max-width: var(--chat-column-width);
+}
+/* Docked navigation already supplies the 4px inset at the content-facing edge. */
+[data-sidebar-mode="pinned"] .main-screen-content > .main-chat-surface {
+  margin-inline-start: 0;
+}
+[data-sidebar-mode="pinned"] .main-screen-leading > .main-chat-surface {
+  margin-inline-end: 0;
+}
+/* All sidebar tabs share the host's horizontal inset, including the shared drive launcher. */
+.main-sidebar-panel .alwith-drive-launcher {
+  padding-inline: 0;
+  padding-block-start: 0;
+}
+
+/* Screen transitions apply only within the window body. */
+[data-sidebar-presentation] {
+  --sidebar-resize-duration: 200ms;
+  --sidebar-fade-duration: 150ms;
+  --screen-slide-duration: 240ms;
+}
+/* One shared navigation panel sits between the two screens; all three stay mounted. */
+.main-screen-track {
+  position: relative;
+  display: flex;
+  flex: none;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  touch-action: pan-y pinch-zoom;
+  /* The screen offset is written inline by useMainCanvas. Only the slide between screens is
+     eased; direct panning writes `transition: none` for the duration of the gesture.
+     Deliberately no `will-change: transform`: promoting the track to its own compositing layer
+     makes the native vibrancy/glass behind this transparent window flicker. */
+  transition: transform 240ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.main-screen-leading,
+.main-screen-content {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+/* Anchor the main screen at zero; only entering the leading screen translates the track. */
+.main-screen-leading {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 100%;
+  flex-direction: row;
+  width: calc(100% - var(--leading-sidebar-width));
+}
+.leading-navigation {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  width: 48px;
+  /* Workbench has its own sidebar. Reserve the native macOS control row before rendering the
+     “工作台” header; otherwise the title and collapse chevron sit underneath traffic lights. */
+  padding: calc(var(--main-titlebar-height) + 10px) 6px 10px;
+  /* Balance the canvas's outer 4px gutter against the adjacent content surface. */
+  padding-inline-end: 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+  transition: width 160ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.leading-navigation::-webkit-scrollbar {
+  display: none;
+}
+.leading-navigation[data-expanded] {
+  width: 176px;
+  padding-inline: 10px;
+}
+.workbench-nav-header {
+  display: flex;
+  width: 100%;
+  height: 32px;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 4px;
+}
+.leading-navigation:not([data-expanded]) .workbench-nav-header {
+  justify-content: center;
+  padding-inline: 0;
+}
+.leading-navigation:not([data-expanded]) .workbench-nav-header > button {
+  margin-inline-start: 0;
+}
+.workbench-nav-title {
+  display: none;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.leading-navigation[data-expanded] .workbench-nav-title {
+  display: block;
+}
+.workbench-nav-primary {
+  display: flex;
+  width: 100%;
+  flex: none;
+  flex-direction: column;
+  gap: 12px;
+}
+.workbench-nav-group {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 2px;
+}
+.workbench-nav-group-label {
+  display: none;
+  padding: 2px 8px 3px;
+  color: color-mix(in oklab, var(--muted-foreground) 72%, var(--foreground));
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  line-height: 14px;
+}
+.leading-navigation[data-expanded] .workbench-nav-group-label {
+  display: block;
+}
+.workbench-nav-item {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 32px;
+  min-height: 32px;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  border: 0;
+  border-radius: 8px;
+  padding: 0 8px;
+  background: transparent;
+  color: color-mix(in oklab, var(--muted-foreground) 62%, var(--foreground));
+  font-size: 13px;
+  line-height: 18px;
+  text-align: start;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+.workbench-nav-item:hover {
+  background: color-mix(in oklab, var(--foreground) 4%, transparent);
+  color: var(--foreground);
+}
+.workbench-nav-item:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--ring) 45%, transparent);
+  outline-offset: -1px;
+}
+.leading-navigation:not([data-expanded]) .workbench-nav-item {
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  flex: none;
+  justify-content: center;
+  margin-inline: auto;
+  padding: 0;
+}
+.workbench-nav-icon {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  place-items: center;
+}
+.workbench-nav-label {
+  display: none;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.leading-navigation[data-expanded] .workbench-nav-label {
+  display: block;
+}
+.workbench-nav-separator {
+  display: flex;
+  width: 100%;
+  flex: none;
+  align-items: center;
+}
+.leading-navigation:not([data-expanded]) .workbench-nav-separator {
+  width: 24px;
+  margin-inline: auto;
+}
+.workbench-nav-extension-list {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+.workbench-nav-extension-list::-webkit-scrollbar {
+  display: none;
+}
+.workbench-nav-item[data-active] {
+  background: color-mix(in oklab, var(--foreground) 5%, transparent);
+  color: var(--foreground);
+}
+/* Collapsed destinations keep a short underline; expanded navigation uses a quiet inset rule. */
+.workbench-nav-item[data-active]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 6px;
+  bottom: 2px;
+  height: 2px;
+  border-radius: 9999px;
+  background: currentColor;
+}
+.leading-navigation[data-expanded] .workbench-nav-item[data-active]::after {
+  inset-inline-start: -4px;
+  inset-inline-end: auto;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  height: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .leading-navigation,
+  .workbench-nav-item {
+    transition: none;
+  }
+}
+/* Vendored pages centre their 5xl content measure. The tool pages are a left-aligned workspace,
+   matching Plugins and Extensions instead of leaving a large dead gutter on the leading edge. */
+[data-archives-page] section > div:first-child {
+  margin-inline: 0;
+  max-width: none;
+  padding-inline: 2rem;
+}
+.main-screen-leading > .main-chat-surface {
+  flex: 1;
+  margin-inline-start: 0;
+}
+.main-screen-content {
+  flex: 1;
+  padding: 0;
+  background-color: transparent;
+}
+.main-screen-leading {
+  padding: 0;
+  background-color: transparent;
+}
+/* Anchor the toolbar after native controls on both screens, independent of sidebar width. */
+.main-extension-toolbar {
+  left: calc(var(--sidebar-toggle-left) + 32px);
+  right: 12px;
+}
+.windows-extension-controls [role="toolbar"] {
+  width: calc(100% * var(--main-window-zoom, 1));
+  zoom: calc(1 / var(--main-window-zoom, 1));
+}
+.windows-extension-controls [data-extension-alignment] {
+  -webkit-app-region: no-drag;
+}
+
+/* Only a pinned sidebar reserves space; the same mounted panel is reused for hover preview. */
+.main-sidebar-shell {
+  --sidebar-scrollbar-extension: 0px;
+  position: relative;
+  /* The sidebar footer contains real controls (Settings, mobile and Help). Keeping the whole
+     shell above the transparent status overlay prevents WebKit from routing those clicks through
+     the overlay's composited layer at the bottom edge. */
+  z-index: 50;
+  flex-shrink: 0;
+  width: var(--active-sidebar-width);
+  height: 100%;
+  /* 收起/展开时外壳宽度要跟着动：只淡出不缩宽，侧栏会在 0 宽度里被瞬间裁掉，看起来闪一下。 */
+  transition: width 280ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+/* A drag owns the width: skip the open/close easing so the edge follows the pointer. */
+.main-sidebar-shell[data-resizing] {
+  transition: none;
+}
+/* The navigation and chat are adjacent colour blocks; there is no border or gutter to compensate. */
+[data-sidebar-mode="pinned"] .main-sidebar-shell {
+  --sidebar-scrollbar-extension: 0px;
+}
+/* Clip a full-width sidebar instead of squeezing its contents during resize. */
+.main-sidebar-viewport {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: calc(var(--sidebar-width) + var(--sidebar-scrollbar-extension));
+  overflow: clip;
+  opacity: 1;
+  visibility: visible;
+  /* 展开方向也要有过渡：只在 [data-sidebar-mode] 里写 transition，回到固定态时属性消失，
+     动画会瞬间归位——收起有动画、展开没有，就是「僵硬」的来源。
+     收起用「整块左移出场」而不是「原地淡出被裁切」：后者只能看到一条越来越窄的残片，
+     观感就是用户说的「傻快」。 */
+  transition:
+    transform 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    visibility 0s;
+  will-change: transform, opacity;
+}
+
+.main-sidebar-panel {
+  /* Re-map the sidebar token inside the navigation block so the vendored `bg-sidebar` paints the
+     block colour instead of the page colour. */
+  --sidebar: var(--main-sidebar-surface);
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inset-inline-end: 0;
+  width: auto;
+  border-inline-end: 0;
+  border-radius: 0;
+  background-color: var(--main-sidebar-surface);
+  color: var(--sidebar-foreground);
+  /* Base fallback for sidebar text that carries no utility class (module group headers, empty
+     states). The explicit .text-sm/.text-xs rules below cover session rows, counts and labels. */
+  font-size: var(--sidebar-font-size, 13px);
+}
+.dark .main-sidebar-panel {
+  /* Rows need to stay visible against the raised navigation block. */
+  --sidebar-accent: #343434;
+}
+/* module-chat wraps group headers in a hard-coded `dark:text-white`. On a work surface that
+   reads as a pure-white label above every recent section; route it back through the softer
+   sidebar foreground instead. */
+.dark .main-sidebar-panel [class~="dark:text-white"] {
+  color: var(--sidebar-foreground) !important;
+}
+/* Run-state dots come from the shared palette at full saturation. On a charcoal sidebar that
+   reads as a neon bulb next to every row; keep the state readable, but pull the dot toward the
+   surface the way the rest of the dark theme is pulled down. */
+.dark .main-sidebar-panel :is(.bg-green-500, .bg-yellow-500, .bg-blue-500, .bg-red-500):not([data-brand-badge]) {
+  opacity: 0.72;
+  filter: saturate(0.62) brightness(0.9);
+}
+/* Resize handle on the pinned sidebar's trailing edge. The divider itself is shared with the
+   workspace panes, so the drag affordance and hover ring match the other three columns. */
+.main-sidebar-resize {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  z-index: 31;
+  width: 0;
+}
+/* The vendored sidebar hides itself with fixed positioning and a viewport-tall height when
+   collapsed; inside this layout the shell/viewport own placement, so the inner surface must
+   simply fill its panel. This also keeps the pinned panel inside the window body (h-svh used
+   to overflow the top and bottom edges). */
+.main-sidebar-panel [data-slot="sidebar-wrapper"] {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.main-sidebar-panel [data-slot="sidebar-inner"] {
+  /* The background reaches both window edges. The top utility row itself reserves the traffic
+     light zone, matching WorkBuddy's sidebar chrome; only the bottom needs room for status. */
+  padding-block: 0 var(--main-statusbar-height);
+  background-color: var(--main-sidebar-surface);
+}
+.main-sidebar-panel [data-slot="sidebar-footer"] {
+  position: relative;
+  z-index: 50;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+/* Footer rows are a single 32px band. Keep the settings entry, the mobile action and the guide
+   action on the same optical centre regardless of the button variant's own height/padding. */
+.sidebar-footer-actions {
+  align-items: center;
+  transform: translateY(-2px);
+}
+.sidebar-footer-actions > * {
+  align-self: center;
+}
+.sidebar-footer-actions [data-sidebar-settings-entry] {
+  height: 100%;
+  min-height: 0;
+  padding-block: 0;
+  line-height: 1;
+}
+.sidebar-footer-actions [data-sidebar-settings-entry] svg {
+  flex: 0 0 auto;
+}
+/* The footer hairline is a quiet separation, not a full-strength border. */
+.main-sidebar-panel [data-slot="sidebar-footer"] [data-slot="separator"] {
+  background: color-mix(in oklab, var(--foreground) 9%, transparent);
+}
+.sidebar-top-chrome {
+  /* macOS traffic lights occupy the leading part of the native title row. The utility actions
+     share that row but start immediately after them, instead of forcing the whole sidebar down. */
+  padding-inline-start: calc(var(--sidebar-toggle-left) + 4px) !important;
+}
+/* The vendored container draws its own trailing hairline for the standalone sidebar. In the
+   main window the colour block is the separator, so that border would double the edge. */
+.main-sidebar-panel [data-slot="sidebar-container"] {
+  border-inline-end: 0;
+}
+.main-sidebar-panel [data-slot="sidebar"] {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  overflow: clip;
+  transition: none;
+}
+/* Only a pinned sidebar reserves flow space; collapsed and peeking keep the chat frame put. */
+[data-sidebar-mode="hidden"] .main-screen-track > .main-sidebar-shell,
+[data-sidebar-mode="floating"] .main-screen-track > .main-sidebar-shell {
+  width: 0;
+}
+/* 展开方向也要有过渡：只在 [data-sidebar-mode] 里写 transition，回到固定态时属性消失，
+   动画会瞬间归位——收起有动画、展开没有，就是「僵硬」的来源。 */
+[data-sidebar-mode="pinned"] .main-sidebar-viewport {
+  transform: translateX(0);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    transform 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    visibility 0s;
+}
+/* 收起 = 整块向左滑出（translateX(-100%)），外壳同步收窄，正文同步让位。
+   不要在 hidden 态裁切外壳：裁切会把滑出变成「从右往左被剪掉」，看起来还是硬切。 */
+[data-sidebar-mode="hidden"] .main-sidebar-viewport {
+  transform: translateX(-100%);
+}
+/* The rail owns a static 58px slot (52px column + 6px seam) in both collapsed and peeking
+   states, so opening or dismissing the floating card never moves the chat frame. */
+[data-sidebar-mode="hidden"] .main-screen-content > .main-chat-surface,
+[data-sidebar-mode="floating"] .main-screen-content > .main-chat-surface {
+  margin-inline-start: var(--canvas-rail-space);
+  /* The rail is real layout space, not an overlay on top of the full-width content. Subtract it
+     from the surface as well as offsetting the leading edge, otherwise the preview column is
+     squeezed/clipped at the trailing edge when the sidebar collapses. */
+  width: calc(100% - var(--canvas-rail-space));
+}
+/* 会话区让位与外壳同拍，否则侧栏还在滑、正文已经跳到位。 */
+.main-screen-content > .main-chat-surface {
+  transition: margin-inline-start 280ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+[data-sidebar-mode="hidden"] .main-sidebar-viewport {
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    transform 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 240ms cubic-bezier(0.32, 0.72, 0, 1),
+    visibility 0s linear 280ms;
+}
+/* The peek is a floating card beside the rail: inset from the window edges, fully rounded,
+   soft shadow, painted over the chat surface. The shell stays zero-width in flow. */
+[data-sidebar-mode="floating"] .main-sidebar-viewport {
+  inset-block-start: calc(var(--main-surface-gutter) + var(--main-titlebar-height));
+  inset-block-end: calc(var(--main-surface-gutter) + var(--main-statusbar-height));
+  /* Atlas' surface rule sets height:100%, which would override the block insets and push the
+     bottom corners out of the window; auto lets the insets define the card height. */
+  height: auto;
+  inset-inline-start: var(--canvas-rail-space);
+  width: var(--sidebar-width);
+  overflow: clip;
+  border-radius: var(--main-surface-radius);
+  background-color: var(--main-sidebar-surface);
+  box-shadow:
+    0 12px 32px -12px rgb(0 0 0 / 0.18),
+    0 2px 8px rgb(0 0 0 / 0.08);
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition:
+    opacity 160ms cubic-bezier(0.32, 0.72, 0, 1),
+    transform 180ms cubic-bezier(0.32, 0.72, 0, 1),
+    visibility 0s;
+}
+/* When the sidebar is unpinned, a one-column icon rail stays on the leading edge: the header
+   menu rows become icon buttons so every destination remains one click away. The sidebar
+   portals its rail content in through SidebarRailContext. The rail is a rounded column with a
+   hairline divider on its chat-facing edge; it stays visible while the peek card floats beside
+   it and fades out only when the sidebar docks. */
+.main-sidebar-rail {
+  /* Always mounted, faded with opacity only. Visibility is driven by data-rail-show (set by
+     the layout whenever the sidebar is unpinned) — the frame itself never animates, so
+     collapse/expand is an instant layout change plus this one visual crossfade. */
+  display: flex;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(-8px);
+  transition:
+    opacity 170ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s;
+  /* Promote to its own layer so the crossfade composites on the GPU instead of repainting the
+     whole surface — this is what keeps the collapse smooth on lower-end machines. */
+  will-change: opacity, transform;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  /* The rail owns the complete reserved canvas width. Starting it at the old 12px surface gutter
+     left an exposed strip of chat background beside the icons in collapsed mode. */
+  z-index: 20;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: var(--canvas-rail-space);
+  padding-block: calc(var(--main-titlebar-height) + 10px) calc(var(--main-statusbar-height) + 10px);
+  padding-inline: 5px;
+  overflow: hidden;
+  /* Square column: the divider runs full height without following the surface radius. */
+  background-color: var(--main-sidebar-surface);
+}
+[data-rail-show] .main-sidebar-rail {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: none;
+  /* 等侧栏先退场再出现：两者同时淡入淡出会叠出一帧「两套侧栏」。 */
+  transition:
+    opacity 160ms cubic-bezier(0.32, 0.72, 0, 1) 130ms,
+    transform 180ms cubic-bezier(0.32, 0.72, 0, 1) 130ms,
+    visibility 0s 130ms;
+}
+/* Each icon starts tucked left and transparent; the visible state releases them one after
+   another (40ms apart) for a cascade. The footer pair lands last, mirroring the panel's
+   bottom-anchored footer. */
+.main-sidebar-rail button {
+  opacity: 0;
+  transform: translateX(-10px);
+  transition:
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-rail-show] .main-sidebar-rail button {
+  opacity: 1;
+  transform: none;
+}
+[data-rail-show] .main-sidebar-rail > :first-child > button:nth-child(1) {
+  transition-delay: 60ms;
+}
+[data-rail-show] .main-sidebar-rail > :first-child > button:nth-child(2) {
+  transition-delay: 100ms;
+}
+[data-rail-show] .main-sidebar-rail > :first-child > button:nth-child(3) {
+  transition-delay: 140ms;
+}
+[data-rail-show] .main-sidebar-rail > :first-child > button:nth-child(4) {
+  transition-delay: 180ms;
+}
+[data-rail-show] .main-sidebar-rail > :first-child > button:nth-child(5) {
+  transition-delay: 220ms;
+}
+[data-rail-show] .main-sidebar-rail > :first-child > button:nth-child(6) {
+  transition-delay: 260ms;
+}
+[data-rail-show] .main-sidebar-rail > :first-child > button:nth-child(7) {
+  transition-delay: 300ms;
+}
+[data-rail-show] .main-sidebar-rail > :first-child > button:nth-child(8) {
+  transition-delay: 340ms;
+}
+[data-rail-show] .main-sidebar-rail > .mt-auto > button:nth-child(1) {
+  transition-delay: 400ms;
+}
+[data-rail-show] .main-sidebar-rail > .mt-auto > button:nth-child(2) {
+  transition-delay: 440ms;
+}
+@keyframes activity-notification-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+/* A document name too long for its chip slides instead of truncating: two copies with a trailing
+   gap, moved by exactly one copy's width, so the loop has no seam. Paused on hover. */
+@keyframes alwith-marquee-scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+.alwith-marquee {
+  animation: alwith-marquee-scroll 9s linear infinite;
+}
+.alwith-marquee:hover {
+  animation-play-state: paused;
+}
+
+.main-sidebar-toggle {
+  --spacing: 4px;
+  --radius: 10px;
+  position: absolute;
+  display: flex;
+  top: 0;
+  left: var(--sidebar-toggle-left);
+  z-index: 31;
+}
+/* The collapsed rail owns the restore affordance; do not duplicate it in the title row. */
+[data-sidebar-mode="hidden"] .main-window-titlebar .main-sidebar-toggle {
+  display: none;
+}
+/* Fixed chrome uses pixel tokens so WebKit's rem metrics at extreme page zoom cannot resize it. */
+.zoom-feedback {
+  --spacing: 4px;
+  --radius: 10px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  zoom: var(--window-zoom-correction);
+}
+.windows-sidebar-toggle {
+  display: flex;
+  align-items: center;
+}
+.windows-sidebar-toggle [data-slot="button"] {
+  transform: scale(calc(1 / var(--main-window-zoom, 1)));
+  transform-origin: top left;
+}
+/* Pin/preview state is conveyed by ARIA; only pointer hover paints this control. */
+.main-sidebar-toggle [data-slot="button"],
+.windows-sidebar-toggle [data-slot="button"] {
+  color: var(--sidebar-foreground);
+  background-color: transparent;
+}
+/* Application controls use a hover overlay; conversations keep their own presentation. */
+@media (hover: hover) {
+  /* Hover is opt-in for chrome controls; do not paint switches, selects, extensions or content actions. */
+  :is(
+      .chrome-hover,
+      .navigation-item,
+      .toolbar-button,
+      .card-action,
+      .main-window-statusbar button:not(.canvas-dots button)
+    ):not(:disabled):not([aria-disabled="true"]):not([data-disabled]):not(
+      :where(
+        .codex-timeline-content *,
+        .timeline-user-message-navigation *,
+        .codex-assistant-turn *,
+        .chat-project-picker *,
+        .window-card-hit,
+        .canvas-dots *
+      )
+    ):hover {
+    background-image: linear-gradient(
+      color-mix(in oklab, currentColor 8%, transparent),
+      color-mix(in oklab, currentColor 8%, transparent)
+    );
+    transition:
+      background-color 140ms ease,
+      background-image 140ms ease;
+  }
+}
+
+.window-card {
+  /* Native window-control roles match the Desktop miniature window chrome. */
+  --window-control-close: #ff5f57;
+  --window-control-minimize: #febc2e;
+  --window-control-maximize: #28c840;
+}
+.window-card-close-dot {
+  background-color: var(--window-control-close);
+}
+.window-card-minimize-dot {
+  background-color: var(--window-control-minimize);
+}
+.window-card-maximize-dot {
+  background-color: var(--window-control-maximize);
+}
+.window-card:has(:focus-visible) {
+  outline: 2px solid var(--pane-feedback-color, var(--ring));
+  outline-offset: -2px;
+}
+.window-card:has(.window-card-hit:active) {
+  background-image: linear-gradient(
+    color-mix(in oklab, var(--foreground) 12%, transparent),
+    color-mix(in oklab, var(--foreground) 12%, transparent)
+  );
+}
+
+/* Keep application buttons stationary while pressed, including composed triggers. */
+[class~="group/button"]:active {
+  translate: none;
+}
+
+/* Host chrome shares one hover overlay, including selected rows and dark-mode buttons. */
+:root {
+  --native-viewport-width: 100vw;
+  /* The renderer updates 100vw with native page zoom; no React/IPC timing participates in compensation. */
+  --window-zoom-correction: calc(100vw / var(--native-viewport-width));
+  --chrome-hover-background: color-mix(in oklab, var(--foreground) 8%, transparent);
+  --chrome-focus-ring: color-mix(in oklab, var(--primary) 72%, transparent);
+}
+/* Trigger composition replaces data-slot, but preserves the shadcn button class. */
+.main-sidebar-panel :is([class~="group/button"], .chrome-hover):hover,
+.leading-navigation [class~="group/button"]:hover,
+.main-sidebar-toggle [data-slot="button"]:hover,
+.windows-sidebar-toggle [data-slot="button"]:hover,
+.main-extension-toolbar button:hover,
+.windows-extension-controls button:hover,
+.main-workspace-toolbar .file-workspace-toolbar button:hover,
+.main-window-statusbar button:not(.canvas-dots button):is(:hover, [aria-expanded="true"]) {
+  background-color: var(--chrome-hover-background);
+}
+
+/* Keyboard focus must remain visible on every themed surface. Text inputs already draw their own
+   one-pixel focus border; do not add a second outline around them. Other controls get a compact
+   1px ring instead of the old 2px halo. */
+:is(button, [role="button"], input:not([data-slot="input"]), select, textarea):focus-visible {
+  outline: 1px solid var(--chrome-focus-ring);
+  outline-offset: 1px;
+}
+
+/* Nested shortcut controls share their parent row's hover surface. */
+[data-hover-background="none"]:is(:hover, [aria-expanded="true"]) {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+.main-sidebar-panel [role="tablist"] [role="tab"]:enabled:hover {
+  background-color: transparent;
+  background-image: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+  .alwith-marquee {
+    animation: none;
+  }
+  .main-screen-track,
+  .main-screen-leading,
+  .main-screen-content,
+  .main-sidebar-shell,
+  .main-sidebar-rail,
+  .main-sidebar-rail button,
+  .main-sidebar-viewport {
+    transition: none;
+  }
+}
+:root {
+  --chat-font-size: 14px;
+  --composer-font-size: 14px;
+  --sidebar-font-size: 13px;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+
+/* base-ui leaves the dialog portal wrapper in normal flow at the end of body: it stretches the
+   document (phantom scrollbar, page scrolls) and the absolute popup inside it drifts with the
+   scroll offset. Pin the wrapper over the viewport instead; children keep their own events. */
+body > div:has(> [data-slot="dialog-overlay"]) {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+body > div:has(> [data-slot="dialog-overlay"]) > * {
+  pointer-events: auto;
+}
+
+[data-tauri-drag-region] {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* The session list labels its sections in order. Every project group carries the "项目" label so
+   the first one always has it (the list re-renders on its own, so first-call state cannot be
+   trusted); only the first labelled group may show it. */
+.session-list-scroll div:has(> [data-project-label]) ~ div [data-project-label] {
+  display: none;
+}
+
+/* Keep native scrollers compact, including containers supplied by shared modules. */
+:root {
+  --app-scrollbar-size: 6px;
+  --app-scrollbar-edge-gap: 2px;
+  --app-scrollbar-track-size: 10px;
+  /* Kept faint on purpose: the rail sits next to dense rows and a strong colour reads as a
+     status marker instead of a scrollbar. Dark mode needs a little more because the foreground
+     there is light and mixes down faster against the surface. */
+  --app-scrollbar-thumb: color-mix(in oklab, var(--foreground) 12%, transparent);
+  --app-scrollbar-thumb-hover: color-mix(in oklab, var(--foreground) 22%, transparent);
+}
+.dark {
+  --app-scrollbar-thumb: color-mix(in oklab, var(--foreground) 16%, transparent);
+  --app-scrollbar-thumb-hover: color-mix(in oklab, var(--foreground) 28%, transparent);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+[data-scrolling="true"],
+[data-scroll-always] {
+  scrollbar-color: var(--app-scrollbar-thumb) transparent;
+}
+/* Standard scrollbar properties override WebKit sizing when both are supported. */
+@supports selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+}
+::-webkit-scrollbar {
+  width: var(--app-scrollbar-size);
+  height: var(--app-scrollbar-size);
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+/* 默认透明 = 不画；`data-scrolling` 由 `lib/scroll-activity.ts` 在滚动时挂上，停下 900ms 摘掉。
+   宽度仍然占位，所以内容不会因为滚动条出现/消失而左右跳。 */
+::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: transparent;
+}
+[data-scrolling="true"]::-webkit-scrollbar-thumb,
+[data-scroll-always]::-webkit-scrollbar-thumb {
+  background: var(--app-scrollbar-thumb);
+}
+[data-scrolling="true"]::-webkit-scrollbar-thumb:hover,
+[data-scroll-always]::-webkit-scrollbar-thumb:hover {
+  background: var(--app-scrollbar-thumb-hover);
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+
+/* 编辑器与代码块常驻滚动条：长文档里位置感比「干净」更重要。 */
+.alwith-editor,
+.alwith-editor *,
+.alwith-markdown-scroll,
+.alwith-markdown-scroll *,
+pre {
+  scrollbar-color: var(--app-scrollbar-thumb) transparent;
+}
+.alwith-editor ::-webkit-scrollbar-thumb,
+.alwith-markdown-scroll::-webkit-scrollbar-thumb,
+pre::-webkit-scrollbar-thumb {
+  background: var(--app-scrollbar-thumb);
+}
+
+/* Preview pane scrollbar: track stays a constant 10px so the layout never shifts, but the thumb
+   fattens when the pointer is on the bar itself (via a shrinking transparent border) so it is easy
+   to grab. Hovering the pane is not enough: wheeling through a long document put the pointer over
+   the text, and the bar grew on every scroll. The track is inset a little so the run — and with it
+   the thumb — stays short instead of spanning the whole pane. */
+.alwith-markdown-scroll,
+.alwith-markdown-scroll * {
+  scrollbar-width: thin;
+}
+.alwith-markdown-scroll::-webkit-scrollbar,
+.alwith-editor ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.alwith-markdown-scroll::-webkit-scrollbar-track,
+.alwith-editor ::-webkit-scrollbar-track {
+  margin-block: 28px;
+}
+.alwith-markdown-scroll::-webkit-scrollbar-thumb,
+.alwith-editor ::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  border-radius: 999px;
+  background-color: var(--app-scrollbar-thumb);
+}
+.alwith-markdown-scroll::-webkit-scrollbar-thumb:hover,
+.alwith-editor ::-webkit-scrollbar-thumb:hover {
+  border-width: 1px;
+  background-color: var(--app-scrollbar-thumb-hover);
+}
+
+/* WYSIWYG toolbars (Markdown + HTML preview). They render inside integration.render(), above the
+   scroll container / iframe — never through EditorWorkbench's single setToolbarActions slot, which
+   the outline popover owns and would overwrite ~800ms after mount. Both surfaces are built from the
+   shared Toolbar / ToolbarButton components, so they share one visual language and can never drift.
+   The surface is a restrained chrome bar that follows the app's semantic theme variables, so it is
+   correct in light + dark + 主题色 presets. */
+.alwith-wysiwyg-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-height: 44px;
+  padding: 6px 12px;
+  background: var(--muted);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.alwith-wysiwyg-toolbar .alwith-wysiwyg-separator {
+  width: 1px;
+  height: 14px;
+  margin: 0 6px;
+  background: color-mix(in oklab, var(--border) 65%, transparent);
+  flex-shrink: 0;
+}
+/* Every action button: a 32px square with a 16px linear icon, transparent until hovered/pressed.
+   Scoped under .alwith-wysiwyg-toolbar so it overrides the package's 24px / full-fill defaults. */
+.alwith-wysiwyg-toolbar .alwith-markdown-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: min(var(--radius-md), 10px);
+  background: transparent;
+  color: var(--foreground);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+}
+.alwith-wysiwyg-toolbar .alwith-markdown-action svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+/* Subtle 8% hover overlay (matches the app chrome), overriding the package's full-accent fill. */
+.alwith-wysiwyg-toolbar .alwith-markdown-action:hover:not(:disabled):not([aria-pressed="true"]) {
+  background-color: color-mix(in oklab, currentColor 8%, transparent);
+  background-image: none;
+}
+/* Active format state (toggle on): a neutral highlight — a filled state, not a filled icon. */
+.alwith-wysiwyg-toolbar .alwith-markdown-action[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.alwith-wysiwyg-toolbar .alwith-markdown-action[aria-pressed="true"]:hover:not(:disabled) {
+  background-color: var(--accent);
+}
+.alwith-wysiwyg-toolbar .alwith-markdown-action:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  pointer-events: none;
+  background: transparent;
+  color: var(--foreground);
+}
+/* The WYSIWYG primary action follows the selected theme accent. Neutral themes use the
+   foreground as the fill so 编辑 stays a clear black/white action; brand accents use their own
+   colour with a contrast-appropriate ink (white on the light-theme red, dark otherwise). */
+:root {
+  --wysiwyg-accent: var(--settings-accent);
+  --wysiwyg-accent-ink: #1a1d24;
+}
+:root[data-accent="yup-red"] {
+  --wysiwyg-accent-ink: #ffffff;
+}
+.dark[data-accent="yup-red"] {
+  --wysiwyg-accent: color-mix(in oklab, var(--settings-accent) 80%, #000);
+  --wysiwyg-accent-ink: #ffffff;
+}
+:root[data-accent="emerald"] {
+  --wysiwyg-accent-ink: #061e19;
+}
+:root[data-accent="snow-white"],
+:root[data-accent="elegant-black"] {
+  --wysiwyg-accent: var(--foreground);
+  --wysiwyg-accent-ink: var(--background);
+}
+.alwith-wysiwyg-toolbar .alwith-markdown-action:focus-visible {
+  outline: 2px solid var(--wysiwyg-accent);
+  outline-offset: 2px;
+}
+/* Preview chrome carries only the mode switch. Disabled format actions and their separators are
+   removed from layout altogether — a greyed-out icon still claims space and competes with Edit.
+   The mode buttons now live in the right-hand slot, so the state comes from `data-editing`. */
+.alwith-wysiwyg-toolbar[data-editing="false"] .alwith-markdown-action:disabled,
+.alwith-wysiwyg-toolbar[data-editing="false"] .alwith-wysiwyg-separator {
+  display: none;
+}
+/* The right-hand mode slot borrows the button styles via the shared toolbar class, but it is a
+   compact chrome group in the tab strip, not a full editor toolbar. */
+.workspace-document-actions.alwith-wysiwyg-toolbar {
+  min-height: 0;
+  padding: 0;
+  border-bottom: 0;
+  background: transparent;
+  flex-wrap: nowrap;
+}
+.workspace-document-actions.alwith-wysiwyg-toolbar:empty {
+  display: none;
+}
+/* The single accent action: 编辑 in preview, 保存/完成 in edit mode. It is filled in both modes so
+   the entry is unmistakable on first paint. `flex:0 0 auto` + nowrap is the vertical-label fix:
+   a flex item with default shrink collapses to one Chinese glyph when the pane gets narrow. */
+.alwith-wysiwyg-toolbar .alwith-markdown-action.alwith-toolbar-btn--primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: auto;
+  height: 28px;
+  min-width: 64px;
+  padding: 0 10px;
+  gap: 6px;
+  border: 1px solid color-mix(in oklab, var(--wysiwyg-accent) 34%, transparent);
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--wysiwyg-accent);
+  background: color-mix(in oklab, var(--wysiwyg-accent) 14%, transparent);
+}
+.alwith-wysiwyg-toolbar .alwith-markdown-action.alwith-toolbar-btn--primary > svg {
+  display: block;
+  flex: 0 0 auto;
+}
+.alwith-wysiwyg-toolbar .alwith-markdown-action.alwith-toolbar-btn--primary > span {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+  white-space: nowrap;
+}
+.alwith-wysiwyg-toolbar .alwith-markdown-action.alwith-toolbar-btn--primary:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--wysiwyg-accent) 22%, transparent);
+  border-color: color-mix(in oklab, var(--wysiwyg-accent) 52%, transparent);
+  color: var(--wysiwyg-accent);
+}
+/* Unsaved HTML edits: a compact ink dot on the accent fill, so it stays legible in both themes. */
+.alwith-wysiwyg-toolbar .alwith-markdown-action.alwith-toolbar-btn--primary[data-dirty="true"]::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--wysiwyg-accent);
+  flex: 0 0 auto;
+}
+/* Quiet trailing action: no chrome until it is used. */
+.alwith-wysiwyg-toolbar .alwith-markdown-action.alwith-toolbar-btn--ghost {
+  flex: 0 0 auto;
+  width: auto;
+  height: 32px;
+  padding: 0 10px;
+  gap: 6px;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  background: transparent;
+  border-color: transparent;
+}
+.alwith-wysiwyg-toolbar .alwith-markdown-action.alwith-toolbar-btn--ghost:hover:not(:disabled) {
+  background-color: color-mix(in oklab, currentColor 8%, transparent);
+  color: var(--foreground);
+}
+/* Editing is a distinct mode: a full-width accent rule under the toolbar. */
+.alwith-wysiwyg-toolbar:has(.alwith-toolbar-btn--primary[aria-pressed="true"]) {
+  box-shadow: inset 0 -2px 0 0 var(--wysiwyg-accent);
+}
+
+/* Active (open) file in the tree reads heavier so the document you are looking at stands out. */
+.alwith-tree-row[data-active="true"] .alwith-tree-name,
+.alwith-tree-row[aria-selected="true"] .alwith-tree-name {
+  font-weight: 700;
+}
+
+/* Extend only the scroll track into the adjacent gutter; keep tabs and rows aligned. */
+.session-list-content {
+  margin-inline-end: calc(-1 * var(--sidebar-scrollbar-extension, 0px));
+  padding-inline-end: var(--sidebar-scrollbar-extension, 0px);
+}
+.session-list-scroll {
+  --app-scrollbar-track-size: calc(var(--app-scrollbar-size) + 2 * var(--app-scrollbar-edge-gap));
+  margin-inline-end: calc(-1 * var(--sidebar-scrollbar-extension, 0px));
+  padding-inline-end: calc(8px + var(--sidebar-scrollbar-extension, 0px));
+}
+.session-list-scroll > [data-slot="scroll-area-scrollbar"] {
+  padding-inline: var(--app-scrollbar-edge-gap);
+}
+
+/* Sidebar text is chrome, not scaled document text: keep it one fixed step below the
+   conversation body so a high-DPI root no longer makes every row look oversized. */
+.main-sidebar-panel .text-sm,
+[data-sidebar-menu-row],
+[data-slot="sidebar"] [data-slot="navigation-session-item"] {
+  font-size: var(--sidebar-font-size, 13px);
+  line-height: calc(var(--sidebar-font-size, 13px) + 5px);
+}
+/* Sidebar chrome keeps a fixed small step at every root size. The rem-based `text-xs` grew
+   past the 13px row names on wide, high-density windows (14.85px at 2560px), making group
+   headers look more important than the chats they contain. */
+.main-sidebar-panel .text-xs {
+  font-size: max(11px, calc(var(--sidebar-font-size, 13px) - 1px));
+  line-height: calc(var(--sidebar-font-size, 13px) + 3px);
+}
+/* module-chat's collapsible group label is `text-sm opacity-70`; keep 聊天/项目 headers one
+   step below their session rows even when the sidebar size changes. */
+.main-sidebar-panel .text-sm.opacity-70 {
+  font-size: max(11px, calc(var(--sidebar-font-size, 13px) - 1px));
+  line-height: calc(var(--sidebar-font-size, 13px) + 3px);
+}
+/* Sidebar-owned portals: project hover cards, session hover cards and the account menu. They
+   live under <body>, so the .main-sidebar-panel rules cannot reach them; this scope carries the
+   same text-size variables and base size into each popup. */
+[data-sidebar-popover],
+[data-slot="codex-hover-card"] {
+  --text-xs: max(11px, calc(var(--sidebar-font-size, 13px) - 1px));
+  --text-xs--line-height: calc(var(--sidebar-font-size, 13px) + 3px);
+  --text-sm: var(--sidebar-font-size, 13px);
+  --text-sm--line-height: calc(var(--sidebar-font-size, 13px) + 5px);
+  font-size: var(--sidebar-font-size, 13px);
+}
+
+/* The session row already shows its title and age; repeating them above the action menu only
+   pushes the real actions down. Keep the hover card as an action menu. */
+[data-slot="codex-hover-card"] [data-slot="hover-info-card-summary"],
+[data-slot="codex-hover-card"] [data-slot="hover-info-card-details"],
+[data-slot="codex-hover-card"] [data-slot="hover-info-card-separator"] {
+  display: none;
+}
+
+/* Pane keeps its track outside the viewport, with stable content clearance even when hidden. */
+[data-slot="scroll-area-viewport"] {
+  scrollbar-width: none;
+}
+[data-slot="scroll-area-viewport"]::-webkit-scrollbar {
+  display: none;
+}
+[data-slot="scroll-area-scrollbar"] {
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+[data-slot="scroll-area-thumb"] {
+  background: var(--app-scrollbar-thumb);
+}
+[data-slot="scroll-area-thumb"]:hover,
+[data-slot="scroll-area-scrollbar"][data-dragging] [data-slot="scroll-area-thumb"] {
+  background: var(--app-scrollbar-thumb-hover);
+}
+[data-slot="scroll-area-scrollbar"][data-hovering],
+[data-slot="scroll-area-scrollbar"][data-scrolling],
+[data-slot="scroll-area-scrollbar"][data-dragging],
+[data-slot="scroll-area"]:focus-within > [data-slot="scroll-area-scrollbar"] {
+  opacity: 1;
+  transition-duration: 0.1s;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="scroll-area-scrollbar"] {
+    transition: none;
+  }
+}
+
+/* ALWith U⁺ agent identity, shared with the compiled native cursor artwork. */
+:root {
+  --computer-cursor-body: rgb(97 92 89);
+  --computer-cursor-outline: rgb(230 230 230);
+}
+.computer-agent-cursor {
+  filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--foreground) 25%, transparent));
+}
+/* Inset chrome hover surfaces within the 32px title and status rows. */
+.main-sidebar-toggle {
+  height: 32px;
+  align-items: center;
+  padding-inline: 4px;
+}
+/* A docked sidebar now owns its own WorkBuddy-style top utility row. The title-row toggle stays
+   mounted as an accessibility and collapsed-sidebar fallback, but must not create a duplicate
+   icon beside the macOS traffic lights while that row is visible. */
+[data-sidebar-mode="pinned"]:has(.sidebar-top-chrome) .main-window-titlebar .main-sidebar-toggle {
+  display: none;
+}
+
+/* 收藏 / 活动 sit on the window's title row, clear of the extension toolbar in the middle. */
+.main-window-header-actions {
+  position: absolute;
+  top: 0;
+  inset-inline-end: 8px;
+  z-index: 31;
+  display: flex;
+  height: 32px;
+  align-items: center;
+  gap: 6px;
+  -webkit-app-region: no-drag;
+}
+/* The workspace toggle shares this row instead of anchoring to the same corner. */
+.main-window-header-actions > .main-workspace-toolbar {
+  position: static;
+  height: 100%;
+  inset-inline-end: auto;
+  z-index: auto;
+}
+/* When docked in the leading cluster, the toggle must flow inline rather than anchor absolutely. */
+.main-sidebar-toggle > .main-workspace-toolbar {
+  position: static;
+  height: 100%;
+  inset-inline-end: auto;
+}
+
+.main-screen-leading {
+  overflow: hidden;
+  /* The leading screen owns the whole window: its own navigation column is inside this panel, and
+     the conversation sidebar is hidden. Sizing it to the canvas stop (viewport minus the dormant
+     chat sidebar) left a click-through strip on the right that made BI/content look broken. */
+  width: 100%;
+  inset-inline-start: 0;
+  inset-inline-end: auto;
+}
+.main-screen-content {
+  flex: none;
+  width: var(--canvas-content-width);
+}
+.main-screen-track > .main-sidebar-shell {
+  width: var(--sidebar-width);
+  transition: none;
+}
+.main-screen-content > .main-workspace-surface {
+  transition: none;
+  margin-inline: 0;
+  overflow: visible;
+}
+.main-window-statusbar {
+  position: absolute;
+  background: transparent;
+}
+.canvas-dots {
+  position: absolute;
+  /* The status strip now starts after the navigation column. Compensate so the page dots remain
+     centred on the window instead of on the remaining content width. */
+  inset-inline-start: calc(50% - var(--statusbar-leading-inset) / 2);
+  transform: translateX(-50%);
+  z-index: 1;
+}
+.canvas-dots:dir(rtl) {
+  transform: translateX(50%);
+}
+
+.main-screen-track {
+  padding-inline-start: var(--canvas-leading-width);
+}
+
+/* Three screens are mutually exclusive, independent of the arithmetic that positions them.
+   A collapsed sidebar changes every CSS width in the track; relying on translate alone let the
+   leading and trailing columns bleed into the conversation's edges (2026-11-18). Visibility is
+   driven by which screen is active — never by geometry — so a wrong offset can no longer make a
+   neighbour appear. The sidebar itself is shared and has no data-screen-panel, so it stays put. */
+[data-screen-panel]:not([data-active]) {
+  visibility: hidden;
+  pointer-events: none;
+}
+/* While the reader drags the track, both neighbours must stay painted for the slide to make
+   sense. The exclusivity rule resumes the moment the gesture commits to a screen. */
+[data-panning] [data-screen-panel] {
+  visibility: visible !important;
+}
+[data-screen-panel][data-active] {
+  visibility: visible;
+  pointer-events: auto;
+}
+.main-screen-trailing {
+  position: relative;
+  flex: none;
+  /* The apps screen is a whole screen, not the narrow running-apps rail it started as: sizing it
+     to --sidebar-width pinned it to a few hundred pixels and left the rest of the window empty. */
+  width: var(--canvas-content-width);
+  height: 100%;
+  /* The running-apps/function page owns its own title and description. Keep them below the native
+     title row, just like the Workbench navigation, while the pane background remains full-height. */
+  padding-block-start: var(--main-titlebar-height);
+  padding-inline: 4px;
+}
+/* The collapsed-sidebar rail floats above the body from 8px to 60px. The chat surface steps
+   aside by 58px; the apps screen has to do the same, otherwise the rail covers its left column —
+   the first card loses its edge and its title reads "ft Edge" instead of "Microsoft Edge". */
+[data-rail-show] .main-screen-trailing {
+  /* Keep the first application card visually detached from the collapsed rail instead of
+     beginning directly at its edge. */
+  padding-inline-start: calc(var(--canvas-rail-space) + 16px);
+}
+/* 纯色档（solid）：浅色纯白、深色纯黑，不接受任何透明度。
+   它同时对应 Rust 侧不挂窗口材质，所以这里把 alpha 钉死，避免滑块残留值把它变成
+   「半透明但没有材质」的脏底。 */
+html[data-appearance="solid"] {
+  /* 纯色的定义就是字面意义上的纯白/纯黑：不再经过 token 的 color-mix 计算，
+     也不依赖窗口是否真透明。三处（html / body / #root）都写死，避免某一层没铺到
+     而露出桌面——用户看到的「选了纯色还是透」就是这种漏层。 */
+  --background: #fff;
+  /* 纯色档只表示「不接受透明度」，不等于深色必须纯黑。深色保留侧栏 / 卡片 / 菜单的轻微
+     层次，避免整屏一块死黑把正文衬得刺眼；浅色仍是纯白。四栏色阶与跟随系统档一致。 */
+  --sidebar: #d8dee8;
+  --main-sidebar-surface: #d8dee8;
+  --chat-surface: #e9eef5;
+  --workspace-surface: #f4f7fb;
+  --tree-surface: #ffffff;
+  --card: #fff;
+  --popover: #fff;
+  --muted: #f7f9fc;
+  --secondary: #f7f9fc;
+  --accent: #eef3fa;
+  --border: #d3d9e4;
+  --input: #d3d9e4;
+  --sidebar-border: #ced5e1;
+  --composer-surface-alpha: 1;
+  background-color: #fff;
+}
+html.dark[data-appearance="solid"] {
+  --background: #1f1f1f;
+  --sidebar: #161616;
+  --main-sidebar-surface: #161616;
+  --chat-surface: #242424;
+  --workspace-surface: #323232;
+  --tree-surface: #404040;
+  --card: #343434;
+  --popover: #3a3a3a;
+  --muted: #343434;
+  --secondary: #343434;
+  --accent: #3a3a3a;
+  --border: #484848;
+  --input: #484848;
+  --sidebar-border: #484848;
+  --composer-surface: #343434;
+  --composer-surface-alpha: 1;
+  background-color: #1f1f1f;
+}
+html[data-appearance="solid"] body,
+html[data-appearance="solid"] #root {
+  background-color: #fff;
+}
+html.dark[data-appearance="solid"] body,
+html.dark[data-appearance="solid"] #root {
+  background-color: #1f1f1f;
+}
+
+/* Selected provider pill: a halo instead of a neutral outline. Light surfaces get a cyan glow;
+   on a dark surface a coloured halo reads as "loading", so it turns into a soft white one. */
+.provider-tab-active {
+  border-color: color-mix(in oklab, var(--settings-accent) 60%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--settings-accent) 40%, transparent),
+    0 0 10px 1px color-mix(in oklab, var(--settings-accent) 26%, transparent),
+    0 1px 2px rgb(0 0 0 / 0.05);
+}
+.dark .provider-tab-active {
+  border-color: rgb(255 255 255 / 0.55);
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.4),
+    0 0 12px 2px rgb(255 255 255 / 0.22);
+}
+
+/* Compact model pickers flatten every provider into one list. Catalog icons mark the first
+   model from each provider, letting this host stylesheet restore equal group headings without
+   changing the shared package. Native and gateway models deliberately share the same row rhythm. */
+[data-slot="dropdown-menu-content"]:has([data-model-menu-list]) {
+  --model-picker-row-background: color-mix(in oklab, var(--background) 76%, var(--muted));
+  --model-picker-selected-background: color-mix(in oklab, var(--settings-accent) 12%, var(--background));
+  /* The trigger is 12px. The package menu inherited 16px on its chrome and 14px on its rows,
+     which made the picker read a full size above the composer it opens from. Keep the list compact
+     and reduce the row height with it, without changing the surrounding dropdown primitive. */
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+}
+[data-slot="dropdown-menu-content"]:has([data-model-menu-list])
+  :is([data-model-menu-header], [data-model-menu-footer], [data-model-menu-list]) {
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+}
+[data-slot="dropdown-menu-content"]:has([data-model-menu-list])
+  :is([data-model-menu-header], [data-model-menu-footer], [data-model-menu-list])
+  :is(div, span, p, button) {
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+}
+[data-model-menu-list] [role="menuitemradio"] {
+  position: relative;
+  min-height: 2rem;
+  margin-inline: 0.125rem;
+  border-radius: calc(var(--radius) * 0.8);
+  padding-inline: 0.625rem;
+  color: var(--foreground);
+  transition:
+    background-color 120ms ease,
+    box-shadow 120ms ease;
+}
+[data-model-menu-list] [role="menuitemradio"]:hover {
+  background-color: var(--model-picker-row-background);
+}
+[data-model-menu-list] [role="menuitemradio"][aria-checked="true"] {
+  background-color: var(--model-picker-selected-background);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--settings-accent) 22%, transparent);
+  font-weight: 500;
+}
+[data-model-menu-list] [role="menuitemradio"]:has(.model-picker-icon[data-model-group-title]) {
+  margin-top: 1.5rem;
+}
+.model-picker-icon {
+  display: inline-flex;
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: none;
+  /* The composer trigger is itself a flex row with two text lines; an unqualified
+     `.alwith-model-pill > span` rule below also matches this icon box (it is a direct child
+     span) and used to override these two declarations with column/flex-start, pushing the
+     glyph to the top-left. Keep the centering explicit and immune to that rule. */
+  align-items: center;
+  justify-content: center;
+  flex-direction: row;
+  border: 1px solid color-mix(in oklab, var(--foreground) 9%, transparent);
+  border-radius: calc(var(--radius) * 0.7);
+  background: color-mix(in oklab, var(--background) 82%, var(--muted));
+  color: var(--muted-foreground);
+}
+.model-picker-icon :is(img, svg) {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex: none;
+  object-fit: contain;
+}
+/* The provider heading belongs to the menu list only: the same icon is reused by the trigger, and
+   an unscoped rule painted "DEEPSEEK" above the model name, making the trigger read as two lines. */
+[data-model-menu-list] .model-picker-icon[data-model-group-title]::before {
+  position: absolute;
+  inset-block-start: -1.125rem;
+  inset-inline-start: 0.625rem;
+  content: attr(data-model-group-title);
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1rem;
+  letter-spacing: 0.025em;
+  /* v1.0.3：四处分组名统一由 `modelGroupLabel()` 给出（"ChatGPT" 而非 "CHATGPT"）。
+     这里不再做大写变换，避免聊天框与设置页 / 拉会成员的分组标题样式不一致。 */
+  white-space: nowrap;
+}
+[data-model-menu-list] [role="menuitemradio"][aria-checked="true"] .model-picker-icon {
+  border-color: color-mix(in oklab, var(--settings-accent) 28%, transparent);
+  background: color-mix(in oklab, var(--settings-accent) 14%, var(--background));
+  color: var(--foreground);
+}
+.dark .model-picker-icon {
+  border-color: rgb(255 255 255 / 0.12);
+  background: rgb(255 255 255 / 0.06);
+}
+.dark [data-model-menu-list] [role="menuitemradio"][aria-checked="true"] {
+  background-color: color-mix(in oklab, var(--settings-accent) var(--accent-surface), var(--background));
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16);
+}
+
+/* ===========================================================================
+   App-wide accent tokens
+   The settings "主题色" picker writes data-accent on <html> (see accent-store); these
+   variables then re-theme the whole app — settings pages included, since they cascade
+   in from :root. Default = YUP红 (sampled from the YUP logo orange→red→pink gradient).
+   The soft tint recomputes from --settings-accent via color-mix, so it follows per preset.
+   =========================================================================== */
+:root {
+  --accent-base: #00a884;
+  --accent-ink-base: #006b56;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+  --settings-accent-soft: color-mix(in oklab, var(--settings-accent) var(--accent-surface), var(--card));
+
+  /* ── 浅色主题色强度标尺 ────────────────────────────────────────────────────
+     浅色此前完全没有标尺：所有引用 --accent-surface/edge/strong/active 的消费点取值落空，
+     徽标、选中描边、hover 环在浅色下整体失效，只剩 2.2% 的整窗底色——读起来就是“没有主题色”。
+     白底比深底更容易把彩度冲淡，所以浅色各档取值比深色低一档，而不是照抄深色。 */
+  --accent-surface: 8%; /* 徽标 / 选中项 / 卡片底色 */
+  --accent-surface-hover: 12%;
+  --accent-edge: 22%; /* 描边 */
+  --accent-strong: 36%; /* hover 描边 / 焦点环 */
+  --accent-active: 10%; /* 侧栏选中项 */
+}
+
+/* ── 深色主题色强度标尺 ────────────────────────────────────────────────────────
+   感知强度 ≈ 彩度 × 混入比例。7 个主题深色 accent 的彩度从 0.006(珍珠白) 到 0.18(YUP红)
+   差 9 倍，但过去每个消费点各写死一个百分比，于是彩色主题看得见、低彩度主题等于没主题。
+   现在把深色下所有主题色叠加收成这一组语义变量：消费点只引用语义，不再各自写数字；
+   低彩度主题只需覆盖这一组（配合略提彩度）即可把感知强度补齐，全窗表现一致。 */
+.dark {
+  --sidebar: #1f1f1f;
+  --accent-base: #00c29a;
+  --accent-ink-base: #8ff5d9;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+  --settings-accent-soft: color-mix(in oklab, var(--settings-accent) var(--accent-surface), var(--card));
+
+  --accent-surface: 12%;
+  --accent-surface-hover: 16%;
+  --accent-edge: 28%;
+  --accent-strong: 44%;
+  --accent-active: 12%;
+}
+
+:root {
+  /* 纯色档配套的两档中性配色：色块用可辨识的近白 / 近黑，不是 #fff / #000 本身。 */
+  --accent-preset-snow-white: oklch(0.94 0.004 250);
+  --accent-preset-elegant-black: oklch(0.26 0.006 265);
+}
+.dark {
+  --accent-preset-snow-white: oklch(0.97 0.003 250);
+  --accent-preset-elegant-black: oklch(0.3 0.008 265);
+}
+:root[data-accent="snow-white"] {
+  --accent-base: oklch(0.55 0.012 255);
+  --accent-ink-base: oklch(0.28 0.012 255);
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+.dark[data-accent="snow-white"] {
+  --accent-base: oklch(0.93 0.006 250);
+  --accent-ink-base: oklch(0.97 0.004 250);
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+:root[data-accent="elegant-black"] {
+  --accent-base: oklch(0.3 0.01 265);
+  --accent-ink-base: oklch(0.2 0.01 265);
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+.dark[data-accent="elegant-black"] {
+  --accent-base: oklch(0.62 0.01 265);
+  --accent-ink-base: oklch(0.86 0.006 265);
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+:root[data-accent="yup-red"] {
+  --accent-base: oklch(0.61 0.21 29);
+  --accent-ink-base: oklch(0.47 0.18 29);
+  --primary-ink: #ffffff;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+.dark[data-accent="yup-red"] {
+  --accent-base: oklch(0.74 0.18 30);
+  --accent-ink-base: oklch(0.86 0.14 30);
+  --primary-ink: #2a0a0a;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+:root[data-accent="lemon-green"] {
+  --accent-base: oklch(0.76 0.18 128);
+  --accent-ink-base: oklch(0.52 0.15 128);
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+.dark[data-accent="lemon-green"] {
+  --accent-base: oklch(0.82 0.16 128);
+  --accent-ink-base: oklch(0.86 0.13 128);
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+
+:root[data-accent="girly-pink"] {
+  --accent-base: oklch(0.7 0.17 350);
+  --accent-ink-base: oklch(0.52 0.15 350);
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+.dark[data-accent="girly-pink"] {
+  --accent-base: oklch(0.8 0.13 352);
+  --accent-ink-base: oklch(0.85 0.12 352);
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+
+:root[data-accent="emerald"] {
+  --accent-base: oklch(0.7 0.14 165);
+  --accent-ink-base: oklch(0.52 0.12 165);
+  --primary-ink: #04231b;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+.dark[data-accent="emerald"] {
+  --accent-base: oklch(0.78 0.13 165);
+  --accent-ink-base: oklch(0.87 0.1 165);
+  --primary-ink: #04231b;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+:root[data-accent="coral"] {
+  --accent-base: oklch(0.68 0.18 38);
+  --accent-ink-base: oklch(0.52 0.15 38);
+  --primary-ink: #2a1206;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+.dark[data-accent="coral"] {
+  --accent-base: oklch(0.78 0.15 38);
+  --accent-ink-base: oklch(0.87 0.11 38);
+  --primary-ink: #2a1206;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+:root[data-accent="peach"] {
+  --accent-base: oklch(0.8 0.11 20);
+  --accent-ink-base: oklch(0.56 0.12 20);
+  --primary-ink: #2a1206;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+.dark[data-accent="peach"] {
+  --accent-base: oklch(0.86 0.09 20);
+  --accent-ink-base: oklch(0.9 0.07 20);
+  --primary-ink: #2a1206;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+:root[data-accent="sky"] {
+  --accent-base: oklch(0.7 0.14 235);
+  --accent-ink-base: oklch(0.52 0.12 235);
+  --primary-ink: #06182a;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+.dark[data-accent="sky"] {
+  --accent-base: oklch(0.78 0.12 235);
+  --accent-ink-base: oklch(0.87 0.09 235);
+  --primary-ink: #06182a;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+
+/* The accent owns the app's primary action colour, so its buttons, focus rings and selected
+   states follow the appearance choice instead of staying a fixed blue/green. */
+:root[data-accent] {
+  --primary: var(--accent-base);
+  --primary-foreground: var(--primary-ink, #ffffff);
+  --ring: color-mix(in oklab, var(--accent-base) 62%, var(--background));
+}
+
+/* 珍珠白 / 雅致黑是「弱强调」主题：彩度 ≤0.012，默认混入比在侧栏选中态上只有 2.4 的
+   RGB 距离，等于没有。按中性色的比例抬高，让它们仍然读得出「选了色」，但不染整片底。 */
+:root[data-accent="snow-white"],
+:root[data-accent="elegant-black"] {
+  --accent-surface: 18%;
+  --accent-surface-hover: 24%;
+  --accent-edge: 40%;
+  --accent-strong: 56%;
+  --accent-active: 18%;
+}
+.dark[data-accent="snow-white"],
+.dark[data-accent="elegant-black"] {
+  --accent-surface: 24%;
+  --accent-surface-hover: 30%;
+  --accent-edge: 50%;
+  --accent-strong: 66%;
+  --accent-active: 22%;
+}
+
+:root[data-accent="sky-blue"] {
+  --accent-base: oklch(0.58 0.11 242);
+  --accent-ink-base: oklch(0.43 0.1 242);
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+.dark[data-accent="sky-blue"] {
+  --accent-base: oklch(0.72 0.1 242);
+  --accent-ink-base: oklch(0.84 0.09 242);
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+
+:root[data-accent="emerald"] {
+  --accent-base: #00a884;
+  --accent-ink-base: #006b56;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+.dark[data-accent="emerald"] {
+  --accent-base: #00c29a;
+  --accent-ink-base: #8ff5d9;
+  --settings-accent: var(--accent-base);
+  --settings-accent-ink: var(--accent-ink-base);
+}
+
+/* ── 主题色色板的双外观取值 ──────────────────────────────────────────────────
+   The 外观 picker's swatches must show what each preset looks like under the CURRENT
+   appearance, not a fixed light colour: accent-store's swatch constant is the light value,
+   while .dark[data-accent] re-themes to a lighter accent. Each preset therefore exposes a
+   light and a dark swatch token, and --accent-preset-<id> picks the one matching the active
+   theme — so the picker previews reality in both appearances. */
+:root {
+  --accent-preset-yup-red: oklch(0.64 0.2 29);
+  --accent-preset-lemon-green: oklch(0.8 0.16 125);
+  --accent-preset-girly-pink: oklch(0.74 0.14 350);
+  --accent-preset-sky-blue: oklch(0.58 0.11 242);
+  --accent-preset-emerald: #00a884;
+}
+.dark {
+  --accent-preset-yup-red: oklch(0.74 0.18 30);
+  --accent-preset-lemon-green: oklch(0.82 0.16 128);
+  --accent-preset-girly-pink: oklch(0.8 0.13 352);
+  --accent-preset-sky-blue: oklch(0.72 0.1 242);
+  --accent-preset-emerald: #00c29a;
+}
+
+/* ── 主题色圆圈上的反色图标 ─────────────────────────────────────────────────────
+   The send/stop glyph must read as the inverse of its disc: red, blue, green and black
+   discs get a white glyph; only genuinely light discs (lemon, pink, snow) get dark ink.
+   This token is consumed by the composer action keys alone, so the rule follows the
+   reader's visual expectation rather than being reused as a general-purpose accent ink. */
+:root {
+  --accent-on: oklch(0.99 0 0);
+}
+:root[data-accent="lemon-green"],
+:root[data-accent="girly-pink"] {
+  --accent-on: oklch(0.22 0.02 90);
+}
+.dark {
+  --accent-on: oklch(0.99 0 0);
+}
+.dark[data-accent="snow-white"],
+.dark[data-accent="lemon-green"],
+.dark[data-accent="girly-pink"] {
+  --accent-on: oklch(0.17 0.012 260);
+}
+
+/* ── 布局预览条四段配色 ────────────────────────────────────────────────────────
+   浅色沿用「主题色混入背景」(26/46/68/100%)，本身辨识度够；深色必须拆开处理：
+   深色背景 #1f1f1f 比预览条所在的 bg-muted (oklch .269) 还暗，旧公式把第一段
+   (26%) 混到 ≈ .27，直接糊在轨道色上消失；低彩度主题四段更是近灰一片。
+   改法：深色四段用「主题色朝黑按固定比例衰减」——明度阶梯永远高于轨道、
+   且保留色相，7 个主题都拉得开。变量引用 --settings-accent，自动跟随主题。 */
+:root {
+  --layout-seg-navigation: color-mix(in oklab, var(--settings-accent) 26%, var(--background));
+  --layout-seg-chat: color-mix(in oklab, var(--settings-accent) 46%, var(--background));
+  --layout-seg-preview: color-mix(in oklab, var(--settings-accent) 68%, var(--background));
+  --layout-seg-tree: var(--settings-accent);
+}
+.dark {
+  /* Neutral accents must not collapse the first bands into the card background. Mixing toward
+     the foreground gives every accent a visible four-step ladder on a dark surface. */
+  --layout-seg-navigation: color-mix(in oklab, var(--foreground) 26%, var(--settings-accent));
+  --layout-seg-chat: color-mix(in oklab, var(--foreground) 43%, var(--settings-accent));
+  --layout-seg-preview: color-mix(in oklab, var(--foreground) 62%, var(--settings-accent));
+  --layout-seg-tree: color-mix(in oklab, var(--foreground) 82%, var(--settings-accent));
+}
+
+/* Welcome hero focal chip: same design language as .settings-icon-chip (soft accent tint,
+   ink-coloured glyph, inset accent ring) but a touch larger so it anchors the empty state.
+   Driven by the global --settings-accent tokens, so it follows the chosen 主题色 preset. */
+.welcome-accent-chip {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  flex-shrink: 0;
+  border-radius: 0.75rem;
+  background: var(--settings-accent-soft);
+  color: var(--settings-accent-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--settings-accent) 22%, transparent);
+}
+
+/* Composer geometry. Drop zones handle file interaction and width; the chat surface owns the
+   material. Keep the outer wrapper transparent so the card is the only painted surface. */
+[data-chat-drop-zone] > [data-composer]:has(form > .codex-composer-surface),
+[data-chat-content] > [data-chat-drop-zone]:has(> [data-composer] form > .codex-composer-surface) {
+  /* The host wrapper only reserves the composer area. The actual card is the inner relative node,
+     which contains both the header and the form. */
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+/* The composer is a card inside the chat column. The page owns the material; the card is the
+   one raised control at the bottom, which is what makes the input distinguishable from the
+   transcript instead of blending into a black rectangle. */
+[data-composer][data-composer-dock] {
+  width: 100%;
+  flex: none;
+  border-block-start: 0;
+  background: transparent;
+}
+[data-composer] > [data-chat-drop-zone] {
+  /* The transcript, session actions and composer all share one measure. The composer used to
+     stop at 56rem while the transcript grew to 70rem, which left the input visibly narrower than
+     the text whenever the preview/tree columns were closed. */
+  width: var(--chat-composer-width);
+  max-width: var(--chat-composer-width);
+  margin-inline: auto;
+  padding-inline: 16px;
+  /* The status strip is window chrome drawn above the surface. Keep the composer clear of it so
+     the page dots / status controls remain visible and clickable under the input card. */
+  padding-bottom: calc(var(--main-statusbar-height) + 10px);
+}
+[data-composer] > [data-chat-drop-zone] > .relative:has(> form > .codex-composer-surface) {
+  /* One card, three tonal steps: the functional chrome (status/attachments above, actions below)
+     sits a few percent away from the writing surface. The difference is intentionally too quiet
+     to read as a second panel, but strong enough that the controls do not disappear into the
+     textarea. Both bands inherit this token, so light/dark and every accent stay in sync. */
+  --composer-chrome-fill: color-mix(in oklab, var(--foreground) 3.5%, transparent);
+  overflow: visible;
+  border: 1px solid color-mix(in oklab, var(--foreground) 9%, transparent);
+  border-radius: 1.25rem;
+  background: color-mix(in srgb, var(--composer-surface) calc(var(--composer-surface-alpha, 1) * 100%), transparent);
+  background-image: none;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--foreground) 6%, transparent),
+    0 16px 32px -18px rgb(0 0 0 / 0.35);
+}
+.dark [data-composer] > [data-chat-drop-zone] > .relative:has(> form > .codex-composer-surface) {
+  --composer-chrome-fill: color-mix(in oklab, var(--foreground) 6%, transparent);
+  border-color: color-mix(in oklab, var(--foreground) 8%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--foreground) 7%, transparent),
+    0 16px 32px -18px rgb(0 0 0 / 0.65);
+}
+
+/* 输入区交出填充与描边，只保留自己的滚动裁剪；顶部圆角让给父级，底部自己收口。 */
+[data-composer] .codex-composer-surface {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+/* Vendored 的输入面自己也画了一层：24px 圆角 + 0.5px 描边 + 8px 柔影，而且从卡片边缘往里缩了
+   一点。两层叠在一起就是"双胶囊"——外面一枚、里面又一枚，四个角各多一道弧。卡片是唯一的表面：
+   这一层不画任何框，也不占外边距。 */
+[data-chat-drop-zone] .codex-composer-surface {
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* The package's textarea wrapper ships with a 64px minimum and generous padding. Keep an empty
+   composer at two lines; the saved drag height is a ceiling, not a fixed height, so an old
+   288px drag cannot keep the input three times taller than its content. */
+[data-composer] .codex-composer-surface .alwith-composer-textarea {
+  min-height: var(--composer-input-min, 6.5rem);
+  max-height: min(var(--composer-input-height, 12rem), 12rem);
+}
+[data-composer] .codex-composer-surface > div:has(> .alwith-composer-textarea) {
+  min-height: 0;
+  padding: 12px 16px 8px !important;
+}
+
+/* The right-hand conversation actions float over the transcript edge; they are not a column.
+   On precise pointers they stay out of the way until the conversation is hovered or focused.
+   Touch layouts keep them visible because there is no hover to reveal them. */
+[data-chat-edge-actions] {
+  transition:
+    opacity 160ms ease-out,
+    transform 160ms ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-conversation-detail]:not(:hover):not(:focus-within) [data-chat-edge-actions] {
+    opacity: 0;
+    transform: translateX(6px);
+    pointer-events: none;
+  }
+
+  /* The buttons themselves carry `pointer-events-auto` for the visible dock; without this the
+     invisible dock would still own its hit area. */
+  [data-conversation-detail]:not(:hover):not(:focus-within) [data-chat-edge-actions] * {
+    pointer-events: none;
+  }
+}
+
+/* chip 行：整宽、无填充，靠一条 1px 分割线与输入区隔开。分割线用 inset 阴影画，
+   这样不占高度、不会因为 subpixel 把行高顶掉 1px。 */
+[data-composer] > [data-chat-drop-zone] .relative > [data-chat-input-header] {
+  top: 0;
+  margin: 0;
+  min-height: 30px;
+  padding: 6px 14px 5px;
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: none;
+}
+/* Vendored 的 chip 行自带 `rounded-t-2xl mx-[13px] top-1`，是"贴在卡片上方的小标签"：
+   16px 圆角 + 13px 内缩落在 24px 圆角的卡片里，左上角就出现两道弧和一条内描边。
+   这里用 !important 压平——它属于"必须消失的容器框"，不是可覆盖的主题样式。 */
+[data-chat-input-header] {
+  top: 0 !important;
+  margin: 0 !important;
+  min-height: 0;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background-color: transparent !important;
+  background-image: none !important;
+}
+/* The status/attachment row is functional chrome, not a second card. It gets the shared tonal
+   wash and the card's top corners, but no hairline. A small bottom gap keeps the tinted band from
+   sitting directly on the writing surface, so the two areas read as separate without a divider. */
+[data-composer] > [data-chat-drop-zone] > .relative > [data-chat-input-header]:has(button, span) {
+  border-radius: calc(1.25rem - 1px) calc(1.25rem - 1px) 0 0 !important;
+  min-height: 24px;
+  margin-bottom: 6px !important;
+  padding: 4px 12px 6px;
+  background-color: var(--composer-chrome-fill) !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
+/* Attachment/quote chips are supporting context, not another card. Keep them short and quiet so
+   a file reference plus an image thumbnail do not stack into a bulky block above the input. */
+[data-composer] > [data-chat-drop-zone] > .relative > [data-chat-input-header] > span {
+  min-height: 24px;
+}
+[data-composer] .group.border-border.h-8 {
+  height: 28px;
+  gap: 4px;
+  padding-inline: 5px;
+  border-color: color-mix(in oklab, var(--foreground) 10%, transparent);
+  background: color-mix(in oklab, var(--foreground) 3%, transparent);
+  font-size: 12px;
+}
+[data-composer] .group.border-border.h-8 .size-5 {
+  width: 16px;
+  height: 16px;
+}
+[data-composer] .group.border-border.h-8 .max-w-40 {
+  max-width: 9rem;
+}
+
+/* 标题条是栏目的第一行，不是嵌在栏目里的一枚药丸：vendored 的浮动标题会包一层带圆角、
+   描边和底色的容器，标题被做成 24px 圆角的大药丸，跟右边 32px 的编辑器标签完全不成套。
+   只压平"直接包着标题的那一层"，栏目卡片本身不动。 */
+/* 一层不够：标题行外面还套着一层圆角描边容器（只包标题、不包正文），旧的「直接父级」
+   选择器匹配不到它，于是标题仍是一枚独立药丸、正文是另一张卡，中间露缝。这里反过来取
+   「包含标题、但不包含正文」的所有祖先，一次性压平，正文那张卡不动。 */
+:is(div, section, header, aside, nav):has([data-main-chat-header]):not(:has([data-chat-content])) {
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+[data-main-chat-header] {
+  min-height: var(--workspace-chrome-height);
+  padding-inline: 12px;
+  border-bottom: 0;
+}
+/* An empty row is an empty strip, and that is the normal state of a plain chat (nothing quoted,
+   nothing running, no 分工). The row is always in the DOM because every chip renders
+   conditionally, so emptiness is read from what is actually inside it. */
+[data-chat-input-header]:not(:has(button, span)) {
+  display: none;
+}
+
+/* Inline queue editing keeps the global focus ring, but at the queue row's compact scale:
+   the form-size 2px ring around a two-line textarea read as a second card. */
+[data-queued-prompt-editing] textarea:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 18%, transparent);
+}
+
+/* New-task hero: the composer is a standalone module under the greeting, not the bottom dock
+   a conversation uses. The package still supplies its drop zone and toolbar; only the outer
+   geometry and the card surface change here. These overrides come after the dock contract so
+   the base composer rules stay the canonical definition. */
+.welcome-hero {
+  /* The greeting is the stable anchor; the composer can grow downward when the reader types or
+     drags its resize handle. Centering the whole stack made the greeting drift upward by half of
+     every composer-height change. */
+  justify-content: flex-start;
+  padding-block-start: max(1.5rem, calc(50vh - 10rem));
+  padding-block-end: 2rem;
+}
+.welcome-hero-core {
+  container-type: inline-size;
+}
+/* The chat column can be narrow in the four-column project workspace even on a wide display.
+   Two columns there compressed project names to two or three characters; keep one card per row
+   until the actual composer column has enough room. */
+@container (min-width: 34rem) {
+  .welcome-recent-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.welcome-hero-composer [data-composer][data-composer-dock] {
+  border-block-start: 0;
+}
+.welcome-hero-composer [data-composer] > [data-chat-drop-zone] {
+  width: 100%;
+  max-width: 100%;
+  padding-inline: 0;
+  padding-bottom: 0;
+}
+.welcome-hero-composer [data-composer] .alwith-composer-textarea {
+  min-height: var(--composer-input-min, 4.2rem);
+}
+/* Chat and Work share one fixed canvas. The tab changes what is loaded inside it, never the
+   footprint of the welcome surface itself. */
+.welcome-hero-composer [data-composer] > [data-chat-drop-zone] > .relative:has(> form > .codex-composer-surface) {
+  min-height: 9rem;
+  display: flex;
+  flex-direction: column;
+}
+.welcome-hero-composer [data-composer] form {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.welcome-hero-composer [data-composer] form > div:has(.chat-composer-toolbar) {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.welcome-hero-composer [data-composer] form .chat-composer-toolbar {
+  margin-top: auto !important;
+}
+.welcome-hero-composer [data-chat-input-header] {
+  background-color: transparent !important;
+}
+/* Wide high-density windows have room for the composer to align with the greeting instead of
+   staying a narrow 48rem island. The base 1280-1600px layout keeps its original measure. */
+@media (min-width: 1600px) {
+  .welcome-hero-composer,
+  .welcome-hero-recent {
+    max-width: 56rem;
+  }
+}
+
+/* Model rows are reordered with pointer events; never let WebKit start a native drag image. */
+.model-drag-handle {
+  -webkit-user-drag: none;
+  touch-action: none;
+}
+
+/* Composer input height: the drag handle on the card's top edge writes this variable. It is the
+   maximum the textarea may grow to; an empty composer always returns to its two-line floor. */
+[data-composer] .alwith-composer-textarea {
+  /* Never let a persisted drag (or a malformed stored value) collapse the box below two rows:
+     the placeholder and resize grip must stay visible or the composer reads as "missing". */
+  min-height: var(--composer-input-min, 6.5rem);
+  max-height: min(var(--composer-input-height, 12rem), 12rem);
+  overflow-y: auto;
+  font-size: var(--composer-font-size, var(--chat-font-size, 14px));
+  line-height: calc(var(--composer-font-size, var(--chat-font-size, 14px)) + 6px);
+  /* The shared textarea primitive carries a visible form border. The composer already has its
+     rounded shell; a second rectangle inside it is the large black frame seen in screenshots. */
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+[data-composer] .alwith-composer-textarea:focus-visible {
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* The footer is the action rail on the same card. It stays transparent: only the status/attachment
+   band above the writing area carries the functional wash. */
+[data-composer] .chat-composer-toolbar {
+  margin: 0 !important;
+  padding: 6px 12px 8px !important;
+  border-top: 0;
+}
+[data-composer] .chat-composer-toolbar > div {
+  padding-inline: 0;
+  column-gap: 8px;
+}
+[data-composer] .chat-composer-toolbar > div > div:first-child {
+  gap: 4px;
+}
+
+/* A revoked account model used to pin the textarea to one row and hide its resize grip here. It is
+   a notice now, so the input keeps the height the reader chose and stays a normal input box. */
+
+/* Images enlarge where they sit, and snap back when the pointer leaves. The thumbnail's own box
+   clips to 20px, so the frame is released for the duration of the hover. */
+.composer-attachment-zoom:hover {
+  overflow: visible;
+}
+.composer-attachment-zoom img {
+  transition: transform 140ms ease-out;
+  transform-origin: left center;
+}
+.composer-attachment-zoom:hover img {
+  position: relative;
+  z-index: 40;
+  transform: scale(7);
+  border-radius: 6px;
+  box-shadow: 0 10px 30px -8px rgb(0 0 0 / 45%);
+}
+
+/* Message images: a slight lift so the one under the pointer is obvious, still clickable for the
+   full-size viewer. */
+[data-chat-content] img {
+  cursor: zoom-in;
+  transition:
+    transform 140ms ease-out,
+    box-shadow 140ms ease-out;
+}
+[data-chat-content] img:hover {
+  position: relative;
+  z-index: 30;
+  transform: scale(1.02);
+  box-shadow: 0 12px 32px -12px rgb(0 0 0 / 40%);
+}
+
+/* Model trigger: plain text, no capsule. The composer already reads as one surface, and a tinted
+   pill around two rows of content turned into a box taller than everything beside it. Only the
+   hover tint survives, so the trigger still looks clickable. */
+.alwith-model-pill[data-testid="model-trigger"] {
+  height: auto;
+  padding-inline: 6px;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  white-space: nowrap;
+  /* The trigger used to refuse to shrink (`flex: 0 0 auto; max-width: none`) so a long model id
+     always showed whole. In a narrow composer that made the right-hand group wider than its grid
+     track; with `justify-end` the overflow spilled LEFT, over the attach/command buttons — and the
+     send key sat on top of the picker's neighbour, so "I clicked send" opened the model menu.
+     The trigger now yields space: it shrinks and the name ellipsises (full name on hover), while
+     the icon, effort dots and send key keep their size. Wide windows are unchanged — nothing
+     shrinks until the row actually runs out of room. */
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.alwith-model-pill[data-testid="model-trigger"]:hover {
+  background: color-mix(in oklab, var(--settings-accent) 10%, transparent);
+}
+/* Two lines, as shipped: the name, then the effort ladder underneath it. It was briefly made
+   single-line to level the trigger with the buttons beside it, but that is not the shape the
+   control is read as — the dots are an attribute OF the model, so they hang below the name
+   rather than trailing it like a value. Alignment stays flex-start so a truncated name and a
+   short ladder share the same left edge. */
+.alwith-model-pill > span:not(.model-picker-icon) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
+.alwith-model-pill > span:not(.model-picker-icon) > span:first-child {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The ladder sits on its own line under the name and keeps its intrinsic width. */
+.alwith-model-pill > span:not(.model-picker-icon) > span:nth-child(2) {
+  flex: none;
+}
+.alwith-model-pill > span > span[aria-hidden="true"][title] {
+  inline-size: auto;
+  min-inline-size: 0;
+  align-items: center;
+  gap: 3px;
+}
+/* Keep the compact round dots from the shared picker. Reasoning strength is cumulative: the
+   selected dot and every dot before it are white; only the levels above it stay muted. */
+.alwith-model-pill > span > span[aria-hidden="true"][title] > span {
+  flex: none;
+  min-inline-size: 0;
+  inline-size: 4px;
+  block-size: 4px;
+  border-radius: 9999px;
+  /* currentColor follows the trigger's foreground: dark in the light theme, white in dark mode. */
+  background-color: currentColor;
+  opacity: 0.25;
+  transition-property: opacity, inline-size, block-size;
+}
+.alwith-model-pill > span > span[aria-hidden="true"][title] > span:is(.bg-foreground, :has(~ .bg-foreground)) {
+  background-color: currentColor;
+  opacity: 1;
+}
+.alwith-model-pill > span > span[aria-hidden="true"][title] > span.bg-foreground {
+  inline-size: 6px;
+  block-size: 6px;
+}
+/* The icon box sits first in the trigger's flex row and must align with the label's centre. */
+.alwith-model-pill > .model-picker-icon {
+  align-self: center;
+  flex: none;
+  margin: 0;
+}
+
+/* Same "only the first one shows" trick as the project label, for the 群聊 section heading. */
+.session-list-scroll div:has(> [data-group-label]) ~ div [data-group-label] {
+  display: none;
+}
+/* 选中项是主题色唯一「实色」的落脚点。 */
+[data-slot="sidebar-menu-button"][data-active] {
+  background: color-mix(in oklab, var(--settings-accent) var(--accent-active), var(--sidebar));
+  color: color-mix(in oklab, var(--settings-accent-ink) 60%, var(--sidebar-foreground));
+}
+[data-slot="sidebar-menu-button"][data-active] svg {
+  color: color-mix(in oklab, var(--settings-accent-ink) 70%, var(--sidebar-foreground));
+}
+
+/* 选中项统一走标尺（底色 --accent-active + 左侧主题色边线），浅色不再缺席。 */
+[data-slot="sidebar-menu-button"][data-active] {
+  background: color-mix(in oklab, var(--settings-accent) var(--accent-active), var(--sidebar));
+  box-shadow: inset 2px 0 0 0 var(--settings-accent);
+}
+
+/* 快进模式的闪电：行内，排在模型名之后、箭头之前。 */
+.alwith-model-pill > svg[fill="currentColor"] {
+  position: static;
+  order: 3;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-inline-start: 1px;
+  flex: none;
+}
+.alwith-model-pill > span:not(.model-picker-icon) {
+  order: 2;
+}
+.alwith-model-pill > svg:last-child {
+  order: 4;
+}
+
+/* WorkBuddy-style composer: the attachment entry remains visible in direct chat too. */
+/* 发送与停止是同一操作位的互斥状态：发送中由模块按钮切换为停止，不再在状态条额外渲染第二个停止入口。 */
+/* ── 工具栏：永远一行，宽度不够就让模型名让位 ────────────────────────────────────────────────
+   右组（模型选择器 · 语音 · 发送）是 `minmax(0,1fr)` 轨道里的 `flex justify-end`。以前子元素
+   拒绝收缩，整组比轨道宽时向左溢出，盖住左边的按钮——点发送实际点到选择器。
+
+   分层规则，从"谁必须不动"往下排：
+   1. 发送键 `flex: none`，任何窗宽都钉在最右，位置永远一致；
+   2. 模型选择器可收缩（见上面 .alwith-model-pill），名字放不下就省略号，全名在悬停提示里；
+   3. 容器查询按**工具栏自身宽度**（不是窗口宽度，侧栏和预览栏都会改变它）逐级收紧：
+      先收内边距 → 再藏 effort 小圆点 → 最后把名字压到 5.5rem。
+   不用换行：上下两行会把一行工具栏变成两行内容，比溢出更丑，也更难扫读。 */
+.chat-composer-toolbar > div > div:last-child {
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+/* The send key never yields: it is the one control that must sit in the same place at every width. */
+.chat-composer-toolbar button[type="submit"] {
+  flex: none;
+  width: 34px;
+  height: 34px;
+}
+
+/* ── 主题色在主界面的落点：主操作 + 输入态 ──────────────────────────────────────
+   「选了主题色，主界面几乎看不到」的根因不是强调色太淡，而是**主窗口里没有消费点**：
+   发送键用 `bg-foreground`（纯黑，彩度 0），输入框没有焦点反馈，主题色 38 处引用全在
+   设置页与预览工具栏。
+   这里刻意不提高整窗底色的主题色混入比例——那版（浅 4%/11%）会把侧栏、输入框、底栏整片
+   染色，并与中间的白文档形成色温断层，已经被否过一次。颜色要出现在**承载语义的控件**上：
+   主操作（发送）与激活态（输入焦点），读起来是「这个产品的颜色」，而不是「屏幕脏了」。 */
+[data-composer] .chat-composer-toolbar button[type="submit"] {
+  background-color: var(--settings-accent);
+  background-image: none;
+  color: var(--accent-on);
+  box-shadow: none;
+}
+[data-composer] .chat-composer-toolbar button[type="submit"]:hover:not(:disabled) {
+  background-color: color-mix(in oklab, var(--settings-accent) 86%, var(--foreground));
+}
+[data-composer] .chat-composer-toolbar button[type="submit"]:disabled {
+  /* WorkBuddy's resting send key is a quiet neutral disc with a recessed glyph. Keeping it
+     achromatic makes "nothing to send yet" read as a state, not as a disabled accent action. */
+  background-color: color-mix(in oklab, var(--foreground) 10%, var(--muted));
+  color: color-mix(in oklab, var(--foreground) 18%, #000);
+}
+/* 发送与停止是同一个按钮的两种状态，不是并排的两个按钮。
+   模块在会话运行时把停止键渲染在发送键之前；此时隐藏发送键，并让停止键沿用与发送键
+   完全相同的圆形主题色外观，于是同一位置只会出现一个控件，状态切换不产生位移。
+   `.border-border` 是停止键唯一稳定的标记（基类是 border-transparent，只有它覆盖成可见边框）。 */
+[data-composer] .chat-composer-toolbar:has(button.border-border) button[type="submit"] {
+  display: none;
+}
+[data-composer] .chat-composer-toolbar button.border-border {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  /* A solid accent disc reads as a heavy grey blob in the light theme, especially with a neutral
+     accent such as 雅致黑. Keep the stop action tinted but let the card show through. */
+  background-color: color-mix(in oklab, var(--settings-accent) 24%, var(--card));
+  background-image: none;
+  color: color-mix(in oklab, var(--settings-accent-ink) 88%, var(--foreground));
+  box-shadow: none;
+}
+[data-composer] .chat-composer-toolbar button.border-border > svg {
+  color: inherit;
+  fill: currentColor;
+}
+[data-composer] .chat-composer-toolbar button.border-border:hover {
+  background-color: color-mix(in oklab, var(--settings-accent) 34%, var(--card));
+}
+.dark [data-composer] .chat-composer-toolbar button.border-border {
+  background-color: var(--settings-accent);
+  color: var(--accent-on);
+}
+.dark [data-composer] .chat-composer-toolbar button.border-border:hover {
+  background-color: color-mix(in oklab, var(--settings-accent) 86%, var(--foreground));
+}
+/* 输入态不画主题色描边。填充已经抬到父级（chip 行 + 输入区共用一张卡），而描边只能挂在
+   `.codex-composer-surface` 上：那个盒子的上两个角是直角、顶边在 chip 行下面，于是焦点色
+   会在卡片内部多出一个横切的内嵌方框，底边还会压住卡片的圆角。主题色只落在发送键上。 */
+
+@container input-footer (max-width: 30rem) {
+  .alwith-model-pill[data-testid="model-trigger"] {
+    padding-inline: 4px;
+    gap: 4px;
+  }
+}
+/* The name gets a hard cap at the narrowest width. It still truncates with an ellipsis rather than
+   vanishing, because an icon-only trigger cannot say "which model am I on" at all.
+   The effort ladder is deliberately NOT in this ladder any more: it used to be dropped at 25rem
+   because it sat on the same line as the name and pushed the trigger wider. It now hangs BENEATH
+   the name, so it costs no horizontal space and hiding it would only delete information. */
+@container input-footer (max-width: 21rem) {
+  .alwith-model-pill[data-testid="model-trigger"] > span:not(.model-picker-icon) {
+    max-width: 5.5rem;
+  }
+}
+
+/* 拖动窗口时 macOS 会逐帧重绘整个透明 webview，模糊是最贵的部分。拖动期间直接关掉模糊与
+   侧栏过渡，松手 240ms 后恢复——否则第一下拖动常被看成「卡住了、拖不动」。 */
+html[data-window-moving] [data-settings-surface],
+html[data-window-moving]
+  :is(
+    [data-radix-popper-content-wrapper] > *,
+    [data-slot="dropdown-menu-content"],
+    [data-slot="dropdown-menu-sub-content"],
+    [data-slot="select-content"],
+    [data-slot="popover-content"],
+    [data-slot="dialog-content"],
+    [data-appearance-surface="overlay"]
+  ) {
+  backdrop-filter: none !important;
+}
+html[data-window-moving] .main-screen-track,
+html[data-window-moving] .main-sidebar-viewport,
+html[data-window-moving] .main-sidebar-rail,
+html[data-window-moving] .main-screen-content > .main-chat-surface {
+  transition: none !important;
+}
+/* Blurred chips and float bars (vendored `backdrop-blur-*` utilities included) are the other
+   per-frame cost: an edge drag resizes the whole surface, so every blur is recomputed while
+   WebKit is already repainting a transparent window. Drop them for the duration of the drag. */
+html[data-window-moving] [class*="backdrop-blur"] {
+  backdrop-filter: none !important;
+}
+
+/* The vendored user-message renderer draws attachments before the text bubble regardless of the
+   content order the reader actually produced. Keep text first, then images, then the hover action
+   row. The message still uses the library's own bubble, spacing and lightbox. */
+.codex-user-message-group > .codex-user-bubble {
+  order: 1;
+}
+.codex-user-message-group > .codex-user-images {
+  order: 2;
+  margin-bottom: 0;
+}
+.codex-user-message-group > .codex-user-actions {
+  order: 3;
+}
+
+/* The preview reference the prompt carries (title, absolute path, explanation) is stored verbatim.
+   The transcript shows it as one compact pill instead: the pill is a link whose click opens the
+   document in the workspace, and its hover title still names the full path. */
+[data-user-message-bubble] a[href^="alwith-file:"] {
+  display: inline-block;
+  max-width: min(100%, 26rem);
+  margin-block-end: 0.25rem;
+  padding: 0.0625rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-decoration: none;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+/* The shared link renderer adds its own favicon/fallback glyph; the pill carries a document icon. */
+[data-user-message-bubble] a[href^="alwith-file:"] .codex-markdown-link-icon-container {
+  display: none;
+}
+[data-user-message-bubble] a[href^="alwith-file:"]::before {
+  content: "";
+  display: inline-block;
+  width: 0.875em;
+  height: 0.875em;
+  margin-inline-end: 0.375em;
+  background-color: currentColor;
+  vertical-align: -0.125em;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 2v6h6'/%3E%3C/svg%3E") center / contain no-repeat;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 2v6h6'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+[data-user-message-bubble] a[href^="alwith-file:"]:hover {
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
+  color: var(--foreground);
+}
+[data-user-message-bubble] a[href^="alwith-file:"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
