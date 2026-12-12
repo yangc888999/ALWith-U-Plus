@@ -1572,11 +1572,12 @@ pre::-webkit-scrollbar-thumb {
   flex-direction: column;
   min-block-size: 0;
   overflow-y: auto;
-  gap: 4px;
+  gap: 9px;
+  container-type: inline-size;
 }
 .sidebar-session-section {
   display: flex;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   flex-direction: column;
   min-block-size: 0;
   min-inline-size: 0;
@@ -1584,20 +1585,72 @@ pre::-webkit-scrollbar-thumb {
   --text-sm: var(--sidebar-font-size, 13px);
   --text-sm--line-height: var(--sidebar-session-line-height);
 }
+.sidebar-session-section[data-sidebar-section="projects"] {
+  flex-shrink: 1;
+}
 .sidebar-session-section:has(> .sidebar-session-section-body:not([hidden])) {
-  min-block-size: calc(2 * var(--navigation-row-height));
+  min-block-size: calc(2 * var(--navigation-row-height) + 2px);
+}
+.sidebar-session-section:has(> .sidebar-session-more) {
+  min-block-size: calc(2 * var(--navigation-row-height) + 30px);
 }
 .sidebar-session-heading {
   display: flex;
   flex: none;
   align-items: center;
   gap: 4px;
-  padding-inline: 8px 4px;
+  padding-inline: 8px;
+}
+.sidebar-session-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  block-size: var(--navigation-row-height);
+  padding-inline: 8px;
+}
+button.sidebar-session-label {
+  inline-size: fit-content;
+  max-inline-size: 100%;
+}
+button.sidebar-session-label:hover {
+  background: var(--chrome-hover-background);
+}
+[data-sidebar-section-disclosure] {
+  margin-inline-start: -3px;
+}
+.sidebar-session-count {
+  color: color-mix(in oklab, var(--sidebar-foreground) 80%, var(--sidebar));
+  font-weight: 400;
+}
+.sidebar-session-more {
+  flex: none;
+  block-size: 24px;
+  inline-size: max-content;
+  max-inline-size: calc(100% - 16px);
+  margin-block-start: 4px;
+  margin-inline-start: 16px;
+  gap: 6px;
+  padding-inline: 4px 8px;
+}
+.sidebar-session-more:hover {
+  background: var(--chrome-hover-background);
+}
+@container (max-width: 155px) {
+  .sidebar-session-count {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 .sidebar-session-section-body:not([hidden]) {
   display: flex;
   flex-direction: column;
+  margin-block-start: 2px;
   min-block-size: var(--navigation-row-height);
+  /* Revealing extra rows grows the scroller, not the section's share of the sidebar. */
+  max-block-size: calc((var(--navigation-row-height) + 2px) * var(--sidebar-session-preview-rows));
 }
 .sidebar-session-pane.session-list-scroll {
   flex: 0 1 auto;

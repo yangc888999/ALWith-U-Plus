@@ -81,7 +81,7 @@ test("the chat section expands past its preview and collapses back to it", async
   const rows = () => view.container.querySelectorAll("[data-session-id]").length
   expect(rows()).toBe(3)
 
-  const expand = view.getByRole("button", { name: "展开显示" })
+  const expand = view.getByRole("button", { name: "显示其余 5 条" })
   // The row carries a chevron so it reads as a control, not as plain text.
   expect(expand.querySelector(".lucide-chevron-down")).toBeTruthy()
   expect(expand.querySelector(".rotate-180")).toBeNull()
@@ -89,7 +89,7 @@ test("the chat section expands past its preview and collapses back to it", async
   fireEvent.click(expand)
   await settle()
 
-  const collapse = view.getByRole("button", { name: "收起显示" })
+  const collapse = view.getByRole("button", { name: "收起" })
   // Virtualization decides how many of the revealed rows actually mount, so only the growth and
   // the presence of a late row are asserted.
   expect(rows()).toBeGreaterThan(3)
@@ -100,7 +100,7 @@ test("the chat section expands past its preview and collapses back to it", async
   await settle()
 
   expect(rows()).toBe(3)
-  expect(view.getByRole("button", { name: "展开显示" })).toBeTruthy()
+  expect(view.getByRole("button", { name: "显示其余 5 条" })).toBeTruthy()
 })
 
 test("scheduled runs live in their own section instead of the project groups", async () => {
@@ -134,18 +134,20 @@ test("scheduled runs live in their own section instead of the project groups", a
   // Its own section, open to the newest monitors: a scheduled task is a peer of chats/projects,
   // not a folder inside 项目, so the row is visible without a click. The heading is 定时任务 now
   // that one task maps to one persistent monitor conversation instead of daily run rows.
-  const header = view.getByRole("button", { name: "定时任务 (1)" })
+  const header = view.getByRole("heading", { name: "定时任务 (1)" })
   expect(view.getByText("提额监控表盘每日更新任务")).toBeTruthy()
   // The markdown heading marker is a prompt artifact, not part of the conversation's name.
   expect(view.queryByText("# 提额监控表盘每日更新任务")).toBeNull()
 
-  // The heading still collapses it.
-  fireEvent.click(header)
-  await settle()
+  const toggle = within(header).getByRole("button")
+  fireEvent.click(toggle)
+  expect(header).toBeVisible()
   expect(view.queryByText("提额监控表盘每日更新任务")).toBeNull()
+  fireEvent.click(toggle)
+  expect(view.getByText("提额监控表盘每日更新任务")).toBeVisible()
 })
 
-test("each section owns its heading, matching rows and disclosure", async () => {
+test("each section retains its title when its matching rows are collapsed", async () => {
   const project = { sessionId: "project-chat", title: "Project conversation", cwd: "/tmp/Example Project", updatedAt: null, archived: false }
   const chat = { ...project, sessionId: "quick-chat", title: "Quick conversation", cwd: "/Chat/26-12-02-16-00-00" }
   const task = { ...project, sessionId: "scheduled-chat", title: "Scheduled conversation" }
@@ -159,16 +161,18 @@ test("each section owns its heading, matching rows and disclosure", async () => 
   const sections = names.map((name) => view.getByRole("region", { name }))
   const expectedRows = [chat, project, task]
   for (const [index, section] of sections.entries()) {
-    const heading = within(section).getByRole("button", { name: names[index] })
-    const content = document.getElementById(heading.getAttribute("aria-controls")!)!
+    const heading = within(section).getByRole("heading", { name: names[index] })
+    const toggle = within(heading).getByRole("button")
+    const content = document.getElementById(toggle.getAttribute("aria-controls")!)!
     expect(section.firstElementChild).toContainElement(heading)
-    expect(section.lastElementChild).toBe(content)
+    expect(toggle.querySelector("span")?.nextElementSibling).toHaveAttribute("data-sidebar-section-disclosure")
     expect([...content.querySelectorAll("[data-session-id]")].map((row) => row.getAttribute("data-session-id")))
       .toEqual([expectedRows[index].sessionId])
-    fireEvent.click(heading)
-    expect(heading).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(heading).toBeVisible()
     expect(content).not.toBeVisible()
-    fireEvent.click(heading)
+    fireEvent.click(toggle)
     expect(content).toBeVisible()
   }
   expect(sections[0].nextElementSibling).toBe(sections[1])
@@ -200,7 +204,7 @@ test("a restored chat root is regrouped when the native preference finishes load
   }
 })
 
-test("projects and scheduled tasks show ten recent entries each and expand independently", async () => {
+test("projects preview their latest ten and scheduled tasks above five preview their latest three", async () => {
   const projects = Array.from({ length: 12 }, (_, index) => ({
     sessionId: `project-${index}`,
     title: `Conversation ${index}`,
@@ -209,20 +213,27 @@ test("projects and scheduled tasks show ten recent entries each and expand indep
     archived: false
   }))
   client.store.setState({ sessionListLoaded: true, connection: "ready", agent: null, sessionList: projects })
-  replaceAutomationSessionRows(projects.map((row, index) => ({
+  replaceAutomationSessionRows(projects.slice(0, 6).map((row, index) => ({
     ...row, sessionId: `task-${index}`, title: `Monitor ${index}`
   })))
   const view = render(<Harness />)
   await settle()
   const projectSection = view.getByRole("region", { name: "项目 (12)" })
-  const taskSection = view.getByRole("region", { name: "定时任务 (12)" })
-  expect(view.getByText("Project 2")).toBeInTheDocument()
-  expect(view.getByText("Monitor 2")).toBeInTheDocument()
+  const taskSection = view.getByRole("region", { name: "定时任务 (6)" })
+  const projectToggle = within(projectSection).getByRole("button", { name: "项目 (12)" })
+  fireEvent.click(projectToggle)
+  expect(projectToggle).toBeVisible()
+  expect(within(projectSection).queryByRole("button", { name: /^Project \d+$/ })).toBeNull()
+  fireEvent.click(projectToggle)
+  expect(within(projectSection).getAllByRole("button", { name: /^Project \d+$/ }).map((row) => row.getAttribute("aria-label")))
+    .toEqual(Array.from({ length: 10 }, (_, index) => `Project ${11 - index}`))
+  expect([...taskSection.querySelectorAll("[data-session-id]")].map((row) => row.getAttribute("data-session-id")))
+    .toEqual(["task-5", "task-4", "task-3"])
   expect(view.queryByText("Project 1")).toBeNull()
   expect(view.queryByText("Monitor 1")).toBeNull()
   expect(client.state.sessionList).toHaveLength(12)
 
-  fireEvent.click(within(taskSection).getByRole("button", { name: "显示其余 2 条" }))
+  fireEvent.click(within(taskSection).getByRole("button", { name: "显示其余 3 条" }))
   expect(view.getByText("Monitor 1")).toBeInTheDocument()
   expect(view.queryByText("Project 1")).toBeNull()
   fireEvent.click(within(projectSection).getByRole("button", { name: "显示其余 2 条" }))
@@ -230,12 +241,35 @@ test("projects and scheduled tasks show ten recent entries each and expand indep
   fireEvent.click(within(projectSection).getByRole("button", { name: "收起" }))
   expect(view.queryByText("Project 1")).toBeNull()
   expect(view.getByText("Monitor 1")).toBeInTheDocument()
+  fireEvent.click(within(projectSection).getByRole("button", { name: "显示其余 2 条" }))
+  fireEvent.click(projectToggle)
+  fireEvent.click(projectToggle)
+  expect(within(projectSection).getAllByRole("button", { name: /^Project \d+$/ })).toHaveLength(10)
+  expect(within(projectSection).getByRole("button", { name: "显示其余 2 条" })).toBeVisible()
   fireEvent.click(within(taskSection).getByRole("button", { name: "收起" }))
   expect(view.queryByText("Monitor 1")).toBeNull()
 
   view.rerender(<Harness selectedId="task-0" />)
-  expect(view.getByText("Monitor 0")).toBeInTheDocument()
-  expect(view.queryByText("Monitor 2")).toBeNull()
+  expect(view.queryByText("Monitor 0")).toBeNull()
+  expect(view.getByText("Monitor 3")).toBeInTheDocument()
+})
+
+test("at their thresholds, chats, projects and tasks all show without an overflow control", async () => {
+  const rows = (kind: string, count: number) => Array.from({ length: count }, (_, index) => ({
+    sessionId: `${kind}-${index}`,
+    title: `${kind} ${index}`,
+    cwd: kind === "Chat" ? `/tmp/Chat/26-12-12-00-00-0${index}` : `/tmp/${kind} ${index}`,
+    updatedAt: null,
+    archived: false
+  }))
+  client.store.setState({ sessionListLoaded: true, connection: "ready", agent: null, sessionList: [...rows("Chat", 3), ...rows("Project", 10)] })
+  replaceAutomationSessionRows(rows("Task", 5))
+  const view = render(<Harness />)
+  await settle()
+  expect(within(view.getByRole("region", { name: "聊天 (3)" })).getAllByRole("button", { name: /^Chat \d+$/ })).toHaveLength(3)
+  expect(within(view.getByRole("region", { name: "项目 (10)" })).getAllByRole("button", { name: /^Project \d+$/ })).toHaveLength(10)
+  expect(within(view.getByRole("region", { name: "定时任务 (5)" })).getAllByRole("button", { name: /^Task \d+$/ })).toHaveLength(5)
+  expect(view.queryByRole("button", { name: /显示其余/ })).toBeNull()
 })
 
 test("scheduled runs declare the sidebar typography surface", async () => {

@@ -354,6 +354,14 @@ export const CollapsedNavigationRailLight: Story = {
 }
 
 const fixedChatCreate = fn()
+const sidebarDemoLabels = {
+  chats: ["对比项目差距与移植工作量", "三星 PM 991 固态使用体验", "排查电脑空间不足", "整理本周待办"],
+  projects: [
+    "交易北极星指标", "用户交易及在贷分析", "提额监控表盘", "商户复购分析", "风险策略复盘", "亲情卡体验分析",
+    "交易漏斗优化", "分期转化跟踪", "月度运营复盘", "客户留存分析", "活动回访", "指标字典维护"
+  ],
+  tasks: ["每日交易指标监控", "项目进度周报", "模型目录更新", "用量统计汇总"]
+}
 
 export const FixedChatEntry: Story = {
   globals: { locale: "en" },
@@ -362,7 +370,8 @@ export const FixedChatEntry: Story = {
     // The project hover trigger is shared with the existing project menu stories.
     exclude: ['[data-sidebar-section="projects"] [data-slot="popover-trigger"][role="presentation"]']
   } } },
-  render: function Render(args) {
+  render: function Render(args, { parameters }) {
+    const demo = parameters.sidebarDemo === true
     useEffect(() => {
       const { sessionList, sessionListLoaded } = client.state
       const { view, projectOpen, revealed } = useSessionsUiStore.getState()
@@ -372,15 +381,15 @@ export const FixedChatEntry: Story = {
         sessionList: [
           ...Array.from({ length: 24 }, (_, index) => ({
             sessionId: `pinned-story-${index}`,
-            cwd: `/tmp/pinned-story-project-${index}`,
-            title: `Project conversation ${index}`,
+            cwd: `/tmp/${demo ? sidebarDemoLabels.projects[index] ?? `项目 ${index + 1}` : `pinned-story-project-${index}`}`,
+            title: demo ? `项目会话 ${index + 1}` : `Project conversation ${index}`,
             updatedAt: null,
             archived: false
           })),
           ...Array.from({ length: 4 }, (_, index) => ({
             sessionId: `pinned-chat-${index}`,
             cwd: `/tmp/Chat/26-12-12-10-00-0${index}`,
-            title: `Quick conversation ${index}`,
+            title: demo ? sidebarDemoLabels.chats[index] : `Quick conversation ${index}`,
             updatedAt: null,
             archived: false
           }))
@@ -389,19 +398,23 @@ export const FixedChatEntry: Story = {
       replaceAutomationSessionRows(Array.from({ length: 13 }, (_, index) => ({
         sessionId: `pinned-task-${index}`,
         cwd: "/tmp/task-preview",
-        title: `Scheduled monitor ${index}`,
+        title: demo ? sidebarDemoLabels.tasks[index] ?? `定时监控 ${index + 1}` : `Scheduled monitor ${index}`,
         updatedAt: null,
         archived: false
       })))
-      useSessionsUiStore.setState({ view: "sessions", projectOpen: new Map([["/tmp/pinned-story-project-0", true]]), revealed: new Map() })
+      useSessionsUiStore.setState({
+        view: "sessions",
+        projectOpen: demo ? new Map() : new Map([["/tmp/pinned-story-project-0", true]]),
+        revealed: new Map()
+      })
       return () => {
         client.store.setState({ sessionList, sessionListLoaded })
         replaceAutomationSessionRows(tasks)
         useSessionsUiStore.setState({ view, projectOpen, revealed })
       }
-    }, [])
+    }, [demo])
     return (
-      <div className="h-[600px]">
+      <div className={demo ? "h-dvh min-h-[640px]" : "h-[820px]"}>
         <MainSidebarLayout
           {...args}
           sidebar={
@@ -411,6 +424,7 @@ export const FixedChatEntry: Story = {
               selectedId={null}
               onSelect={fn()}
               onNewChat={fixedChatCreate}
+              onNewProject={demo ? fn() : undefined}
               onNewProjectChat={fn()}
               onSearch={fn()}
               onOpenSettings={fn()}
@@ -435,6 +449,7 @@ export const FixedChatEntry: Story = {
     const panes = sections.map((section) => section.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!)
     const [chatPane, projectPane, taskPane] = panes
     const meeting = within(panel).getByRole("button", { name: "Meetings" })
+    const navigationIconLeft = meeting.querySelector("svg")!.getBoundingClientRect().left
     const folder = within(projects).getByText("pinned-story-project-0")
     const projectChat = await within(projects).findByText("Project conversation 0")
     await expect(getComputedStyle(folder).fontSize).toBe("13px")
@@ -442,6 +457,10 @@ export const FixedChatEntry: Story = {
     for (const heading of headings) {
       const label = heading.querySelector("button > span")!
       await expect(getComputedStyle(label).fontSize).toBe(getComputedStyle(folder).fontSize)
+      const icon = heading.querySelector("svg")!
+      const chevron = heading.querySelector("[data-sidebar-section-disclosure]")!
+      await expect(icon.getBoundingClientRect().left).toBeCloseTo(navigationIconLeft)
+      await expect(chevron.getBoundingClientRect().left).toBeGreaterThanOrEqual(label.getBoundingClientRect().right)
     }
     for (const [pane, label] of [
       [chatPane, await within(chats).findByText("Quick conversation 0")],
@@ -455,23 +474,49 @@ export const FixedChatEntry: Story = {
     }
     await expect(chatPane.getBoundingClientRect().bottom).toBeLessThanOrEqual(headings[1].getBoundingClientRect().top)
     await expect(projectPane.getBoundingClientRect().bottom).toBeLessThanOrEqual(headings[2].getBoundingClientRect().top)
-    await expect(taskPane.querySelectorAll("[data-session-id]")).toHaveLength(10)
-    await expect(within(projectPane).getByRole("button", { name: "Show the other 14" })).toBeInTheDocument()
-    await waitFor(() => expect(projectPane.scrollHeight).toBeGreaterThan(projectPane.clientHeight))
+    await expect(chatPane.querySelectorAll("[data-session-id]")).toHaveLength(3)
+    await expect(taskPane.querySelectorAll("[data-session-id]")).toHaveLength(3)
+    const projectToggle = within(projects).getByRole("button", { name: "Projects (24)" })
+    const projectFolders = within(projects).queryAllByRole
+    await expect(projectFolders("button", { name: /^pinned-story-project-/ })).toHaveLength(10)
+    await userEvent.click(projectToggle)
+    await expect(projectToggle).toBeVisible()
+    await expect(projectFolders("button", { name: /^pinned-story-project-/ })).toHaveLength(0)
+    await userEvent.click(projectToggle)
+    await expect(projectFolders("button", { name: /^pinned-story-project-/ })).toHaveLength(10)
+    const reopenedProjectPane = projects.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+    const previewHeights = panes.map((pane, index) => (index === 1 ? reopenedProjectPane : pane).clientHeight)
+    const previewTops = headings.map((heading) => heading.getBoundingClientRect().top)
+    await expect(chatPane.clientHeight).toBe(chatPane.scrollHeight)
+    await expect(taskPane.clientHeight).toBe(taskPane.scrollHeight)
+    await userEvent.click(within(projects).getByRole("button", { name: "Show the other 14" }))
+    await expect(projectFolders("button", { name: /^pinned-story-project-/ })).toHaveLength(24)
+    await expect([chatPane.clientHeight, reopenedProjectPane.clientHeight, taskPane.clientHeight]).toEqual(previewHeights)
+    await expect(headings.map((heading) => heading.getBoundingClientRect().top)).toEqual(previewTops)
+    await expect(reopenedProjectPane.scrollTop).toBeGreaterThan(0)
+    await waitFor(() => expect(reopenedProjectPane.scrollHeight).toBeGreaterThan(reopenedProjectPane.clientHeight))
     const before = headings.map((heading) => heading.getBoundingClientRect().top)
-    projectPane.scrollTop = projectPane.scrollHeight
-    await waitFor(() => expect(projectPane.scrollTop).toBeGreaterThan(0))
+    reopenedProjectPane.scrollTop = reopenedProjectPane.scrollHeight
+    await waitFor(() => expect(reopenedProjectPane.scrollTop).toBeGreaterThan(0))
     await expect(taskPane.scrollTop).toBe(0)
     for (const [index, heading] of headings.entries()) {
       await expect(heading.getBoundingClientRect().top).toBeCloseTo(before[index])
     }
+    await userEvent.click(within(tasks).getByRole("button", { name: "Show the other 10" }))
+    const taskTop = headings[2].getBoundingClientRect().top
     taskPane.scrollTop = taskPane.scrollHeight
     await waitFor(() => expect(taskPane.scrollTop).toBeGreaterThan(0))
-    await expect(headings[2].getBoundingClientRect().top).toBeCloseTo(before[2])
+    await expect(headings[2].getBoundingClientRect().top).toBeCloseTo(taskTop)
+    const taskToggle = within(tasks).getByRole("button", { name: "Scheduled tasks (13)" })
+    await userEvent.click(taskToggle)
+    await expect(taskToggle).toHaveAttribute("aria-expanded", "false")
+    await expect(taskToggle).toBeVisible()
+    await expect(within(tasks).queryByText("Scheduled monitor 0")).toBeNull()
+    await userEvent.click(taskToggle)
+    await expect(await within(tasks).findByText("Scheduled monitor 0")).toBeVisible()
     await expect(meeting.getBoundingClientRect().bottom).toBeLessThanOrEqual(before[0])
     await userEvent.click(within(chats).getByRole("button", { name: "Create new chat" }))
     await expect(fixedChatCreate).toHaveBeenCalledTimes(1)
-    await expect(projectPane.scrollTop).toBeGreaterThan(0)
     await userEvent.click(meeting)
     await userEvent.click(sidebar.getByRole("button", { name: "Chats" }))
     await expect(sidebar.getByRole("region", { name: "Chats (4)" })).toBeVisible()
@@ -497,4 +542,22 @@ export const FixedChatEntryDark: Story = {
       await expect(getComputedStyle(label).lineHeight).toBe("18px")
     }
   }
+}
+
+export const SidebarDemo: Story = {
+  ...FixedChatEntryDark,
+  name: "会话侧栏 Demo",
+  parameters: { ...FixedChatEntryDark.parameters, layout: "fullscreen", sidebarDemo: true },
+  args: {
+    chatMode: true,
+    main: (
+      <main className="space-y-3 px-8 py-12 text-sm">
+        <h1 className="text-lg font-semibold">会话侧栏 · 交互 Demo</h1>
+        <p>一级展开：点击「项目」标题，始终先显示最近 10 个项目。</p>
+        <p>二级展开：点击「显示其余 14 条」，再查看第 11–24 个项目。</p>
+        <p>试着收起整个项目区再打开：它会回到 10 个，聊天和定时任务保持各自的列表。</p>
+      </main>
+    )
+  },
+  play: undefined
 }

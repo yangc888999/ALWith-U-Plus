@@ -177,12 +177,14 @@ test("only the matching, renderable native row can replace a new project placeho
   expect(loading.getByRole("button", { name: "Previous draft" })).toBeVisible()
 })
 
-test("empty quick chats stays first, collapsed, with an inline create button and no hover card", () => {
+test("empty sections retain all headings and the inline create button without toggles", () => {
   client.store.setState({ sessionListLoaded: true, sessionList: [] })
   const view = showSidebar()
-  const quick = view.getByRole("button", { name: "Chats (0)" })
-  expect(quick).toHaveAttribute("aria-expanded", "false")
+  const quick = view.getByRole("heading", { name: "Chats (0)" })
+  expect(quick).not.toHaveAttribute("aria-expanded")
   expect(quick.closest('[data-slot="popover-trigger"]')).toBeNull()
+  expect(view.getByRole("heading", { name: "Projects (0)" })).toBeVisible()
+  expect(view.getByRole("heading", { name: "Scheduled tasks (0)" })).toBeVisible()
   expect(view.getByRole("button", { name: "Create new chat" })).toBeVisible()
   // Every group starts collapsed, so nothing in the sidebar is expanded yet.
   expect(view.queryAllByRole("button", { expanded: true })).toHaveLength(0)

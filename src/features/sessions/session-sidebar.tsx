@@ -15,7 +15,6 @@ import {
   SessionList,
   type SessionListExpansion,
   SessionRow,
-  useSessionListHost,
   VirtualSessionRows
 } from "@alwith/module-chat/session-list"
 import { ScrollArea } from "@base-ui/react/scroll-area"
@@ -43,8 +42,8 @@ import {
   SparklesIcon,
   UsersIcon
 } from "lucide-react"
-import type { ReactNode } from "react"
-import { useContext, useEffect, useId, useMemo, useState, useSyncExternalStore } from "react"
+import type { CSSProperties, ReactNode } from "react"
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom"
 import { useTranslation } from "react-i18next"
 
@@ -109,18 +108,28 @@ function SessionRowActions({ sessionRow, collectionId }: { sessionRow: SessionSu
   )
 }
 
-const SIDEBAR_SECTION_LIMIT = 10
-const QUICK_CHAT_ROWS = 3
+const SECTION_PREVIEW_ROWS = 3
+const SECTION_LIMITS = { chats: 3, projects: 10, automation: 5 } as const
+type SessionSection = keyof typeof SECTION_LIMITS
 const PROJECT_SESSION_ROWS = 50
 
+function previewCount(kind: SessionSection, count: number): number {
+  const limit = SECTION_LIMITS[kind]
+  return count > limit && kind !== "projects" ? SECTION_PREVIEW_ROWS : Math.min(count, limit)
+}
+
 function SidebarListSection({
-  kind, label, icon: Icon, open, onToggle, hint, add, children
+  kind, label, icon: Icon, count, showCount = true, collapsed, onToggle, showAll, setShowAll, hint, add, children
 }: {
-  kind: "chats" | "projects" | "automation"
+  kind: SessionSection
   label: string
   icon: LucideIcon
-  open: boolean
+  count: number
+  showCount?: boolean
+  collapsed: boolean
   onToggle: () => void
+  showAll: boolean
+  setShowAll: (value: boolean) => void
   hint?: string
   add?: { label: string; onClick: () => void }
   children?: (viewport: HTMLDivElement | null) => ReactNode
@@ -128,23 +137,56 @@ function SidebarListSection({
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null)
   const headingId = useId()
   const contentId = useId()
-  const expanded = open && Boolean(children)
+  const { t } = useTranslation()
+  const previewRows = previewCount(kind, count)
+  const hiddenCount = count - previewRows
+  const hasOverflow = !collapsed && showCount && hiddenCount > 0
+  const accessibleLabel = showCount ? `${label} (${count})` : label
+  const headingIcon = <Icon aria-hidden="true" className="size-4 shrink-0" />
+  const headingCount = showCount && <span className="sidebar-session-count shrink-0" dir="ltr">({count})</span>
+  useLayoutEffect(() => {
+    if (!showAll || kind !== "projects" || viewport === null) return
+    const firstExtra = viewport.querySelector("[data-sidebar-extra-project]")
+    if (firstExtra) viewport.scrollTop += firstExtra.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+  }, [kind, showAll, viewport])
   return (
-    <section aria-labelledby={headingId} data-sidebar-section={kind} className="sidebar-session-section">
+    <section
+      aria-labelledby={headingId}
+      data-sidebar-section={kind}
+      className="sidebar-session-section"
+      style={{ "--sidebar-session-preview-rows": Math.max(1, previewRows) } as CSSProperties}
+    >
       <div className="sidebar-session-heading" data-sidebar-section-heading="">
-        <NavigationItemButton
-          id={headingId}
-          type="button"
-          className="min-w-0 flex-1 gap-1.5 font-medium"
-          aria-controls={contentId}
-          aria-expanded={expanded}
-          onClick={children ? onToggle : undefined}
-          title={hint}
-        >
-          <ChevronRightIcon aria-hidden="true" className={cn("size-3.5 shrink-0", expanded && "rotate-90")} />
-          <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-          <span className="truncate">{label}</span>
-        </NavigationItemButton>
+        <h2 id={headingId} aria-label={accessibleLabel} className="min-w-0 flex-1 font-medium">
+          {children ? (
+            <NavigationItemButton
+              className="sidebar-session-label"
+              aria-label={accessibleLabel}
+              aria-controls={contentId}
+              aria-expanded={!collapsed}
+              onClick={() => {
+                if (!collapsed && showAll) setShowAll(false)
+                onToggle()
+              }}
+              title={hint}
+            >
+              {headingIcon}
+              <span className="truncate">{label}</span>
+              <ChevronRightIcon
+                data-sidebar-section-disclosure=""
+                aria-hidden="true"
+                className={cn("size-3.5 shrink-0 text-muted-foreground rtl:-scale-x-100", !collapsed && "rotate-90")}
+              />
+              {headingCount}
+            </NavigationItemButton>
+          ) : (
+            <span className="sidebar-session-label text-sm" title={hint}>
+              {headingIcon}
+              <span className="truncate">{label}</span>
+              {headingCount}
+            </span>
+          )}
+        </h2>
         {add && (
           <Button
             type="button"
@@ -161,8 +203,8 @@ function SidebarListSection({
           </Button>
         )}
       </div>
-      <div id={contentId} hidden={!expanded} className="sidebar-session-section-body">
-        {open && children && (
+      <div id={contentId} hidden={collapsed || !children} className="sidebar-session-section-body">
+        {!collapsed && children && (
           <Pane className="session-list-scroll sidebar-session-pane" viewportRef={setViewport} viewportClassName="ps-2 pe-0">
             <ScrollArea.Content render={<NavigationStack />} style={{ minWidth: 0 }}>
               {children(viewport)}
@@ -170,31 +212,29 @@ function SidebarListSection({
           </Pane>
         )}
       </div>
+      {hasOverflow && (
+        <NavigationItemButton
+          aria-controls={contentId}
+          aria-expanded={showAll}
+          className="sidebar-session-more text-sidebar-foreground"
+          onClick={() => {
+            if (viewport && showAll) viewport.scrollTop = 0
+            setShowAll(!showAll)
+          }}
+        >
+          <ChevronDownIcon aria-hidden="true" className={cn("size-3.5 shrink-0", showAll && "rotate-180")} />
+          <span className="truncate">
+            {showAll ? t("actions.showLess") : t("sidebar.automationShowAll", { count: hiddenCount })}
+          </span>
+        </NavigationItemButton>
+      )}
     </section>
   )
 }
 
-/** Keep an explicitly selected older conversation reachable without lifting the whole preview cap. */
-function sectionPreview<T>(rows: T[], expanded: boolean, pinned: (row: T) => boolean): T[] {
-  if (expanded || rows.length <= SIDEBAR_SECTION_LIMIT) return rows
-  const keep = rows.slice(SIDEBAR_SECTION_LIMIT).filter(pinned)
-  return [...rows.slice(0, SIDEBAR_SECTION_LIMIT - keep.length), ...keep]
-}
-
-function SectionOverflow({ count, expanded, onChange }: { count: number; expanded: boolean; onChange: (open: boolean) => void }) {
-  const { t } = useTranslation()
-  if (count <= SIDEBAR_SECTION_LIMIT) return null
-  return (
-    <NavigationItemButton
-      type="button"
-      aria-expanded={expanded}
-      className="text-sidebar-foreground"
-      onClick={() => onChange(!expanded)}
-    >
-      <ChevronRightIcon aria-hidden="true" className={cn("size-3.5 shrink-0", expanded && "rotate-90")} />
-      {expanded ? t("actions.showLess") : t("sidebar.automationShowAll", { count: count - SIDEBAR_SECTION_LIMIT })}
-    </NavigationItemButton>
-  )
+function sectionPreview<T>(rows: T[], kind: SessionSection, showAll: boolean): T[] {
+  const count = previewCount(kind, rows.length)
+  return showAll || rows.length === count ? rows : rows.slice(0, count)
 }
 
 /** One icon button in the collapsed-sidebar rail: the header menu rows, reduced to icons. */
@@ -391,7 +431,6 @@ function SidebarPanels({
   // Keep expansion state in the shared in-memory store, as in Desktop; preserve it while the app runs and reset it on restart.
   const revealed = useSessionsUiStore((s) => s.revealed)
   const reveal = useSessionsUiStore((s) => s.reveal)
-  const { t: sessionListText } = useSessionListHost()
   const projectOpen = useSessionsUiStore((s) => s.projectOpen)
   const setProjectOpen = useSessionsUiStore((s) => s.setProjectOpen)
   // Sidebar panel (Desktop's activeNavigationItem): session list or activity.
@@ -412,10 +451,9 @@ function SidebarPanels({
     !(listReady && pending.sessionId !== undefined && listedSessions.some((row) => row.sessionId === pending.sessionId))
   const pendingRow = showPending ? <PendingChatButton row={pending} onSelect={onSelectPending} /> : null
   useEffect(() => {
-    if (pendingGroup === undefined) return
-    const key = pendingGroup ?? QUICK_CHATS_GROUP
+    if (pendingGroup == null) return
     const store = useSessionsUiStore.getState()
-    if (store.projectOpen.get(key) !== true) store.setProjectOpen(new Map(store.projectOpen).set(key, true))
+    if (store.projectOpen.get(pendingGroup) !== true) store.setProjectOpen(new Map(store.projectOpen).set(pendingGroup, true))
   }, [pendingGroup, pending?.key])
   // A meeting belongs to 群聊, never to 项目. The client diverts those rows when the list is built;
   // this filter is the same test applied to rows that were already cached (a restored history, a
@@ -442,10 +480,18 @@ function SidebarPanels({
     else if (view === "drive") setDriveVisited(true)
   }, [driveVisible, view, setView])
   const startQuickChat = onNewQuickChat ?? onNewChat
+  const [allChatsShown, setAllChatsShown] = useState(false)
   const [allProjectsShown, setAllProjectsShown] = useState(false)
   const [allTasksShown, setAllTasksShown] = useState(false)
-  const [projectsOpen, setProjectsOpen] = useState(true)
-  const [tasksOpen, setTasksOpen] = useState(true)
+  const [collapsedSections, setCollapsedSections] = useState<Partial<Record<SessionSection, boolean>>>({})
+  const toggleSection = (kind: SessionSection) => {
+    setCollapsedSections((current) => ({ ...current, [kind]: !current[kind] }))
+  }
+  useEffect(() => {
+    if (!showPending) return
+    const kind = pendingGroup === null ? "chats" : "projects"
+    setCollapsedSections((current) => current[kind] ? { ...current, [kind]: false } : current)
+  }, [pending?.key, pendingGroup, showPending])
   const { chats, projectGroups } = useMemo(() => {
     const chats: SessionSummary[] = []
     const projects: SessionSummary[] = []
@@ -457,25 +503,13 @@ function SidebarPanels({
     return { chats, projectGroups }
   }, [chatRoot, sessions])
   const projectCount = projectGroups.length
-  const chatsOpen = projectOpen.get(QUICK_CHATS_GROUP) ?? true
-  const chatLimit = revealed.get(QUICK_CHATS_GROUP) ?? QUICK_CHAT_ROWS
-  const visibleChats = useMemo(() => chats.slice(0, chatLimit), [chats, chatLimit])
-  const selectedProject = sessions.find((row) => row.sessionId === selectedId)?.cwd
+  const visibleChats = useMemo(() => sectionPreview(chats, "chats", allChatsShown), [allChatsShown, chats])
   const displayedProjects = useMemo(
-    () => sectionPreview(projectGroups, allProjectsShown, ([cwd]) => cwd === selectedProject || cwd === pendingGroup),
-    [allProjectsShown, pendingGroup, projectGroups, selectedProject]
+    () => sectionPreview(projectGroups, "projects", allProjectsShown),
+    [allProjectsShown, projectGroups]
   )
   const displayedSessions = useMemo(() => displayedProjects.flatMap(([, rows]) => rows), [displayedProjects])
-  const displayedTasks = sectionPreview(automationRows, allTasksShown, (row) => row.sessionId === selectedId)
-  const selectedTask = automationRows.some((row) => row.sessionId === selectedId)
-  useEffect(() => {
-    if (selectedTask) setTasksOpen(true)
-  }, [selectedTask, selectedId])
-
-  const openProject = pendingGroup ?? (selectedProject && !isTemporaryChatDir(selectedProject) ? selectedProject : null)
-  useEffect(() => {
-    if (openProject) setProjectsOpen(true)
-  }, [openProject, pending?.key, selectedId])
+  const displayedTasks = sectionPreview(automationRows, "automation", allTasksShown)
   // The collapsed sidebar leaves a one-column icon rail on the leading edge (hosted by the
   // layout); the same header actions run from it, so nothing is unreachable while collapsed.
   const railNode = useContext(SidebarRailContext)
@@ -613,7 +647,7 @@ function SidebarPanels({
         closePreviewExtension()
         expandSidebar?.()
         openWithSidebar("sessions")
-        setGroupOpen(QUICK_CHATS_GROUP, true)
+        setCollapsedSections((current) => ({ ...current, chats: false }))
       }
     },
     {
@@ -625,7 +659,7 @@ function SidebarPanels({
         closePreviewExtension()
         expandSidebar?.()
         openWithSidebar("sessions")
-        setProjectsOpen(true)
+        setCollapsedSections((current) => ({ ...current, projects: false }))
       }
     }
   ]
@@ -847,40 +881,39 @@ function SidebarPanels({
               <div className="sidebar-session-sections">
                 <SidebarListSection
                   kind="chats"
-                  label={listReady ? `${t("sidebar.quickChats")} (${chats.length})` : t("sidebar.quickChats")}
+                  label={t("sidebar.quickChats")}
                   icon={MessageCircleIcon}
-                  open={chatsOpen}
-                  onToggle={() => setGroupOpen(QUICK_CHATS_GROUP, !chatsOpen)}
+                  count={chats.length}
+                  showCount={listReady}
+                  collapsed={collapsedSections.chats === true}
+                  onToggle={() => toggleSection("chats")}
+                  showAll={allChatsShown}
+                  setShowAll={setAllChatsShown}
                   add={{ label: t("sidebar.newChatFromHeader"), onClick: startQuickChat }}
                 >
                   {((listReady && chats.length > 0) || (pendingGroup === null && showPending)) ? (viewport) => (
                     <>
                       {pendingGroup === null && pendingRow}
                       {listReady && <VirtualSessionRows sessionRows={visibleChats} viewport={viewport} renderRow={renderRow} />}
-                      {listReady && (chats.length > chatLimit || chatLimit > QUICK_CHAT_ROWS) && (
-                        <NavigationItemButton
-                          className="ps-8 text-sidebar-foreground"
-                          onClick={() => reveal(QUICK_CHATS_GROUP, chatLimit > QUICK_CHAT_ROWS ? QUICK_CHAT_ROWS : Number.POSITIVE_INFINITY)}
-                        >
-                          <ChevronDownIcon aria-hidden="true" className={cn("size-3.5 shrink-0", chatLimit > QUICK_CHAT_ROWS && "rotate-180")} />
-                          {sessionListText(chatLimit > QUICK_CHAT_ROWS ? "stream.codex.showLess" : "sessionList.showAll")}
-                        </NavigationItemButton>
-                      )}
                     </>
                   ) : undefined}
                 </SidebarListSection>
                 <SidebarListSection
                   kind="projects"
-                  label={`${t("sidebar.projects")} (${projectCount})`}
+                  label={t("sidebar.projects")}
                   icon={FolderIcon}
-                  open={projectsOpen}
-                  onToggle={() => setProjectsOpen(!projectsOpen)}
+                  count={projectCount}
+                  showCount={listReady}
+                  collapsed={collapsedSections.projects === true}
+                  onToggle={() => toggleSection("projects")}
+                  showAll={allProjectsShown}
+                  setShowAll={setAllProjectsShown}
                   add={onNewProject && { label: t("sidebar.newProject"), onClick: onNewProject }}
                 >
                   {(!listReady || listError !== null || projectCount > 0 || (showPending && typeof pendingGroup === "string")) ? (viewport) => (
                     <>
                       {showPending && typeof pendingGroup === "string" &&
-                        (!listReady || !displayedProjects.some(([cwd]) => cwd === pendingGroup)) && (
+                        (!listReady || !projectGroups.some(([cwd]) => cwd === pendingGroup)) && (
                           <div>
                             <div data-sidebar-project-name="" className="px-2 py-1 font-medium">{projectName(pendingGroup)}</div>
                             {pendingRow}
@@ -894,6 +927,7 @@ function SidebarPanels({
                           expansion={expansion}
                           wrapGroupHeader={(cwd, header) => cwd === null ? null : (
                             <>
+                              {cwd === projectGroups[SECTION_LIMITS.projects]?.[0] && <span data-sidebar-extra-project="" />}
                               <ProjectSessionPopover
                                 cwd={cwd}
                                 pendingChat={cwd === pendingGroup ? pending : null}
@@ -910,27 +944,30 @@ function SidebarPanels({
                           rowActions={(sessionRow) => <SessionRowActions sessionRow={sessionRow} />}
                         />
                       </SessionListRows>
-                      {listReady && <SectionOverflow count={projectCount} expanded={allProjectsShown} onChange={setAllProjectsShown} />}
                     </>
                   ) : undefined}
                 </SidebarListSection>
-                {automationRows.length > 0 && (
-                  <SidebarListSection
-                    kind="automation"
-                    label={`${t("sidebar.automationRuns")} (${automationRows.length})`}
-                    icon={ClockIcon}
-                    hint={t("sidebar.automationHint")}
-                    open={tasksOpen}
-                    onToggle={() => setTasksOpen(!tasksOpen)}
-                  >
-                    {() => (
-                      <div data-automation-runs="">
-                        {displayedTasks.map((row) => renderRow({ ...row, title: automationTitleOf(row.title) ?? row.title }, () => {}))}
-                        <SectionOverflow count={automationRows.length} expanded={allTasksShown} onChange={setAllTasksShown} />
-                      </div>
-                    )}
-                  </SidebarListSection>
-                )}
+                <SidebarListSection
+                  kind="automation"
+                  label={t("sidebar.automationRuns")}
+                  icon={ClockIcon}
+                  hint={t("sidebar.automationHint")}
+                  count={automationRows.length}
+                  collapsed={collapsedSections.automation === true}
+                  onToggle={() => toggleSection("automation")}
+                  showAll={allTasksShown}
+                  setShowAll={setAllTasksShown}
+                >
+                  {displayedTasks.length > 0 ? (viewport) => (
+                    <div data-automation-runs="">
+                      <VirtualSessionRows
+                        sessionRows={displayedTasks}
+                        viewport={viewport}
+                        renderRow={(row, onHover) => renderRow({ ...row, title: automationTitleOf(row.title) ?? row.title }, onHover)}
+                      />
+                    </div>
+                  ) : undefined}
+                </SidebarListSection>
               </div>
             )}
           </div>
