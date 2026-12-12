@@ -6,7 +6,7 @@ import { type FsAdapter, normalizePath, type WriteOptions } from "@alwith/module
 import type { NativeRequest } from "@alwith/module-fs/tauri"
 import { createMemoryAdapter } from "@alwith/module-fs/testing"
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
-import { StrictMode, useState } from "react"
+import { type ReactNode, StrictMode, useState } from "react"
 import { toast } from "sonner"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
@@ -15,10 +15,11 @@ import { ChatHeader } from "@/features/chat/chat-header"
 import * as driveVisibility from "@/features/drive/use-drive-visible"
 import { openGuideWindow } from "@/features/guide/guide-window"
 import { CanvasContext } from "@/features/layout/lib/canvas-context"
+import { getActivePreview } from "@/lib/active-preview"
 import { initI18n } from "@/lib/i18n"
 import { settingsStore } from "@/lib/settings-store"
 
-import { WorkspaceHeaderContext } from "../context"
+import { useWorkspace, WorkspaceHeaderContext } from "../context"
 import { FileWorkspace, isMissingWorkspaceFileError, ownsItsContextMenu, sourceReadOnlyForDocument } from "../file-workspace"
 import { DRAFT_DIRECTORY_KEY, projectDirectoryAttempt, type ProjectDirectoryReason } from "../project-directory"
 
@@ -432,6 +433,61 @@ test("a conversation without a tab record starts blank instead of adopting the p
   expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true")
 })
 
+test("only the prepared session for a project draft inherits its open preview", async () => {
+  const view = render(<Surface cwd="/a" defaultOpen draft draftKey={1} />)
+  fireEvent.click(await screen.findByRole("treeitem", { name: "one.txt" }))
+  await waitFor(() => expect(getActivePreview()).toMatchObject({ path: "/a/one.txt", sessionId: null }))
+  view.rerender(<Surface cwd="/a" defaultOpen draft draftKey={1} sessionId="prepared" />)
+  await waitFor(() => expect(getActivePreview()).toMatchObject({ path: "/a/one.txt", sessionId: "prepared" }))
+  view.rerender(<Surface cwd="/a" defaultOpen draft draftKey={2} />)
+  expect(getActivePreview()).toBeNull()
+  expect(await screen.findByRole("tab", { name: "New tab" })).toBeVisible()
+  expect(screen.queryByRole("tab", { name: "one.txt" })).toBeNull()
+})
+
+test("an explicit file open survives the handoff to that draft's prepared session", async () => {
+  let finish!: (root: string) => void
+  authorize = () => new Promise((resolve) => { finish = resolve })
+  function OpenProjectFile() {
+    const workspace = useWorkspace()
+    return <button onClick={() => void required(workspace).openFile("/a/one.txt", "/a")}>Open project file</button>
+  }
+  const view = render(<Surface cwd="/a" defaultOpen draft draftKey={1}><OpenProjectFile /></Surface>)
+  fireEvent.click(screen.getByRole("button", { name: "Open project file" }))
+  await waitFor(() => expect(finish).toBeTypeOf("function"))
+  view.rerender(<Surface cwd="/a" defaultOpen draft draftKey={1} sessionId="prepared"><OpenProjectFile /></Surface>)
+  await act(() => Promise.try(() => finish("/a")))
+  await waitFor(() => expect(getActivePreview()).toMatchObject({ path: "/a/one.txt", sessionId: "prepared" }))
+})
+
+test("opening local MD and HTML from a chat uses the warm workspace without redundant preflight", async () => {
+  adapter = createMemoryAdapter({
+    "/a/notes.md": "# Notes",
+    "/a/report.html": "<p>Report</p>"
+  })
+  function ChatLinks() {
+    const workspace = useWorkspace()
+    return <>
+      <button onClick={() => void required(workspace).openFile("/a/notes.md", "/a")}>Open notes link</button>
+      <button onClick={() => void required(workspace).openFile("/a/report.html", "/a")}>Open report link</button>
+    </>
+  }
+  render(<Surface cwd="/a" defaultOpen sessionId="test-history"><ChatLinks /></Surface>)
+  await screen.findByRole("treeitem", { name: "notes.md" })
+  native.invoke.mockClear()
+  fireEvent.click(screen.getByRole("button", { name: "Open notes link" }))
+  await waitFor(() => expect(getActivePreview()?.path).toBe("/a/notes.md"))
+  fireEvent.click(screen.getByRole("button", { name: "Open report link" }))
+  await waitFor(() => expect(getActivePreview()?.path).toBe("/a/report.html"))
+  expect(native.invoke.mock.calls.some(([command]) => command === "draft_directory" || command === "workspace_open")).toBe(false)
+  for (const path of ["/a/notes.md", "/a/report.html"]) {
+    const operations = native.invoke.mock.calls.flatMap(([command, args]) =>
+      command === "workspace_file" && args.request?.path === path ? [args.request.operation] : []
+    )
+    expect(operations.filter((operation) => operation === "readFile")).toHaveLength(1)
+  }
+})
+
 test("a stale session restore cannot replace a file opened from the tree", async () => {
   adapter = createMemoryAdapter({
     "/a/old.md": "# Previous conversation",
@@ -447,6 +503,67 @@ test("a stale session restore cannot replace a file opened from the tree", async
   const tab = await screen.findByRole("tab", { name: "current.html" })
   await waitFor(() => expect(tab).toHaveAttribute("aria-selected", "true"))
   expect(screen.queryByRole("tab", { name: "old.md" })).toBeNull()
+})
+
+test("switching projects hides the previous preview before authorization and keeps it hidden if authorization fails", async () => {
+  const view = render(<Surface cwd="/a" defaultOpen sessionId="chat-a" />)
+  fireEvent.click(await screen.findByRole("treeitem", { name: "one.txt" }))
+  await waitFor(() => expect(getActivePreview()).toMatchObject({ path: "/a/one.txt", sessionId: "chat-a" }))
+  let fail!: (error: Error) => void
+  authorize = () => new Promise((_resolve, reject) => { fail = reject })
+  view.rerender(<Surface cwd="/b" defaultOpen sessionId="chat-b" />)
+  expect(screen.queryByRole("treeitem", { name: "one.txt" })).toBeNull()
+  expect(screen.queryByRole("tab", { name: "one.txt" })).toBeNull()
+  expect(getActivePreview()).toBeNull()
+  await waitFor(() => expect(fail).toBeTypeOf("function"))
+  await act(() => Promise.try(() => fail(new Error("Project folder unavailable"))))
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible()
+  expect(getActivePreview()).toBeNull()
+  authorize = null
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+  expect(await screen.findByRole("treeitem", { name: "two.txt" })).toBeVisible()
+  expect(getActivePreview()).toBeNull()
+  expect(localStorage.getItem("workspace-session:/a#chat-b")).toBeNull()
+  view.rerender(<Surface cwd="/a" defaultOpen sessionId="chat-a" />)
+  await waitFor(() => expect(getActivePreview()).toMatchObject({ path: "/a/one.txt", sessionId: "chat-a" }))
+})
+
+test("a late project load cannot take the preview after switching back", async () => {
+  const view = render(<Surface cwd="/a" defaultOpen sessionId="chat-a" />)
+  fireEvent.click(await screen.findByRole("treeitem", { name: "one.txt" }))
+  await waitFor(() => expect(getActivePreview()?.sessionId).toBe("chat-a"))
+  let finish!: (root: string) => void
+  authorize = () => new Promise((resolve) => { finish = resolve })
+  view.rerender(<Surface cwd="/b" defaultOpen sessionId="chat-b" />)
+  await waitFor(() => expect(finish).toBeTypeOf("function"))
+  view.rerender(<Surface cwd="/a" defaultOpen sessionId="chat-a" />)
+  await waitFor(() => expect(getActivePreview()?.sessionId).toBe("chat-a"))
+  await act(() => Promise.try(() => finish("/b")))
+  expect(screen.queryByRole("treeitem", { name: "two.txt" })).toBeNull()
+  expect(getActivePreview()).toMatchObject({ path: "/a/one.txt", sessionId: "chat-a" })
+})
+
+test("switching conversations within an opening project reuses the pending directory load", async () => {
+  const opening = Promise.withResolvers<string>()
+  authorize = () => opening.promise
+  const view = render(<Surface cwd="/a" defaultOpen sessionId="chat-a" />)
+  await waitFor(() => expect(native.invoke).toHaveBeenCalledWith("workspace_open", { path: "/a" }))
+  view.rerender(<Surface cwd="/a" defaultOpen sessionId="chat-b" />)
+  await act(() => opening.resolve("/a"))
+  fireEvent.click(await screen.findByRole("treeitem", { name: "one.txt" }))
+  await waitFor(() => expect(getActivePreview()).toMatchObject({ path: "/a/one.txt", sessionId: "chat-b" }))
+  const directories = native.invoke.mock.calls.filter(([command]) => command === "draft_directory")
+  expect(directories).toHaveLength(1)
+})
+
+test("another conversation in a failed project still offers a directory retry", async () => {
+  authorize = () => Promise.reject(new Error("Project is temporarily unavailable"))
+  const view = render(<Surface cwd="/a" defaultOpen sessionId="chat-a" />)
+  await screen.findByRole("button", { name: "Retry" })
+  view.rerender(<Surface cwd="/a" defaultOpen sessionId="chat-b" />)
+  authorize = null
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }))
+  expect(await screen.findByRole("treeitem", { name: "one.txt" })).toBeVisible()
 })
 afterEach(() => {
   cleanup()
@@ -486,7 +603,9 @@ function Surface({
   directoryKey = undefined,
   sessionId = null,
   chat = false,
-  draft = false
+  draft = false,
+  draftKey,
+  children
 }: {
   cwd: string | null
   chatRevealRequest?: number
@@ -500,6 +619,8 @@ function Surface({
   sessionId?: string | null
   chat?: boolean
   draft?: boolean
+  draftKey?: number
+  children?: ReactNode
 }) {
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   return (
@@ -518,9 +639,11 @@ function Surface({
         invalidDirectory={invalidDirectory}
         chat={chat}
         draft={draft}
+        draftKey={draftKey}
       >
         <ChatHeader title="Conversation">{null}</ChatHeader>
         <div>Chat {cwd}</div>
+        {children}
       </FileWorkspace>
     </WorkspaceHeaderContext.Provider>
   )

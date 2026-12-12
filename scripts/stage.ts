@@ -181,11 +181,6 @@ if (triple === nativeTriple) {
   assertVersion("staged Codex", (await $`${codexDestination} --version`.text()).trim(), `codex-cli ${codexVersion}`)
 }
 
-const adapterPackage = JSON.parse(
-  readFileSync(join(root, "node_modules/@nyssance/codex-acp-v2/package.json"), "utf8")
-) as {
-  version: string
-}
 const adapterDirectory = join(root, "src-tauri/resources/adapter")
 mkdirSync(adapterDirectory, { recursive: true })
 const adapterDestination = join(adapterDirectory, "codex-acp-v2.mjs")
@@ -193,7 +188,7 @@ const adapterDestination = join(adapterDirectory, "codex-acp-v2.mjs")
 // The vendor bundle carries the adapter-owned Claude subscription flow (OAuth + usage) that the
 // pinned npm build does not. It stays a runtime-only replacement so the client protocol and every
 // existing gateway keep their current versions. ALWITH_ADAPTER_VENDOR still overrides it.
-const vendorAdapterVersion = "0.7.103"
+const vendorAdapterVersion = "0.7.105"
 const adapterVendor = process.env.ALWITH_ADAPTER_VENDOR ?? `vendor/codex-acp-v2-${vendorAdapterVersion}.mjs`
 if (!existsSync(join(root, adapterVendor))) {
   throw new Error(`Missing required patched ACP vendor bundle: ${adapterVendor}`)
@@ -230,14 +225,14 @@ if (triple.endsWith("apple-darwin")) {
   await $`codesign --verify --strict ${launcherDestination}`
 }
 console.log(`alwith-codex-launcher -> ${launcherDestination}`)
-if (triple === nativeTriple && !adapterVendor) {
+if (triple === nativeTriple && process.env.ALWITH_ADAPTER_VENDOR === undefined) {
   assertVersion(
     "staged ACP adapter",
     (await $`${bunDestination} --no-install ${adapterDestination} --version`.text()).trim(),
-    `@nyssance/codex-acp-v2 ${adapterPackage.version}`
+    `@nyssance/codex-acp-v2 ${vendorAdapterVersion}`
   )
 }
-console.log(`codex-acp-v2 ${adapterVendor ? vendorAdapterVersion : adapterPackage.version} -> ${adapterDestination}`)
+console.log(`codex-acp-v2 ${process.env.ALWITH_ADAPTER_VENDOR ?? vendorAdapterVersion} -> ${adapterDestination}`)
 
 // alwith-runtime is the closed ALwith Runtime, shipped as npm platform packages (@alwith/runtime).
 //   RUNTIME_PATH=<file>      an explicit binary for this triple

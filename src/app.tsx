@@ -37,7 +37,6 @@ import { DRAFT_SESSION_ID, DraftChat } from "@/features/chat/draft-chat"
 import { chooseFolder } from "@/features/chat/draft-project-picker"
 import { newChatDirectory } from "@/features/chat/new-chat-directory"
 import { NewProjectDialog, type NewProjectRequest } from "@/features/chat/new-project-dialog"
-import { registerSessionJump } from "@/features/chat/session-jump"
 import { useDriveArchive } from "@/features/drive/archive-runtime"
 import { DriveDeleteConfirmation, DrivePage, DriveStatus, useDriveConnection } from "@/features/drive/drive"
 import { useDrivePluginBridge } from "@/features/drive/plugin-bridge-hook"
@@ -562,12 +561,6 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
     [cancel, openFailure]
   )
 
-  // Expose this `select` to the rest of the app as the one entrance for opening a conversation
-  // (toasts, command palette, deep links).
-  useEffect(() => {
-    registerSessionJump(select)
-  }, [select])
-
   // Bumped when the reader picks a project folder for a new chat. The workspace opens its columns
   // once per project per run, so without this signal a project already visited would stay in two
   // columns after an explicit "create a chat here".
@@ -718,7 +711,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
         ? "workspace.noDirectoryHint"
         : "workspace.selectFileHint"
   )
-  const invalidDirectory = directoryReason === "invalid" ? (session?.cwd ?? lastDirectory) : null
+  const invalidDirectory = directoryReason === "invalid" ? (boundDirectory?.directory ?? session?.cwd ?? null) : null
 
   /**
    * 查看会议文件: show a meeting's folder (group.md / memory.md / 资料 / 产出) without creating a
@@ -1143,7 +1136,10 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
       },
       subscribe: (listener) => client.store.subscribe(listener),
       logout: () => client.logout(),
-      login: (methodId, extra) => client.login(methodId, extra),
+      login: async (methodId, extra) => {
+        await client.login(methodId, extra)
+        void commands.providersRefreshNativeModels({ force: true }).catch(() => {})
+      },
       respond: (actionId, answer) => client.respond(actionId, answer),
       account: async () => {
         if (client.state.connection !== "ready" || !hasAccount(client.state.agent)) return null
@@ -1499,6 +1495,24 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
   }, [])
   // App 开着就检查 OpenRouter 有没有新上架的 :free 模型（开关默认关，设置页可开）。
   useEffect(() => startFreeModelWatch(), [])
+  useEffect(() => {
+    if (!isTauri()) return
+    const refresh = (): void => {
+      void commands.providersRefreshNativeModels({ force: false }).catch(() => {})
+    }
+    // Ask again after OAuth or a workspace switch made outside this window. Native code checks
+    // account identity cheaply and rate-limits remote discovery for the same workspace.
+    const startup = window.setTimeout(refresh, 2_000)
+    const poll = window.setInterval(refresh, 30_000)
+    window.addEventListener("focus", refresh)
+    window.addEventListener("online", refresh)
+    return () => {
+      window.clearTimeout(startup)
+      window.clearInterval(poll)
+      window.removeEventListener("focus", refresh)
+      window.removeEventListener("online", refresh)
+    }
+  }, [])
   // 用量页价格自动刷新：启动时到期就跑，之后每 6 小时一次；失败静默，不打断当前操作。
   useEffect(() => startPriceRefresh(), [])
   // Agents update provider-profiles.json instead of driving the settings form. Polling its
@@ -1947,7 +1961,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
             <WorkspaceHeaderContext.Provider value={workspaceTrailing ?? workspaceToolbar}>
               <FileWorkspace
                 cwd={directory}
-                sessionId={session?.id ?? null}
+                sessionId={selectedId}
                 chatRevealRequest={chatRevealRequest}
                 columnsRequest={columnsRequest}
                 freshRequest={freshWorkspaceRequest}
@@ -1961,6 +1975,7 @@ export function App({ initialPreferences }: { initialPreferences: Preferences })
                 // `readOnly` never suppresses the columns: a recovery session is still a project.
                 defaultOpen={defaultFourColumns}
                 draft={selectedId === null || draftSessions[selectedId] !== undefined}
+                draftKey={selectedId === null || draftSessions[selectedId] !== undefined ? surfaceGeneration : undefined}
                 chat={isTemporaryChat}
               >
                 <div className="flex min-h-0 flex-1 flex-col">{main}</div>

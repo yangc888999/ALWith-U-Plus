@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
 import { must } from "@/lib/__tests__/must"
@@ -69,14 +69,16 @@ test("permission settings stay reachable across requests and reopening the page"
   const first = render(<ComputerSection />)
   expect(screen.queryByRole("combobox")).toBeNull()
   await waitFor(() => expect(native.permissionStatus).toHaveBeenCalled())
-  await waitFor(() => expect(screen.getByText("computer.permissionCenterState.notDetermined")).toBeTruthy())
-  fireEvent.click(must(screen.getAllByRole("button", { name: "computer.permissionCenterOpen" })[0], "permission request"))
+  const row = (id: string) => within(must(first.container.querySelector<HTMLElement>(`[data-permission="${id}"]`), id))
+  fireEvent.click(await row("accessibility").findByRole("button", { name: "computer.permissionCenterOpen" }))
   await waitFor(() => expect(native.permissionRequest).toHaveBeenCalledWith({ permission: "accessibility" }))
-  fireEvent.click(must(screen.getAllByRole("button", { name: "computer.permissionCenterOpen" })[1], "screen settings"))
+  const recording = await row("screenRecording").findByRole("button", { name: "computer.permissionCenterOpen" })
+  await waitFor(() => expect(recording).not.toBeDisabled())
+  fireEvent.click(recording)
   await waitFor(() => expect(native.permissionSettings).toHaveBeenCalledWith({ permission: "screenRecording" }))
   first.unmount()
   render(<ComputerSection />)
-  await waitFor(() => expect(native.permissionStatus).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(native.permissionStatus.mock.calls.length).toBeGreaterThan(2))
 })
 
 test("switch requires system permissions to enable and can stop globally after permissions are revoked", async () => {

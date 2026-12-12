@@ -34,8 +34,8 @@ import { chatFileName, downloadChatFile } from "../file-actions"
 
 // Gallery entries keep their original attachment identity for file operations.
 type PreviewImage = ActivityImage & { uri?: string }
-type LightboxState = { images: PreviewImage[]; index: number }
-const useLightbox = create<LightboxState>(() => ({ images: [], index: 0 }))
+type LightboxState = { images: PreviewImage[]; index: number; opening: number }
+const useLightbox = create<LightboxState>(() => ({ images: [], index: 0, opening: 0 }))
 const closeLightbox = (): void => useLightbox.setState({ images: [], index: 0 })
 
 export function openImageLightbox(src: string, alt = "", uri?: string): void {
@@ -44,7 +44,7 @@ export function openImageLightbox(src: string, alt = "", uri?: string): void {
 
 export function openImageGallery(images: PreviewImage[], index: number): void {
   if (images[index] === undefined) throw new Error("Image gallery index is out of range")
-  useLightbox.setState({ images, index })
+  useLightbox.setState((state) => ({ images, index, opening: state.opening + 1 }))
 }
 
 function moveImage(direction: number): void {
@@ -69,7 +69,7 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
   const viewport = useRef<HTMLDivElement>(null)
   const [bounds, setBounds] = useState({ width: 0, height: 0 })
   const [natural, setNatural] = useState({ width: 0, height: 0 })
-  const [zoom, setZoom] = useState<number | null>(null)
+  const [zoom, setZoom] = useState<"fit" | "width" | number>("fit")
   const [busy, setBusy] = useState(false)
   const [apps, setApps] = useState<AppInfo[]>([])
   const [appsError, setAppsError] = useState(false)
@@ -87,11 +87,17 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
   // have no MIME, so use their extension; unsupported formats never expose a broken copy action.
   const copyable = mime !== null ? /^image\/(png|jpe?g|webp)$/.test(mime) : /^(png|jpe?g|webp)$/.test(extension ?? "")
   const downloadable = data !== null
-  const fit =
-    natural.width && bounds.width
-      ? Math.min(1, Math.max(1, bounds.width - 48) / natural.width, Math.max(1, bounds.height - 48) / natural.height)
+  const fit = zoom === "fit"
+  const fitWidth = zoom === "width"
+  const scale = typeof zoom === "number"
+    ? zoom
+    : natural.width > 0 && natural.height > 0 && bounds.width > 0 && bounds.height > 0
+      ? Math.min(
+          1,
+          Math.max(1, bounds.width - 32) / natural.width,
+          fitWidth ? 1 : Math.max(1, bounds.height - 32) / natural.height
+        )
       : null
-  const scale = zoom ?? fit
   useEffect(() => {
     if (menu === null) return
     const close = (): void => setMenu(null)
@@ -161,8 +167,8 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
   }
   return (
     <>
-      <header className="flex w-full shrink-0 items-center justify-between gap-2 px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
+      <header className="flex w-full shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2">
+        <div className="flex min-w-0 flex-1 basis-32 items-center gap-2">
           <DialogClose
             render={
               <Button
@@ -178,20 +184,27 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
           </DialogClose>
           <DialogTitle className="min-w-0 truncate text-sm font-medium">{image.alt || name}</DialogTitle>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5" role="toolbar" aria-label={t("chat.image.tools")}>
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="toolbar" aria-label={t("chat.image.tools")}>
           <DropdownMenu>
             <DropdownMenuTrigger
               render={<Button variant="outline" className="rounded-full" aria-label={t("chat.image.zoom")} />}
             >
-              {scale === null ? t("chat.image.fit") : `${Math.round(scale * 100)}%`}
+              {fitWidth ? t("chat.image.fitWidth") : scale === null ? t("chat.image.fit") : `${Math.round(scale * 100)}%`}
               <ChevronDownIcon />
             </DropdownMenuTrigger>
             <DropdownMenuContent>
               <DropdownMenuRadioGroup
-                value={zoom === null ? "fit" : String(zoom)}
-                onValueChange={(value) => setZoom(value === "fit" ? null : Number(value))}
+                value={String(zoom)}
+                onValueChange={(value) => {
+                  if (viewport.current) {
+                    viewport.current.scrollTop = 0
+                    viewport.current.scrollLeft = 0
+                  }
+                  setZoom(value === "fit" || value === "width" ? value : Number(value))
+                }}
               >
                 <DropdownMenuRadioItem value="fit">{t("chat.image.fit")}</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="width">{t("chat.image.fitWidth")}</DropdownMenuRadioItem>
                 {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4].map((value) => (
                   <DropdownMenuRadioItem key={value} value={String(value)}>
                     {value * 100}%
@@ -272,14 +285,16 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
       </header>
       <div
         ref={viewport}
-        data-image-mode={zoom === null ? "fit" : "zoom"}
-        className={zoom === null ? "min-h-0 w-full flex-1 overflow-hidden" : "min-h-0 w-full flex-1 overflow-auto"}
+        data-image-mode={fit ? "fit" : fitWidth ? "width" : "zoom"}
+        className={fit ? "min-h-0 w-full flex-1 overflow-hidden" : "min-h-0 w-full flex-1 overflow-auto"}
       >
         <div
           className={
-            zoom === null
-              ? "flex min-h-full w-full items-center justify-center p-6"
-              : "grid min-h-full w-max min-w-full place-items-center p-6"
+            fit
+              ? "flex h-full w-full items-center justify-center p-4"
+              : fitWidth
+                ? "grid min-h-full w-full place-items-center p-4"
+                : "grid min-h-full w-max min-w-full place-items-center p-4"
           }
         >
           {failed ? (
@@ -289,12 +304,18 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
               src={image.src}
               alt={image.alt}
               className={
-                zoom === null ? "block max-h-full max-w-full object-contain shadow-sm" : "block max-w-none shadow-sm"
+                fit
+                  ? "block max-h-full max-w-full object-contain shadow-sm"
+                  : fitWidth
+                    ? "block h-auto w-full max-w-full shadow-sm"
+                    : "block max-w-none shadow-sm"
               }
               style={
-                zoom !== null && natural.width && scale
-                  ? { width: natural.width * scale, height: natural.height * scale }
-                  : undefined
+                fitWidth
+                  ? { maxWidth: natural.width || undefined }
+                  : natural.width && scale !== null
+                    ? { width: natural.width * scale, height: natural.height * scale }
+                    : undefined
               }
               onLoad={(event) =>
                 setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })
@@ -359,7 +380,7 @@ function ImagePreview({ image, index, count }: { image: PreviewImage; index: num
 
 export function ImageLightbox() {
   const { t } = useTranslation()
-  const { images, index } = useLightbox()
+  const { images, index, opening } = useLightbox()
   const image = images[index]
   return (
     <Dialog open={image !== undefined} onOpenChange={(open) => !open && closeLightbox()}>
@@ -377,11 +398,11 @@ export function ImageLightbox() {
           }
         }}
         data-image-lightbox=""
-        className="flex h-[min(50vh,40rem)] min-h-[16rem] w-[min(50vw,56rem)] max-w-[calc(100vw-2rem)] min-w-[20rem] flex-col gap-0 overflow-hidden rounded-xl bg-popover/95 p-0 shadow-2xl backdrop-blur-md sm:max-w-none data-open:zoom-in-95 data-closed:zoom-out-95"
+        className="flex h-[min(calc(100dvh-2rem),64rem)] w-[min(calc(100vw-2rem),80rem)] max-w-none flex-col gap-0 overflow-hidden rounded-xl bg-popover/95 p-0 shadow-2xl backdrop-blur-md sm:max-w-none data-open:zoom-in-95 data-closed:zoom-out-95"
       >
         {image && (
           <ImagePreview
-            key={`${index}:${image.src}:${image.uri ?? ""}`}
+            key={`${opening}:${index}`}
             image={image}
             index={index}
             count={images.length}

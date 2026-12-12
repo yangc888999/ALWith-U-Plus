@@ -1,6 +1,6 @@
 import { beforeEach, expect, test } from "vitest"
 
-import { isModelRetired, retireModel, reviveCatalogModels, reviveModel } from "@/lib/retired-models"
+import { isModelRetired, recordEnterpriseGatewayRejection, retireModel, reviveCatalogModels, reviveModel } from "@/lib/retired-models"
 
 const STORAGE_KEY = "alwith:retired-models"
 
@@ -40,6 +40,21 @@ test("a corrupt store disables nothing but the memory of the refusal", () => {
 test("an empty id is never written", () => {
   retireModel("   ")
   expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull()
+})
+
+test("enterprise models ignore old local refusals and require explicit gateway evidence", () => {
+  const model = "gateway:finture-enterprise:company"
+  const sibling = "gateway:finture-enterprise:sibling"
+  window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ [model]: Date.now() }))
+  expect(isModelRetired(model)).toBe(false)
+  retireModel(model)
+  expect(recordEnterpriseGatewayRejection(model, new Error("Unsupported model: 'company'"))).toBe(false)
+  expect(recordEnterpriseGatewayRejection(model, new Error("429 Too Many Requests"))).toBe(false)
+  expect(isModelRetired(model)).toBe(false)
+
+  expect(recordEnterpriseGatewayRejection(model, new Error("Model not found [alwith_enterprise_model_rejected]"))).toBe(true)
+  expect(isModelRetired(model)).toBe(true)
+  expect(isModelRetired(sibling)).toBe(false)
 })
 
 test("an engine catalog refresh revives only the ids it actually lists", () => {

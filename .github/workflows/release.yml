@@ -89,6 +89,7 @@ jobs:
       contents: write
     outputs:
       release_id: ${{ steps.prepare-release.outputs.release_id }}
+      release_notes: ${{ steps.prepare-release.outputs.release_notes }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -125,20 +126,29 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          notes_file="$RUNNER_TEMP/release-notes.md"
+          bun scripts/release-notes.ts "$RELEASE_TAG" > "$notes_file"
           releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" |
             jq -s --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag)]')
           count=$(jq 'length' <<< "$releases")
           if [ "$count" -eq 0 ]; then
             release_id=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
               -f tag_name="$RELEASE_TAG" -f name="ALWith U⁺ $RELEASE_TAG" \
-              -F draft=true -F generate_release_notes=true --jq '.id')
+              -F draft=true -F body=@"$notes_file" --jq '.id')
           elif [ "$count" -eq 1 ]; then
             release_id=$(jq -er '.[0] | if .draft then .id else error("Release is already published") end' <<< "$releases")
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id" -F body=@"$notes_file" > /dev/null
           else
             echo "Multiple releases exist for $RELEASE_TAG; use tos_release_tag to recover their artifacts." >&2
             exit 1
           fi
           echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
+          notes_delimiter=$(bun -e 'console.log(crypto.randomUUID())')
+          {
+            printf 'release_notes<<%s\n' "$notes_delimiter"
+            cat "$notes_file"
+            printf '\n%s\n' "$notes_delimiter"
+          } >> "$GITHUB_OUTPUT"
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
@@ -190,7 +200,7 @@ jobs:
           releaseId: ${{ needs.release-preflight.outputs.release_id }}
           releaseName: ALWith U⁺ ${{ github.ref_name }}
           releaseDraft: true
-          generateReleaseNotes: true
+          releaseBody: ${{ needs.release-preflight.outputs.release_notes }}
           updaterJsonPreferNsis: true
           releaseAssetNamePattern: alwith-u_[version]_[platform]_[arch][setup][ext]
           args: --target ${{ matrix.target }}

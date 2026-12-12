@@ -1,9 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 
-// The switch labelled 「连接中断自动重试」. **On by default**: when a provider connection times out
-// or drops mid-turn, the bridge re-sends the same request instead of failing the turn, so a flaky
-// upstream costs a wait rather than a lost round. **Off**: the failure reaches the reader as an
-// error and they decide what to do.
+// The switch is on by default and allows bounded retries of eligible gateway transport/service
+// errors. It does not govern native GPT overload, vendor-specific rate limits or local ACP.
 //
 // Two stores, one direction of truth: **localStorage owns the value, the bridge mirrors it.** The
 // mirror is an in-process `AtomicBool` in `bridge.rs` — it is read on the request path, and it does

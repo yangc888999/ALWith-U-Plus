@@ -1,8 +1,9 @@
-import { type SessionListClient, type SessionListHost, SessionListProvider } from "@alwith/module-chat/session-list"
+import { type SessionListClient, type SessionListHost, SessionListProvider, useSessionListClient, useSessionListHost } from "@alwith/module-chat/session-list"
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
+import type { SessionSummary } from "@/agent/client"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -94,6 +95,36 @@ function SessionRenameDialog() {
  * group header and its popover title saying the same thing.
  */
 const APP_STRING_KEYS: Readonly<Record<string, string>> = { "sessionList.quickChats": "sidebar.quickChats" }
+
+/** Limit this list's projection without removing conversations from search, activity or the client. */
+export function SessionListRows({ rows, children }: { rows: SessionSummary[]; children: ReactNode }) {
+  const host = useSessionListHost()
+  const source = useSessionListClient()
+  const scoped = useMemo<SessionListClient>(() => {
+    const initial = { ...source.store.getInitialState(), sessionList: rows }
+    let previous: SessionListClient["state"] | undefined
+    let snapshot: SessionListClient["state"] | undefined
+    const project = (state: SessionListClient["state"]): SessionListClient["state"] => {
+      if (state === previous && snapshot !== undefined) return snapshot
+      previous = state
+      snapshot = { ...state, sessionList: rows }
+      return snapshot
+    }
+    return {
+      ...source,
+      get state() {
+        return project(source.state)
+      },
+      store: {
+        ...source.store,
+        getState: () => project(source.store.getState()),
+        getInitialState: () => initial,
+        subscribe: (notify) => source.store.subscribe((state, before) => notify(project(state), { ...before, sessionList: rows }))
+      }
+    }
+  }, [source, rows])
+  return <SessionListProvider host={host} client={scoped}>{children}</SessionListProvider>
+}
 
 /** U's strings, toasts and folder action for `@alwith/module-chat`'s session list, over the app's client. */
 export function SessionListHostProvider({ children }: { children: ReactNode }) {

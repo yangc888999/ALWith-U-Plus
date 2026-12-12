@@ -34,7 +34,7 @@ test("the staged toolchain runs with explicit resources outside the executable d
     }
   )
   expect(stage.exitCode, stage.stderr.toString()).toBe(0)
-  const vendor = join(import.meta.dir, "../../../vendor/codex-acp-v2-0.7.103.mjs")
+  const vendor = join(import.meta.dir, "../../../vendor/codex-acp-v2-0.7.105.mjs")
   expect(existsSync(vendor)).toBe(true)
   const expectedAdapter = patchVendorAdapter(patchRuntimeRouting(readFileSync(vendor, "utf8")))
   expect(readFileSync(join(import.meta.dir, "../../../src-tauri/resources/adapter/codex-acp-v2.mjs"))).toEqual(

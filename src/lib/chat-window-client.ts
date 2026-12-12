@@ -383,6 +383,7 @@ export class RemoteChatClient extends CodexClient {
       draftSessions: {},
       sessionWindows: {},
       accountModelRecovery: {},
+      modelReconnects: {},
       pendingModels: {},
       pendingEfforts: {},
       configPending: {},

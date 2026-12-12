@@ -1,11 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 
-// The setting is the switch labelled 「屏蔽模型过载提醒」. **On by default**: the refusal
-// reaches the user as a notice. **Off**: the bridge swallows `server_is_overloaded`, re-sends the
-// same request immediately without waiting for the backend `retry-after`, and keeps doing so
-// with no ceiling until a real response comes back or the stream ends — the 60-minute
-// whole-request timeout is the only backstop. The quiet behaviour is the one the user switches
-// *off*, which is what the label says: the notice is what gets switched off.
+// Storage keeps the original notice flag (on by default). The UI presents its inverse as
+// automatic retry: the bridge silently replays eligible native GPT overloads up to three times.
 const STORAGE_KEY = "chat.overload-notice-enabled"
 const DEFAULT_ENABLED = true
 

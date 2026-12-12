@@ -1,3 +1,5 @@
+import { isEnterpriseModel } from "@/features/auth/enterprise-providers"
+
 import { modelVendorId } from "./model-identity"
 
 const STORAGE_KEY = "alwith.providerQuotaBlocks.v1"
@@ -47,10 +49,11 @@ export function isProviderQuotaError(message: string): boolean {
 }
 
 export function providerQuotaBlocked(model: string): boolean {
-  return read()[modelVendorId(model)] !== undefined
+  return !isEnterpriseModel(model) && read()[modelVendorId(model)] !== undefined
 }
 
 export function markProviderQuotaBlocked(model: string, now = Date.now()): string | null {
+  if (isEnterpriseModel(model)) return null
   const provider = modelVendorId(model)
   if (provider === "native") return null
   const blocks = read()

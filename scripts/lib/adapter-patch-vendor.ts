@@ -16,6 +16,77 @@ export function patchVendorAdapter(source: string): string {
     '  "_codex/session_retry",\n  "_codex/session_rename",\n  "_codex/session_retract"\n];'
   )
 
+  // ACP 0.7.105 projects history as empty message primers plus content chunks. The pinned
+  // desktop export helper only consumes complete message updates. Join them on export, before
+  // the page-size check, without changing the frames used by browse or live replay.
+  replace(
+    `async function readSessionHistoryItems(codex, render, params, signal) {
+  const { read, pageAt } = await itemPageReader(codex, render, params, signal);
+  return read.fitting(params.limit ?? 50, pageAt);
+}`,
+    `function archiveHistoryUpdates(updates) {
+  const messages = new Map;
+  const archive = [];
+  for (const update of updates) {
+    const type = update.sessionUpdate;
+    if (type !== "user_message" && type !== "agent_message" && type !== "user_message_chunk" && type !== "agent_message_chunk") {
+      archive.push(update);
+      continue;
+    }
+    const chunk = type.endsWith("_chunk");
+    const kind = chunk ? type.slice(0, -6) : type;
+    const key = JSON.stringify([kind, update.messageId]);
+    let message = messages.get(key);
+    if (message === undefined) {
+      message = { ...update, sessionUpdate: kind, content: [] };
+      messages.set(key, message);
+      archive.push(message);
+    }
+    if (chunk && update.content != null)
+      message.content.push(update.content);
+    else if (!chunk && Array.isArray(update.content))
+      message.content = update.content.slice();
+  }
+  return archive;
+}
+async function readSessionHistoryItems(codex, render, params, signal) {
+  const { read, pageAt } = await itemPageReader(codex, render, params, signal);
+  return read.fitting(params.limit ?? 50, read.mode !== "export" ? pageAt : async (limit) => {
+    const page = await pageAt(limit);
+    return { ...page, items: page.items.map((item) => ({ ...item, updates: archiveHistoryUpdates(item.updates) })) };
+  });
+}`
+  )
+
+  // The ALWith transcript already turns asynchronous question metadata into inline answer cards.
+  // Do not enqueue another ACP form for the same question. Blocking user-input forms still use
+  // CodexElicitationHandler and are not affected by this desktop-specific compatibility patch.
+  replace(
+    `        if (threadId === this.sessionId && item.type === "agentMessage" && item.delivery === "async" && (item.questions?.length ?? 0) > 0) {
+          this.ask(item);
+        }`,
+    `        // ALWith presents this question via the agent message, not a duplicate form.`
+  )
+  // The inline card correlates replayed answers by questionItemId on a user message, while the
+  // upstream adapter represents answers to its own forms as tool results. Preserve the existing
+  // desktop shape and never show the transport envelope as a user message.
+  replace(
+    `  replayedUserMessageUpdates(item, capabilities) {
+    const answer = this.protocolVersion === 2 ? asyncQuestionReplyHistory(item) : null;
+    return answer === null ? this.createUserMessageUpdates(item) : [new AcpToolCallRenderer(capabilities).render(answer)];
+  }`,
+    `  replayedUserMessageUpdates(item, capabilities) {
+    const answer = this.protocolVersion === 2 ? asyncQuestionReplyHistory(item) : null;
+    if (answer === null) return this.createUserMessageUpdates(item);
+    const replies = answer.opaqueResult;
+    return [createUserMessageChunk({
+      type: "text",
+      text: displayReplies(replies),
+      _meta: { codex: { questionReplyParts: replies.map(({ questionItemId, question, answer }) => ({ questionItemId, question, text: answer })) } }
+    }, item.clientId ?? item.id)];
+  }`
+  )
+
   // The 0.7.103 vendor handles `_codex/session_rename`, but omitted the legacy capability flag
   // consumed by the desktop's session chrome. That made a working rename route look unavailable:
   // the header pencil was disabled and the session-card action was not rendered at all.

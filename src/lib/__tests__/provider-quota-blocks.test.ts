@@ -33,3 +33,10 @@ test("blocking one model blocks every sibling on the same provider only", () => 
   clearProviderQuotaBlock("hakimi")
   expect(providerQuotaBlocked("gateway:hakimi:claude-sonnet-5-5")).toBe(false)
 })
+
+test("enterprise quota errors do not disable models or reuse old stored quota blocks", () => {
+  const model = "gateway:finture-enterprise:company"
+  localStorage.setItem("alwith.providerQuotaBlocks.v1", JSON.stringify({ "finture-enterprise": Date.now() + 60_000 }))
+  expect(markProviderQuotaBlocked(model)).toBeNull()
+  expect(providerQuotaBlocked(model)).toBe(false)
+})

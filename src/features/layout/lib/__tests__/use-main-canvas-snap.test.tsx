@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
 /**
@@ -22,16 +22,23 @@ await initI18n("en")
 let chatOffsetLeft = 1513 // the shared sidebar's left edge = leading = 1672 - 159
 let viewportWidth = 1672
 
-function Harness({ pinned }: { pinned: boolean }) {
-  const canvas = useMainCanvas("main", pinned)
+function Harness({ pinned, railSpace }: { pinned: boolean; railSpace?: number }) {
+  const canvas = useMainCanvas("main", pinned, undefined, false, railSpace)
   return (
-    <div ref={canvas.ref} data-testid="root">
+    <div ref={canvas.ref} data-testid="root" data-rail-show={pinned ? undefined : ""}>
       <div ref={canvas.navigationRef} />
       <div className="main-screen-track" style={canvas.trackStyle} data-testid="track">
         <div className="main-screen-leading" data-snap-region="leading" />
         <div className="main-sidebar-shell" data-snap-region="chat" />
-        <div className="main-screen-content" />
+        <div className="main-screen-content">
+          <div data-snap-region="preview" />
+        </div>
       </div>
+      <button type="button" onClick={() => {
+        canvas.context.setWorkspace({ chat: 1100, preview: 900, visible: true, maximized: false })
+        canvas.context.navigate("preview")
+      }}>Open preview</button>
+      <output aria-label="Canvas budget">{canvas.context.budget}</output>
     </div>
   )
 }
@@ -44,6 +51,7 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockImplementation(function (this: HTMLElement) {
     // The sidebar sits at the track's inline padding (leading); the content column starts after it.
     if (this.classList.contains("main-sidebar-shell")) return chatOffsetLeft
+    if (this.dataset.snapRegion === "preview") return 2300
     return 0
   })
 })
@@ -78,4 +86,15 @@ test("after collapsing the sidebar the snap follows the new DOM position with no
   view.rerender(<Harness pinned={false} />)
   await waitFor(() => expect(screen.getByTestId("track").style.transform).toContain("-1513px"))
   expect(screen.getByTestId("track").style.transform).not.toContain("-1672px")
+})
+
+test("the collapsed preview offset and content budget both follow the measured rail width", async () => {
+  const view = render(<Harness pinned={false} railSpace={80} />)
+  fireEvent.click(screen.getByRole("button", { name: "Open preview" }))
+  await waitFor(() => expect(screen.getByTestId("track").style.transform).toContain("-2220px"))
+  expect(screen.getByLabelText("Canvas budget")).toHaveTextContent("1592")
+
+  view.rerender(<Harness pinned={false} railSpace={64} />)
+  await waitFor(() => expect(screen.getByTestId("track").style.transform).toContain("-2236px"))
+  expect(screen.getByLabelText("Canvas budget")).toHaveTextContent("1608")
 })

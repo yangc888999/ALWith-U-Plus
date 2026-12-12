@@ -44,8 +44,6 @@ test("image previews expose a visible close button and still close with Escape",
   mounted.push(view)
   fireEvent.click(view.getByRole("button", { name: "Preview" }))
   const dialog = view.getByRole("dialog")
-  expect(dialog.className).toContain("w-[min(50vw,56rem)]")
-  expect(dialog.className).toContain("h-[min(50vh,40rem)]")
   expect(dialog.className).not.toContain("w-screen")
   expect(dialog.className).not.toContain("h-dvh")
   expect(dialog.querySelector("img")?.alt).toBe("Portrait")
@@ -94,7 +92,12 @@ test("a local source path in the title still enables Open", async () => {
   expect(within(dialog).queryByRole("button", { name: "Open in side panel" })).toBeNull()
 })
 
-test("fit mode leaves sizing to CSS so scrollbars cannot re-trigger the measured fit", async () => {
+test.each([
+  { width: 600, height: 2400, fittedWidth: 117, fittedHeight: 468 },
+  { width: 2400, height: 600, fittedWidth: 768, fittedHeight: 192 }
+])("fit mode contains $width × $height images and keeps manual zoom scrollable", ({ width, height, fittedWidth, fittedHeight }) => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800)
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(500)
   const view = render(<ImageLightbox />)
   mounted.push(view)
   act(() => openImageLightbox("data:image/png;base64,aGVsbG8=", "Portrait"))
@@ -103,13 +106,18 @@ test("fit mode leaves sizing to CSS so scrollbars cannot re-trigger the measured
   expect(viewport).not.toBeNull()
   expect(viewport?.className).toContain("overflow-hidden")
   const image = dialog.querySelector("img") as HTMLImageElement
-  Object.defineProperties(image, { naturalWidth: { value: 600 }, naturalHeight: { value: 400 } })
+  Object.defineProperties(image, { naturalWidth: { value: width }, naturalHeight: { value: height } })
   fireEvent.load(image)
-  expect(image.style.width).toBe("")
+  expect(image.style.width).toBe(`${fittedWidth}px`)
+  expect(image.style.height).toBe(`${fittedHeight}px`)
+  fireEvent.click(within(dialog).getByRole("button", { name: "Zoom" }))
+  fireEvent.click(view.getByRole("menuitemradio", { name: "Fit width" }))
+  expect(dialog.querySelector('[data-image-mode="width"]')?.className).toContain("overflow-auto")
+  expect(image.style.maxWidth).toBe(`${width}px`)
   fireEvent.click(within(dialog).getByRole("button", { name: "Zoom" }))
   fireEvent.click(view.getByRole("menuitemradio", { name: "200%" }))
   expect(dialog.querySelector('[data-image-mode="zoom"]')?.className).toContain("overflow-auto")
-  expect(image.style.width).toBe("1200px")
+  expect(image.style.width).toBe(`${width * 2}px`)
 })
 
 test("failed file actions report the error and keep the preview usable", async () => {

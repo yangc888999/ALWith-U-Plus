@@ -47,6 +47,7 @@ import type { ReactNode } from "react"
 import { useEffect, useSyncExternalStore } from "react"
 
 import { Toolbar, type ToolbarItem } from "./components/Toolbar"
+import { TypographyControls } from "./components/TypographyControls"
 import {
   deleteTableColumnCommand,
   deleteTableRowCommand,
@@ -336,86 +337,25 @@ function MarkdownToolbar({
     ariaLabel: spec.label,
     pressed: spec.pressed !== undefined ? state[spec.pressed] : undefined,
     disabled: formatDisabled || (spec.requires !== undefined && !state[spec.requires]),
-    separator: spec.separator,
+    separator: spec.command === "bold" || spec.separator,
     onClick: () => {
       const instance = editor()
       if (instance !== null) runCommand(instance, spec.command)
     }
   }))
-  formatItems.push(
-    {
-      key: "font-size",
-      separator: true,
-      disabled: formatDisabled,
-      node: (
-        <span className="alwith-wysiwyg-control-group">
-          <span className="alwith-wysiwyg-control-label">{labels.fontSize ?? "Font size"}</span>
-          <select
-          className="alwith-wysiwyg-font-control"
-          aria-label={labels.fontSize ?? "Font size"}
-          title={labels.fontSize ?? "Font size"}
-          disabled={formatDisabled}
-          defaultValue=""
-          onChange={(event) => applyTextStyle({ fontSize: event.currentTarget.value })}
-        >
-          <option value="" disabled>
-            {labels.fontSize ?? "Font size"}
-          </option>
-          <option value="12px">12 px</option>
-          <option value="14px">14 px</option>
-          <option value="16px">16 px</option>
-          <option value="18px">18 px</option>
-          <option value="20px">20 px</option>
-          <option value="24px">24 px</option>
-          </select>
-        </span>
-      )
-    },
-    {
-      key: "font-weight",
-      disabled: formatDisabled,
-      node: (
-        <span className="alwith-wysiwyg-control-group">
-          <span className="alwith-wysiwyg-control-label">{labels.fontWeight ?? "Font weight"}</span>
-          <select
-          className="alwith-wysiwyg-font-control"
-          aria-label={labels.fontWeight ?? "Font weight"}
-          title={labels.fontWeight ?? "Font weight"}
-          disabled={formatDisabled}
-          defaultValue=""
-          onChange={(event) => applyTextStyle({ fontWeight: event.currentTarget.value })}
-        >
-          <option value="" disabled>
-            {labels.fontWeight ?? "Font weight"}
-          </option>
-          <option value="400">400</option>
-          <option value="500">500</option>
-          <option value="600">600</option>
-          <option value="700">700</option>
-          </select>
-        </span>
-      )
-    },
-    {
-      key: "text-color",
-      disabled: formatDisabled,
-      node: (
-        <span className="alwith-wysiwyg-control-group alwith-wysiwyg-color-group">
-          <span className="alwith-wysiwyg-control-label">{labels.textColor ?? "Text color"}</span>
-          <input
-          className="alwith-wysiwyg-color-control"
-          type="color"
-          aria-label={labels.textColor ?? "Text color"}
-          title={labels.textColor ?? "Text color"}
-          disabled={formatDisabled}
-          defaultValue="#111827"
-          onChange={(event) => applyTextStyle({ color: event.currentTarget.value })}
-          />
-        </span>
-      )
-    }
-  )
-  formatItems.unshift(...formatItems.splice(-3))
+  formatItems.unshift({
+    key: "typography",
+    node: (
+      <TypographyControls
+        labels={labels}
+        disabled={formatDisabled}
+        sizes={[12, 14, 16, 18, 20, 24]}
+        weights={[400, 500, 600, 700]}
+        initialColor="#111827"
+        onChange={(command, value) => applyTextStyle({ [command === "foreColor" ? "color" : command]: value })}
+      />
+    )
+  })
   // Markdown has no preview/edit mode switch anymore. Keep the complete formatting bar visible in
   // every state; only the controls themselves become disabled for a read-only document.
   return <Toolbar ariaLabel="Markdown formatting" items={formatItems} editing />

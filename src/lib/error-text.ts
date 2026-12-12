@@ -16,7 +16,7 @@ type Rule = {
 }
 
 const RULES: Rule[] = [
-  { match: /header_timeout|bridge: upstream did not send response headers in time/i, key: "error.providerConnectionTimedOut" },
+  { match: /header_timeout|bridge: upstream did not send response headers in time/i, key: "error.providerHeadersTimedOut" },
   { match: /bridge_upstream_timeout/i, key: "error.providerConnectionTimedOut" },
   // A saved credential can outlive the provider catalog (a provider removed from this build).
   // Rust now skips it, but an older config may still reach this path once.
@@ -54,6 +54,7 @@ const RULES: Rule[] = [
   // loopback address the reader cannot act on — name the layer that failed and the way out.
   { match: /Enterprise gateway request failed/i, key: "error.enterpriseGatewayFailed" },
   { match: /unexpected status 50[234]\b/i, key: "error.gatewayBadGateway" },
+  { match: /unexpected status 403\b/i, key: "error.modelRequestForbidden" },
   // Sentences the Codex binary, the ACP adapter and ChatGPT's 401 body hand back verbatim.
   // They are translated by shape here, never rewritten at the source: the English originals stay
   // in the logs and diagnostics, and stay available to every other locale. Keep these ahead of
@@ -497,6 +498,10 @@ const RULES: Rule[] = [
     key: "error.streamClosed"
   },
   {
+    match: /bridge_stream_timeout:\s*本地桥接读取器提前退出/,
+    key: "error.streamReaderExited"
+  },
+  {
     match: /bridge_stream_timeout:\s*上游读取失败[：:]\s*request or response body error\s*$/i,
     key: "error.streamBodyInterrupted"
   },
@@ -527,6 +532,10 @@ const RULES: Rule[] = [
   { match: /antigravity_unavailable|Antigravity is not available/i, key: "error.antigravityUnavailable" },
   { match: /antigravity_input/i, key: "error.antigravityInput" },
   { match: /antigravity_tool_protocol|invalid tool call/i, key: "error.antigravityToolProtocol" },
+  { match: /antigravity_wait_deadline/i, key: "error.antigravityWaitDeadline" },
+  { match: /antigravity_run_deadline/i, key: "error.antigravityRunDeadline" },
+  { match: /antigravity_bridge_exited|Antigravity stopped before replying/i, key: "error.antigravityBridgeExited" },
+  { match: /antigravity_tool_wait_deadline|Gemini tool result no longer matches every pending call/i, key: "error.antigravityToolWait" },
   { match: /antigravity_error/i, key: "error.antigravityError" },
   {
     // Rollout projection can lose the latest turn after a malformed JSONL row. The replay path

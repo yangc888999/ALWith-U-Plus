@@ -7,9 +7,12 @@
 //! provider that recorded the thread: this command hands the caller that origin.
 
 use serde::{Deserialize, Serialize};
-use std::fs::{File, OpenOptions};
+use std::collections::VecDeque;
+use std::fs::{File, Metadata, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 #[derive(Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -213,6 +216,42 @@ pub fn repair_audit_report() -> Result<Vec<RepairAuditEntry>, String> {
     Ok(entries)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct RolloutFingerprint {
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+}
+
+fn rollout_fingerprint(metadata: &Metadata) -> RolloutFingerprint {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+
+    RolloutFingerprint {
+        len: metadata.len(),
+        modified: metadata.modified().ok(),
+        #[cfg(unix)]
+        identity: (metadata.dev(), metadata.ino(), metadata.ctime(), metadata.ctime_nsec()),
+    }
+}
+
+type CleanRollouts = VecDeque<(PathBuf, RolloutFingerprint)>;
+const CLEAN_ROLLOUT_LIMIT: usize = 128;
+// Also serializes repairs now that the command no longer runs on the UI thread. Two callers must
+// not write the same backup, quarantine or staging file at the same time.
+static CLEAN_ROLLOUTS: Mutex<CleanRollouts> = Mutex::new(VecDeque::new());
+
+fn take_clean_rollout(cache: &mut CleanRollouts, path: &Path, current: &RolloutFingerprint) -> bool {
+    let Some(index) = cache.iter().position(|(cached, _)| cached == path) else { return false };
+    let entry = cache.remove(index).expect("the index came from the cache");
+    if current.modified.is_some() && &entry.1 == current {
+        cache.push_back(entry);
+        return true;
+    }
+    false
+}
+
 /// Removes the `reasoning` items from a session's rollout so its history can be replayed by a
 /// different provider.
 ///
@@ -222,15 +261,28 @@ pub fn repair_audit_report() -> Result<Vec<RepairAuditEntry>, String> {
 /// calls are untouched, so the conversation keeps its content — only the model's private
 /// thinking is dropped. A `.bak-repair` copy is written before the first rewrite.
 #[tauri3_specta::command]
-pub fn repair_session_rollout(session_id: String) -> Result<u64, String> {
+pub async fn repair_session_rollout(session_id: String) -> Result<u64, String> {
     if session_id.len() < 8 || !session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err("Invalid session id".into());
     }
-    let Some(path) = find_session_rollout(&codex_home()?, &session_id) else {
-        return Err("Session rollout not found".into());
+    tokio::task::spawn_blocking(move || {
+        let mut cache = CLEAN_ROLLOUTS.lock().map_err(|error| error.to_string())?;
+        let path = find_session_rollout(&codex_home()?, &session_id).ok_or("Session rollout not found")?;
+        repair_rollout_at(&path, &session_id, &mut cache)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn repair_rollout_at(path: &Path, session_id: &str, cache: &mut CleanRollouts) -> Result<u64, String> {
+    let fingerprint = || {
+        std::fs::metadata(path).map(|metadata| rollout_fingerprint(&metadata)).map_err(|error| error.to_string())
     };
-    let original_len = std::fs::metadata(&path).map_err(|error| error.to_string())?.len();
-    let contents = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
+    let original = fingerprint()?;
+    if take_clean_rollout(cache, path, &original) {
+        return Ok(0);
+    }
+    let contents = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
     let mut kept: Vec<&str> = Vec::new();
     let mut malformed: Vec<&str> = Vec::new();
     let mut removed = 0u64;
@@ -251,11 +303,20 @@ pub fn repair_session_rollout(session_id: String) -> Result<u64, String> {
         }
     }
     if removed == 0 && malformed.is_empty() {
+        if original.modified.is_some() && fingerprint().is_ok_and(|current| current == original) {
+            if cache.len() >= CLEAN_ROLLOUT_LIMIT {
+                cache.pop_front();
+            }
+            cache.push_back((path.to_path_buf(), original));
+        }
         return Ok(0);
+    }
+    if fingerprint()? != original {
+        return Err("Rollout changed while repair was being prepared".into());
     }
     let backup = path.with_extension("jsonl.bak-repair");
     if !backup.exists() {
-        std::fs::copy(&path, &backup).map_err(|error| error.to_string())?;
+        std::fs::copy(path, &backup).map_err(|error| error.to_string())?;
     }
     if !malformed.is_empty() {
         let quarantine = path.with_extension("jsonl.quarantine");
@@ -279,21 +340,21 @@ pub fn repair_session_rollout(session_id: String) -> Result<u64, String> {
     // Never truncate a rollout in place. A process crash between truncate and write would make
     // the entire conversation unreadable; staging beside the target keeps the old file intact
     // until the replacement is complete.
-    // The engine may still append while a repair is prepared. Never replace a file that grew:
+    // The engine may still append while a repair is prepared. Never replace a changed file:
     // the appended turn would be lost because the rename swaps the inode under the writer.
-    let current_len = std::fs::metadata(&path).map_err(|error| error.to_string())?.len();
-    if current_len != original_len {
-        return Err("Rollout changed while repair was being prepared".into());
-    }
     let staging = path.with_extension("jsonl.repair-tmp");
     std::fs::write(&staging, out).map_err(|error| error.to_string())?;
-    std::fs::rename(&staging, &path).map_err(|error| error.to_string())?;
+    if fingerprint()? != original {
+        let _ = std::fs::remove_file(&staging);
+        return Err("Rollout changed while repair was being prepared".into());
+    }
+    std::fs::rename(&staging, path).map_err(|error| error.to_string())?;
     let audit = RepairAuditEntry {
         at: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|duration| duration.as_secs())
             .unwrap_or(0),
-        session_id: session_id.clone(),
+        session_id: session_id.to_owned(),
         rollout: path.display().to_string(),
         removed_reasoning: removed,
         malformed_lines: malformed.len() as u64,
@@ -596,6 +657,34 @@ mod tests {
 
         assert_eq!(find_session_rollout(&home, "test-session"), Some(rollout));
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn clean_rollout_cache_reuses_only_an_unchanged_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("rollout-test-session.jsonl");
+        let line = format!(
+            "{{\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"text\":\"{}\"}}}}\n",
+            "x".repeat(4096)
+        );
+        std::fs::write(&path, line.repeat(3800)).unwrap();
+        let mut cache = CleanRollouts::new();
+        let start = std::time::Instant::now();
+        assert_eq!(repair_rollout_at(&path, "test-session", &mut cache).unwrap(), 0);
+        let cold = start.elapsed();
+        assert_eq!(cache.len(), 1);
+        let start = std::time::Instant::now();
+        assert_eq!(repair_rollout_at(&path, "test-session", &mut cache).unwrap(), 0);
+        eprintln!("rollout verification: cold {cold:?}, unchanged {:?}", start.elapsed());
+
+        let previous = rollout_fingerprint(&std::fs::metadata(&path).unwrap());
+        writeln!(OpenOptions::new().append(true).open(&path).unwrap(), "{{}}").unwrap();
+        let grown = rollout_fingerprint(&std::fs::metadata(&path).unwrap());
+        assert!(!take_clean_rollout(&mut cache, &path, &grown));
+        assert!(cache.is_empty());
+        assert_ne!(previous, grown);
+        assert_eq!(repair_rollout_at(&path, "test-session", &mut cache).unwrap(), 0);
+        assert!(take_clean_rollout(&mut cache, &path, &grown));
     }
 
     #[test]

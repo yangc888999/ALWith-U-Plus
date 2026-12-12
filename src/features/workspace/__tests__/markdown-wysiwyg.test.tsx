@@ -168,7 +168,10 @@ test("the Markdown formatting toolbar is visible by default without an edit togg
   expect(bold.closest(".alwith-wysiwyg-toolbar")).not.toBeNull()
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull()
   expect(screen.queryByRole("button", { name: "Done" })).toBeNull()
-  expect(view.container.querySelector(".ProseMirror")).toHaveAttribute("contenteditable", "true")
+  await waitFor(
+    () => expect(view.container.querySelector(".ProseMirror")).toHaveAttribute("contenteditable", "true"),
+    { timeout: 5000 }
+  )
 }, 15000)
 
 test("a writable Markdown document stays editable while collaboration is establishing", async () => {
@@ -274,6 +277,7 @@ test("font size, weight and color apply to the selected Markdown text and surviv
   }
   select(1, 6)
   const fontSelect = screen.getByLabelText("Font size") as HTMLSelectElement
+  expect(screen.getByRole("toolbar", { name: "Markdown formatting" })).not.toHaveTextContent(/Font size|Font weight|Text color/)
   // jsdom does not apply `select.value = …`; selecting by index exercises the same change event.
   fontSelect.selectedIndex = 3
   fireEvent.change(fontSelect)

@@ -6,8 +6,10 @@
  */
 
 import {
+  groupSessions,
   HoverInfoAction,
   isQuickChatDirectory,
+  NavigationItemButton,
   NavigationStack,
   projectName,
   QUICK_CHATS_GROUP,
@@ -22,11 +24,13 @@ import {
   CalendarClockIcon,
   ChevronRightIcon,
   CirclePlusIcon,
+  ClockIcon,
   CloudIcon,
   FolderIcon,
   FolderMinusIcon,
+  LayoutGridIcon,
   type LucideIcon,
-  MessagesSquareIcon,
+  MessageCircleIcon,
   PanelLeftDashedIcon,
   PanelLeftIcon,
   PlusIcon,
@@ -76,7 +80,7 @@ import { openSettingsWindow, toggleSettingsWindow } from "@/lib/window-manager"
 import { ActivityPanel } from "./activity-panel"
 import { pendingChatGroup, type PendingChatRow } from "./pending-chat"
 import { PendingChatButton } from "./pending-chat-button"
-import { SessionListHostProvider } from "./session-list-host"
+import { SessionListHostProvider, SessionListRows } from "./session-list-host"
 import { SidebarAccountMenu } from "./sidebar-account-menu"
 import { SidebarMenuRow } from "./sidebar-menu-row"
 import { useSessionsUiStore } from "./store"
@@ -102,62 +106,29 @@ function SessionRowActions({ sessionRow, collectionId }: { sessionRow: SessionSu
   )
 }
 
-/** How many scheduled runs the sidebar shows before 显示更多. */
-const AUTOMATION_ROWS = 5
+const SIDEBAR_SECTION_LIMIT = 10
+type SidebarSection = "projects" | "automation"
 
-/**
- * Scheduled task runs, kept as their own top-level section next to 聊天 and 项目.
- * Every run is a real conversation, but they share one title and one project, so a job that fires
- * three times a day turns a project group into a wall of identical rows. They therefore never
- * enter `state.sessionList`: the client diverts them here (by the id the scheduler recorded, or by
- * the `#` heading older `codex exec` runs carried). The section opens to its five newest runs and
- * keeps the rest behind 显示更多.
- */
-function AutomationRuns({
-  rows,
-  selectedId,
-  renderRow
-}: {
-  rows: SessionSummary[]
-  selectedId: string | null
-  renderRow: (sessionRow: SessionSummary, onHoverCardOpenChange: (open: boolean) => void) => ReactNode
-}) {
+/** Keep an explicitly selected older conversation reachable without lifting the whole preview cap. */
+function sectionPreview<T>(rows: T[], expanded: boolean, pinned: (row: T) => boolean): T[] {
+  if (expanded || rows.length <= SIDEBAR_SECTION_LIMIT) return rows
+  const keep = rows.slice(SIDEBAR_SECTION_LIMIT).filter(pinned)
+  return [...rows.slice(0, SIDEBAR_SECTION_LIMIT - keep.length), ...keep]
+}
+
+function SectionOverflow({ count, expanded, onChange }: { count: number; expanded: boolean; onChange: (open: boolean) => void }) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(true)
-  const [limit, setLimit] = useState(AUTOMATION_ROWS)
-  useEffect(() => {
-    // Opening one of these from the palette or another window has to reveal the section it lives in.
-    if (rows.some((row) => row.sessionId === selectedId)) setOpen(true)
-  }, [rows, selectedId])
-  if (rows.length === 0) return null
+  if (count <= SIDEBAR_SECTION_LIMIT) return null
   return (
-    <div className="mt-1" data-automation-runs="">
-      <button
-        type="button"
-        title={t("sidebar.automationHint")}
-        onClick={() => setOpen((value) => !value)}
-        className="flex w-full items-center gap-1 rounded-md px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground hover:text-foreground"
-      >
-        <ChevronRightIcon className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")} />
-        <span className="min-w-0 flex-1 truncate text-start">{`${t("sidebar.automationRuns")} (${rows.length})`}</span>
-      </button>
-      {open && (
-        <div>
-          {rows
-            .slice(0, limit)
-            .map((row) => renderRow({ ...row, title: automationTitleOf(row.title) ?? row.title }, () => {}))}
-          {rows.length > limit && (
-            <button
-              type="button"
-              onClick={() => setLimit(rows.length)}
-              className="w-full rounded-md px-2 py-1 text-start text-xs text-muted-foreground hover:bg-foreground/5"
-            >
-              {t("sidebar.automationShowAll", { count: rows.length - limit })}
-            </button>
-          )}
-        </div>
-      )}
-    </div>
+    <NavigationItemButton
+      type="button"
+      aria-expanded={expanded}
+      className="text-xs text-muted-foreground"
+      onClick={() => onChange(!expanded)}
+    >
+      <ChevronRightIcon aria-hidden="true" className={cn("size-3.5 shrink-0", expanded && "rotate-90")} />
+      {expanded ? t("actions.showLess") : t("sidebar.automationShowAll", { count: count - SIDEBAR_SECTION_LIMIT })}
+    </NavigationItemButton>
   )
 }
 
@@ -176,6 +147,7 @@ type SidebarRailItem = {
   icon: LucideIcon
   active?: boolean
   muted?: boolean
+  emphasis?: boolean
   hint?: string
   onSelect: () => void
   /** Sub-entries surfaced in a hover card instead of a plain tooltip; the icon itself still
@@ -189,9 +161,9 @@ function RailAvatarButton({ onSelect }: { onSelect: () => void }) {
   const profile = useDisplayProfile()
   // Avatar.Root context is required even when signed out: the fallback lives inside it.
   const avatar = (
-    <Avatar className="size-6 after:border-0">
+    <Avatar className="size-[26px] after:border-0">
       {profile?.avatarUrl && <AvatarImage src={profile.avatarUrl} alt="" />}
-      <AvatarFallback className="bg-primary text-xs text-primary-foreground">{profile?.initials ?? "?"}</AvatarFallback>
+      <AvatarFallback className="bg-sidebar-accent text-xs text-sidebar-foreground">{profile?.initials ?? "?"}</AvatarFallback>
     </Avatar>
   )
   return (
@@ -201,9 +173,9 @@ function RailAvatarButton({ onSelect }: { onSelect: () => void }) {
           <Button
             variant="ghost"
             size="icon"
-            aria-label={profile?.displayName ?? "account"}
+            aria-label={profile?.displayName ?? t("sidebar.account")}
             onClick={onSelect}
-            className="size-9 justify-center rounded-[10px] p-0 text-muted-foreground hover:text-foreground [&_svg]:size-5"
+            className="sidebar-rail-button"
           />
         }
       >
@@ -214,7 +186,7 @@ function RailAvatarButton({ onSelect }: { onSelect: () => void }) {
   )
 }
 
-function SidebarRailButton({ label, icon: Icon, active, muted, hint, onSelect, destinations }: SidebarRailItem) {
+function SidebarRailButton({ id, label, icon: Icon, active, muted, emphasis, hint, onSelect, destinations }: SidebarRailItem) {
   const trigger = (
     <Button
       variant="ghost"
@@ -222,13 +194,12 @@ function SidebarRailButton({ label, icon: Icon, active, muted, hint, onSelect, d
       aria-label={hint ?? label}
       aria-current={active ? "page" : undefined}
       aria-disabled={muted || undefined}
+      data-rail-action={id}
+      data-rail-emphasis={emphasis || undefined}
       onClick={() => onSelect()}
-      className={cn(
-        "size-9 rounded-[10px] text-muted-foreground hover:text-foreground aria-[current=page]:bg-foreground/5 aria-[current=page]:text-foreground",
-        muted && "opacity-55"
-      )}
+      className="sidebar-rail-button"
     >
-      <Icon aria-hidden="true" className="size-[18px]" />
+      <Icon aria-hidden="true" size={22} strokeWidth={1.7} absoluteStrokeWidth className="size-[22px]" />
     </Button>
   )
   // Multi-destination entries (工具箱) trade the plain tooltip for a hover card listing the
@@ -401,22 +372,70 @@ function SidebarPanels({
     else if (view === "drive") setDriveVisited(true)
   }, [driveVisible, view, setView])
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null)
+  const [quickChatHeading, setQuickChatHeading] = useState<HTMLDivElement | null>(null)
+  const showSessionList = view === "sessions"
+  const startQuickChat = onNewQuickChat ?? onNewChat
+  const [allProjectsShown, setAllProjectsShown] = useState(false)
+  const [allTasksShown, setAllTasksShown] = useState(false)
+  const [tasksOpen, setTasksOpen] = useState(true)
+  const [scrollSection, setScrollSection] = useState<SidebarSection | null>(null)
+  const projectGroups = useMemo(() => groupSessions(sessions), [sessions])
+  const projectCount = projectGroups.length - 1
+  const selectedProject = sessions.find((row) => row.sessionId === selectedId)?.cwd
+  const displayedProjects = useMemo(
+    () => sectionPreview(projectGroups.slice(1), allProjectsShown, ([cwd]) => cwd === selectedProject || cwd === pendingGroup),
+    [allProjectsShown, pendingGroup, projectGroups, selectedProject]
+  )
+  const displayedSessions = useMemo(
+    () => projectCount <= SIDEBAR_SECTION_LIMIT || allProjectsShown
+      ? sessions
+      : [...(projectGroups[0]?.[1] ?? []), ...displayedProjects.flatMap(([, rows]) => rows)],
+    [allProjectsShown, displayedProjects, projectCount, projectGroups, sessions]
+  )
+  const displayedTasks = sectionPreview(automationRows, allTasksShown, (row) => row.sessionId === selectedId)
+  const selectedTask = automationRows.some((row) => row.sessionId === selectedId)
+  useEffect(() => {
+    if (selectedTask) setTasksOpen(true)
+  }, [selectedTask, selectedId])
+
+  useEffect(() => {
+    if (scrollSection === null || !showSessionList || !viewport) return
+    const anchor = viewport.querySelector(`[data-sidebar-section="${scrollSection}"]`)
+    if (!anchor && !listReady && scrollSection === "projects") return
+    if (anchor) viewport.scrollTop += anchor.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+    setScrollSection(null)
+  }, [scrollSection, showSessionList, viewport, listReady])
+
+  const jumpToSection = (section: SidebarSection): void => {
+    setView("sessions")
+    setScrollSection(section)
+  }
+
+  const showTasks = (): void => {
+    const anchor = viewport?.querySelector('[data-sidebar-section="automation"]')
+    if (showSessionList && tasksOpen && viewport && anchor) {
+      const top = anchor.getBoundingClientRect().top
+      const bounds = viewport.getBoundingClientRect()
+      if (top >= bounds.top - 1 && top <= bounds.bottom) {
+        setTasksOpen(false)
+        return
+      }
+    }
+    setTasksOpen(true)
+    jumpToSection("automation")
+  }
   // The collapsed sidebar leaves a one-column icon rail on the leading edge (hosted by the
   // layout); the same header actions run from it, so nothing is unreachable while collapsed.
   const railNode = useContext(SidebarRailContext)
   const sidebarToggle = useContext(SidebarToggleContext)
   const expandSidebar = sidebarToggle?.expand
   const SidebarToggleIcon = sidebarToggle?.docked ? PanelLeftIcon : PanelLeftDashedIcon
-  // Projects are all visible by default; "展开显示" only appears after a collapse.
-  const [allProjectsShown, setAllProjectsShown] = useState(true)
   // 会话 previews three rows; a project lists its recent conversations, with the rest behind its
   // own "Show all" (lazy disclosure at the UI level so a project with hundreds of sessions still
   // paints instantly instead of mounting every row at once).
   const QUICK_CHAT_ROWS = 3
   const PROJECT_SESSION_ROWS = 50
-  // Default expansion: the 会话 section shows its three most recent rows (the rest behind its
-  // own "show more"), while every project starts expanded to its first PROJECT_SESSION_ROWS rows
-  // — enough that ordinary projects show everything, and only very large ones need "Show all".
+  // Show three quick chats; a project folder starts closed and reveals its recent rows on open.
   const expansionInitialized = useRef(false)
   useEffect(() => {
     if (expansionInitialized.current || sessions.length === 0) return
@@ -427,9 +446,7 @@ function SidebarPanels({
     const store = useSessionsUiStore.getState()
     const open = new Map(store.projectOpen)
     const entries: Array<[string, number]> = []
-    // 会话 shows its three latest rows; projects list every conversation (no "show more" — the
-    // folder row is the only collapse). Groups start expanded. Batch the initial expansion into a
-    // single store write so the sidebar re-renders once instead of once per project.
+    // Batch initial limits so the sidebar re-renders once instead of once per project.
     if (!open.has(QUICK_CHATS_GROUP)) open.set(QUICK_CHATS_GROUP, true)
     if (!store.revealed.has(QUICK_CHATS_GROUP)) entries.push([QUICK_CHATS_GROUP, QUICK_CHAT_ROWS])
     for (const row of sessions) {
@@ -444,10 +461,13 @@ function SidebarPanels({
     setProjectOpen(open)
   }, [revealMany, sessions])
 
-  const groupLimits = new Map<string, number>([[QUICK_CHATS_GROUP, QUICK_CHAT_ROWS]])
-  for (const row of sessions) {
-    if (!isQuickChatDirectory(row.cwd ?? "")) groupLimits.set(row.cwd, PROJECT_SESSION_ROWS)
-  }
+  const groupLimits = useMemo(() => {
+    const limits = new Map<string, number>([[QUICK_CHATS_GROUP, QUICK_CHAT_ROWS]])
+    for (const row of sessions) {
+      if (!isQuickChatDirectory(row.cwd ?? "")) limits.set(row.cwd, PROJECT_SESSION_ROWS)
+    }
+    return limits
+  }, [sessions])
 
   const expansion: SessionListExpansion = {
     open: projectOpen,
@@ -457,16 +477,10 @@ function SidebarPanels({
     limits: groupLimits,
     // "收起显示" puts a group back to the rows it started with.
     collapse: (cwd) => reveal(cwd, groupLimits.get(cwd) ?? QUICK_CHAT_ROWS),
-    allProjects: allProjectsShown,
+    // This sidebar's scoped store already supplies its capped project list.
+    allProjects: true,
     showAllProjects: () => setAllProjectsShown(true)
   }
-
-  // The "项目" section label sits above the first project group. Which group that is depends on
-  // the list's own ordering, and the list re-renders without this component (StrictMode renders
-  // it twice), so "first call wins" state cannot survive. Every project group therefore carries
-  // the label and the stylesheet shows only the first one (see index.css).
-  const projectCount = new Set(sessions.filter((row) => !isQuickChatDirectory(row.cwd ?? "")).map((row) => row.cwd))
-    .size
 
   const renderRow = (
     sessionRow: SessionSummary,
@@ -494,12 +508,11 @@ function SidebarPanels({
     if (sidebarToggle?.docked !== true) sidebarToggle?.toggle()
   }
 
-  const railItems: SidebarRailItem[] = [
-    { id: "new-task", label: t("sidebar.newTask"), icon: CirclePlusIcon, onSelect: onNewChat },
+  const railTools: SidebarRailItem[] = [
     {
       id: "toolbox",
       label: t("sidebar.toolbox"),
-      icon: BoxesIcon,
+      icon: LayoutGridIcon,
       // The icon opens the workbench overview; the hover card still jumps directly to
       // 插件 / 扩展 / 技能 when the reader already knows the destination.
       onSelect: onOpenOverview ?? onOpenSkills ?? onOpenPlugins,
@@ -530,7 +543,7 @@ function SidebarPanels({
     {
       id: "automation",
       label: t("settings.automation"),
-      icon: CalendarClockIcon,
+      icon: ClockIcon,
       active: screen === "leading" && leadingPage === "automation",
       onSelect: () => (screen === "leading" && leadingPage === "automation" ? onSwitchScreen() : onOpenAutomation())
     },
@@ -556,13 +569,20 @@ function SidebarPanels({
       icon: UsersIcon,
       active: view === "groups",
       onSelect: () => openWithSidebar(view === "groups" ? "sessions" : "groups")
-    },
+    }
+  ]
+  const activeSession = screen === "main" && view === "sessions"
+    ? sessions.find((row) => row.sessionId === selectedId)
+    : undefined
+  const quickChatActive = activeSession !== undefined && isQuickChatDirectory(activeSession.cwd ?? "")
+  const railWorkspaces: SidebarRailItem[] = [
     // 聊天 and 项目 are sections of the session list, not separate views: the rail entries
     // bring the panel back with the list showing, mirroring the two headings they name.
     {
       id: "chats",
       label: t("sidebar.quickChats"),
-      icon: MessagesSquareIcon,
+      icon: MessageCircleIcon,
+      active: quickChatActive,
       // Switching back to the home session list must tear down the native preview child first.
       // Otherwise `online-bi-embed` remains a separate top-level window and can be left on the
       // other monitor even though the main canvas is now showing chat.
@@ -576,10 +596,12 @@ function SidebarPanels({
       id: "projects",
       label: t("sidebar.projects"),
       icon: FolderIcon,
+      active: activeSession !== undefined && !quickChatActive,
       onSelect: () => {
         closePreviewExtension()
         expandSidebar?.()
         openWithSidebar("sessions")
+        setScrollSection("projects")
       }
     }
   ]
@@ -588,10 +610,8 @@ function SidebarPanels({
     <>
       {railNode !== null &&
         createPortal(
-          <>
-            {/* Rail items pin to the top; the account entry pins to the bottom, mirroring the
-                expanded panel's footer (account + settings live at the bottom there too). */}
-            <div className="flex w-full flex-col items-center gap-2 pt-2">
+          <nav className="sidebar-rail-navigation" aria-label={t("sidebar.leadingNavigation")}>
+            <div className="sidebar-rail-group">
               {expandSidebar !== undefined && (
                 <SidebarRailButton
                   id="rail-expand-sidebar"
@@ -600,11 +620,23 @@ function SidebarPanels({
                   onSelect={expandSidebar}
                 />
               )}
-              {railItems.map((item) => (
-                <SidebarRailButton key={item.id} {...item} />
-              ))}
+              <SidebarRailButton
+                id="new-task"
+                label={t("sidebar.newTask")}
+                icon={PlusIcon}
+                onSelect={onNewChat}
+                emphasis
+              />
             </div>
-            <div className="mt-auto flex w-full flex-col items-center gap-1 pb-1">
+            <div className="sidebar-rail-scroll">
+              <div className="sidebar-rail-group sidebar-rail-section">
+                {railTools.map((item) => <SidebarRailButton key={item.id} {...item} />)}
+              </div>
+              <div className="sidebar-rail-group sidebar-rail-section">
+                {railWorkspaces.map((item) => <SidebarRailButton key={item.id} {...item} />)}
+              </div>
+            </div>
+            <div className="sidebar-rail-group sidebar-rail-footer">
               {/* Avatar and gear toggle Settings: a second click hides the window again. */}
               <RailAvatarButton onSelect={() => void toggleSettingsWindow("account")} />
               <SidebarRailButton
@@ -614,7 +646,7 @@ function SidebarPanels({
                 onSelect={() => void toggleSettingsWindow("general")}
               />
             </div>
-          </>,
+          </nav>,
           railNode
         )}
       <Sidebar
@@ -736,6 +768,65 @@ function SidebarPanels({
             />
           </div>
           {extensionNavigation}
+          <div data-sidebar-fixed-chats="" className="flex min-w-0 items-center gap-1">
+            <div ref={setQuickChatHeading} className="min-w-0 flex-1">
+              {(!showSessionList || !listReady) && (
+                <SidebarMenuRow
+                  label={t("sidebar.quickChats")}
+                  icon={MessageCircleIcon}
+                  onPrimary={() => setView("sessions")}
+                />
+              )}
+            </div>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="me-1 size-6 shrink-0"
+              data-quick-chat-new=""
+              aria-label={t("sidebar.newChatFromHeader")}
+              title={t("sidebar.newChatFromHeader")}
+              onClick={startQuickChat}
+            >
+              <PlusIcon />
+            </Button>
+          </div>
+          <div data-sidebar-fixed-projects="" className="flex min-w-0 items-center gap-1">
+            <div className="min-w-0 flex-1">
+              <SidebarMenuRow
+                label={`${t("sidebar.projects")} (${projectCount})`}
+                icon={FolderIcon}
+                onPrimary={() => jumpToSection("projects")}
+              />
+            </div>
+            {onNewProject && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="me-1 size-6 shrink-0"
+                data-project-new=""
+                aria-label={t("sidebar.newProject")}
+                title={t("sidebar.newProject")}
+                onClick={onNewProject}
+              >
+                <PlusIcon />
+              </Button>
+            )}
+          </div>
+          {automationRows.length > 0 && (
+            <div data-sidebar-fixed-automation="">
+              <NavigationItemButton
+                type="button"
+                className="flex w-full items-center gap-1.5 text-sm"
+                title={t("sidebar.automationHint")}
+                aria-expanded={showSessionList && tasksOpen}
+                onClick={showTasks}
+              >
+                <ChevronRightIcon aria-hidden="true" className={cn("size-3.5 shrink-0", showSessionList && tasksOpen && "rotate-90")} />
+                <ClockIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                <span className="truncate">{`${t("sidebar.automationRuns")} (${automationRows.length})`}</span>
+              </NavigationItemButton>
+            </div>
+          )}
         </SidebarHeader>
         <SidebarContent className="session-list-content gap-0 overflow-hidden px-0 py-1">
           {driveVisible && (driveVisited || view === "drive") && (
@@ -778,93 +869,72 @@ function SidebarPanels({
                     pendingGroup !== undefined &&
                     (!listReady || (pendingGroup !== null && !sessions.some((row) => row.cwd === pendingGroup))) && (
                       <div>
-                        <div className="px-2 py-1 text-sm font-medium">
-                          {pendingGroup === null ? t("sidebar.quickChats") : projectName(pendingGroup)}
-                        </div>
+                        {pendingGroup !== null && (
+                          <div data-sidebar-section="projects" className="px-2 py-1 text-sm font-medium">{projectName(pendingGroup)}</div>
+                        )}
                         {pendingRow}
                       </div>
                     )}
-                  <SessionList
-                    selectedId={selectedId}
-                    onSelect={onSelect}
-                    viewport={viewport}
-                    expansion={expansion}
-                    wrapGroupHeader={(cwd, header) => {
-                      // Quick chats already carry their own "会话" heading; the first project group
-                      // gets a matching "项目" section label so the sidebar reads as two sections.
-                      // A group's conversations are not projects and never reach this list (the client
-                      // diverts them to the 群聊 panel), so every folder here is a real project.
-                      if (cwd === null) {
+                  <SessionListRows rows={displayedSessions}>
+                    <SessionList
+                      selectedId={selectedId}
+                      onSelect={onSelect}
+                      viewport={viewport}
+                      expansion={expansion}
+                      wrapGroupHeader={(cwd, header) => {
+                        if (cwd === null) {
+                          return (
+                            <>
+                              {listReady && quickChatHeading !== null && createPortal(
+                                <div
+                                  onClickCapture={(event) => {
+                                    if (viewport === null || viewport.scrollTop <= 1) return
+                                    // From a scrolled position the entry returns to the chat rows.
+                                    // At the top it keeps its normal disclosure behavior.
+                                    event.stopPropagation()
+                                    viewport.scrollTop = 0
+                                    if (projectOpen.get(QUICK_CHATS_GROUP) !== true) {
+                                      setProjectOpen(new Map(projectOpen).set(QUICK_CHATS_GROUP, true))
+                                    }
+                                  }}
+                                >
+                                  {header}
+                                </div>,
+                                quickChatHeading
+                              )}
+                              {cwd === pendingGroup && pendingRow}
+                            </>
+                          )
+                        }
                         return (
                           <>
-                            <div className="flex w-full min-w-0 items-center gap-1">
-                              <div className="min-w-0 flex-1">{header}</div>
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                className="me-1 size-6 shrink-0"
-                                data-quick-chat-new=""
-                                aria-label={t("sidebar.newChatFromHeader")}
-                                title={t("sidebar.newChatFromHeader")}
-                                onClick={(event) => {
-                                  event.stopPropagation()
-                                  const start = onNewQuickChat ?? onNewChat
-                                  start()
-                                }}
-                              >
-                                <PlusIcon />
-                              </Button>
-                            </div>
+                            {cwd === displayedProjects[0]?.[0] && <div data-sidebar-section="projects" />}
+                            <ProjectSessionPopover
+                              cwd={cwd}
+                              pendingChat={cwd === pendingGroup ? pending : null}
+                              onSelectPending={onSelectPending}
+                              trigger={header}
+                              onSelect={onSelect}
+                              onNewChat={() => onNewProjectChat(cwd)}
+                              showSessions={false}
+                              onExitProject={onNewChat}
+                            />
                             {cwd === pendingGroup && pendingRow}
                           </>
                         )
-                      }
-                      const label = (
-                        <div
-                          data-project-label=""
-                          className="flex items-center gap-1 px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground"
-                        >
-                          <span className="min-w-0 flex-1 truncate">
-                            {`${t("sidebar.projects")} (${projectCount})`}
-                          </span>
-                          {onNewProject !== undefined && (
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              className="size-6 shrink-0"
-                              data-project-new=""
-                              aria-label={t("sidebar.newProject")}
-                              title={t("sidebar.newProject")}
-                              onClick={(event) => {
-                                event.stopPropagation()
-                                onNewProject()
-                              }}
-                            >
-                              <PlusIcon />
-                            </Button>
-                          )}
-                        </div>
-                      )
-                      return (
-                        <>
-                          {label}
-                          <ProjectSessionPopover
-                            cwd={cwd}
-                            pendingChat={cwd === pendingGroup ? pending : null}
-                            onSelectPending={onSelectPending}
-                            trigger={header}
-                            onSelect={onSelect}
-                            onNewChat={() => onNewProjectChat(cwd)}
-                            showSessions={false}
-                            onExitProject={onNewChat}
-                          />
-                          {cwd === pendingGroup && pendingRow}
-                        </>
-                      )
-                    }}
-                    rowActions={(sessionRow) => <SessionRowActions sessionRow={sessionRow} />}
-                  />
-                  <AutomationRuns rows={automationRows} selectedId={selectedId} renderRow={renderRow} />
+                      }}
+                      rowActions={(sessionRow) => <SessionRowActions sessionRow={sessionRow} />}
+                    />
+                  </SessionListRows>
+                  {listReady && <SectionOverflow count={projectCount} expanded={allProjectsShown} onChange={setAllProjectsShown} />}
+                  {automationRows.length > 0 && (
+                    <div data-sidebar-section="automation" data-automation-runs="" className="mt-1">
+                      {tasksOpen && <>
+                        {displayedTasks.map((row) => renderRow({ ...row, title: automationTitleOf(row.title) ?? row.title }, () => {}))}
+                        <SectionOverflow count={automationRows.length} expanded={allTasksShown} onChange={setAllTasksShown} />
+                      </>}
+                    </div>
+                  )}
                 </ScrollArea.Content>
               </Pane>
             )}

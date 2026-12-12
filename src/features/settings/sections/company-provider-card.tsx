@@ -22,7 +22,8 @@ import { applyProvidersWhenIdle, type CustomProvider, loadProviders } from "@/li
 import { openSettingsWindow } from "@/lib/window-manager"
 
 import { ComponentStatusPill } from "./component-card-parts"
-import { MODEL_TABLE_GRID, MODEL_TABLE_MIN_WIDTH } from "./model-table-layout"
+import { ModelAvailabilityGroups } from "./model-availability-groups"
+import { MODEL_TABLE_CONTAINER, MODEL_TABLE_GRID } from "./model-table-layout"
 import { SettingRow, SettingsDetails } from "./shared"
 
 /** The tab id the company provider uses while no account has issued one yet. */
@@ -189,8 +190,8 @@ export function CompanyProviderCard({ provider }: { provider: CustomProvider | n
                   {t("provider.showCount", { shown: filteredModels.length, total: models.length })}
                 </span>
               </div>
-              <div className="overflow-x-auto rounded-xl border border-border/60">
-                <div className={MODEL_TABLE_MIN_WIDTH}>
+              <div className={`${MODEL_TABLE_CONTAINER} rounded-xl border border-border/60`}>
+                <div className="px-2">
                   <div
                     className={`${MODEL_TABLE_GRID} border-b border-border/50 bg-muted/20 px-2.5 py-2 text-[11px] font-medium text-muted-foreground`}
                   >
@@ -210,8 +211,9 @@ export function CompanyProviderCard({ provider }: { provider: CustomProvider | n
                       {t("provider.noMatches")}
                     </p>
                   ) : (
-                    <div className="space-y-2 p-2">
-                      {filteredModels.map((model) => (
+                    <div className="space-y-2 py-2">
+                      <ModelAvailabilityGroups models={filteredModels} searching={modelFilter.trim() !== ""}>
+                      {(model) => (
                         <Collapsible key={model.api_id} className="group rounded-lg border">
                           <div className={`${MODEL_TABLE_GRID} px-2.5 py-2`}>
                             <span
@@ -233,25 +235,27 @@ export function CompanyProviderCard({ provider }: { provider: CustomProvider | n
                               }
                             >
                               <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-180" />
-                              <span className="min-w-0 truncate text-sm leading-4">{model.label}</span>
+                              <span className="min-w-0 truncate text-sm leading-4" title={model.label}>{model.label}</span>
                               <span className="sr-only">{model.api_id}</span>
                             </CollapsibleTrigger>
-                            <Select
-                              value={reasoning.reasoningLevel}
-                              onValueChange={(value) => changeReasoning((value ?? "max") as CompanyReasoningLevel)}
-                            >
-                              <SelectTrigger
-                                className="h-8 w-full min-w-0 text-xs"
-                                aria-label={t("companyModel.reasoningLabel")}
+                            <div className="min-w-0">
+                              <Select
+                                value={reasoning.reasoningLevel}
+                                onValueChange={(value) => changeReasoning((value ?? "max") as CompanyReasoningLevel)}
                               >
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="low">low</SelectItem>
-                                <SelectItem value="high">high</SelectItem>
-                                <SelectItem value="max">max</SelectItem>
-                              </SelectContent>
-                            </Select>
+                                <SelectTrigger
+                                  className="h-8 w-full min-w-0 text-xs"
+                                  aria-label={t("companyModel.reasoningLabel")}
+                                >
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="low">low</SelectItem>
+                                  <SelectItem value="high">high</SelectItem>
+                                  <SelectItem value="max">max</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
                             <Zap
                               className="size-4 justify-self-center text-muted-foreground/45"
                               aria-label={t("provider.modelFastMode")}
@@ -259,7 +263,7 @@ export function CompanyProviderCard({ provider }: { provider: CustomProvider | n
                             />
                             <div className="justify-self-center">
                               <Switch
-                                checked
+                                checked={model.enabled !== false}
                                 disabled
                                 aria-label={t("provider.modelEnabled")}
                                 title={t("provider.companyModelManaged")}
@@ -289,7 +293,8 @@ export function CompanyProviderCard({ provider }: { provider: CustomProvider | n
                             </label>
                           </CollapsibleContent>
                         </Collapsible>
-                      ))}
+                      )}
+                      </ModelAvailabilityGroups>
                     </div>
                   )}
                 </div>

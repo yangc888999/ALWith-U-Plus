@@ -1,3 +1,4 @@
+import { MonitorIcon, PlugIcon } from "lucide-react"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -35,8 +36,11 @@ export function ComputerSection() {
   }
   return (
     <>
-      <SettingsCard title={t("computer.title")} desc={t("computer.description")}>
-        <SettingRow title={t("computer.enable")}>
+      <SettingsCard
+        title={t("computer.controlsTitle")}
+        icon={<MonitorIcon className="size-4" />}
+      >
+        <SettingRow title={t("computer.enable")} desc={t("computer.scope")} aligned>
           <Switch
             aria-label={t("computer.enable")}
             checked={status?.enabled === true}
@@ -46,7 +50,6 @@ export function ComputerSection() {
             onCheckedChange={(value) => void toggle(value)}
           />
         </SettingRow>
-        <SettingsNote>{t("computer.scope")}</SettingsNote>
         {status && !status.permissions.supported && <SettingsNote>{t("computer.unsupported")}</SettingsNote>}
         {status && !status.available && <SettingsNote>{t("computer.missing")}</SettingsNote>}
       </SettingsCard>
@@ -54,7 +57,11 @@ export function ComputerSection() {
       {isMac() && <OperationPermissionCenter />}
 
       {status?.available && status.permissions.supported && (
-        <SettingsCard title={t("computer.connection")} desc={t(`computer.phases.${status.phase ?? "disabled"}`)}>
+        <SettingsCard
+          title={t("computer.connection")}
+          desc={t(`computer.phases.${status.phase ?? "disabled"}`)}
+          icon={<PlugIcon className="size-4" />}
+        >
           <SettingRow title={t("computer.reconnect")} desc={t("computer.reconnectHint")}>
             <Button
               variant="outline"
@@ -84,4 +91,3 @@ export function ComputerSection() {
     </>
   )
 }
-

@@ -17,6 +17,7 @@ mod bundled_extensions;
 mod chat_files;
 mod chat_window;
 mod chatgpt_auth;
+mod native_model_discovery;
 mod claude;
 mod codex_update;
 mod computer;
@@ -613,6 +614,7 @@ pub fn bindings() -> tauri3_specta::Bindings {
                 providers::providers_test,
                 providers::providers_test_model,
                 providers::providers_discover_models,
+                providers::providers_refresh_native_models,
                 providers::providers_apply,
                 providers::providers_save_built_in_models,
                 // Account-managed ALwith models (upstream 8f7f701e). The provider id is `litellm`,

@@ -1,13 +1,19 @@
 import type { ExtensionManifest } from "@alwith/module-extension"
 import type { HostSnapshot } from "@alwith/module-extension/host"
 import type { Meta, StoryObj } from "@storybook/react-vite"
-import { useState } from "react"
-import { expect, waitFor } from "storybook/test"
+import { useContext, useEffect, useState } from "react"
+import { expect, fn, waitFor, within } from "storybook/test"
 
 import { SidebarInset } from "../../src/components/ui/sidebar"
 import { ExtensionNavigation } from "../../src/features/extensions/extension-navigation"
 import { LeadingNavigation } from "../../src/features/layout/components/leading-navigation"
 import { MainSidebarLayout } from "../../src/features/layout/components/main-sidebar-layout"
+import { CanvasContext } from "../../src/features/layout/lib/canvas-context"
+import { SessionSidebar } from "../../src/features/sessions/session-sidebar"
+import { useSessionsUiStore } from "../../src/features/sessions/store"
+import { automationSessionRows, replaceAutomationSessionRows } from "../../src/lib/automation-sessions"
+import { client } from "../../src/lib/client"
+import { isMac } from "../../src/lib/platform"
 
 const meta = {
   title: "Layout/Direction",
@@ -248,3 +254,195 @@ export const EnglishFloatingSidebar: Story = {
 }
 
 export const ArabicFloatingSidebar: Story = { ...EnglishFloatingSidebar, globals: { locale: "ar" } }
+
+const newRailTask = fn()
+
+function RailTestConversation() {
+  const canvas = useContext(CanvasContext)
+  return <main className="main-chat-surface p-6" data-canvas-budget={canvas?.budget}>Conversation</main>
+}
+
+export const CollapsedNavigationRail: Story = {
+  globals: { locale: "en", theme: "dark" },
+  render: function Render(args) {
+    return (
+      <div className="h-[550px]" data-rail-test-window>
+        <MainSidebarLayout
+          {...args}
+          initialPinned={false}
+          sidebar={
+            <SessionSidebar
+              screen="main"
+              leadingPage="overview"
+              selectedId={null}
+              onSelect={fn()}
+              onNewChat={newRailTask}
+              onNewProjectChat={fn()}
+              onSearch={fn()}
+              onOpenSettings={fn()}
+              onOpenPlugins={fn()}
+              onOpenExtensions={fn()}
+              onOpenAutomation={fn()}
+              onSwitchScreen={fn()}
+            />
+          }
+          main={<RailTestConversation />}
+        />
+      </div>
+    )
+  },
+  play: async ({ canvasElement, canvas, userEvent }) => {
+    const rail = await canvas.findByRole("navigation", { name: "Feature navigation" })
+    const railActions = within(rail)
+    const frame = canvasElement.querySelector<HTMLElement>("[data-rail-test-window]")!
+    const panel = canvasElement.querySelector<HTMLElement>("[data-sidebar-mode]")!
+    const content = canvas.getByText("Conversation")
+    const sidebar = canvasElement.querySelector<HTMLElement>(".main-sidebar-rail")!
+    const viewport = canvasElement.querySelector<HTMLElement>(".main-canvas-viewport")!
+    const width = isMac() ? 80 : 48
+    const expand = railActions.getByRole("button", { name: "Pin sidebar" })
+    await expect(expand.querySelector("svg")).toHaveClass("lucide-chevron-right")
+    const assertRailAlignment = async (railWidth: number): Promise<void> => {
+      const railBox = sidebar.getBoundingClientRect()
+      const buttonBox = expand.getBoundingClientRect()
+      await expect(railBox.width).toBeCloseTo(railWidth, 0)
+      await expect(content.getBoundingClientRect().left).toBeCloseTo(railBox.right, 0)
+      await expect((buttonBox.left + buttonBox.right) / 2).toBeCloseTo((railBox.left + railBox.right) / 2, 0)
+      await expect(buttonBox.width).toBeCloseTo(34, 0)
+      for (const glyph of rail.querySelectorAll("[data-rail-action] > svg")) {
+        await expect(glyph.getBoundingClientRect().width).toBeCloseTo(22, 0)
+        await expect(glyph.getBoundingClientRect().height).toBeCloseTo(22, 0)
+      }
+      await expect(rail.querySelector('[data-slot="avatar"]')?.getBoundingClientRect().width).toBeCloseTo(26, 0)
+      await expect(Number(content.dataset.canvasBudget)).toBeCloseTo(viewport.clientWidth - railWidth, 0)
+    }
+    await waitFor(() => assertRailAlignment(width))
+    if (isMac()) {
+      // A 125% webview zoom gives each native titlebar point 0.8 CSS pixels.
+      frame.style.setProperty("--window-zoom-correction", "0.8")
+      try {
+        await waitFor(() => assertRailAlignment(64))
+      } finally {
+        frame.style.removeProperty("--window-zoom-correction")
+      }
+      await waitFor(() => assertRailAlignment(80))
+    }
+    await userEvent.click(railActions.getByRole("button", { name: "New task" }))
+    await expect(newRailTask).toHaveBeenCalled()
+
+    frame.style.height = "280px"
+    const scroll = rail.querySelector<HTMLElement>(".sidebar-rail-scroll")!
+    const settings = railActions.getByRole("button", { name: "Settings" })
+    await waitFor(() => expect(scroll.scrollHeight).toBeGreaterThan(scroll.clientHeight))
+    scroll.scrollTop = scroll.scrollHeight
+    await expect(settings.getBoundingClientRect().bottom).toBeLessThan(frame.getBoundingClientRect().bottom)
+    await expect(railActions.getByRole("button", { name: "Projects" }).getBoundingClientRect().bottom)
+      .toBeLessThanOrEqual(scroll.getBoundingClientRect().bottom + 1)
+
+    await userEvent.click(expand)
+    await waitFor(() => expect(panel).toHaveAttribute("data-sidebar-mode", "pinned"))
+    frame.style.removeProperty("height")
+    const expandedSidebar = canvasElement.querySelector<HTMLElement>(".main-sidebar-panel")!
+    await userEvent.click(await within(expandedSidebar).findByRole("switch", { name: "Collapse sidebar" }))
+    await waitFor(() => expect(panel).toHaveAttribute("data-sidebar-mode", "hidden"))
+  }
+}
+
+export const CollapsedNavigationRailLight: Story = {
+  ...CollapsedNavigationRail,
+  globals: { locale: "en", theme: "light" }
+}
+
+const fixedChatCreate = fn()
+
+export const FixedChatEntry: Story = {
+  globals: { locale: "en" },
+  parameters: { a11y: { context: { include: ["[data-sidebar-fixed-chats]", "[data-sidebar-fixed-projects]", "[data-sidebar-fixed-automation]"] } } },
+  render: function Render(args) {
+    useEffect(() => {
+      const { sessionList, sessionListLoaded } = client.state
+      const { view, projectOpen, revealed } = useSessionsUiStore.getState()
+      const tasks = automationSessionRows()
+      client.store.setState({
+        sessionListLoaded: true,
+        sessionList: Array.from({ length: 24 }, (_, index) => ({
+          sessionId: `pinned-story-${index}`,
+          cwd: `/tmp/pinned-story-project-${index}`,
+          title: `Conversation ${index}`,
+          updatedAt: null,
+          archived: false
+        }))
+      })
+      replaceAutomationSessionRows(Array.from({ length: 13 }, (_, index) => ({
+        sessionId: `pinned-task-${index}`,
+        cwd: "/tmp/task-preview",
+        title: `Scheduled monitor ${index}`,
+        updatedAt: null,
+        archived: false
+      })))
+      useSessionsUiStore.setState({ view: "sessions" })
+      return () => {
+        client.store.setState({ sessionList, sessionListLoaded })
+        replaceAutomationSessionRows(tasks)
+        useSessionsUiStore.setState({ view, projectOpen, revealed })
+      }
+    }, [])
+    return (
+      <div className="h-[420px]">
+        <MainSidebarLayout
+          {...args}
+          sidebar={
+            <SessionSidebar
+              screen="main"
+              leadingPage="overview"
+              selectedId={null}
+              onSelect={fn()}
+              onNewChat={fixedChatCreate}
+              onNewProjectChat={fn()}
+              onSearch={fn()}
+              onOpenSettings={fn()}
+              onOpenPlugins={fn()}
+              onOpenExtensions={fn()}
+              onOpenAutomation={fn()}
+              onSwitchScreen={fn()}
+            />
+          }
+        />
+      </div>
+    )
+  },
+  play: async ({ canvasElement, userEvent }) => {
+    const panel = canvasElement.querySelector<HTMLElement>(".main-sidebar-panel")!
+    const fixed = panel.querySelector<HTMLElement>("[data-sidebar-fixed-chats]")!
+    const projects = panel.querySelector<HTMLElement>("[data-sidebar-fixed-projects]")!
+    const tasks = panel.querySelector<HTMLElement>("[data-sidebar-fixed-automation]")!
+    const viewport = panel.querySelector<HTMLElement>(".session-list-scroll [data-slot='scroll-area-viewport']")!
+    const meeting = within(panel).getByRole("button", { name: "Meetings" })
+    await waitFor(() => expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight))
+    const before = fixed.getBoundingClientRect().top
+    const projectTop = projects.getBoundingClientRect().top
+    const taskTop = tasks.getBoundingClientRect().top
+    await expect(viewport.querySelectorAll("[data-automation-runs] [data-session-id]")).toHaveLength(10)
+    await expect(within(viewport).getByRole("button", { name: "Show the other 14" })).toBeInTheDocument()
+    viewport.scrollTop = viewport.scrollHeight
+    await waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0))
+    await expect(fixed.getBoundingClientRect().top).toBeCloseTo(before)
+    await expect(projects.getBoundingClientRect().top).toBeCloseTo(projectTop)
+    await expect(tasks.getBoundingClientRect().top).toBeCloseTo(taskTop)
+    await expect(meeting.getBoundingClientRect().bottom).toBeLessThanOrEqual(fixed.getBoundingClientRect().top)
+    await userEvent.click(within(fixed).getByRole("button", { name: "Create new chat" }))
+    await expect(fixedChatCreate).toHaveBeenCalledTimes(1)
+    await expect(viewport.scrollTop).toBeGreaterThan(0)
+    await userEvent.click(within(projects).getByRole("button", { name: "Projects (24)" }))
+    const visibleTop = viewport.getBoundingClientRect().top
+    await waitFor(() => expect(viewport.querySelector('[data-sidebar-section="projects"]')!.getBoundingClientRect().top).toBeCloseTo(visibleTop, 0))
+    await userEvent.click(within(tasks).getByRole("button", { name: "Scheduled tasks (13)" }))
+    await waitFor(() => expect(viewport.querySelector('[data-sidebar-section="automation"]')!.getBoundingClientRect().top).toBeCloseTo(visibleTop, 0))
+    await userEvent.click(within(fixed).getByRole("button", { name: /^Chats/ }))
+    await waitFor(() => expect(viewport.scrollTop).toBe(0))
+    await userEvent.click(meeting)
+    await expect(within(fixed).getByRole("button", { name: "Chats" })).toBeVisible()
+    await userEvent.click(within(fixed).getByRole("button", { name: "Chats" }))
+    await waitFor(() => expect(panel.querySelector(".session-list-scroll")).not.toBeNull())
+  }
+}

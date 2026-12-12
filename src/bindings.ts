@@ -889,6 +889,11 @@ export const commands = {
    */
   providersDiscoverModels: (args: { input: DiscoverInput_Deserialize }): Promise<CustomModel_Serialize[]> =>
     __t3Invoke<CustomModel_Serialize[]>("providers_discover_models", args),
+  /**
+   *  Refresh native options from the signed-in Codex workspace, not the API-key model list.
+   */
+  providersRefreshNativeModels: (args: { force: boolean }): Promise<number | null> =>
+    __t3Invoke<number | null>("providers_refresh_native_models", args),
   providersApply: (): Promise<Snapshot_Serialize> => __t3Invoke<Snapshot_Serialize>("providers_apply"),
   providersSaveBuiltInModels: (args: {
     providerId: string
@@ -1160,6 +1165,7 @@ export type CommandErrors = {
   providersTest: string
   providersTestModel: string
   providersDiscoverModels: string
+  providersRefreshNativeModels: string
   providersApply: string
   providersSaveBuiltInModels: string
   providersAccountBind: string
@@ -2261,7 +2267,7 @@ export type OpenSettings = null
 export type OperationPermissionStatus = {
   id: string
   granted: boolean
-  /**  `authorized`, `notDetermined`, `denied`, `restricted`, `notAuthorized`, or `unavailable`. */
+  /**  `authorized`, `notDetermined`, `denied`, `restricted`, `notAuthorized`, `settingsOnly`, or `unavailable`. */
   state: string
 }
 

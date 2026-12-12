@@ -10,6 +10,7 @@ import { createMemoryAdapter } from "@alwith/module-fs/testing"
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
+import { WorkspacePreviewActionsContext } from "../context"
 import { HTML_EDIT_BRIDGE_ID } from "../html-edit-bridge"
 import {
   createWysiwygHtmlIntegration,
@@ -57,7 +58,7 @@ interface Harness {
   /** The live iframe the provider rendered (about:blank). */
   frame: () => HTMLIFrameElement
   /** Outgoing host→frame messages captured from the iframe's postMessage. */
-  sent: Array<{ type: string; nonce?: string; editing?: boolean; command?: string }>
+  sent: Array<{ type: string; nonce?: string; editing?: boolean; command?: string; value?: string }>
   /** Simulate a frame→host message with the current handshake nonce. */
   send: (type: string, payload?: Record<string, unknown>, nonceOverride?: string | null) => void
   /** The nonce the host minted (captured from the init message). */
@@ -84,6 +85,7 @@ async function setup(
     readOnly?: boolean
     dirty?: boolean
     base?: PreviewHost["htmlIntegration"]
+    actionsTarget?: HTMLElement
   } = {}
 ): Promise<Harness> {
   const path = options.path ?? "/repo/report.html"
@@ -137,7 +139,11 @@ async function setup(
   let frameEl: HTMLIFrameElement | null = null
   let capturedNonce = ""
 
-  const view = render(provider.render(document, context))
+  const view = render(
+    <WorkspacePreviewActionsContext.Provider value={{ target: options.actionsTarget ?? null, setTarget: vi.fn() }}>
+      {provider.render(document, context)}
+    </WorkspacePreviewActionsContext.Provider>
+  )
   await waitFor(() => {
     const iframe = view.container.querySelector("iframe")
     if (iframe === null) throw new Error("iframe not mounted yet")
@@ -151,9 +157,9 @@ async function setup(
   const contentWindow = frame().contentWindow
   if (contentWindow === null) throw new Error("Missing contentWindow")
   vi.spyOn(contentWindow, "postMessage").mockImplementation((message: unknown) => {
-    const data = message as { type?: string; nonce?: string; editing?: boolean; command?: string; source?: string }
+    const data = message as { type?: string; nonce?: string; editing?: boolean; command?: string; value?: string; source?: string }
     if (data.source === HTML_EDIT_HOST_SOURCE && typeof data.type === "string") {
-      sent.push({ type: data.type, nonce: data.nonce, editing: data.editing, command: data.command })
+      sent.push({ type: data.type, nonce: data.nonce, editing: data.editing, command: data.command, value: data.value })
       if (data.type === "init" && typeof data.nonce === "string" && data.nonce !== "") capturedNonce = data.nonce
     }
   })
@@ -256,6 +262,29 @@ test("default state is preview-only: Edit is offered and formatting controls are
   expect(h.sent.some((message) => message.type === "set-mode" && message.editing === true)).toBe(false)
 })
 
+test("HTML separates its icon-only editing actions from the document header", async () => {
+  render(<div data-testid="html-document-actions" />)
+  const header = screen.getByTestId("html-document-actions")
+  const harness = await setup({ actionsTarget: header })
+  const edit = within(header).getByRole("button", { name: "Edit" })
+  expect(edit.textContent).toBe("")
+  expect(screen.queryByRole("toolbar", { name: "HTML formatting" })).toBeNull()
+  fireEvent.click(edit)
+  harness.send("mode", { editing: true })
+  const toolbar = await screen.findByRole("toolbar", { name: "HTML formatting" })
+  const save = within(toolbar).getByRole("button", { name: "Save" })
+  const exit = within(toolbar).getByRole("button", { name: "Cancel" })
+  expect(header).toBeEmptyDOMElement()
+  expect(save.parentElement).toBe(exit.parentElement)
+  expect(save.parentElement).toHaveClass("alwith-wysiwyg-end-actions")
+  expect(save.textContent).toBe("")
+  expect(exit.textContent).toBe("")
+  expect(toolbar).not.toHaveTextContent(/Font size|Font weight|Text color/)
+  fireEvent.click(exit)
+  await waitFor(() => expect(within(header).getByRole("button", { name: "Edit" })).toBeInTheDocument())
+  expect(screen.queryByRole("toolbar", { name: "HTML formatting" })).toBeNull()
+})
+
 test("entering edit mode sends set-mode true and enables the format buttons once the frame confirms", async () => {
   const h = await setup()
   fireEvent.click(screen.getByRole("button", { name: "Edit" }))
@@ -280,6 +309,15 @@ test("entering edit mode sends set-mode true and enables the format buttons once
   })
   await waitFor(() => expect(screen.getByRole("button", { name: "Bold" })).not.toBeDisabled())
   expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument()
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument()
+  const fontSize = screen.getByRole("combobox", { name: "Font size" })
+  const fontWeight = screen.getByRole("combobox", { name: "Font weight" })
+  expect(fontSize.querySelectorAll("option:not(:disabled)")).toHaveLength(24)
+  expect(fontWeight.querySelectorAll("option:not(:disabled)")).toHaveLength(9)
+  fireEvent.change(fontSize, { target: { value: "96px" } })
+  fireEvent.change(fontWeight, { target: { value: "900" } })
+  expect(h.sent).toContainEqual(expect.objectContaining({ type: "command", command: "fontSize", value: "96px" }))
+  expect(h.sent).toContainEqual(expect.objectContaining({ type: "command", command: "fontWeight", value: "900" }))
   // The native host is told to suspend rebuilds for this path.
   expect(h.setEditing).toHaveBeenCalledWith(h.document.path, true)
 })

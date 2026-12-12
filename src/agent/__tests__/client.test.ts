@@ -12,7 +12,7 @@ import { toast } from "sonner"
 import { afterEach, expect, test, vi } from "vitest"
 
 import { must } from "@/lib/__tests__/must"
-import { setActivePreview } from "@/lib/active-preview"
+import { getActivePreview, setActivePreview } from "@/lib/active-preview"
 import { automationSessionRows, replaceAutomationSessionRows } from "@/lib/automation-sessions"
 import { setQueueSendMode } from "@/lib/chat-display-preferences"
 import { clearGroupControl, requestGroupStop, setGroupPaused } from "@/lib/group-runtime"
@@ -32,6 +32,7 @@ import {
   queuedPromptCount,
   queuedPromptItems
 } from "@/lib/queued-prompt"
+import { isModelRetired, reviveModel } from "@/lib/retired-models"
 import { setSandboxSettings } from "@/lib/sandbox-preference"
 import { orchestrationFor, setOrchestration } from "@/lib/session-orchestration"
 
@@ -2050,6 +2051,29 @@ test("a draft waits for the host's applied provider selection", async () => {
   expect(fake.modelHints.size).toBe(1)
 })
 
+test("switching to another project's history does not wait for draft preparation", async () => {
+  const preparingProvider = Promise.withResolvers<void>()
+  const releaseProvider = Promise.withResolvers<string | null>()
+  const { client } = await make(undefined, undefined, {
+    resolveModel: () => {
+      preparingProvider.resolve()
+      return releaseProvider.promise
+    }
+  })
+  const draft = client.prepareDraft("chat", "/tmp/draft-project")
+  await preparingProvider.promise
+  let switched = false
+  const history = client.transferDraft("h1", "main").then(() => client.open("h1", "/tmp/history-project"))
+  void history.then(() => { switched = true }, () => {})
+  try {
+    await until(() => switched)
+    expect(client.session("h1").attached).toBe(true)
+  } finally {
+    releaseProvider.resolve(null)
+    await Promise.allSettled([draft, history])
+  }
+})
+
 test("provider application failures stop draft preparation without creating a session", async () => {
   const { client, fake } = await make(undefined, undefined, {
     resolveModel: () => {
@@ -3131,6 +3155,29 @@ test("a refusal naming the bare upstream model retries a sibling on the same gat
   expect(client.session(id).configOptions.find((option) => option.configId === "model")?.currentValue).toBe(ids[2])
 })
 
+test.each([
+  ["Unsupported model: 'company'", false],
+  ["429 Too Many Requests", false],
+  ["Unknown company model [alwith_enterprise_model_rejected]", true]
+] as const)("enterprise error %s disables only a confirmed refusal", async (message, retired) => {
+  const model = "gateway:finture-enterprise:company"
+  const sibling = "gateway:finture-enterprise:sibling"
+  reviveModel(model)
+  const models = [
+    { id: model, groupId: "finture-enterprise", efforts: ["low"], defaultEffort: "low" },
+    { id: sibling, groupId: "finture-enterprise", efforts: ["low"], defaultEffort: "low" }
+  ]
+  const { client, fake } = await make((agent) => configureReasoningModels(agent, models, model, "low"))
+  const id = await client.newSession("/tmp/enterprise-refusal")
+  fake.promptError.current = () => RequestError.invalidRequest({}, message)
+  await expect(client.prompt(id, [{ type: "text", text: "one attempt" }])).rejects.toThrow(message)
+  expect(isModelRetired(model)).toBe(retired)
+  expect(isModelRetired(sibling)).toBe(false)
+  expect(fake.prompts).toEqual(["one attempt"])
+  expect(client.session(id).configOptions.find((option) => option.configId === "model")?.currentValue).toBe(model)
+  reviveModel(model)
+})
+
 test("a gateway with no sibling never resends the user's prompt to a different provider", async () => {
   const selected = "gateway:restricted:only"
   const models = [
@@ -4012,7 +4059,7 @@ test("writer conflicts still open browsable history and retry without claiming a
 test("a prompt carries the previewed document to the agent but keeps the user bubble clean", async () => {
   const { client, fake } = await make()
   const id = await client.newSession("/tmp/preview-doc")
-  setActivePreview({ path: "/tmp/preview-doc/report.md", title: "report.md", root: "/tmp/preview-doc" })
+  setActivePreview({ path: "/tmp/preview-doc/report.md", title: "report.md", root: "/tmp/preview-doc", sessionId: id })
   try {
     await client.prompt(id, [{ type: "text", text: "summarize this" }])
     const received = fake.prompts[fake.prompts.length - 1] ?? ""
@@ -4032,7 +4079,7 @@ test("compaction reaches the adapter verbatim even with a preview and orchestrat
   const { client, fake } = await make()
   const root = "/tmp/compact-project"
   const id = await client.newSession(root)
-  setActivePreview({ path: `${root}/report.html`, title: "report.html", root })
+  setActivePreview({ path: `${root}/report.html`, title: "report.html", root, sessionId: id })
   setOrchestration(id, { planner: { model: "planner", effort: "medium" }, worker: { model: "worker", effort: "low" } })
   try {
     await client.prompt(id, [{ type: "text", text: "/compact" }])
@@ -4058,11 +4105,47 @@ test("compaction during an active turn cannot become a steer or a queued user pr
 test("a prompt in another project never carries the previewed document", async () => {
   const { client, fake } = await make()
   const id = await client.newSession("/tmp/current-project")
-  setActivePreview({ path: "/tmp/other-project/report.md", title: "report.md", root: "/tmp/other-project" })
+  setActivePreview({ path: "/tmp/other-project/report.md", title: "report.md", root: "/tmp/other-project", sessionId: id })
   try {
     await client.prompt(id, [{ type: "text", text: "hello" }])
     expect(fake.prompts[fake.prompts.length - 1]).toBe("hello")
   } finally {
+    setActivePreview(null)
+  }
+})
+
+test("a different conversation in the same project cannot send another conversation's preview", async () => {
+  const { client, fake } = await make()
+  const root = "/tmp/shared-project"
+  const id = await client.newSession(root)
+  setActivePreview({ path: `${root}/report.html`, title: "report.html", root, sessionId: "other-chat" })
+  try {
+    await client.prompt(id, [{ type: "text", text: "hello" }])
+    expect(fake.prompts.at(-1)).toBe("hello")
+  } finally {
+    setActivePreview(null)
+  }
+})
+
+test("a late availability check cannot clear the newly selected preview", async () => {
+  const { client, fake } = await make()
+  const root = "/tmp/shared-project"
+  const id = await client.newSession(root)
+  let finish!: (available: boolean) => void
+  const stat = vi.spyOn(client as unknown as { previewIsAvailable(): Promise<boolean> }, "previewIsAvailable")
+    .mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+  const next = { path: `${root}/new.html`, title: "new.html", root, sessionId: "other-chat" }
+  setActivePreview({ path: `${root}/old.html`, title: "old.html", root, sessionId: id })
+  try {
+    const send = client.prompt(id, [{ type: "text", text: "hello" }])
+    await until(() => stat.mock.calls.length > 0)
+    setActivePreview(next)
+    finish(false)
+    await send
+    expect(getActivePreview()).toBe(next)
+    expect(fake.prompts.at(-1)).toBe("hello")
+  } finally {
+    stat.mockRestore()
     setActivePreview(null)
   }
 })
@@ -5001,6 +5084,89 @@ test("an accepted turn is not misjudged stale after a long silent stretch", asyn
   } finally {
     clock.mockRestore()
   }
+})
+
+test("long tools and permission waits pause the watchdog; model waiting gets its own budget", async () => {
+  const { client, fake } = await make()
+  const id = await client.newSession("/tmp/long-tool-watchdog")
+  fake.promptHoldIdle.current = () => true
+  vi.useFakeTimers()
+  try {
+    await client.prompt(id, [{ type: "text", text: "long tool" }])
+    await vi.advanceTimersByTimeAsync(100)
+    await fake.pushUpdate(id, {
+      sessionUpdate: "tool_call_update", toolCallId: "active-tool", title: "Read-only data lookup", status: "in_progress"
+    })
+    await vi.advanceTimersByTimeAsync(70 * 60_000)
+    expect(fake.cancels).not.toContain(id)
+    await fake.pushUpdate(id, { sessionUpdate: "state_update", state: "requires_action" })
+    await fake.pushUpdate(id, { sessionUpdate: "tool_call_update", toolCallId: "active-tool", status: "completed" })
+    await vi.advanceTimersByTimeAsync(70 * 60_000)
+    expect(fake.cancels).not.toContain(id)
+    await fake.pushUpdate(id, { sessionUpdate: "state_update", state: "running" })
+    await vi.advanceTimersByTimeAsync(19 * 60_000)
+    expect(fake.cancels).not.toContain(id)
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(fake.cancels).toContain(id)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test("continuing text on the same assistant item resets the idle watchdog", async () => {
+  const { client, fake } = await make()
+  const id = await client.newSession("/tmp/streaming-one-item")
+  fake.promptHoldIdle.current = () => true
+  vi.useFakeTimers()
+  try {
+    await client.prompt(id, [{ type: "text", text: "stream for a while" }])
+    await vi.advanceTimersByTimeAsync(100)
+    for (const text of ["b", "c"]) {
+      await vi.advanceTimersByTimeAsync(11 * 60_000)
+      expect(fake.cancels).not.toContain(id)
+      await fake.pushUpdate(id, {
+        sessionUpdate: "agent_message_chunk", messageId: "m", content: { type: "text", text }
+      })
+    }
+    expect(client.session(id).items.filter((item) => item.kind === "assistant")).toHaveLength(1)
+    await fake.pushUpdate(id, { sessionUpdate: "state_update", state: "idle", stopReason: "end_turn" })
+    expect(fake.cancels).not.toContain(id)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test("only a confirmed transport retry sets reconnecting on its own conversation", async () => {
+  const { client, fake } = await make()
+  const active = await client.newSession("/tmp/retrying-model")
+  const other = await client.newSession("/tmp/other-running-model")
+  const retry = (turnId: string, httpStatusCode: number | null, willRetry = true) => ({
+    sessionUpdate: "session_info_update" as const,
+    _meta: { codex: { error: { turnId, willRetry, codexErrorInfo: { responseStreamDisconnected: { httpStatusCode } } } } }
+  })
+  await fake.pushUpdate(active, { sessionUpdate: "state_update", state: "running" })
+  await fake.pushUpdate(other, { sessionUpdate: "state_update", state: "running" })
+  await fake.pushUpdate(active, {
+    sessionUpdate: "user_message", messageId: "u", content: [{ type: "text", text: "test" }],
+    _meta: { codex: { turnId: "current" } }
+  })
+  await vi.waitFor(() => expect(client.session(active).items.findLast((item) => item.kind === "user")?._meta)
+    .toMatchObject({ codex: { turnId: "current" } }))
+  await fake.pushUpdate(active, retry("current", 403))
+  await fake.pushUpdate(active, retry("current", null, false))
+  await fake.pushUpdate(active, retry("old", null))
+  expect(client.state.modelReconnects).toEqual({})
+  await fake.pushUpdate(active, retry("current", null))
+  expect(client.state.modelReconnects).toEqual({ [active]: "current" })
+  await fake.pushUpdate(active, { sessionUpdate: "session_info_update", title: "Metadata is not output" })
+  expect(client.state.modelReconnects[active]).toBe("current")
+  await fake.pushUpdate(active, {
+    sessionUpdate: "agent_message_chunk", messageId: "m", content: { type: "text", text: "recovered" }
+  })
+  expect(client.state.modelReconnects).toEqual({})
+  await fake.pushUpdate(active, retry("current", null))
+  await fake.pushUpdate(active, { sessionUpdate: "state_update", state: "idle", stopReason: "error" })
+  expect(client.state.modelReconnects).toEqual({})
 })
 
 test("a prompt rejected with the runtime's catalog sentence still recovers", async () => {

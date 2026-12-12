@@ -17,7 +17,7 @@ const image = `data:image/svg+xml,${encodeURIComponent(
 function ImagePreviewExample() {
   return (
     <>
-      <Button onClick={() => openImageLightbox(image, "Preview image")}>Preview image</Button>
+      <Button variant="outline" onClick={() => openImageLightbox(image, "Preview image")}>Preview image</Button>
       <ImageLightbox />
     </>
   )
@@ -43,6 +43,59 @@ export const PreviewCloseButton: Story = {
     await userEvent.click(close)
     await waitFor(async () => expect(body.queryByRole("dialog")).toBeNull())
     await userEvent.click(canvas.getByRole("button", { name: "Preview image" }))
+    await userEvent.keyboard("{Escape}")
+    await waitFor(async () => expect(body.queryByRole("dialog")).toBeNull())
+  }
+}
+
+const screenshot = (width: number, height: number) => `data:image/svg+xml,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
+    <rect width="100%" height="100%" fill="#8b9baf"/>
+    <rect y="90%" width="100%" height="10%" fill="#42566e"/>
+  </svg>`
+)}`
+
+export const LongScreenshotFitsAndScrolls: Story = {
+  render: () => (
+    <>
+      <Button variant="outline" onClick={() => openImageGallery([
+        { src: screenshot(1500, 7500), alt: "Tall screenshot" },
+        { src: screenshot(5000, 400), alt: "Wide screenshot" }
+      ], 0)}>Preview screenshots</Button>
+      <ImageLightbox />
+    </>
+  ),
+  play: async ({ canvasElement, canvas, userEvent }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    await userEvent.click(canvas.getByRole("button", { name: "Preview screenshots" }))
+    const dialog = await body.findByRole("dialog")
+    const viewport = dialog.querySelector<HTMLElement>("[data-image-mode]")!
+    const expectFit = async (name: string, width: number, height: number) => {
+      await waitFor(async () => {
+        const picture = within(dialog).getByRole<HTMLImageElement>("img", { name })
+        await expect(picture.naturalHeight).toBe(height)
+        const bounds = picture.closest("[data-image-mode]")!.getBoundingClientRect()
+        const box = picture.getBoundingClientRect()
+        await expect(box.width).toBeGreaterThan(0)
+        await expect(box.width / box.height).toBeCloseTo(width / height, 1)
+        await expect(box.left).toBeGreaterThanOrEqual(bounds.left)
+        await expect(box.top).toBeGreaterThanOrEqual(bounds.top)
+        await expect(box.right).toBeLessThanOrEqual(bounds.right)
+        await expect(box.bottom).toBeLessThanOrEqual(bounds.bottom)
+      })
+    }
+    await expectFit("Tall screenshot", 1500, 7500)
+    await userEvent.click(within(dialog).getByRole("button", { name: "Zoom" }))
+    await userEvent.click(await body.findByRole("menuitemradio", { name: "Fit width" }))
+    await waitFor(async () => {
+      await expect(viewport.scrollWidth).toBe(viewport.clientWidth)
+      await expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight * 2)
+    })
+    viewport.scrollTop = viewport.scrollHeight
+    const tall = within(dialog).getByRole("img", { name: "Tall screenshot" })
+    await expect(tall.getBoundingClientRect().bottom).toBeLessThanOrEqual(viewport.getBoundingClientRect().bottom + 1)
+    await userEvent.click(within(dialog).getByRole("button", { name: "Next image" }))
+    await expectFit("Wide screenshot", 5000, 400)
     await userEvent.keyboard("{Escape}")
     await waitFor(async () => expect(body.queryByRole("dialog")).toBeNull())
   }

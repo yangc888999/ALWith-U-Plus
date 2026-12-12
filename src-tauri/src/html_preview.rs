@@ -4,10 +4,9 @@ use alwith_fs::FileSystem;
 use base64::Engine;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::http::{Method, Request, Response};
 
-#[derive(Clone)]
 struct Preview {
     filesystem: FileSystem,
     root: PathBuf,
@@ -15,9 +14,9 @@ struct Preview {
     source: String,
 }
 
-static PREVIEWS: OnceLock<Mutex<HashMap<String, Preview>>> = OnceLock::new();
+static PREVIEWS: OnceLock<Mutex<HashMap<String, Arc<Preview>>>> = OnceLock::new();
 
-fn previews() -> &'static Mutex<HashMap<String, Preview>> {
+fn previews() -> &'static Mutex<HashMap<String, Arc<Preview>>> {
     PREVIEWS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -28,25 +27,31 @@ pub struct PreviewLocation {
 }
 
 #[tauri3_specta::command]
-pub fn html_preview_open(
+pub async fn html_preview_open(
     window: tauri::WebviewWindow, root: PathBuf, path: PathBuf, source: String,
 ) -> Result<PreviewLocation, String> {
     if window.label() != "main" {
         return Err("HTML previews are limited to the main window".into());
     }
-    let root = crate::workspace::authorize_preview_root(&root)?;
+    tokio::task::spawn_blocking(move || open_preview(&root, &path, source)).await.map_err(|error| error.to_string())?
+}
+
+fn open_preview(root: &Path, path: &Path, source: String) -> Result<PreviewLocation, String> {
+    let root = crate::workspace::authorize_preview_root(root)?;
     let filesystem = FileSystem::new([root.clone()])?;
-    let document = filesystem.authorize_path(&path)?;
+    let document = filesystem.authorize_path(path)?;
     if !document.is_file() {
         return Err(format!("HTML preview must reference a file: {}", path.display()));
     }
     let relative = document.strip_prefix(&root).map_err(|error| error.to_string())?;
     let path = relative.to_str().ok_or("HTML preview path is not UTF-8")?.replace('\\', "/");
     let token = uuid::Uuid::new_v4().to_string();
+    // An HTML report can have a large inline body and many concurrent asset requests. Share the
+    // preview capability instead of cloning the entire source once per CSS, image or script.
     previews()
         .lock()
         .map_err(|error| error.to_string())?
-        .insert(token.clone(), Preview { filesystem, root, document, source });
+        .insert(token.clone(), Arc::new(Preview { filesystem, root, document, source }));
     Ok(PreviewLocation { token, path })
 }
 
@@ -103,10 +108,11 @@ fn preview_menu_script(token: &str) -> String {
 /// handler later, and a fragment with no head or body at all must not be left with the English
 /// menu either.
 fn inject_preview_script(html: &str, token: &str) -> Vec<u8> {
-    // Lowercasing is ASCII-only, so the byte length — and therefore every byte index — still
-    // lines up with the original string.
-    let lowered = html.to_ascii_lowercase();
-    let anchor = lowered.find("<head").map(|index| lowered[index..].find('>').map_or(index, |end| index + end + 1));
+    let anchor = html.match_indices('<').find_map(|(index, _)| {
+        html.as_bytes().get(index..index + 5)
+            .is_some_and(|tag| tag.eq_ignore_ascii_case(b"<head"))
+            .then(|| html[index..].find('>').map_or(index, |end| index + end + 1))
+    });
     let script = preview_menu_script(token);
     let mut out = String::with_capacity(html.len() + script.len());
     match anchor {
@@ -227,7 +233,7 @@ mod tests {
         tauri::async_runtime::block_on(protocol_response(request))
     }
 
-    fn fixture() -> (tempfile::TempDir, Preview) {
+    fn fixture() -> (tempfile::TempDir, Arc<Preview>) {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().canonicalize().unwrap();
         fs::create_dir(root.join("report")).unwrap();
@@ -235,7 +241,7 @@ mod tests {
         fs::write(root.join("report/a b.css"), "body { color: red }").unwrap();
         fs::write(root.join("data.json"), r#"{"value":42}"#).unwrap();
         let preview = Preview { filesystem: FileSystem::new([root.clone()]).unwrap(), document: root.join("report/index.html"), root, source: "<a href='#section'>Anchor</a><form action='./result.html'></form><script>fetch('../data.json')</script>".into() };
-        (directory, preview)
+        (directory, Arc::new(preview))
     }
 
     #[test]

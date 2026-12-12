@@ -11,19 +11,17 @@
 // Silence in the store has several possible causes — the model is thinking, the gateway is queuing,
 // a local tool is running, the user has not answered — and the renderer is not in a position to
 // tell them apart. Only the bridge sees the upstream, so amber rows and stall wording come from
-// its `model:stalled` notice; everything else is a plain timer with one gentle action.
+// its `model:stalled` notice; everything else is a plain elapsed timer.
 //
 
 import type { Session } from "@alwith/api"
-import { AlertTriangleIcon, CircleHelpIcon, Loader2Icon } from "lucide-react"
-import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { AlertTriangleIcon, Loader2Icon } from "lucide-react"
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
 import { useStore } from "zustand"
 
 import { selectedModelId } from "@/agent/native-models"
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
-import { autoNudgeEnabled, subscribeAutoNudge } from "@/lib/auto-nudge"
-import { getQueueSendMode, subscribeChatDisplayPreferences } from "@/lib/chat-display-preferences"
+import { activeTool, awaitingUser } from "@/core/turn-activity"
 import { client } from "@/lib/client"
 import { subscribeGroupSpeaker } from "@/lib/group-runtime"
 import { modelDisplayId } from "@/lib/model-identity"
@@ -33,8 +31,6 @@ import { orchestrationFor, subscribeOrchestration } from "@/lib/session-orchestr
 import { cn } from "@/lib/utils"
 
 import { dismissOverload, matchesReportedModel, overloadNotice, subscribeOverload } from "./model-overload-alert"
-import { nudgeTurn } from "./nudge-turn"
-import { activeTool, awaitingUser } from "./turn-activity"
 
 /** Per-session turn clock. `last` only moves when the store reports new work, so it doubles as
  *  the "how long has it been quiet" anchor. */
@@ -51,23 +47,8 @@ type Turn = {
 }
 
 const turns = new Map<string, Turn>()
-/** Past this much silence the row stops implying progress and states how long the step has run.
- *  Ninety seconds is past the point where a reader starts wondering, and still short enough that a
- *  two-minute reasoning step looks like what it is: one step, not a fault. */
-const QUIET_MS = 90_000
 /** A notice older than this is stale even if the turn never moved: the engine has moved on. */
 const OVERLOAD_TTL_MS = 120_000
-/** How long the row may sit with nothing new before an upstream notice is worth showing. */
-const NUDGE_MS = 30_000
-/** Past this much silence the row states the silence inside its one line — long before the ninety
- *  seconds that make it worth acting on. Stated, not accused: no cause is implied. */
-const QUIET_TEXT_MS = 45_000
-/** The auto-nudge threshold. Long enough that a reasoning step is not interrupted, short enough that
- *  a genuinely stalled turn does not sit there for the rest of the afternoon. */
-const AUTO_NUDGE_MS = 90_000
-/** At most two per turn. A third would be a loop, and a turn that ignores two nudges is not helped
- *  by a third — that is when the reader stops it. */
-const AUTO_NUDGE_MAX = 2
 
 /** The turn currently in flight, or null when the session is not running. */
 function trackTurn(session: Session): Turn | null {
@@ -172,7 +153,8 @@ function stageOf(session: Session): Stage {
 }
 
 type ShortState =
-  | "stateConnecting"
+  | "stateWaiting"
+  | "stateReconnecting"
   | "stateThinking"
   | "stateReplying"
   | "stateTool"
@@ -185,23 +167,14 @@ type ShortState =
  *  sentence on screen. Add an entry here whenever a new step deserves its own wording; the row
  *  always stays one short line. */
 const SHORT_STATE: Record<string, ShortState> = {
-  "chat.turnProgress.waiting": "stateThinking",
-  "chat.turnProgress.waitingAfterTools": "stateThinking",
+  "chat.turnProgress.waiting": "stateWaiting",
+  "chat.turnProgress.waitingAfterTools": "stateWaiting",
   "chat.turnProgress.thinking": "stateThinking",
   "chat.turnProgress.writing": "stateReplying",
   "chat.turnProgress.tool": "stateTool",
   "chat.turnProgress.planning": "statePlanning",
   "chat.turnProgress.compacting": "stateCompacting",
   "chat.turnProgress.confirm": "stateConfirm"
-}
-
-function stateOf(session: Session, parked: boolean): ShortState {
-  // Waiting on the user is not the upstream's fault, however long it takes: never call it a stall.
-  if (parked) return "stateConfirm"
-  // No wall-clock override. "Quiet for three minutes ⇒ reconnecting" was a guess about the
-  // upstream made from a stopwatch, and it fired on every slow reasoning step; when the upstream
-  // really is stuck the bridge says so, and that notice owns the wording.
-  return SHORT_STATE[stageOf(session).key] ?? "stateReplying"
 }
 
 function clock(ms: number): string {
@@ -218,77 +191,6 @@ function duration(ms: number): { key: string; values: Record<string, number> } {
   const seconds = total % 60
   if (seconds === 0) return { key: "chat.turnProgress.minutes", values: { value: minutes } }
   return { key: "chat.turnProgress.minutesSeconds", values: { minutes, seconds } }
-}
-
-/**
- * The automatic nudge: says 「继续」 into a turn that has been silent for ninety seconds.
- *
- * It is the manual button's effect on a timer, and it is deliberately conservative:
- *
- *   * never in queued-send mode (`steering === false`) — the nudge would arrive after the turn
- *     settles and open a *second* turn, which is the opposite of pushing this one along;
- *   * never while a local tool or a compaction pass is running, or while the reader is being asked
- *     something — those are not the model failing to answer;
- *   * never while the bridge is replaying an overload (`blocked`): a nudge cannot reach an upstream
- *     that is already retrying, it would just queue behind it;
- *   * at most twice per turn, ninety seconds apart.
- *
- * The silence it acts on is measured from the later of "the last output this turn produced" and
- * "the moment this row started watching". A strip that mounts on a turn which went quiet two
- * minutes ago therefore waits for its own ninety seconds — otherwise every window reload would fire
- * a nudge for silence nobody was watching, and a reader who refocuses the app would find a stray
- * 「继续」 in their transcript.
- *
- * It renders nothing; the count it reports is what the row prints.
- */
-function AutoNudger({
-  session,
-  turnStart,
-  turnLast,
-  enabled,
-  steering,
-  localBusy,
-  parked,
-  blocked,
-  silentSeconds,
-  onCountChange
-}: {
-  session: Session
-  /** Stable per turn: identifies which turn the count belongs to. */
-  turnStart: number
-  turnLast: number
-  enabled: boolean
-  steering: boolean
-  localBusy: boolean
-  parked: boolean
-  blocked: boolean
-  /** Whole seconds of silence. Doubles as the throttle: the effect re-runs once per second, never
-   *  several times inside the same one. */
-  silentSeconds: number
-  onCountChange: (count: number) => void
-}): ReactNode {
-  const watch = useRef({ start: 0, count: 0, watchedFrom: 0, nudgedAt: 0 })
-
-  useEffect(() => {
-    const now = Date.now()
-    if (watch.current.start !== turnStart) {
-      watch.current = { start: turnStart, count: 0, watchedFrom: now, nudgedAt: 0 }
-      onCountChange(0)
-    }
-    if (!enabled || !steering || localBusy || parked || blocked) return
-    if (watch.current.count >= AUTO_NUDGE_MAX) return
-    const since = Math.max(turnLast, watch.current.watchedFrom)
-    if (now - since < AUTO_NUDGE_MS) return
-    // The first nudge does not necessarily move `turn.last` (a refused nudge leaves no item), so the
-    // spacing is tracked here as well instead of trusting the silence to reset.
-    if (watch.current.nudgedAt !== 0 && now - watch.current.nudgedAt < AUTO_NUDGE_MS) return
-    watch.current.count += 1
-    watch.current.nudgedAt = now
-    onCountChange(watch.current.count)
-    void nudgeTurn(session)
-  }, [session, turnStart, turnLast, enabled, steering, localBusy, parked, blocked, silentSeconds, onCountChange])
-
-  return null
 }
 
 /**
@@ -340,7 +242,8 @@ function StateMarquee({ text }: { text: string }): ReactNode {
 export function TurnProgressBar({ session }: { session: Session }): ReactNode {
   const { t } = useTranslation()
   const running = session.state === "running" || session.state === "requires_action"
-  const notice = useSyncExternalStore(subscribeOverload, overloadNotice, overloadNotice)
+  const notice = useSyncExternalStore(subscribeOverload, () => overloadNotice(session.id), () => overloadNotice(session.id))
+  const retrying = useStore(client.store, (state) => state.modelReconnects[session.id] !== undefined)
   // A model picked mid-turn is parked until the turn settles, so the session's `configOptions`
   // still name the OLD model for the rest of the turn. Reading only those made a stalled GPT turn
   // keep its amber "at capacity" row after the reader had already chosen DeepSeek — the exact
@@ -389,39 +292,15 @@ export function TurnProgressBar({ session }: { session: Session }): ReactNode {
     () => client.orchestrationPhaseFor(session.id),
     () => client.orchestrationPhaseFor(session.id)
   )
-  // Sending mid-turn only steers when the chat surface is set to do that. In "queued" mode the
-  // composer holds messages until the turn settles, so a nudge from the row would not reach the
-  // model at all — it would arrive afterwards as a stray "继续" turn. Whether it is offered is
-  // decided below, but the subscription has to sit with the other hooks, above the bail-out.
-  const steering = useSyncExternalStore(
-    subscribeChatDisplayPreferences,
-    () => getQueueSendMode() === "immediate",
-    () => getQueueSendMode() === "immediate"
-  )
-  // 设置 → 大模型 → 长时间无输出自动催一句. On by default; a reader who turns it off keeps the
-  // manual button and nothing else changes.
-  const autoNudgeOn = useSyncExternalStore(subscribeAutoNudge, autoNudgeEnabled, autoNudgeEnabled)
-
   const turn = trackTurn(session)
-  // The count is keyed to the turn it belongs to, so a finished turn's "自动催了 1 次" can never
-  // show up over the next one: the key mismatch already reads as zero, without a reset effect.
-  const [autoNudge, setAutoNudge] = useState<{ turn: number; count: number }>({ turn: 0, count: 0 })
-  const reportAutoNudge = useCallback(
-    (count: number) => {
-      setAutoNudge({ turn: turn === null ? 0 : turn.start, count })
-    },
-    [turn]
-  )
   if (turn === null) return null
   const now = Date.now()
-  const silent = now - turn.last
-  const stage = stageOf(session)
-  // Local work: a tool still executing, or a compaction pass. The upstream has no request in flight
-  // during either, so a quiet spell there is the machine working — never the model failing to
-  // answer. Only upstream evidence (overload / no-ack) or a long plain wait may suggest switching.
   const runningTool = activeTool(session)
-  const localBusy = runningTool !== null || stage.key === "chat.turnProgress.compacting"
   const parked = awaitingUser(session)
+  const stage = parked || runningTool === null
+    ? stageOf(session)
+    : { key: "chat.turnProgress.tool", name: short(runningTool.name) }
+  const localBusy = runningTool !== null || stage.key === "chat.turnProgress.compacting"
   // In an orchestrated turn the session's selected id is only swapped to the active role partway
   // through, so the captured `turn.model` can still read as the other role. The phase the client
   // records is the source of truth: name the planner or worker model the turn is actually on.
@@ -436,54 +315,38 @@ export function TurnProgressBar({ session }: { session: Session }): ReactNode {
   // separate banner above this one repeated the same model name and the same wait twice.
   // "At capacity" is only true while the overload is what is holding the turn. The moment the
   // session applies another update, output resumed and the row must go back to 回复中/正在思考.
-  // How long the upstream asked us to wait, counted down in place. When the estimate runs out the
-  // row goes back to the plain "reconnecting" state; the engine is already retrying on its own.
+  // When Retry-After expires we stop showing the capacity estimate; only ACP can confirm a retry.
   const remainingMs = notice?.retryAfter == null ? 0 : Math.max(0, notice.at + notice.retryAfter * 1000 - now)
   const overload =
     notice !== null &&
+    !localBusy && !parked &&
     notice.sessionId === session.id &&
     turn.last <= notice.at &&
-    // One model's capacity is not another model's. The notice is a module singleton, so without
-    // this a GPT model that stalled once kept every later turn on every sibling model amber.
+    // One model's capacity is not another model's, even within the same session.
     matchesReportedModel(turn.modelId, notice.model) &&
     // ...and a mid-turn pick is already a decision: the parked model is what the picker shows, so
     // the amber row must not survive the reader switching away from the stalled one.
     matchesReportedModel(chosenModel, notice.model) &&
-    // The event can arrive after two seconds of a retry loop; the reader only needs to hear about
-    // it once the wait is long enough to act on.
-    silent >= NUDGE_MS &&
     (notice.retryAfter === null ? now - notice.at < OVERLOAD_TTL_MS : remainingMs > 0)
       ? notice
       : null
-  const quiet = !localBusy && !parked && silent >= QUIET_MS && overload === null
-  // Amber is evidence, not a mood: only the bridge can prove the upstream is the one not answering.
   const alerting = overload !== null
-  const state = stateOf(session, parked)
-  // The row's one action is a nudge, offered together with the silence badge: it is cheap and
-  // reversible, so it does not need a separate, later threshold. A turn running a tool or parked on
-  // a prompt is busy elsewhere or waiting on the reader — nudging either would be noise, and while
-  // the bridge is replaying an overload, a nudge cannot reach it.
-  const canNudge = quiet && steering && !localBusy && !parked && overload === null
-  // Whole seconds of silence, stated inside the row's one line — the same line, not a second card.
-  // A running tool or a parked prompt is not silence, so neither states one.
-  const quietSeconds = !localBusy && !parked && silent >= QUIET_TEXT_MS ? Math.floor(silent / 1000) : null
-  // Only this turn's count is shown; a previous turn's number can never leak onto the next one.
-  const autoNudged = autoNudge.turn === turn.start ? autoNudge.count : 0
+  const state = retrying && !localBusy && !parked ? "stateReconnecting" : (SHORT_STATE[stage.key] ?? "stateWaiting")
   // `·` → `··` → `···` on the same 350ms beat as the re-render, so the row reads as alive
   // instead of ending in a static ellipsis that looks like truncated text.
   const dots = "·".repeat((Math.floor(now / 350) % 3) + 1)
   // Locked to the model the turn started on; null falls back to the live picker.
   const liveModel = modelLabel(session)
   const model = speaker ?? (roleModel !== null ? roleModel : turn.model) ?? liveModel
-  const baseTitle = t(stage.key, { name: stage.name, count: stage.count })
+  const baseTitle = state === "stateReconnecting"
+    ? t("chat.turnProgress.reconnectingHelp")
+    : t(stage.key, { name: stage.name, count: stage.count })
   const stateTitle =
     rolePrefix === null ? baseTitle : `${baseTitle} · ${t("chat.turnProgress.roleActive", { role: rolePrefix })}`
-  const quietFor = duration(silent)
   const eta = duration(remainingMs)
   // The explanation rides on the badge and the "?" as a native hover title. A floating toast said
   // the same thing over the top of whatever the reader was looking at — the row already sits beside
   // the wait it describes, so the copy belongs there, not on top of the document.
-  const slowHelp = t("chat.turnProgress.slowModel")
   // An at-capacity upstream is the one case where the row is reporting a fact, so its hover carries
   // the fact plus where the remedy lives: the model picker under the composer, the single place a
   // model is switched from.
@@ -495,12 +358,7 @@ export function TurnProgressBar({ session }: { session: Session }): ReactNode {
         : t("chat.overload.description", { minutes: overload.minutes ?? 1 })
   const turnStateText =
     overload !== null
-      ? overload.reason === "no_ack"
-        ? t("chat.overload.titleNoAck", {
-            model: overload.modelName,
-            duration: t(quietFor.key, quietFor.values)
-          })
-        : overload.retryAfter === null
+      ? overload.retryAfter === null
           ? t("chat.overload.titleUnknown", { model: overload.modelName })
           : t("chat.overload.titleRecover", {
               model: overload.modelName,
@@ -512,19 +370,6 @@ export function TurnProgressBar({ session }: { session: Session }): ReactNode {
 
   return (
     <div className="w-full min-w-0" data-turn-progress="">
-      {/* Renders nothing: it owns the auto-nudge timer so the row itself stays a pure render. */}
-      <AutoNudger
-        session={session}
-        turnStart={turn.start}
-        turnLast={turn.last}
-        enabled={autoNudgeOn}
-        steering={steering}
-        localBusy={localBusy}
-        parked={parked}
-        blocked={overload !== null}
-        silentSeconds={Math.floor(silent / 1000)}
-        onCountChange={reportAutoNudge}
-      />
       <div
         className={cn(
           "relative flex min-w-0 items-center gap-2 overflow-hidden text-[11px]",
@@ -570,60 +415,7 @@ export function TurnProgressBar({ session }: { session: Session }): ReactNode {
             <span className="h-2.5 w-px shrink-0 bg-border/75" aria-hidden="true" />
             <span data-turn-clock="">{clock(now - turn.start)}</span>
           </span>
-          {overload === null &&
-            (autoNudged > 0 ? (
-              <span className="shrink-0 text-muted-foreground" data-turn-auto-nudged="">
-                {t("chat.turnProgress.autoNudged", { count: autoNudged })}
-              </span>
-            ) : (
-              quietSeconds !== null && (
-                <span className="shrink-0 text-muted-foreground/80" data-turn-quiet-for="">
-                  {t("chat.turnProgress.quietFor", { seconds: quietSeconds })}
-                </span>
-              )
-            ))}
         </span>
-        {quiet && (
-          <span
-            className="shrink-0 rounded px-1.5 py-0.5 text-muted-foreground tabular-nums"
-            title={slowHelp}
-            data-turn-quiet=""
-          >
-            {t("chat.turnProgress.quiet", { duration: t(quietFor.key, quietFor.values) })}
-          </span>
-        )}
-        {quiet && (
-          <TooltipProvider delay={0}>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label={t("chat.turnProgress.details")}
-                    data-turn-help=""
-                    className="grid size-5 shrink-0 place-items-center rounded text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
-                  />
-                }
-              >
-                <CircleHelpIcon className="size-3" aria-hidden="true" />
-              </TooltipTrigger>
-              <TooltipContent role="tooltip" side="top" className="max-w-[280px] text-left leading-relaxed">
-                {slowHelp}
-              </TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-        )}
-        {canNudge && (
-          <button
-            type="button"
-            title={t("chat.turnProgress.nudgeHint")}
-            data-turn-nudge=""
-            className="shrink-0 rounded-full border border-border/70 px-2 py-0.5 font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
-            onClick={() => void nudgeTurn(session)}
-          >
-            {t("chat.turnProgress.nudge")}
-          </button>
-        )}
       </div>
     </div>
   )

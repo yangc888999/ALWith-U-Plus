@@ -2,7 +2,7 @@ import { QuoteIcon, XIcon } from "lucide-react"
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
 
-import { getActivePreview, setActivePreview, subscribeActivePreview, type ActivePreviewDocument } from "@/lib/active-preview"
+import { clearActivePreview, getActivePreview, subscribeActivePreview, type ActivePreviewDocument } from "@/lib/active-preview"
 import { cn } from "@/lib/utils"
 
 /** Subscribes a component to the document currently shown in the preview pane. */
@@ -62,13 +62,13 @@ function MarqueeName({ children }: { children: string }): ReactNode {
  * The wording lives in the tooltip/accessible name only: a leading "正在引用" cost more room than
  * the chip had, and the quote mark already says "this answer is quoting a document".
  */
-export function ActivePreviewChip(): ReactNode {
+export function ActivePreviewChip({ sessionId }: { sessionId: string | null }): ReactNode {
   const doc = useActivePreview()
   const { t } = useTranslation()
-  if (doc === null) return null
+  if (doc === null || doc.sessionId !== sessionId) return null
   // Clearing publishes `null`; the workspace only re-publishes when the visible document
   // changes, so the choice sticks instead of being re-applied on the next render.
-  const clear = (): void => setActivePreview(null)
+  const clear = (): void => clearActivePreview(doc)
   const label = t("chat.previewContext", { name: doc.title })
   return (
     <span

@@ -25,7 +25,6 @@ import type { FileSystem } from "@alwith/module-fs/core"
 import { info } from "@tauri-apps/plugin-log"
 import {
   Bold,
-  Check,
   Code,
   ImageMinus,
   IndentDecrease,
@@ -35,6 +34,7 @@ import {
   ListOrdered,
   Pencil,
   Quote,
+  Save,
   SquareCode,
   Strikethrough,
   Underline,
@@ -57,6 +57,7 @@ import {
 } from "@/components/ui/dialog"
 
 import { Toolbar, ToolbarButton, type ToolbarItem } from "./components/Toolbar"
+import { TypographyControls } from "./components/TypographyControls"
 import { writeConflictDraft } from "./conflict-draft"
 import { WorkspacePreviewActionsContext } from "./context"
 import { htmlEditBridgeScript } from "./html-edit-bridge"
@@ -71,6 +72,9 @@ import {
   type WysiwygCommand,
   type WysiwygLabels
 } from "./wysiwyg-types"
+
+const HTML_FONT_SIZES = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24, 26, 28, 32, 36, 40, 48, 56, 64, 72, 96]
+const HTML_FONT_WEIGHTS = [100, 200, 300, 400, 500, 600, 700, 800, 900]
 
 /** Structural DOM deletions bypass the frame's native undo stack; the host offers toast+undo. */
 const DELETION_COMMANDS: ReadonlySet<WysiwygCommand> = new Set(["deleteRow", "deleteColumn", "deleteImage"])
@@ -670,54 +674,42 @@ function HtmlToolbar({
     }
   }
 
-  const editDisabled = blocked && !editing
-  // HTML persists the draft with an explicit flush, so the mode button can honestly say 保存.
-  // Markdown has its own controller Save path and keeps 完成 instead (see markdown-wysiwyg).
-  const editLabel = editing ? (labels.saveHtml ?? labels.finishEditHtml) : labels.editHtml
-  // Leave edit mode without flushing the last buffer: debounced edits are already on disk.
-  const cancelEditing = (): void => {
+  const saveLabel = labels.saveHtml ?? labels.finishEditHtml
+  const exitEditing = (): void => {
     if (nonceRef.current === null) return
     postToFrame(frame(), hostMessage({ type: "set-mode", nonce: nonceRef.current, editing: false }))
     sessionRef.current?.setEditing(false)
     markSaved()
   }
-  const modeItems: ToolbarItem[] = [
-    {
-      key: "edit-html",
-      variant: "primary",
-      icon: editing ? <Check /> : <Pencil />,
-      label: editLabel,
-      title: blocked && !editing ? labels.htmlEditBlocked : editLabel,
-      ariaLabel: editLabel,
-      pressed: editing,
-      disabled: editDisabled,
-      dirty: editing && dirty,
-      keepSelection: false,
-      onClick: () => (editing ? finishEditing() : startEditing())
-    },
-    ...(editing
-      ? [
-          {
-            key: "cancel-html-edit",
-            variant: "ghost" as const,
-            icon: <X />,
-            label: labels.cancelEdit ?? "Cancel",
-            title: labels.cancelEdit ?? "Cancel",
-            ariaLabel: labels.cancelEdit ?? "Cancel",
-            keepSelection: false,
-            onClick: cancelEditing
-          }
-        ]
-      : [])
-  ]
+  const editAction = {
+    icon: <Pencil />,
+    title: blocked ? labels.htmlEditBlocked : labels.editHtml,
+    ariaLabel: labels.editHtml,
+    disabled: blocked,
+    keepSelection: false,
+    onClick: startEditing
+  }
   const formatItems: ToolbarItem[] = [
     {
+      key: "typography",
+      node: (
+        <TypographyControls
+          labels={labels}
+          disabled={disabled}
+          sizes={HTML_FONT_SIZES}
+          weights={HTML_FONT_WEIGHTS}
+          initialColor="#d4d4d4"
+          onChange={runCommand}
+        />
+      )
+    },
+    {
       key: "undo",
+      separator: true,
       icon: <Undo2 />,
       title: labels.htmlUndoDelete,
       ariaLabel: labels.htmlUndoDelete,
       disabled,
-      separator: true,
       onClick: runUndo
     },
     ...buttonSpecs(labels).map((spec) => ({
@@ -729,90 +721,29 @@ function HtmlToolbar({
       disabled: disabled || (spec.requires !== undefined && !state[spec.requires]),
       separator: spec.separator,
       onClick: () => runCommand(spec.command)
-    })),
-    {
-      key: "font-size",
-      separator: true,
-      disabled,
-      node: (
-        <span className="alwith-wysiwyg-control-group">
-          <span className="alwith-wysiwyg-control-label">{labels.fontSize ?? "Font size"}</span>
-          <select
-          className="alwith-wysiwyg-font-control"
-          aria-label={labels.fontSize ?? "Font size"}
-          title={labels.fontSize ?? "Font size"}
-          disabled={disabled}
-          defaultValue=""
-          onChange={(event) => runCommand("fontSize", event.currentTarget.value)}
-        >
-          <option value="" disabled>
-            {labels.fontSize ?? "Font size"}
-          </option>
-          <option value="12px">12 px</option>
-          <option value="14px">14 px</option>
-          <option value="16px">16 px</option>
-          <option value="20px">20 px</option>
-          </select>
-        </span>
-      )
-    },
-    {
-      key: "font-weight",
-      disabled,
-      node: (
-        <span className="alwith-wysiwyg-control-group">
-          <span className="alwith-wysiwyg-control-label">{labels.fontWeight ?? "Font weight"}</span>
-          <select
-            className="alwith-wysiwyg-font-control"
-            aria-label={labels.fontWeight ?? "Font weight"}
-            title={labels.fontWeight ?? "Font weight"}
-            disabled={disabled}
-            defaultValue=""
-            onChange={(event) => runCommand("fontWeight", event.currentTarget.value)}
-          >
-            <option value="" disabled>{labels.fontWeight ?? "Font weight"}</option>
-            <option value="400">400</option>
-            <option value="500">500</option>
-            <option value="600">600</option>
-            <option value="700">700</option>
-          </select>
-        </span>
-      )
-    },
-    {
-      key: "text-color",
-      disabled,
-      node: (
-        <span className="alwith-wysiwyg-control-group alwith-wysiwyg-color-group">
-          <span className="alwith-wysiwyg-control-label">{labels.textColor ?? "Text color"}</span>
-          <input
-          className="alwith-wysiwyg-color-control"
-          type="color"
-          aria-label={labels.textColor ?? "Text color"}
-          title={labels.textColor ?? "Text color"}
-          disabled={disabled}
-          defaultValue="#d4d4d4"
-          onChange={(event) => runCommand("foreColor", event.currentTarget.value)}
-          />
-        </span>
-      )
-    }
+    }))
   ]
-  const styleItems = formatItems.splice(-3)
-  formatItems.unshift(...styleItems)
   const slot = useContext(WorkspacePreviewActionsContext)?.target ?? null
-  const toolbarItems = editing ? (slot === null ? [...modeItems, ...formatItems] : formatItems) : slot === null ? modeItems : []
 
   return (
     <>
-      <Toolbar ariaLabel="HTML formatting" items={toolbarItems} editing={editing} />
-      {slot !== null &&
-        createPortal(
-          modeItems.map(({ key, separator: _separator, ...props }) =>
-            "node" in props ? null : <ToolbarButton key={key} {...props} />
-          ),
-          slot
-        )}
+      {editing ? (
+        <Toolbar
+          ariaLabel="HTML formatting"
+          items={formatItems}
+          editing
+          trailingActions={
+            <>
+              <ToolbarButton icon={<Save />} title={saveLabel} variant="primary" dirty={dirty} onClick={finishEditing} />
+              <ToolbarButton icon={<X />} title={labels.cancelEdit ?? "Exit editing"} onClick={exitEditing} />
+            </>
+          }
+        />
+      ) : slot !== null ? (
+        createPortal(<ToolbarButton {...editAction} />, slot)
+      ) : (
+        <Toolbar ariaLabel="HTML editing" items={[{ key: "edit-html", ...editAction }]} editing={false} />
+      )}
       <Dialog open={conflict !== null} onOpenChange={(open) => !open && setConflict(null)}>
         <DialogContent className="max-w-4xl" data-testid="html-save-conflict">
           <DialogHeader>

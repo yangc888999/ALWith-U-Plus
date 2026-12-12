@@ -1,4 +1,4 @@
-export const CANVAS_RAIL_SPACE = 62
+export const CANVAS_RAIL_SPACE = 48
 
 export type CanvasRegion = "leading" | "chat" | "preview" | "trailing"
 

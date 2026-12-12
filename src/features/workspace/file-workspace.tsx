@@ -178,6 +178,27 @@ interface Workspace {
   persistState: () => void
 }
 
+interface WorkspaceScope {
+  directory: string | null
+  session: string | null
+  allowed: boolean
+  draftKey: number | undefined
+  fresh: number
+  retry: number
+}
+
+function sameWorkspaceIntent(before: WorkspaceScope, after: WorkspaceScope): boolean {
+  return before === after || (
+    before.session === null && after.session !== null && before.draftKey !== undefined &&
+    before.draftKey === after.draftKey && before.directory === after.directory &&
+    before.fresh === after.fresh && before.retry === after.retry && after.allowed
+  )
+}
+
+function isTextPreviewPath(path: string): boolean {
+  return !isYuplinkName(path) && /\.(md|markdown|mdown|mdx|html?|xhtml)$/i.test(path)
+}
+
 function TreeRefreshMenuItem({
   controller,
   onError
@@ -386,6 +407,7 @@ export function FileWorkspace({
   invalidDirectory = null,
   directoryKey,
   draft = false,
+  draftKey,
   chat = false
 }: {
   cwd: string | null
@@ -419,6 +441,7 @@ export function FileWorkspace({
   directoryKey?: string
   /** A brand-new task: the workspace and file tree must not be openable at all. */
   draft?: boolean
+  draftKey?: number
   /** A temporary conversation (quick chat): it owns a folder for its own files, but no workspace UI. */
   chat?: boolean
 }) {
@@ -455,25 +478,17 @@ export function FileWorkspace({
   const lifecycle = useRef(new AbortController())
   const stateStore = useMemo(() => createWorkspaceStateStore(), [])
   const sessionStore = useMemo(() => createWorkspaceSessionStore(), [])
-  // The conversation whose tabs the editor currently holds. Read by the persistence path so a
-  // snapshot is always filed under the conversation that produced it, even though the workspace
-  // instance itself outlives the switch.
-  const openFor = useRef<string | null>(sessionId)
-  // Which workspace instance has actually been reconciled against which conversation. Tracked by
-  // object identity, not by session id alone: leaving a project and coming back rebuilds the
-  // workspace from the project record, and that record is not this conversation's view.
-  const applied = useRef<{
-    workspace: Workspace
-    session: string | null
-  } | null>(null)
-  const sessionRestoreGeneration = useRef(0)
-  // Set while `applySession` is closing and reopening documents: the editor emits a snapshot for
-  // every step of that, and filing those would overwrite the target conversation with the
-  // half-restored intermediate state.
-  const restoring = useRef(false)
-  const cancelSessionRestore = useCallback((): void => {
-    sessionRestoreGeneration.current += 1
-    restoring.current = false
+  const tabOwners = useRef(new WeakMap<Workspace, WorkspaceScope>())
+  const workspaceEdits = useRef(new WeakMap<Workspace, Promise<unknown>>())
+  const manageTabs = useCallback(<Result,>(target: Workspace, edit: () => Promise<Result>, parallel = false): Promise<Result> => {
+    const previous = workspaceEdits.current.get(target) ?? Promise.resolve()
+    const pending = parallel ? Promise.try(edit) : previous.catch(() => {}).then(edit)
+    const settled = Promise.allSettled([previous, pending])
+    workspaceEdits.current.set(target, settled)
+    void settled.then(() => {
+      if (workspaceEdits.current.get(target) === settled) workspaceEdits.current.delete(target)
+    })
+    return pending
   }, [])
   const { settings, iconTheme } = useEditorPreferences()
   const [sharingPath, setSharingPath] = useState<string | null>(null)
@@ -606,12 +621,14 @@ export function FileWorkspace({
    * writes a binding synchronously, so check it here: the app's re-render (with the healed `cwd`)
    * is one frame away, and showing the "no directory" message in that gap read as a failed fix.
    */
+  const [retry, setRetry] = useState(0)
   const retryWorkspace = useCallback((): void => {
     const bound = projectDirectoryFor(projectBindingKey)
     const ready = bound !== null || (cwd !== null && (!isTemporaryChatDir(cwd) || isChatOwnDirectory(cwd)))
     setEmptyReason(ready ? null : emptyReasonFor(reason, cwd))
     setViewMode(false)
     setVisible(true)
+    setRetry((previous) => previous + 1)
   }, [projectBindingKey, cwd, reason])
   const previousChatRevealRequest = useRef(chatRevealRequest)
   useEffect(() => {
@@ -621,11 +638,27 @@ export function FileWorkspace({
     setViewMode(false)
     navigateCanvas?.("chat")
   }, [chatRevealRequest, navigateCanvas])
-  const [workspace, setWorkspace] = useState<Workspace | null>(null)
+  const fresh = draft && cwd !== null && freshRequest !== null && normalizePath(cwd) === normalizePath(freshRequest.directory)
+    ? freshRequest.generation
+    : 0
+  const scope = useMemo<WorkspaceScope>(
+    () => ({ directory: cwd, session: sessionId, allowed: workspaceAllowed, draftKey, fresh, retry }),
+    [cwd, sessionId, workspaceAllowed, draftKey, fresh, retry]
+  )
+  const currentScope = useRef(scope)
+  currentScope.current = scope
+  const [loaded, setLoaded] = useState<{ directory: string; target: Workspace } | null>(null)
+  const [readyView, setReadyView] = useState<{ scope: WorkspaceScope; target: Workspace } | null>(null)
+  const [failedScope, setFailedScope] = useState<WorkspaceScope | null>(null)
+  const [projectLoadFailure, setProjectLoadFailure] = useState<{ directory: string; retry: number } | null>(null)
+  const projectWorkspace = loaded?.directory === cwd && workspaceAllowed && emptyReasonFor(reason, cwd) === null
+    ? loaded.target
+    : null
+  const workspace = readyView?.scope === scope && readyView.target === projectWorkspace ? projectWorkspace : null
+  const interruptedRestore = useRef(new WeakSet<Workspace>())
   useEffect(() => {
-    // Switching projects must not keep the previous project's preview extension in the pane.
     closePreviewExtension()
-  }, [workspace?.root, closePreviewExtension])
+  }, [cwd, sessionId, closePreviewExtension])
   useEffect(() => {
     // A preview extension keeps the column open even while it was previously collapsed.
     if (previewExtension !== null) setVisible(true)
@@ -801,114 +834,92 @@ export function FileWorkspace({
   }, [activePath, commentTotal, commentUnread, commentsOpen])
   // Publish the previewed document so the chat can scope the user's next message to it. Only an
   // actually visible preview counts: a closed pane (or an empty editor) must not carry context.
-  useEffect(() => {
+  useLayoutEffect(() => {
     setActivePreview(
-      visible && workspace !== null && activeDocument?.path
+      visible && workspaceScreenActive && previewExtension === null && workspace !== null && activeDocument?.path
         ? {
             path: activeDocument.path,
             title: activeDocument.path.split(/[\\/]/).pop() ?? activeDocument.path,
-            // The mounted workspace's root, not the `cwd` prop: while switching projects the old
-            // workspace stays mounted, and pairing its document with the new project would attach
-            // the wrong file to the next prompt.
-            root: workspace.root
+            root: workspace.root,
+            sessionId
           }
         : null
     )
-  }, [visible, workspace, activeDocument?.path])
-  // Drop the published document when the workspace unmounts so a stale path never leaks into the
-  // next surface's prompts.
-  //
-  // Swapping the open documents when the reader moves between conversations of the same project.
-  // The workspace itself stays mounted — it holds the tree, the editor and any unsaved buffers —
-  // so without this every chat in a project showed the same document, and the preview published to
-  // the composer (and therefore the file the next message is scoped to) belonged to whichever chat
-  // had opened it last.
-  useEffect(() => {
-    if (workspace === null) {
-      cancelSessionRestore()
-      return
-    }
-    if (applied.current?.workspace === workspace && applied.current.session === sessionId) return
-    const restoreGeneration = ++sessionRestoreGeneration.current
-    applied.current = { workspace, session: sessionId }
-    // `persistState` reads this ref on every editor change, so it has to move first: the close/open
-    // steps below are suppressed by `restoring`, but anything the reader does afterwards belongs to
-    // the conversation now on screen.
-    openFor.current = sessionId
-    if (sessionId === null) return
-    const target = workspace
-    const isCurrentRestore = (): boolean =>
-      sessionRestoreGeneration.current === restoreGeneration &&
-      applied.current?.workspace === target &&
-      applied.current.session === sessionId
-    void sessionStore
-      .load(target.root, sessionId)
-      .then(async (saved) => {
-        if (!isCurrentRestore()) return
-        // A conversation with no record has never opened a file. It starts like a new chat instead
-        // of inheriting whichever tabs happen to belong to the project's last active conversation.
-        if (saved === null) {
-          restoring.current = true
-          try {
-            if (await resetWorkspaceTabs(target) && isCurrentRestore()) target.persistState()
-          } finally {
-            if (isCurrentRestore()) restoring.current = false
+    return () => setActivePreview(null)
+  }, [visible, workspaceScreenActive, previewExtension, sessionId, workspace, activeDocument?.path])
+  const restoreRequest = useRef<{
+    scope: WorkspaceScope
+    target: Workspace
+    promise: Promise<boolean>
+  } | null>(null)
+  const restoreWorkspace = useCallback((target: Workspace, owner: WorkspaceScope): Promise<boolean> => {
+    const existing = restoreRequest.current
+    if (existing?.scope === owner && existing.target === target) return existing.promise
+    const signal = lifecycle.current.signal
+    const isCurrent = (): boolean => currentScope.current === owner && !signal.aborted
+    const saved = owner.session === null ? Promise.resolve(null) : sessionStore.load(target.root, owner.session)
+    const promise = saved.then((snapshot) => manageTabs(target, async () => {
+      if (!isCurrent()) return false
+      const before = tabOwners.current.get(target)
+      const unchanged = before?.session === owner.session &&
+        (owner.session !== null || (before.fresh === owner.fresh && before.draftKey === owner.draftKey))
+      const draftHandoff = snapshot === null && owner.session !== null && before?.session === null &&
+        owner.draftKey !== undefined && before.draftKey === owner.draftKey
+      if (!unchanged && !draftHandoff && (owner.session !== null || owner.draftKey !== undefined || owner.fresh !== 0 || before !== undefined || interruptedRestore.current.has(target))) {
+        tabOwners.current.delete(target)
+        interruptedRestore.current.add(target)
+        if (snapshot === null) {
+          if (!(await resetWorkspaceTabs(target))) {
+            if (before !== undefined) tabOwners.current.set(target, before)
+            return false
           }
-          return
-        }
-        restoring.current = true
-        // Only a completed restore may re-file the record. Abandoning it (the reader cancelled the
-        // unsaved-changes prompt) leaves the previous conversation's tabs on screen, and filing
-        // those under this conversation would erase what it actually had open.
-        let restored = false
-        try {
-          const before = target.editor.getSnapshot()
-          const wanted = new Set(saved.tabs.map((tab) => tab.path))
-          const extra = before.documents.filter((doc) => !wanted.has(doc.path)).map((doc) => doc.id)
-          // Closing first keeps the reopened order identical to the saved one. A reader who cancels
-          // the unsaved-changes prompt keeps the current view rather than half a restore.
-          if (extra.length > 0 && !(await target.editor.requestCloseMany(extra))) return
-          if (!isCurrentRestore()) return
-          for (const tab of saved.tabs) {
-            if (!isCurrentRestore()) return
+        } else {
+          const wanted = new Map(snapshot.tabs.filter((tab) => containsPath(target.root, tab.path)).map((tab) => [tab.path, tab]))
+          const extra = target.editor.getSnapshot().documents.filter((doc) => !wanted.has(doc.path)).map((doc) => doc.id)
+          if (extra.length > 0 && !(await target.editor.requestCloseMany(extra))) {
+            if (before !== undefined) tabOwners.current.set(target, before)
+            return false
+          }
+          for (const tab of wanted.values()) {
+            if (!isCurrent()) return false
             const document = await target.editor.open(tab.path).catch(() => null)
-            if (!isCurrentRestore()) return
             if (document !== null && tab.pinned) target.editor.pin(document.id)
           }
-          if (!isCurrentRestore()) return
-          const after = target.editor.getSnapshot()
-          const active = after.documents.find((doc) => doc.path === saved.activePath)
-          if (active !== undefined) target.editor.activate(active.id)
-          restored = true
-        } finally {
-          if (isCurrentRestore()) restoring.current = false
-          // File the restored view under this conversation explicitly. `persistState` skips the
-          // session write whenever the project record is unchanged, and this record has to be
-          // right even when two conversations happen to hold the same tabs.
-          if (restored && isCurrentRestore()) {
-            const settled = target.editor.getSnapshot()
-            void sessionStore
-              .save(target.root, sessionId, {
-                tabs: settled.documents.map((doc) => ({
-                  path: doc.path,
-                  pinned: doc.pinned
-                })),
-                activePath: settled.documents.find((doc) => doc.id === settled.activeId)?.path ?? null
-              })
-              .catch(report)
-          }
-          // The project record still carries the previous conversation's tabs, and a brand-new
-          // chat inherits from it.
-          if (isCurrentRestore()) target.persistState()
+          const active = target.editor.getSnapshot().documents.find((doc) => doc.path === snapshot.activePath)
+          const blank = target.tabs.getSnapshot().tabs.find((tab) => tab.kind === "new")
+          if (active !== undefined) target.tabs.activate(active.id)
+          else if (blank !== undefined) target.tabs.activate(blank.id)
+          else target.tabs.openNewTab()
         }
-      })
-      .catch((error: unknown) => {
-        if (isCurrentRestore()) {
-          restoring.current = false
-          report(error)
-        }
-      })
-  }, [cancelSessionRestore, sessionId, workspace, sessionStore, resetWorkspaceTabs])
+      }
+      if (!isCurrent()) return false
+      interruptedRestore.current.delete(target)
+      tabOwners.current.set(target, owner)
+      target.persistState()
+      setReadyView({ scope: owner, target })
+      return true
+    })).catch((error: unknown) => {
+      if (isCurrent()) report(error)
+      return false
+    }).then((ready) => {
+      if (isCurrent()) setFailedScope(ready ? null : owner)
+      return ready
+    })
+    restoreRequest.current = { scope: owner, target, promise }
+    return promise
+  }, [manageTabs, sessionStore, resetWorkspaceTabs])
+  useEffect(() => {
+    if (projectWorkspace !== null) void restoreWorkspace(projectWorkspace, scope)
+  }, [projectWorkspace, scope, restoreWorkspace])
+
+  const restoreWorkspaceForIntent = useCallback(async (target: Workspace, owner: WorkspaceScope): Promise<boolean> => {
+    while (sameWorkspaceIntent(owner, currentScope.current)) {
+      const resolving = currentScope.current
+      const ready = await restoreWorkspace(target, resolving)
+      if (resolving === currentScope.current) return ready
+    }
+    return false
+  }, [restoreWorkspace])
 
   const [previewMenu, setPreviewMenu] = useState<ContextMenuTarget | null>(null)
   // Text selected inside the previewed HTML frame (forwarded by the bridge): the frame's own
@@ -1006,7 +1017,6 @@ export function FileWorkspace({
     window.addEventListener("mousemove", track, { passive: true })
     return () => window.removeEventListener("mousemove", track)
   }, [])
-  useEffect(() => () => setActivePreview(null), [])
   // A selection belongs to one visible file. Closing the pane, switching tabs or opening another
   // surface drops the pill immediately; it never waits for the frame to announce an empty range.
   useEffect(() => {
@@ -1272,7 +1282,7 @@ export function FileWorkspace({
       finishEditHtml: translateRef.current("workspace.finishEditHtml"),
       // HTML writes a draft to disk on exit; Markdown keeps the editor controller's own Save path.
       saveHtml: translateRef.current("workspace.save"),
-      cancelEdit: translateRef.current("workspace.cancel"),
+      cancelEdit: translateRef.current("workspace.exitHtmlEditing"),
       htmlEditBlocked: translateRef.current("workspace.htmlEditBlocked"),
       htmlDeleted: translateRef.current("workspace.htmlDeleted"),
       htmlUndoDelete: translateRef.current("workspace.htmlUndoDelete"),
@@ -1352,9 +1362,7 @@ export function FileWorkspace({
     ]
   }, [workspace, i18n.language, previewHost, driveVisible, activeIsDriveDocument])
   const reportedDirty = useRef(false)
-  const requestGeneration = useRef(0),
-    currentCwd = useRef(cwd)
-  currentCwd.current = cwd
+  const requestGeneration = useRef(0)
   useEffect(() => {
     if (!isTauri()) return
     const window = getCurrentWindow()
@@ -1579,10 +1587,11 @@ export function FileWorkspace({
           treeOpener: createTreeOpener(
             editor,
             async (path) => {
+              const openingScope = currentScope.current
               // Text documents are already path-validated by this workspace's tree. Open them
               // directly and let the editor read them; a stat/size preflight used to turn a
               // transient filesystem error into `return null`, which silently swallowed the click.
-              if (!isYuplinkName(path) && /\.(md|markdown|mdown|mdx|html?|xhtml)$/i.test(path)) return path
+              if (isTextPreviewPath(path)) return path
               if (!isYuplinkName(path)) {
                 const stat = await fs.stat(path).catch(() => null)
                 if (stat?.kind === "file") {
@@ -1597,7 +1606,7 @@ export function FileWorkspace({
               return prepareWorkspaceFile(path, {
                 readFile: async (target) =>
                   (containsPath(root, target) ? fs : await driveFileSystem(target)).readFile(target),
-                openTarget: (target) => routeDriveTarget.current(target)
+                openTarget: (target) => openingScope === currentScope.current ? routeDriveTarget.current(target) : Promise.resolve()
               })
             },
             tabs
@@ -1615,14 +1624,16 @@ export function FileWorkspace({
           // A restore drives the editor through close/open one document at a time; every step
           // emits a snapshot that looks like user activity but is not. Filing those would leave
           // the conversation holding whichever document happened to be opened last.
-          if (restoring.current) return
+          const owner = tabOwners.current.get(created)
+          if (fileSession && owner === undefined) return
           const snapshot = editor.getSnapshot(),
             treeSnapshot = tree.getSnapshot()
           const tabs = snapshot.documents.map((doc) => ({
             path: doc.path,
             pinned: doc.pinned
           }))
-          const activePath = snapshot.documents.find((doc) => doc.id === snapshot.activeId)?.path ?? null
+          const activeId = created.tabs.getSnapshot().activeId
+          const activePath = snapshot.documents.find((doc) => doc.id === activeId)?.path ?? null
           const state: WorkspaceState = {
             tabs,
             activePath,
@@ -1643,8 +1654,8 @@ export function FileWorkspace({
           // Same snapshot, filed under the conversation that owns the editor. Kept separate from
           // the project record above, which is also read by the tree/hidden/theme preferences and
           // must stay shared across conversations in one project.
-          const session = openFor.current
-          if (!fileSession || session === null) return
+          const session = owner?.session
+          if (!fileSession || session == null) return
           void sessionStore.save(root, session, { tabs, activePath }).catch(report)
         }
         late.persistState = persistState
@@ -1672,34 +1683,50 @@ export function FileWorkspace({
         if (opening.current.get(requested) === promise) opening.current.delete(requested)
       }
     },
-    [ask, t, stateStore]
+    [ask, t, stateStore, sessionStore]
   )
   const openFile = useCallback(
-    async (path: string, root: string | null, position?: FilePosition): Promise<void> => {
-      const generation = ++requestGeneration.current,
-        owner = currentCwd.current
-      const authorized = [...workspaces.current.values()].find(
-        (value) => root !== null && containsPath(value.root, root) && containsPath(value.root, path)
-      )
-      const target = authorized ?? (await ensure(root))
+    async (path: string, _root: string | null, position?: FilePosition): Promise<void> => {
+      const owner = currentScope.current
+      const directory = owner.directory
+      const generation = ++requestGeneration.current
+      const isCurrent = (): boolean => generation === requestGeneration.current && sameWorkspaceIntent(owner, currentScope.current)
+      if (directory === null || !owner.allowed) {
+        openFilePreview(path, position)
+        return
+      }
+      // The displayed workspace has already been resolved and authorized for this scope.
+      const target = displayedWorkspace.current ?? await ensure(directory)
+      if (!isCurrent()) return
       if (!containsPath(target.root, path)) {
         openFilePreview(path, position)
         return
       }
-      const destination = await prepareWorkspaceFile(path, {
+      const driveProfile = drive.getSnapshot().snapshot
+      // Only bypass Drive routing for ordinary local documents. Indexed files, placeholders and
+      // shortcuts must still go through its permissions and availability checks.
+      const localText = isTextPreviewPath(path) &&
+        (!driveProfile?.configured || !containsPath(driveProfile.localRoot, path))
+      const destination = localText ? path : await prepareWorkspaceFile(path, {
         readFile: async (value) =>
           (containsPath(target.root, value) ? target.fs : await driveFileSystem(value)).readFile(value),
-        openTarget: (value) => routeDriveTarget.current(value),
+        openTarget: (value) => isCurrent() ? routeDriveTarget.current(value) : Promise.resolve(),
         stat: (value) => target.fs.stat(value)
       })
-      if (destination === null) return
-      await target.editor.open(destination)
-      if (generation !== requestGeneration.current || owner !== currentCwd.current) return
-      setWorkspace(target)
-      setNavigation(position ? { path: destination, position } : null)
-      setVisible(true)
+      if (destination === null || !isCurrent()) return
+      if (!(await restoreWorkspaceForIntent(target, owner)) || !isCurrent()) return
+      await manageTabs(target, async () => {
+        if (!isCurrent()) return
+        const document = await target.editor.open(destination)
+        if (!isCurrent()) return
+        target.editor.activate(document.id)
+        closePreviewExtension()
+        setLoaded({ directory, target })
+        setNavigation(position ? { path: destination, position } : null)
+        setVisible(true)
+      })
     },
-    [ensure]
+    [ensure, restoreWorkspaceForIntent, manageTabs, closePreviewExtension]
   )
   routeDriveTarget.current = async (path) => {
     const match = resolveDriveRoot(path, drive.getSnapshot().snapshot?.roots ?? [])
@@ -1726,22 +1753,27 @@ export function FileWorkspace({
         toast.info(guidance ?? t(emptyHintKey(reason)))
         return
       }
-      if (workspace !== null && currentCwd.current === cwd) {
+      if (workspace !== null) {
         setViewMode(false)
         setVisible(true)
         return
       }
       const generation = ++requestGeneration.current,
-        owner = cwd
+        owner = currentScope.current
       void ensure(cwd)
         .then((value) => {
-          if (generation !== requestGeneration.current || owner !== currentCwd.current) return
-          setWorkspace(value)
+          if (generation !== requestGeneration.current || owner !== currentScope.current) return
+          setLoaded({ directory: cwd, target: value })
           setEmptyReason(null)
           setViewMode(false)
           setVisible(true)
         })
-        .catch(report)
+        .catch((error: unknown) => {
+          if (owner !== currentScope.current || generation !== requestGeneration.current) return
+          setFailedScope(owner)
+          setVisible(true)
+          report(error)
+        })
     }
   }, [cwd, ensure, visible, workspace, reportEmptyState, guidance, reason, t, workspaceAllowed])
   /**
@@ -1758,24 +1790,29 @@ export function FileWorkspace({
       toast.info(guidance ?? t(emptyHintKey(reason)))
       return
     }
-    if (workspace !== null && currentCwd.current === cwd) {
+    if (workspace !== null) {
       setVisible(true)
       setTreeVisible(true)
       setViewMode(false)
       return
     }
     const generation = ++requestGeneration.current,
-      owner = cwd
+      owner = currentScope.current
     void ensure(cwd)
       .then((value) => {
-        if (generation !== requestGeneration.current || owner !== currentCwd.current) return
-        setWorkspace(value)
+        if (generation !== requestGeneration.current || owner !== currentScope.current) return
+        setLoaded({ directory: cwd, target: value })
         setEmptyReason(null)
         setVisible(true)
         setTreeVisible(true)
         setViewMode(false)
       })
-      .catch(report)
+      .catch((error: unknown) => {
+        if (owner !== currentScope.current || generation !== requestGeneration.current) return
+        setFailedScope(owner)
+        setVisible(true)
+        report(error)
+      })
   }, [cwd, ensure, setTreeVisible, workspace, reportEmptyState, guidance, reason, t, workspaceAllowed])
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -1795,9 +1832,12 @@ export function FileWorkspace({
   }, [showProjectTree])
   const openProject = useCallback(
     async (path: string): Promise<void> => {
+      const owner = currentScope.current
+      if (!owner.allowed || owner.directory === null || normalizePath(owner.directory) !== normalizePath(path))
+        throw new Error("Project navigation was superseded")
       const target = await ensure(path)
-      if (currentCwd.current !== path) throw new Error("Project navigation was superseded")
-      setWorkspace(target)
+      if (!sameWorkspaceIntent(owner, currentScope.current)) throw new Error("Project navigation was superseded")
+      setLoaded({ directory: owner.directory, target })
       setVisible(true)
     },
     [ensure]
@@ -1811,49 +1851,32 @@ export function FileWorkspace({
   visibleRef.current = visible
   const displayedWorkspace = useRef(workspace)
   displayedWorkspace.current = workspace
-  const previousCwd = useRef<string | null | undefined>(undefined)
-  const handledFreshRequest = useRef(0)
   useEffect(() => {
-    if (freshRequest === null || freshRequest.generation === handledFreshRequest.current) return
-    if (!draft || cwd === null || isTemporaryChatDir(cwd)) return
-    if (normalizePath(cwd) !== normalizePath(freshRequest.directory)) return
-    handledFreshRequest.current = freshRequest.generation
-    const generation = ++requestGeneration.current
-    void ensure(cwd)
-      .then(async (target) => {
-        if (generation !== requestGeneration.current || currentCwd.current !== cwd) return
-        if (!(await resetWorkspaceTabs(target))) return
-        target.persistState()
-        setWorkspace(target)
-        setVisible(true)
-      })
-      .catch(report)
-  }, [cwd, draft, ensure, freshRequest, resetWorkspaceTabs])
-  useEffect(() => {
-    if (previousCwd.current === cwd) return
-    requestGeneration.current++
-    // Load the workspace for any project (a project session, or a chat opened inside one) and skip
-    // quick chats, which never have files next to them. Gate on "the preview is on screen", not on
-    // `visible` alone: when a project session opens, the preview flag flips on in a *later* effect,
-    // so a bare `!visible` guard bails and leaves `workspace` null — the "opened a project but only
-    // the conversation shows" report. `defaultOpen` covers that first frame, and a preview the
-    // reader opened by hand (`visible`, preference off) still has to load when the project changes,
-    // otherwise the tree keeps listing the previous project's files.
-    if (cwd === null || (!defaultOpen && !visibleRef.current)) return
-    previousCwd.current = cwd
-    // Keep the previous workspace mounted until the new one is ready. Nulling it first makes
-    // `visible && workspace !== null` false, which collapses the whole chat/preview split and
-    // leaves the user with a single column after simply clicking another conversation.
+    if (cwd === null || !workspaceAllowed || emptyReasonFor(reason, cwd) !== null ||
+      (!defaultOpen && !visible) || projectWorkspace !== null) return
     let cancelled = false
+    // The project tree and its filesystem belong to the directory, not to a conversation.
+    // Switching between two conversations while that directory opens must share the work;
+    // only tab restoration (above) is scoped to the session.
+    const isCurrent = (): boolean => {
+      const current = currentScope.current
+      return !cancelled && current.directory === cwd && current.allowed && current.retry === retry
+    }
     void ensure(cwd)
       .then((value) => {
-        if (!cancelled) setWorkspace(value)
+        if (!isCurrent()) return
+        setProjectLoadFailure(null)
+        setLoaded({ directory: cwd, target: value })
       })
-      .catch(report)
+      .catch((error: unknown) => {
+        if (!isCurrent()) return
+        setProjectLoadFailure({ directory: cwd, retry })
+        report(error)
+      })
     return () => {
       cancelled = true
     }
-  }, [cwd, ensure, defaultOpen])
+  }, [cwd, ensure, defaultOpen, visible, projectWorkspace, workspaceAllowed, reason, retry])
   // Replay the file changes held during the agent's turn, once it has settled: one reload at the
   // end instead of a flicker per write.
   useEffect(() => {
@@ -1979,20 +2002,21 @@ export function FileWorkspace({
   useEffect(() => {
     let disposed = false
     const newTab = (): void => {
-      if (disposed || document.querySelector('[role="dialog"]')) return
+      if (disposed || !workspaceAllowed || cwd === null || document.querySelector('[role="dialog"]')) return
       const previous = displayedWorkspace.current
       const generation = ++requestGeneration.current
-      const owner = cwd
+      const owner = currentScope.current
+      const isCurrent = (): boolean => !disposed && generation === requestGeneration.current && owner === currentScope.current
       void ensure(cwd)
-        .then((target) => {
-          if (disposed || generation !== requestGeneration.current || owner !== currentCwd.current) return
+        .then(async (target) => {
+          if (!isCurrent() || !(await restoreWorkspace(target, owner)) || !isCurrent()) return
           if (
             target === previous ||
             target.tabs.getSnapshot().tabs.length !== 1 ||
             target.tabs.getSnapshot().tabs[0].kind !== "new"
           )
             target.tabs.openNewTab()
-          setWorkspace(target)
+          setLoaded({ directory: cwd, target })
           setVisible(true)
         })
         .catch(report)
@@ -2001,15 +2025,15 @@ export function FileWorkspace({
       const target = displayedWorkspace.current
       if (disposed || !target || document.querySelector('[role="dialog"]')) return
       const id = target.tabs.getSnapshot().activeId
-      if (id !== null) void target.tabs.requestClose(id).catch(report)
+      if (id !== null) void manageTabs(target, () => target.tabs.requestClose(id)).catch(report)
     }
     const reopenTab = (): void => {
       const target = displayedWorkspace.current
       if (disposed || !target || document.querySelector('[role="dialog"]')) return
-      void target.tabs
-        .reopenClosed()
+      const owner = currentScope.current
+      void manageTabs(target, () => target.tabs.reopenClosed())
         .then(() => {
-          if (!disposed) setVisible(true)
+          if (!disposed && owner === currentScope.current) setVisible(true)
         })
         .catch(report)
     }
@@ -2038,13 +2062,18 @@ export function FileWorkspace({
       window.removeEventListener("keydown", onKeyDown)
       for (const subscription of subscriptions) void subscription.then((stop) => stop()).catch(report)
     }
-  }, [cwd, ensure])
+  }, [cwd, ensure, workspaceAllowed, restoreWorkspace, manageTabs])
   const revealEntry = useCallback(
     async (path: string, root: string): Promise<void> => {
-      const target = await ensure(root)
+      const owner = currentScope.current
+      const directory = owner.directory
+      if (!owner.allowed || directory === null || normalizePath(directory) !== normalizePath(root)) return
+      const target = await ensure(directory)
+      if (!sameWorkspaceIntent(owner, currentScope.current) || !containsPath(target.root, path)) return
       await target.tree.reveal(path)
+      if (!sameWorkspaceIntent(owner, currentScope.current)) return
       target.tree.select(path)
-      setWorkspace(target)
+      setLoaded({ directory, target })
       setVisible(true)
       setTreeVisible(true)
     },
@@ -2104,8 +2133,16 @@ export function FileWorkspace({
   // null`) while the 文件栏 button kept running. Render an actionable empty state in that column
   // instead; a bare loading line covers the short gap before `ensure(cwd)` resolves for a real
   // project. All three 文件栏 entries funnel through `showProjectTree`.
+  const projectLoadFailed =
+    projectWorkspace === null && workspaceAllowed && emptyReason === null &&
+    projectLoadFailure?.directory === cwd && projectLoadFailure.retry === retry
   const emptyStateNode: ReactNode =
-    emptyReason === null ? (
+    failedScope === scope || projectLoadFailed ? (
+      <div role="status" className="flex h-full flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
+        <span>{t("workspace.loadFailed")}</span>
+        <Button variant="outline" size="sm" onClick={retryWorkspace}>{t("workspace.retry")}</Button>
+      </div>
+    ) : emptyReason === null ? (
       <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
         {t("workspace.loading")}
       </div>
@@ -2247,14 +2284,13 @@ export function FileWorkspace({
                             labels={treeLabels}
                             onError={report}
                             onOpenFile={(path) => {
-                              cancelSessionRestore()
                               closePreviewExtension()
                               // A tree click is also a request to show the preview region. Keep the
                               // column open even if a previous layout/empty state collapsed it.
                               setVisible(true)
                               // The tree has no promise slot of its own: report a failed open here instead of
                               // letting it land in the window's unhandled-rejection handler.
-                              void workspace.treeOpener.open(path).catch(report)
+                              void manageTabs(workspace, () => workspace.treeOpener.open(path), true).catch(report)
                             }}
                             renderActions={(paths) => {
                               const path = paths[0]
@@ -2352,8 +2388,7 @@ export function FileWorkspace({
                               />
                             )}
                             onPinFile={(path) => {
-                              cancelSessionRestore()
-                              void workspace.treeOpener.open(path, true).catch(report)
+                              void manageTabs(workspace, () => workspace.treeOpener.open(path, true), true).catch(report)
                             }}
                             onOpenExternal={openExternal}
                             onReveal={(path) => revealItemsInDir(path)}
@@ -2618,13 +2653,14 @@ export function FileWorkspace({
                     return result
                   },
                   open: async (path, pinned, active) => {
-                    const match = resolveDriveRoot(path, drive.getSnapshot().snapshot?.roots ?? [])
-                    const target = await ensure(match?.base ?? directory)
-                    const previousActive = target.editor.getSnapshot().activeId
-                    const document = await target.editor.open(path)
-                    if (pinned) target.editor.pin(document.id)
-                    if (active) setWorkspace(target)
-                    else if (previousActive !== null) target.editor.activate(previousActive)
+                    if (scope !== currentScope.current || workspace === null || !containsPath(workspace.root, path)) return
+                    await manageTabs(workspace, async () => {
+                      if (scope !== currentScope.current) return
+                      const previousActive = workspace.editor.getSnapshot().activeId
+                      const document = await workspace.editor.open(path)
+                      if (pinned) workspace.editor.pin(document.id)
+                      if (!active && previousActive !== null) workspace.editor.activate(previousActive)
+                    })
                   }
                 })
               }

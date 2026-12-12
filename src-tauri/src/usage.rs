@@ -766,14 +766,19 @@ pub async fn fetch_text(url: String) -> Result<String, String> {
 }
 
 fn fetch_text_blocking(url: String) -> Result<String, String> {
+    const OPENROUTER_CATALOG: &str = "https://openrouter.ai/api/v1/models";
     let url = url.trim().to_string();
     if url.is_empty() {
         return Err("empty url".to_string());
     }
     fn attempt(url: &str, insecure: bool) -> Result<String, String> {
-        let mut builder = reqwest::blocking::Client::builder()
-            .timeout(std::time::Duration::from_secs(20))
-            .redirect(reqwest::redirect::Policy::limited(10));
+        let redirects = if url == OPENROUTER_CATALOG {
+            reqwest::redirect::Policy::none()
+        } else {
+            reqwest::redirect::Policy::limited(10)
+        };
+        let mut builder =
+            reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(20)).redirect(redirects);
         if insecure {
             builder = builder.danger_accept_invalid_certs(true);
         }
@@ -793,6 +798,11 @@ fn fetch_text_blocking(url: String) -> Result<String, String> {
         response.text().map_err(|error| error.to_string())
     }
     let first = attempt(&url, false);
+    // The OpenRouter catalog now determines which models are saved as free. Only trust the
+    // verified official HTTPS response for a decision that can otherwise cause paid requests.
+    if url == OPENROUTER_CATALOG {
+        return first;
+    }
     match first {
         Ok(body) => Ok(body),
         Err(first_msg) => match attempt(&url, true) {

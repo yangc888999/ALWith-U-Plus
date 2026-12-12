@@ -1,251 +1,131 @@
-// Settings → 操作电脑 → 授权中心.
-//
-// macOS exposes real status for six TCC permissions through macos-privacy. The other panes have
-// no supported query API; they are still listed here with a direct System Settings link, labelled
-// as "needs confirmation" instead of pretending to know whether access was granted.
-
 import { isTauri } from "@tauri-apps/api/core"
-import { ExternalLinkIcon, RefreshCwIcon } from "lucide-react"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { ExternalLinkIcon, ShieldAlertIcon, ShieldCheckIcon, ShieldIcon } from "lucide-react"
+import { useCallback, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
-import type { OperationPermissionStatus } from "@/bindings"
-import { commands } from "@/bindings"
+import { type OperationPermissionStatus, commands } from "@/bindings"
 import { Button } from "@/components/ui/button"
 import { isMac } from "@/lib/platform"
+import { cn } from "@/lib/utils"
 
-import { SettingsCard, SettingsNote } from "./shared"
+import { SettingsCard } from "./shared"
 
-type PermissionRow = {
-  id: string
-  group: "core" | "files" | "automation"
-  labelKey: string
-  descKey: string
-  /** Only the six macos-privacy permissions have a native status/request path. */
-  supported?: boolean
-  /** Optional permissions are still listed, but not required for computer control. */
-  optional?: boolean
-  /** System Settings deep link for panes macOS does not expose through a query API. */
-  settingsUrl?: string
-}
+type PermissionRow = { id: string; label: string; settingsUrl?: string }
 
 const ROWS: PermissionRow[] = [
-  {
-    id: "accessibility",
-    group: "core",
-    labelKey: "computer.permissionCenterAccessibility",
-    descKey: "computer.permissionCenterAccessibilityDesc",
-    supported: true
-  },
-  {
-    id: "screenRecording",
-    group: "core",
-    labelKey: "computer.permissionCenterScreenRecording",
-    descKey: "computer.permissionCenterScreenRecordingDesc",
-    supported: true
-  },
-  {
-    id: "inputMonitoring",
-    group: "core",
-    labelKey: "computer.permissionCenterInputMonitoring",
-    descKey: "computer.permissionCenterInputMonitoringDesc",
-    supported: true,
-    optional: true
-  },
-  {
-    id: "filesAndFolders",
-    group: "files",
-    labelKey: "computer.permissionCenterFiles",
-    descKey: "computer.permissionCenterFilesDesc",
-    settingsUrl: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"
-  },
-  {
-    id: "fullDiskAccess",
-    group: "files",
-    labelKey: "computer.permissionCenterFullDisk",
-    descKey: "computer.permissionCenterFullDiskDesc",
-    supported: true,
-    optional: true
-  },
-  {
-    id: "appManagement",
-    group: "files",
-    labelKey: "computer.permissionCenterAppManagement",
-    descKey: "computer.permissionCenterAppManagementDesc",
-    optional: true,
-    settingsUrl: "x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles"
-  },
+  { id: "fullDiskAccess", label: "FullDisk" },
+  { id: "screenRecording", label: "ScreenRecording" },
+  { id: "accessibility", label: "Accessibility" },
+  { id: "microphone", label: "Microphone" },
   {
     id: "automation",
-    group: "automation",
-    labelKey: "computer.permissionCenterAutomation",
-    descKey: "computer.permissionCenterAutomationDesc",
-    optional: true,
+    label: "Automation",
     settingsUrl: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
   },
   {
     id: "notifications",
-    group: "automation",
-    labelKey: "computer.permissionCenterNotifications",
-    descKey: "computer.permissionCenterNotificationsDesc",
-    optional: true,
+    label: "Notifications",
     settingsUrl: "x-apple.systempreferences:com.apple.preference.notifications"
   }
 ]
 
-const STATE_CLASS: Record<string, string> = {
-  authorized: "border-emerald-500/30 text-emerald-600",
-  notDetermined: "border-amber-500/30 text-amber-600",
-  denied: "border-rose-500/30 text-rose-600",
-  restricted: "border-rose-500/30 text-rose-600",
-  notAuthorized: "border-rose-500/30 text-rose-600",
-  settingsOnly: "border-sky-500/30 text-sky-600",
-  unavailable: "border-border text-muted-foreground"
-}
-
 export function OperationPermissionCenter() {
   const { t } = useTranslation()
+  const title = t("computer.permissionCenterTitle")
   const [statuses, setStatuses] = useState<OperationPermissionStatus[]>([])
   const [busy, setBusy] = useState<string | null>(null)
+  const [readError, setReadError] = useState(false)
 
   const load = useCallback((): void => {
     if (!isTauri() || !isMac()) return
-    const statusCommand = commands.permissionsCenterStatus
-    if (typeof statusCommand !== "function") return
-    void Promise.resolve(statusCommand())
-      .then(setStatuses)
-      .catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)))
+    void commands.permissionsCenterStatus().then((next) => {
+      setStatuses(next)
+      setReadError(next.length === 0)
+    }).catch(() => {
+      setStatuses([])
+      setReadError(true)
+    })
   }, [])
 
   useEffect(() => {
     load()
-    const onFocus = (): void => load()
-    window.addEventListener("focus", onFocus)
-    return () => window.removeEventListener("focus", onFocus)
+    window.addEventListener("focus", load)
+    return () => window.removeEventListener("focus", load)
   }, [load])
 
-  const statusMap = useMemo(() => new Map(statuses.map((status) => [status.id, status])), [statuses])
-  // Only the rows this panel still shows count, even if the backend can observe permissions
-  // (camera, microphone) that no longer belong to this page.
-  const visibleStatuses = statuses.filter((status) => ROWS.some((row) => row.id === status.id))
-  const detected = visibleStatuses.length
-  const granted = visibleStatuses.filter((status) => status.granted).length
-  const settingsOnly = ROWS.filter((row) => row.supported !== true).length
-
-  const stateOf = (row: PermissionRow): string => {
-    if (row.supported !== true) return "settingsOnly"
-    return statusMap.get(row.id)?.state ?? "unavailable"
-  }
-  const stateLabel = (state: string): string => t(`computer.permissionCenterState.${state}`)
-
-  const request = (row: PermissionRow): void => {
+  const request = (row: PermissionRow, state: string): void => {
     if (!isTauri() || !isMac()) return
-    if (row.supported !== true) {
-      if (row.settingsUrl !== undefined) {
-        void commands
-          .permissionsCenterOpenUrl({ url: row.settingsUrl })
-          .catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)))
-      }
-      return
-    }
-    const state = stateOf(row)
     setBusy(row.id)
-    const action =
-      state === "authorized" || state === "denied" || state === "restricted" || state === "notAuthorized"
-        ? commands.permissionsCenterOpenSettings({ permission: row.id })
-        : commands.permissionsCenterRequest({ permission: row.id })
-    void action
-      .then(() => window.setTimeout(load, 900))
+    const action = row.settingsUrl !== undefined
+      ? commands.permissionsCenterOpenUrl({ url: row.settingsUrl })
+      : state === "notDetermined" && row.id !== "fullDiskAccess"
+        ? commands.permissionsCenterRequest({ permission: row.id })
+        : commands.permissionsCenterOpenSettings({ permission: row.id })
+    void action.then(load)
       .catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)))
       .finally(() => setBusy(null))
   }
 
   return (
-    <SettingsCard
-      title={t("computer.permissionCenterTitle")}
-      desc={t("computer.permissionCenterDesc")}
-      action={
-        <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" onClick={load}>
-          <RefreshCwIcon className="size-3.5" />
-          {t("computer.permissionCenterRecheck")}
-        </Button>
-      }
-    >
-      <div className="px-4 pt-3 pb-2">
-        <SettingsNote>{t("computer.permissionCenterNotice")}</SettingsNote>
-        <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-muted-foreground">
-          <span className="rounded-full border border-emerald-500/25 bg-emerald-500/8 px-2 py-1 text-emerald-600">
-            {t("computer.permissionCenterSummary", { granted, detected })}
-          </span>
-          <span className="rounded-full border border-sky-500/25 bg-sky-500/8 px-2 py-1 text-sky-600">
-            {t("computer.permissionCenterSettingsOnly", { count: settingsOnly })}
-          </span>
-        </div>
-      </div>
-      {(["core", "files", "automation"] as const).map((group) => (
-        <div key={group} className="border-t border-border/60 px-4 py-3">
-          <h3 className="mb-2 text-xs font-medium text-foreground/80">
-            {t(`computer.permissionCenterGroup.${group}`)}
-          </h3>
-          <div className="divide-y divide-border/50 rounded-lg border border-border/60">
-            {ROWS.filter((row) => row.group === group).map((row) => {
-              const state = stateOf(row)
-              return (
-                <div key={row.id} data-permission={row.id} className="flex flex-wrap items-start gap-2 px-3 py-2.5">
-                  <div className="min-w-0 flex-1">
+    <SettingsCard title={title} icon={<ShieldIcon className="size-4" />}>
+      <div>
+        <ul role="list" aria-label={title} className="divide-y divide-border/70">
+          {ROWS.map((row) => {
+            const observed = statuses.find((status) => status.id === row.id)
+            const state = row.id === "automation" ? "settingsOnly" : (observed?.state ?? "unavailable")
+            const granted = row.id !== "automation" && observed?.granted === true
+            const unknown = state === "settingsOnly" || state === "unavailable"
+            const badge = granted ? "authorized" : unknown ? state : "notAuthorized"
+            const ink = granted
+              ? "text-emerald-700 dark:text-emerald-400"
+              : unknown ? "text-muted-foreground" : "text-amber-800 dark:text-amber-300"
+            const badgeBackground = granted ? "bg-emerald-500/15" : unknown ? "bg-muted" : "bg-amber-500/15"
+            const Icon = granted ? ShieldCheckIcon : unknown ? ShieldIcon : ShieldAlertIcon
+            const label = t(`computer.permissionCenter${row.label}`)
+            return (
+              <li
+                key={row.id}
+                data-permission={row.id}
+                className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2.5 py-2.5 first:pt-0 last:pb-0"
+              >
+                <span className={cn("grid size-6 place-items-center rounded-md", badgeBackground, ink)} aria-hidden="true">
+                  <Icon className="size-4" />
+                </span>
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+                  <div className="min-w-0 flex-1 basis-44">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-medium text-foreground">{t(row.labelKey)}</span>
-                      {row.optional === true && (
-                        <span className="rounded-full bg-foreground/6 px-1.5 py-0.5 text-[9px] text-muted-foreground">
-                          {t("computer.permissionCenterOptional")}
-                        </span>
-                      )}
+                      <span className="text-sm font-medium text-foreground">{label}</span>
+                      <span className={cn("rounded-full px-1.5 py-0.5 text-[10px] leading-none", badgeBackground, ink)}>
+                        {t(`computer.permissionCenterState.${badge}`)}
+                      </span>
                     </div>
-                    <p className="mt-1 text-[10.5px] leading-4 text-muted-foreground">{t(row.descKey)}</p>
+                    <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+                      {t(`computer.permissionCenter${row.label}Desc`)}
+                    </p>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <span
-                      className={`rounded-full border px-2 py-0.5 text-[10px] ${STATE_CLASS[state] ?? STATE_CLASS.unavailable}`}
-                    >
-                      {stateLabel(state)}
-                    </span>
+                  {!granted && (
                     <Button
-                      variant="outline"
+                      variant="ghost"
                       size="sm"
-                      className="h-6 px-2 text-[10px]"
-                      disabled={busy === row.id}
-                      onClick={() => request(row)}
+                      className="ms-auto h-8 shrink-0 gap-1.5 px-2 text-xs"
+                      title={label}
+                      disabled={busy !== null}
+                      onClick={() => request(row, state)}
                     >
-                      {row.supported === true && state === "authorized"
-                        ? t("computer.permissionCenterRecheck")
-                        : t("computer.permissionCenterOpen")}
+                      {t(unknown ? "computer.permissionCenterCheck" : "computer.permissionCenterOpen")}
+                      <ExternalLinkIcon className="size-3" aria-hidden="true" />
                     </Button>
-                    {row.settingsUrl !== undefined && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="h-6 px-1.5 text-[10px] text-muted-foreground"
-                        onClick={() =>
-                          void commands
-                            .permissionsCenterOpenUrl({ url: row.settingsUrl ?? "" })
-                            .catch((error: unknown) =>
-                              toast.error(error instanceof Error ? error.message : String(error))
-                            )
-                        }
-                        aria-label={t("computer.openSettings")}
-                      >
-                        <ExternalLinkIcon className="size-3" />
-                      </Button>
-                    )}
-                  </div>
+                  )}
                 </div>
-              )
-            })}
-          </div>
-        </div>
-      ))}
-      {!isMac() && <SettingsNote>{t("computer.permissionCenterMacOnly")}</SettingsNote>}
+              </li>
+            )
+          })}
+        </ul>
+        {readError && (
+          <Button variant="ghost" size="sm" className="my-2" onClick={load}>{t("computer.permissionCenterRecheck")}</Button>
+        )}
+      </div>
     </SettingsCard>
   )
 }

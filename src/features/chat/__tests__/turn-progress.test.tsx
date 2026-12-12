@@ -1,14 +1,12 @@
 import type { Session } from "@alwith/api"
-import { act, cleanup, fireEvent, render } from "@testing-library/react"
+import { act, cleanup, render } from "@testing-library/react"
 import { afterEach, expect, test, vi } from "vitest"
 
-import { setAutoNudgeEnabled } from "@/lib/auto-nudge"
-import { setQueueSendMode } from "@/lib/chat-display-preferences"
+import { client } from "@/lib/client"
 import { initI18n } from "@/lib/i18n"
 
 import { TurnProgressBar } from "../turn-progress"
 
-const nudgeTurn = vi.hoisted(() => vi.fn())
 const overload = vi.hoisted(() => ({
   notice: null as null | {
     sessionId: string
@@ -16,13 +14,12 @@ const overload = vi.hoisted(() => ({
     modelName: string
     minutes: number | null
     retryAfter: number | null
-    reason: "overloaded" | "no_ack"
+    reason: "overloaded"
     at: number
   }
 }))
 // `model-overload-alert` (pulled in by the strip) imports sonner; keep it inert in tests.
 vi.mock("sonner", () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }))
-vi.mock("../nudge-turn", () => ({ nudgeTurn }))
 // The real matcher is covered in model-overload-alert.test.ts; here we only need to control the
 // module-level notice and prove the row binds it to the model this turn is running on.
 vi.mock("../model-overload-alert", () => ({
@@ -119,15 +116,15 @@ test("a quiet turn keeps cancellation out of the progress row", () => {
   expect(view.container.querySelector("[data-turn-stop]")).toBeNull()
 })
 
-test("a running turn shows one short thinking line and the elapsed clock", () => {
+test("a turn with no model events shows a neutral wait and the elapsed clock", () => {
   const view = render(<TurnProgressBar session={session({ id: "turn-wait" })} />)
-  expect(view.getByText(/正在思考/)).toBeTruthy()
+  expect(view.getByText(/等待.+输出/)).toBeTruthy()
   expect(view.getByText("00:00")).toBeTruthy()
   // No effort badge, no tool counts, no long stage sentence on the row.
   expect(view.queryByText(/medium|本轮已完成|等待模型响应/)).toBeNull()
 })
 
-test("completed tools keep the short thinking state; the count is hover-only", () => {
+test("completed tools return to waiting for output; the count is hover-only", () => {
   const view = render(
     <TurnProgressBar
       session={session({
@@ -136,7 +133,7 @@ test("completed tools keep the short thinking state; the count is hover-only", (
       })}
     />
   )
-  expect(view.getByText(/正在思考/)).toBeTruthy()
+  expect(view.getByText(/等待.+输出/)).toBeTruthy()
   expect(view.getByTitle("等待模型续写（本轮已完成 3 个工具）")).toBeTruthy()
   expect(view.queryByText(/本轮已完成 3 个工具/)).toBeNull()
 })
@@ -155,21 +152,6 @@ test("a waiting-for-confirmation turn has its own short state", () => {
   expect(view.getByText(/等待确认/)).toBeTruthy()
 })
 
-test("silence past a minute and a half is stated, not accused", () => {
-  // The strip measures silence from the last applied update; an old clock means it has been quiet.
-  const view = render(<TurnProgressBar session={session({ id: "turn-quiet", clock: Date.now() - 130_000 })} />)
-  act(() => {})
-  expect(view.getByText(/正在思考/)).toBeTruthy()
-  // Describes the step's duration. "No new output for 2 minutes" read as a fault report on a
-  // reasoning model that was simply thinking, which is why the wording is neutral now.
-  expect(view.getByText(/本步已/)).toBeTruthy()
-  expect(view.queryByText(/没有新内容/)).toBeNull()
-  // A minute and a half proves nothing about the upstream, so there is no fault wording at all —
-  // only the nudge, which is safe to press because it changes nothing but the conversation.
-  expect(view.queryByText(/重连中/)).toBeNull()
-  expect(view.queryByRole("button", { name: /换模型|切换/ })).toBeNull()
-  expect(view.container.querySelector("[data-turn-quiet]")).not.toBeNull()
-})
 
 test("a long tool run is this machine working, never a stalled model", () => {
   // The tool call ended the upstream response, so there is no request in flight while the command
@@ -205,27 +187,6 @@ test("a turn parked on a prompt never offers a model switch", () => {
   expect(view.queryByRole("button", { name: "催一下" })).toBeNull()
 })
 
-test("a long silence offers a nudge, never a model switch", async () => {
-  const view = render(<TurnProgressBar session={session({ id: "turn-quiet-long", clock: Date.now() - 190_000 })} />)
-  act(() => {})
-  // The renderer cannot see the upstream, so it never calls a stopwatch "reconnecting": a four
-  // minute reasoning step was being painted amber as if the gateway had dropped the connection.
-  expect(view.queryByText(/重连中/)).toBeNull()
-  expect(view.getByText(/本步已/)).toBeTruthy()
-  // Switching models has one entrance — the picker under the composer. The row may only push the
-  // turn along, which is the same thing as typing into the composer mid-turn.
-  expect(view.queryByRole("button", { name: /换模型|切换/ })).toBeNull()
-  const button = view.getByRole("button", { name: "催一下" })
-  fireEvent.click(button)
-  expect(nudgeTurn).toHaveBeenCalledTimes(1)
-  // The badge keeps its native hover text; the "?" opens the same explanation through the app's
-  // portal tooltip, so it appears immediately instead of waiting for the browser's title delay.
-  expect(view.getByText(/本步已/).getAttribute("title")).toMatch(/推理模型/)
-  const help = view.getByRole("button", { name: "为什么等这么久" })
-  expect(help).not.toHaveAttribute("title")
-  await act(() => Promise.try(() => help.focus()))
-  expect(await view.findByRole("tooltip")).toHaveTextContent(/推理模型/)
-})
 
 test("a turn state that cannot fit marquees instead of truncating", async () => {
   const offsetWidth = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(240)
@@ -241,21 +202,6 @@ test("a turn state that cannot fit marquees instead of truncating", async () => 
   }
 })
 
-test("a queued-send surface is not offered a nudge it could not deliver", () => {
-  // In queued mode the composer holds mid-turn messages until the turn settles, so this button
-  // would not push the model along — it would queue "继续" and open a new turn afterwards.
-  setQueueSendMode("queued")
-  try {
-    const view = render(<TurnProgressBar session={session({ id: "turn-queued", clock: Date.now() - 190_000 })} />)
-    act(() => {})
-    expect(view.getByText(/本步已/)).toBeTruthy()
-    expect(view.queryByRole("button", { name: "催一下" })).toBeNull()
-  } finally {
-    // The strip subscribes to the preference, so resetting it re-renders a still-mounted row.
-    cleanup()
-    act(() => setQueueSendMode("immediate"))
-  }
-})
 
 function noticeFor(model: string, sessionId: string, at: number) {
   return {
@@ -293,7 +239,7 @@ test("a capacity notice for another model never paints this turn amber", () => {
       />
     )
     expect(view.container.textContent).not.toContain("过载")
-    expect(view.getByText(/正在思考/)).toBeTruthy()
+    expect(view.getByText(/等待.+输出/)).toBeTruthy()
   } finally {
     overload.notice = null
   }
@@ -374,120 +320,38 @@ test("a turn ending mid-flight keeps the hook order stable", () => {
   expect(view.container.querySelector("[data-turn-progress]")).not.toBeNull()
 })
 
-test("forty-five seconds of silence are stated inside the same line, not on a second card", () => {
-  const view = render(<TurnProgressBar session={session({ id: "turn-quiet-text", clock: Date.now() - 62_000 })} />)
-  // 「已 62s 无输出」 rides on the state line itself; the row stays one line tall.
-  const suffix = view.container.querySelector("[data-turn-quiet-for]")
-  expect(suffix).not.toBeNull()
-  expect(suffix?.textContent).toMatch(/62/)
-  expect(suffix?.textContent).toMatch(/无输出/)
-  expect(view.container.querySelectorAll("[data-turn-progress]")).toHaveLength(1)
-  // Below the threshold the row says nothing at all about silence.
-  cleanup()
-  const fresh = render(
-    <TurnProgressBar session={session({ id: "turn-quiet-text-fresh", clock: Date.now() - 20_000 })} />
-  )
-  expect(fresh.container.querySelector("[data-turn-quiet-for]")).toBeNull()
-})
-
-test("a silent turn is nudged automatically after ninety seconds, at most twice", () => {
-  nudgeTurn.mockClear()
+test("elapsed time alone never shows a warning or sends a nudge", () => {
   vi.useFakeTimers()
   try {
     const started = Date.now() - 200_000
-    const view = render(<TurnProgressBar session={session({ id: "turn-auto-nudge", clock: started })} />)
-    // Mounting on an already-quiet turn does not nudge: the row has just started watching, and a
-    // reload must not leave a stray 「继续」 in the transcript for silence nobody saw.
-    expect(nudgeTurn).not.toHaveBeenCalled()
-
-    act(() => {
-      vi.advanceTimersByTime(89_000)
-    })
-    expect(nudgeTurn).not.toHaveBeenCalled()
-
-    act(() => {
-      vi.advanceTimersByTime(2_000)
-    })
-    expect(nudgeTurn).toHaveBeenCalledTimes(1)
-    // The row says what it did, replacing the plain silence wording.
-    expect(view.container.querySelector("[data-turn-auto-nudged]")?.textContent).toMatch(/1/)
-
-    act(() => {
-      vi.advanceTimersByTime(91_000)
-    })
-    expect(nudgeTurn).toHaveBeenCalledTimes(2)
-
-    act(() => {
-      vi.advanceTimersByTime(300_000)
-    })
-    expect(nudgeTurn).toHaveBeenCalledTimes(2)
+    const view = render(<TurnProgressBar session={session({ id: "turn-unreported-wait", clock: started, items: [user(started)] })} />)
+    act(() => vi.advanceTimersByTime(360_000))
+    expect(view.getByText(/等待.+输出/)).toBeTruthy()
+    expect(view.container.querySelector("[data-turn-clock]")).toBeTruthy()
+    expect(view.container.querySelector("[data-turn-nudge]")).toBeNull()
+    expect(view.queryByText(/无输出|本步已|上游/)).toBeNull()
   } finally {
     cleanup()
     vi.useRealTimers()
   }
 })
 
-test("a turn running a tool is never nudged on a stopwatch", () => {
-  nudgeTurn.mockClear()
-  vi.useFakeTimers()
+test("a scoped retry is inline and never replaces active tools or user confirmation", () => {
+  const running = session({ id: "retry-observed", items: [user()] })
+  const previous = client.state.modelReconnects
+  client.store.setState({ modelReconnects: { [running.id]: "observed-turn" } })
   try {
-    const started = Date.now() - 200_000
-    render(
-      <TurnProgressBar
-        session={session({
-          id: "turn-auto-nudge-tool",
-          clock: started,
-          items: [user(started), tool("t1", "in_progress", started)]
-        })}
-      />
-    )
-    act(() => {
-      vi.advanceTimersByTime(200_000)
-    })
-    // The upstream has no request in flight while a local command runs.
-    expect(nudgeTurn).not.toHaveBeenCalled()
+    const view = render(<TurnProgressBar session={running} />)
+    expect(view.getByText(/重连中/)).toBeTruthy()
+    expect(view.queryByRole("button", { name: "催一下" })).toBeNull()
+    view.rerender(<TurnProgressBar session={{ ...running, state: "requires_action" }} />)
+    expect(view.getByText(/等待确认/)).toBeTruthy()
+    view.rerender(<TurnProgressBar session={{ ...running, items: [user(), tool("t", "in_progress")] }} />)
+    expect(view.getByText(/调用工具中/)).toBeTruthy()
+    view.rerender(<TurnProgressBar session={{ ...running, id: "other-session" }} />)
+    expect(view.queryByText(/重连中/)).toBeNull()
   } finally {
     cleanup()
-    vi.useRealTimers()
-  }
-})
-
-test("queued-send mode is never nudged automatically", () => {
-  // In queued mode the nudge would arrive after the turn settles and open a second turn, which is
-  // the opposite of pushing this one along.
-  nudgeTurn.mockClear()
-  setQueueSendMode("queued")
-  vi.useFakeTimers()
-  try {
-    const started = Date.now() - 200_000
-    render(<TurnProgressBar session={session({ id: "turn-auto-nudge-queued", clock: started })} />)
-    act(() => {
-      vi.advanceTimersByTime(200_000)
-    })
-    expect(nudgeTurn).not.toHaveBeenCalled()
-  } finally {
-    cleanup()
-    vi.useRealTimers()
-    act(() => setQueueSendMode("immediate"))
-  }
-})
-
-test("turning the switch off leaves the manual nudge as the only way to push a turn", () => {
-  nudgeTurn.mockClear()
-  setAutoNudgeEnabled(false)
-  vi.useFakeTimers()
-  try {
-    const started = Date.now() - 200_000
-    const view = render(<TurnProgressBar session={session({ id: "turn-auto-nudge-off", clock: started })} />)
-    act(() => {
-      vi.advanceTimersByTime(200_000)
-    })
-    expect(nudgeTurn).not.toHaveBeenCalled()
-    fireEvent.click(view.getByRole("button", { name: "催一下" }))
-    expect(nudgeTurn).toHaveBeenCalledTimes(1)
-  } finally {
-    cleanup()
-    vi.useRealTimers()
-    act(() => setAutoNudgeEnabled(true))
+    client.store.setState({ modelReconnects: previous })
   }
 })

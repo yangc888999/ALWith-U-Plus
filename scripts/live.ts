@@ -56,13 +56,14 @@ async function until(predicate: () => boolean | Promise<boolean>, timeoutMs: num
   }
 }
 
-async function verifyHistory(client: CodexClient, directory: string, replies: Map<string, string>): Promise<void> {
+async function verifyHistory(client: CodexClient, replies: Map<string, { directory: string; text: string }>): Promise<void> {
   await client.listSessions({ reset: true })
-  const projectThreads = await client.listProjectSessions(directory)
-  if (projectThreads.some((sessionRow) => sessionRow.cwd !== directory))
-    throw new Error("Project list includes another directory")
-  for (const [id, original] of replies) {
+  for (const [id, { directory, text: original }] of replies) {
+    const projectThreads = await client.listProjectSessions(directory)
+    if (projectThreads.some((sessionRow) => sessionRow.cwd !== directory))
+      throw new Error("Project list includes another directory")
     const exported = await client.exportHistory(id, () => {})
+    if (exported.trim() === "") throw new Error(`Read-only export of ${id} returned no messages`)
     const messages = exported
       .trim()
       .split("\n")
@@ -220,6 +221,38 @@ async function check(transport: "stdio" | "ws", probe?: ReturnType<typeof startM
   try {
     await client.connect()
     console.log(`agent: ${client.state.agent?.info.name} ${client.state.agent?.info.version}`)
+    if (probe && process.env.ALWITH_LIVE_FOCUS === "model-connection-local") {
+      const id = await client.newSession(directory)
+      try {
+        const model = selectedModelId(client.session(id).configOptions)
+        if (model === null) throw new Error("Missing native probe model")
+        const slow = `ROUTE_${crypto.randomUUID().slice(0, 8)}`
+        const broken = `ROUTE_${crypto.randomUUID().slice(0, 8)}`
+        const send = (marker: string) => client.prompt(id, [{ type: "text", text: `Reply with exactly ${marker} and nothing else.` }])
+        const resume = probe.hold(slow)
+        try {
+          const receipt = await send(slow)
+          await until(() => probe.received(slow), 20_000, "delayed request")
+          if (client.state.modelReconnects[id] !== undefined) throw new Error("A delayed reply is not reconnecting")
+          resume()
+          await until(() => Object.hasOwn(client.session(id).turnEndedAt, receipt) && assistantText(client.session(id)).includes(slow),
+            30_000, "delayed response completes normally")
+        } finally {
+          resume()
+        }
+        probe.truncate(broken, model)
+        const receipt = await send(broken)
+        await until(() => Object.hasOwn(client.session(id).turnEndedAt, receipt), 30_000, "truncated response terminates")
+        const session = client.session(id)
+        if (session.state !== "idle" || client.state.modelReconnects[id] !== undefined
+          || !/stream (?:disconnected|closed before response\.completed)/i.test(assistantText(session)))
+          throw new Error("A premature EOF must surface a terminal disconnect and leave no retry state")
+        console.log("model connection: waiting completed normally; premature EOF reported a terminal disconnect")
+      } finally {
+        await client.delete(id)
+      }
+      return
+    }
     if (probe && process.env.ALWITH_LIVE_FOCUS === "memory-local") {
       const ids: string[] = []
       const markers = new Map<string, string>()
@@ -358,7 +391,7 @@ async function check(transport: "stdio" | "ws", probe?: ReturnType<typeof startM
           await until(() => Object.hasOwn(client.session(id).turnEndedAt, receipt) && assistantText(client.session(id)).includes(marker), 30_000, marker)
         }
         await turn("ROUTE_abc123")
-        setActivePreview({ root: directory, path: join(directory, "README.md"), title: "README.md" })
+        setActivePreview({ root: directory, path: join(directory, "README.md"), title: "README.md", sessionId: id })
         const compact = await client.prompt(id, [{ type: "text", text: "/compact" }])
         await until(() => {
           const session = client.session(id)
@@ -377,8 +410,15 @@ async function check(transport: "stdio" | "ws", probe?: ReturnType<typeof startM
       await verifyModelSwitch(client, directory, port, probe)
       return
     }
+    if (process.env.ALWITH_LIVE_FOCUS === "async-question") {
+      await verifyAsyncUserInput(client, directory)
+      return
+    }
 
     const draft = await client.prepareDraft("main", directory)
+    const nativeModels = nativeGroupModels(client.session(draft).configOptions)?.models ?? []
+    const nativeModel = nativeModels.find((entry) => entry.id === "gpt-6.3-astra") ?? nativeModels[0]
+    if (!nativeModel) throw new Error("No native ChatGPT model was advertised for the live check")
     if (!client.session(draft).configOptions.some((option) => option.category === "model"))
       throw new Error("Precreated draft has no model selector")
     if (!client.session(draft).commands.some((command) => command.name === "status"))
@@ -391,9 +431,18 @@ async function check(transport: "stdio" | "ws", probe?: ReturnType<typeof startM
       throw new Error("Discarded draft is still in the project index")
     console.log("draft: real model options before sending; empty session cleaned up")
 
-    const [a, b] = await Promise.all([client.prepareDraft("main", directory), client.prepareDraft("chat", directory)])
+    // The user's default may be a gateway model; test Fast on a native model without editing it.
+    const otherDirectory = join(directory, "project-b")
+    await mkdir(otherDirectory)
+    const [a, b] = await Promise.all([
+      client.prepareDraft("main", directory, nativeModel.id),
+      client.prepareDraft("chat", otherDirectory, nativeModel.id)
+    ])
     const fast = client.session(a).configOptions.find((option) => option.configId === "fast-mode")
-    if (!fast || !isBooleanOption(fast)) throw new Error("Native model did not expose fast mode")
+    if (!fast || !isBooleanOption(fast)) {
+      const config = client.session(a).configOptions
+      throw new Error(`Native model ${selectedModelId(config)} did not expose boolean Fast mode (${config.map((option) => `${option.configId}:${option.type}`).join(", ")})`)
+    }
     if (fast.currentValue) throw new Error("New native session enabled fast mode by default")
     await client.setConfig(a, "fast-mode", true)
     const enabledFast = client.session(a).configOptions.find((option) => option.configId === "fast-mode")
@@ -439,10 +488,10 @@ async function check(transport: "stdio" | "ws", probe?: ReturnType<typeof startM
     await second.connect()
     if (second.state.agent?.info.name !== "@nyssance/codex-acp-v2") throw new Error("initialize state was not replayed")
     const replies = new Map([
-      [a, replyA],
-      [b, replyB]
+      [a, { directory, text: replyA }],
+      [b, { directory: otherDirectory, text: replyB }]
     ])
-    await verifyHistory(second, directory, replies)
+    await verifyHistory(second, replies)
     console.log("attach: replay matches live transcripts")
 
     second.disconnect()
@@ -454,7 +503,18 @@ async function check(transport: "stdio" | "ws", probe?: ReturnType<typeof startM
       launch: { engine: "codex", env: { ...computerRuntimeEnv, INITIAL_AGENT_MODE: "read-only" } }
     })
     await second.connect()
-    await verifyHistory(second, directory, replies)
+    const cold = performance.now()
+    await verifyHistory(second, replies)
+    const coldMs = Math.round(performance.now() - cold)
+    const warm = performance.now()
+    for (const id of [a, b, a, b, a]) {
+      const target = replies.get(id)!
+      await second.open(id, target.directory)
+      const session = second.session(id)
+      if (session.cwd !== target.directory || assistantText(session).trim() !== target.text.trim())
+        throw new Error("Warm project switch showed the wrong history or working directory")
+    }
+    console.log(`project switch: cold index/export/replay ${coldMs} ms; 5 warm opens ${(performance.now() - warm).toFixed(2)} ms (engine only)`)
     const restoredFast = second.session(a).configOptions.find((option) => option.configId === "fast-mode")
     if (!restoredFast || !isBooleanOption(restoredFast))
       throw new Error("Resumed native model did not expose fast mode")
@@ -591,7 +651,7 @@ async function check(transport: "stdio" | "ws", probe?: ReturnType<typeof startM
     const closeTarget = a
     const survivor = b
     await second.open(closeTarget, directory)
-    await second.open(survivor, directory)
+    await second.open(survivor, otherDirectory)
     const retainedText = assistantText(second.session(closeTarget))
     await second.stopSession(closeTarget)
     if (second.session(closeTarget).attached || assistantText(second.session(closeTarget)) !== retainedText)
@@ -647,9 +707,22 @@ async function check(transport: "stdio" | "ws", probe?: ReturnType<typeof startM
   }
 }
 
+async function prepareQuestionTest(client: CodexClient, id: string): Promise<void> {
+  const options = client.session(id).configOptions
+  const models = nativeGroupModels(options)?.models ?? []
+  // Exercise the requested tool rather than a current default model that may prefer the newer
+  // asynchronous tool even when explicitly asked for a blocking question.
+  const model = models.find((entry) => entry.id === "gpt-6.2-sol") ??
+    models.find((entry) => entry.id === selectedModelId(options))
+  if (model === undefined) return
+  if (model.id !== selectedModelId(options)) await client.setConfig(id, "model", model.id)
+  if (model.efforts.includes("low")) await client.setConfig(id, "effort", "low")
+}
+
 async function verifyUserInput(client: CodexClient, directory: string): Promise<void> {
   const id = await client.newSession(directory)
   try {
+    await prepareQuestionTest(client, id)
     await client.setConfig(id, "collaboration_mode", "default")
     await client.prompt(id, [
       {
@@ -665,12 +738,20 @@ async function verifyUserInput(client: CodexClient, directory: string): Promise<
     const action = client.state.actions.find((action) => action.sessionId === id)
     if (action?.kind !== "elicitation" || !isFormElicitation(action.params))
       throw new Error(`Expected a structured question in Default mode, received: ${assistantText(client.session(id))}`)
-    const choice = action.params.requestedSchema.properties?.choice
-    if (!choice || !isStringProperty(choice) || !choice.oneOf?.some((option) => option.const === "Beta"))
+    // The model can choose its own field ID even when the prompt suggests one. Answer the
+    // advertised field and value just like the chooser does, rather than assuming that ID.
+    const choices = Object.entries(action.params.requestedSchema.properties ?? {}).flatMap(([id, field]) => {
+      if (!isStringProperty(field)) return []
+      return (field.oneOf ?? [])
+        .filter((option) => /^Beta\b/i.test(option.const))
+        .map((option) => ({ id, value: option.const }))
+    })
+    const choice = choices.length === 1 ? choices[0] : undefined
+    if (choice === undefined)
       throw new Error("The structured question is missing its selectable Beta answer")
     // Default-mode questions may be non-blocking; the pending request owns the form,
     // independently of whether Runtime keeps the turn running while awaiting input.
-    client.respond(action.id, { action: "accept", content: { choice: "Beta" } })
+    client.respond(action.id, { action: "accept", content: { [choice.id]: choice.value } })
     await until(
       () => client.session(id).state === "idle" && assistantText(client.session(id)).includes("CHOICE_BETA"),
       120_000,
@@ -685,6 +766,7 @@ async function verifyUserInput(client: CodexClient, directory: string): Promise<
 async function verifyAsyncUserInput(client: CodexClient, directory: string): Promise<void> {
   const id = await client.newSession(directory)
   try {
+    await prepareQuestionTest(client, id)
     await client.prompt(id, [
       {
         type: "text",
@@ -703,8 +785,9 @@ async function verifyAsyncUserInput(client: CodexClient, directory: string): Pro
     if (item.replayed || codexTurnId(item._meta) === null)
       throw new Error("Live asynchronous question is missing its active turn identity")
     const question = asyncQuestions(item._meta)[0]
-    if (client.session(id).state === "idle" || client.state.actions.some((action) => action.sessionId === id))
-      throw new Error("Asynchronous question blocked or ended the turn")
+    const pendingActions = client.state.actions.filter((action) => action.sessionId === id).map((action) => action.kind)
+    if (client.session(id).state === "idle" || pendingActions.length > 0)
+      throw new Error(`Asynchronous question blocked or ended the turn (state=${client.session(id).state}, actions=${pendingActions.join(",") || "none"})`)
     const reply = { questionItemId: asyncQuestionId(item.id, 0), question: question.title, answer: "Beta" }
     await client.prompt(id, [
       { type: "text", text: questionReplyEnvelope(reply), _meta: { codex: { questionReply: reply } } }
@@ -745,7 +828,7 @@ async function verifyAsyncUserInput(client: CodexClient, directory: string): Pro
   }
 }
 
-const probe = ["models-local", "compact-local", "automation-local", "memory-local", "recall-local", "model-switch-local", "retract-local"].includes(process.env.ALWITH_LIVE_FOCUS ?? "") ? startModelProbe() : undefined
+const probe = ["models-local", "compact-local", "automation-local", "memory-local", "recall-local", "model-switch-local", "model-connection-local", "retract-local"].includes(process.env.ALWITH_LIVE_FOCUS ?? "") ? startModelProbe() : undefined
 try {
   for (const transport of ["stdio", "ws"] as const) await check(transport, probe)
 } finally {

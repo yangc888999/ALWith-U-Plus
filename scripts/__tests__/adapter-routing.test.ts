@@ -10,7 +10,7 @@ import { expect, test } from "bun:test";
 import { patchRuntimeRouting } from "../lib/adapter-patch-runtime";
 import { patchVendorAdapter } from "../lib/adapter-patch-vendor";
 
-const src = patchVendorAdapter(patchRuntimeRouting(readFileSync(new URL("../../vendor/codex-acp-v2-0.7.103.mjs", import.meta.url), "utf8")));
+const src = patchVendorAdapter(patchRuntimeRouting(readFileSync(new URL("../../vendor/codex-acp-v2-0.7.105.mjs", import.meta.url), "utf8")));
 
 // 从真实 bundle 中抽取 ProviderRouting 类与 gatewayModelId，用桩替换外部依赖后实例化
 const classStart = src.indexOf("class ProviderRouting {");
@@ -108,5 +108,6 @@ test("停止对话会 resolve 本地 turn 并显式回到 idle", () => {
   expect(cancelEnd).toBeGreaterThan(cancelStart);
   const cancelSrc = src.slice(cancelStart, cancelEnd);
   expect(cancelSrc).toContain('interruptSessionTurn(sessionState, "Cancel", false)');
-  expect(cancelSrc).toContain("activePrompt.cancelRequested = true");
+  expect(cancelSrc).toContain("?.requestClientCancel()");
+  expect(src).toContain("requestClientCancel: () => {\n        activePrompt.cancelRequested = true;\n        resolveClientCancelSignal(null);");
 });

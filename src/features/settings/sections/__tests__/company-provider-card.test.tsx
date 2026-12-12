@@ -88,6 +88,19 @@ test("the company model table uses the shared layout with a filter and locked ac
   expect(view.getByText("provider.noMatches")).toBeTruthy()
 })
 
+test("a disabled company model is hidden until its group is expanded", async () => {
+  const view = render(<CompanyProviderCard provider={{
+    ...provider,
+    models: [...provider.models, { label: "Inactive company model", api_id: "model-off", enabled: false }]
+  }} />)
+  const disclosure = await view.findByRole("button", { name: /provider\.disabledModels/ })
+  expect(disclosure).toHaveAttribute("aria-expanded", "false")
+  expect(view.queryByText("Inactive company model")).toBeNull()
+  fireEvent.click(disclosure)
+  expect(view.getByText("Inactive company model")).toBeVisible()
+  expect(view.getAllByRole("switch", { name: "provider.modelEnabled" }).at(-1)).not.toBeChecked()
+})
+
 test("a fresh gateway login reads as signed in even while the account service still says expired", async () => {
   // The regression this pins: the record lags every gateway login, so consulting it as a second
   // opinion vetoed a session the native layer had renewed seconds earlier — 未登录 with working

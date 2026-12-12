@@ -30,6 +30,7 @@ import {
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
+import { commands } from "@/bindings"
 import {
   Select,
   SelectContent,
@@ -68,11 +69,8 @@ import {
   getCachedFreeModels,
   getNewFreeModelIds,
   getPendingNewFreeModelIds,
-  getRetiredFreeModels,
-  isFreeModelId,
   subscribeFreeModels
 } from "@/features/providers/free-model-watch"
-import { pinCheckedFreeModels } from "@/features/settings/free-model-order"
 import {
   getUnavailableModels,
   markUnavailableModels,
@@ -84,6 +82,12 @@ import { describeError } from "@/lib/error-text"
 import { modelFastModeSnapshot, setModelFastMode, subscribeModelFastMode } from "@/lib/model-fast-mode"
 import { parseModelIdentity } from "@/lib/model-identity"
 import { openExternal } from "@/lib/open"
+import {
+  fetchOpenRouterCatalog,
+  getOpenRouterCatalogFacts,
+  isOpenRouterFree,
+  subscribeOpenRouterCatalog
+} from "@/lib/openrouter-catalog"
 import { orchestratedSessionsUsing, providerCloseBlocker } from "@/lib/provider-usage"
 import type {
   CustomModel,
@@ -117,14 +121,16 @@ import {
   testProvider
 } from "@/lib/providers"
 import { useSettingsNativeModels } from "@/lib/settings-bridge"
+import { settingsStore, updateSettings } from "@/lib/settings-store"
 import { useProviders } from "@/lib/use-providers"
 import { cn } from "@/lib/utils"
 
 import { COMPANY_PROVIDER_TAB, CompanyProviderCard } from "./company-provider-card"
 import { ComponentStatusPill } from "./component-card-parts"
 import { MembershipSection } from "./membership-section"
+import { ModelAvailabilityGroups } from "./model-availability-groups"
 import { ModelSection } from "./model-section"
-import { MODEL_TABLE_GRID, MODEL_TABLE_MIN_WIDTH } from "./model-table-layout"
+import { MODEL_TABLE_CONTAINER, MODEL_TABLE_GRID } from "./model-table-layout"
 import { ProviderReliabilitySettings } from "./provider-reliability"
 import { ProviderUsageBlock } from "./provider-usage"
 import { SettingsCard } from "./shared"
@@ -226,6 +232,7 @@ const OPENAI_MODELS_URL = "https://api.openai.com/v1"
 /** Where the native provider's model-list endpoint and optional remembered token live. */
 const OPENAI_MODELS_BASE_URL_KEY = "alwith:openai:models-base-url"
 const OPENAI_MODELS_TOKEN_KEY = "alwith:openai:models-token"
+const OPENROUTER_DISABLED_ORDER_KEY = "alwith:openrouter:disabled-model-order"
 
 function readStored(key: string): string | null {
   try {
@@ -254,7 +261,9 @@ function writeStored(key: string, value: string | null): void {
   native: ReturnType<typeof useSettingsNativeModels>
 ): CustomModel[] {
   const overrides = providerBuiltInModels(snapshot, provider.id)
-  if (overrides.length > 0) return overrides
+  if (overrides.length > 0 || (provider.id === "openrouter" && snapshot.builtInModels?.openrouter !== undefined)) {
+    return overrides
+  }
   if (provider.native === true)
     return (native?.models ?? []).map((model) => ({
       label: model.label,
@@ -291,18 +300,9 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
   const { t } = useTranslation()
   const snapshot = useProviders()
   const cachedFreeModels = useSyncExternalStore(subscribeFreeModels, getCachedFreeModels, getCachedFreeModels)
-  const retiredFreeModels = useSyncExternalStore(subscribeFreeModels, getRetiredFreeModels, getRetiredFreeModels)
   // 免费模型的能力画像：只在目录真的换了对象时重算，否则每次渲染都会给出新 Map，把整张表
   // 重新挂一遍。推荐位也在这一步定下来（见 `free-model-capability.ts`）。
   const freeProfiles = useMemo(() => freeModelProfiles(cachedFreeModels), [cachedFreeModels])
-  const freeModelDates = useMemo(() => {
-    const dates = new Map<string, string>()
-    for (const model of [...cachedFreeModels, ...retiredFreeModels]) {
-      const day = freeModelReleaseDay(model.created)
-      if (day !== null) dates.set(model.id, day)
-    }
-    return dates
-  }, [cachedFreeModels, retiredFreeModels])
   const newFreeModelIds = useSyncExternalStore(subscribeFreeModels, getNewFreeModelIds, getNewFreeModelIds)
   const pendingFreeModelIds = useSyncExternalStore(
     subscribeFreeModels,
@@ -336,30 +336,14 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
     if (initialProviderId !== undefined && initialProviderId !== "") setActiveId(initialProviderId)
   }, [initialProviderId, setActiveId])
 
-  // Opening a configured OpenRouter card is enough to learn which saved models the live catalog
-  // dropped; the user no longer has to press 更新模型列表 to see the 已下架 badge.
+  // A probe can hide withdrawn rows, but only an explicit update can replace the saved list.
   useEffect(() => {
     if (activeId !== "openrouter" || availabilityChecked.has("openrouter")) return
     const saved = keys.openrouter
-    const provider = PROVIDERS.find((entry) => entry.id === "openrouter")
-    if (snapshot === null || saved === undefined || saved.disabled === true || provider === undefined) return
+    if (saved === undefined || saved.disabled === true) return
     availabilityChecked.add("openrouter")
-    const models = providerRowModels(snapshot, provider, nativeModels)
-    void discoverProviderModels({
-      baseUrl: saved.base_url ?? provider.baseUrl ?? "",
-      providerId: "openrouter"
-    })
-      .then((found) => {
-        const live = new Set(found.map((model) => model.api_id))
-        markUnavailableModels(
-          "openrouter",
-          models.map((model) => model.api_id).filter((id) => !live.has(id))
-        )
-      })
-      .catch(() => {
-        availabilityChecked.delete("openrouter")
-      })
-  }, [activeId, keys.openrouter, nativeModels, snapshot])
+    void fetchOpenRouterCatalog().catch(() => availabilityChecked.delete("openrouter"))
+  }, [activeId, keys.openrouter])
 
   const [customDraftVersion, setCustomDraftVersion] = useState(0)
   const [testResults, setTestResults] = useState<Record<string, ProviderTestResult>>({})
@@ -456,7 +440,9 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
       } catch (error) {
         // A stale local revision can surface a false "changed in another window" conflict in a
         // single window. Refresh from the store and retry once before alarming the user.
-        if (attempt === 0 && isRevisionConflict(error)) {
+        // OpenRouter writes replace the shortlist. Replaying an old list could undo a deletion
+        // saved by another window while a catalog request was in flight.
+        if (provider.id !== "openrouter" && provider.id !== "openai" && attempt === 0 && isRevisionConflict(error)) {
           const fresh = await loadProviders().catch(() => null)
           if (fresh && fresh.revision !== revision) {
             return saveBuiltIn(fresh.revision, provider, nextModels, reason, attempt + 1)
@@ -484,7 +470,9 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
             : reason === "add"
               ? "modelsAdded"
               : "modelsSaved"
-      toast.success(t(result.status === "pending" ? "provider.pending" : `provider.${key}`, { name: provider.name }))
+      if (reason !== "sync" || result.status === "pending") {
+        toast.success(t(result.status === "pending" ? "provider.pending" : `provider.${key}`, { name: provider.name }))
+      }
       return models
     } finally {
       setBusy(null)
@@ -728,28 +716,11 @@ export function ProviderSection({ initialProviderId }: { initialProviderId?: str
                       saved={keys[provider.id] ?? null}
                       revision={snapshot.revision}
                       busy={busy !== null}
-                      models={
-                        provider.id === "openrouter"
-                          ? mergeDiscoveredModels(
-                              providerRowModels(snapshot, provider, nativeModels),
-                              [...cachedFreeModels, ...retiredFreeModels].map((model) => ({
-                                label: typeof model.name === "string" && model.name !== "" ? model.name : model.id,
-                                api_id: model.id,
-                                ...(typeof model.context_length === "number" && model.context_length > 0
-                                  ? { contextWindow: model.context_length }
-                                  : {}),
-                                enabled: false
-                              }))
-                            ).models
-                          : providerRowModels(snapshot, provider, nativeModels)
-                      }
-                      retired={provider.id === "openrouter" ? retiredFreeModels.map((model) => model.id) : []}
+                      models={providerRowModels(snapshot, provider, nativeModels)}
                       onSave={(revision, key) => save(revision, provider, key)}
                       onSaveModels={(revision, nextModels, reason) =>
                         saveBuiltIn(revision, provider, nextModels, reason)
                       }
-                      freeModelIds={provider.id === "openrouter" ? cachedFreeModels.map((model) => model.id) : []}
-                      freeModelDates={provider.id === "openrouter" ? freeModelDates : undefined}
                       freeProfiles={provider.id === "openrouter" ? freeProfiles : undefined}
                       newModelIds={provider.id === "openrouter" ? newFreeModelIds : []}
                       pendingNewModelIds={provider.id === "openrouter" ? pendingFreeModelIds : []}
@@ -1107,10 +1078,12 @@ function ProviderActions({
 }
 
 /** OpenRouter's `created` is an epoch in seconds; the table shows a compact release day. */
-function freeModelReleaseDay(created: unknown): string | null {
+function modelReleaseDate(created: unknown): { iso: string; day: string } | null {
   if (typeof created !== "number" || !Number.isFinite(created) || created <= 0) return null
   const date = new Date(created * 1000)
-  return `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`
+  if (!Number.isFinite(date.getTime())) return null
+  const iso = date.toISOString()
+  return { iso, day: iso.slice(5, 10) }
 }
 
 /** Groups discovered models by vendor family, so a long fetch reads like a model catalog. */
@@ -1147,13 +1120,17 @@ function modelFamilies(models: CustomModel[]): [string, CustomModel[]][] {
 
 /** One editable row in the built-in provider's model table. */
 /** Why the model list is being saved; drives the success toast wording. */
-type ModelSaveReason = "save" | "reorder" | "remove" | "add"
+type ModelSaveReason = "save" | "reorder" | "remove" | "add" | "sync"
+const OPENROUTER_FREE_ONLY = "providers.openrouterFreeOnly"
+const subscribeSettings = (listener: () => void): (() => void) => settingsStore.subscribe(listener)
+const readFreeOnly = (): boolean => settingsStore.get<boolean>(OPENROUTER_FREE_ONLY) ?? true
 
 interface ModelRow {
   key: string
   label: string
   api_id: string
   contextWindow: string
+  description?: string
   reasoningLevels: string
   defaultReasoningLevel: string
   /** True only after the reader changed the default; seeds follow the engine recommendation. */
@@ -1168,12 +1145,13 @@ function newModelKey(): string {
   return `model-row-${modelRowSequence}`
 }
 
-function toModelRow(model: CustomModel): ModelRow {
+function toModelRow(model: CustomModel, previous?: ReadonlyMap<string, string>): ModelRow {
   return {
-    key: newModelKey(),
+    key: previous?.get(model.api_id) ?? newModelKey(),
     label: model.label ?? "",
     api_id: model.api_id ?? "",
     contextWindow: model.contextWindow == null ? "" : String(model.contextWindow),
+    ...(model.description == null ? {} : { description: model.description }),
     reasoningLevels: (model.reasoningLevels ?? []).join(", "),
     defaultReasoningLevel: model.defaultReasoningLevel ?? "",
     defaultReasoningLevelExplicit: model.defaultReasoningLevelExplicit === true,
@@ -1181,12 +1159,70 @@ function toModelRow(model: CustomModel): ModelRow {
   }
 }
 
+function reconcileModelRows(models: CustomModel[], previous: ModelRow[]): ModelRow[] {
+  const keys = new Map(previous.map((row) => [row.api_id.trim(), row.key]))
+  return models.map((model) => toModelRow(model, keys))
+}
+
+/** Rebase an in-progress native draft onto new catalog metadata without losing local edits. */
+function rebaseNativeModelRows(rows: ModelRow[], before: ModelRow[], incoming: ModelRow[]): ModelRow[] {
+  const previous = new Map(before.map((row) => [row.key, row]))
+  const next = new Map(incoming.map((row) => [row.key, row]))
+  const draft = rows.flatMap((row) => {
+    const base = previous.get(row.key)
+    const fresh = next.get(row.key)
+    if (base === undefined) return [row]
+    if (fresh === undefined) return []
+    const keep = <K extends keyof ModelRow>(key: K): ModelRow[K] => row[key] === base[key] ? fresh[key] : row[key]
+    // Account metadata owns the ladder; preserve an explicitly selected default only while valid.
+    const choice = keep("defaultReasoningLevel")
+    const validChoice = fresh.reasoningLevels === "" || fresh.reasoningLevels.split(", ").includes(choice)
+    return [{
+      ...fresh,
+      api_id: keep("api_id"),
+      label: keep("label"),
+      contextWindow: keep("contextWindow"),
+      description: keep("description"),
+      enabled: keep("enabled"),
+      defaultReasoningLevel: validChoice ? choice : fresh.defaultReasoningLevel,
+      defaultReasoningLevelExplicit: validChoice ? keep("defaultReasoningLevelExplicit") : fresh.defaultReasoningLevelExplicit
+    }]
+  })
+  const draftIds = new Set(draft.map((row) => row.api_id.trim()))
+  return [...draft, ...incoming.filter((row) => !previous.has(row.key) && !draftIds.has(row.api_id))]
+}
+
+function readDisabledModelOrder(): string[] {
+  try {
+    const value: unknown = JSON.parse(readStored(OPENROUTER_DISABLED_ORDER_KEY) ?? "[]")
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []
+  } catch {
+    return []
+  }
+}
+
+/** Preserve the active picker order and any explicitly ranked inactive rows. */
+function openRouterModelOrder<T extends { api_id: string; enabled?: boolean | null }>(
+  models: T[],
+  createdFor?: (id: string) => number,
+  disabledOrder: readonly string[] = []
+): T[] {
+  const disabled = models.filter((model) => model.enabled === false)
+  const ranked = new Map(disabledOrder.map((id, index) => [id, index]))
+  if (createdFor || ranked.size > 0) disabled.sort((a, b) =>
+    (ranked.get(a.api_id) ?? ranked.size) - (ranked.get(b.api_id) ?? ranked.size) ||
+    ((createdFor?.(b.api_id) ?? 0) - (createdFor?.(a.api_id) ?? 0))
+  )
+  return [...models.filter((model) => model.enabled !== false), ...disabled]
+}
+
 /** Turns the table back into the catalog shape the Rust side persists. */
 function parseModelRows(
   rows: ModelRow[],
-  messages: (key: string, values?: Record<string, unknown>) => string
+  messages: (key: string, values?: Record<string, unknown>) => string,
+  allowEmpty = false
 ): CustomModel[] {
-  if (rows.length === 0) throw new Error(messages("provider.modelsEmpty"))
+  if (rows.length === 0 && !allowEmpty) throw new Error(messages("provider.modelsEmpty"))
   const seen = new Set<string>()
   return rows.map((row, index) => {
     const label = row.label.trim()
@@ -1208,6 +1244,7 @@ function parseModelRows(
     return {
       label,
       api_id: apiId,
+      ...(row.description === undefined ? {} : { description: row.description }),
       ...(contextWindow === undefined ? {} : { contextWindow: Math.round(contextWindow) }),
       ...(levels.length === 0 ? {} : { reasoningLevels: levels }),
       ...(fallback === "" ? {} : { defaultReasoningLevel: fallback }),
@@ -1229,13 +1266,10 @@ export function ProviderRow({
   revision,
   busy,
   models,
-  freeModelIds = NO_IDS,
-  freeModelDates,
   freeProfiles,
   newModelIds = NO_IDS,
   pendingNewModelIds = NO_IDS,
   active = true,
-  retired = NO_IDS,
   onSave,
   onSaveModels,
   onDisplayedNewModels,
@@ -1258,10 +1292,6 @@ export function ProviderRow({
   busy: boolean
   /** Effective catalog models for this built-in provider (bundled catalog merged with overrides). */
   models: CustomModel[]
-  /** Public OpenRouter IDs confirmed free by the catalog. */
-  freeModelIds?: readonly string[]
-  /** Free-model id -> release day (`MM-DD`) from the public catalog. */
-  freeModelDates?: ReadonlyMap<string, string>
   /** 免费模型的能力画像（分数 / 多模态 / 推荐位），同样来自公开目录。只在 OpenRouter 卡片上有。 */
   freeProfiles?: ReadonlyMap<string, FreeModelProfile>
   /** Models added by a later public catalog check. */
@@ -1272,7 +1302,6 @@ export function ProviderRow({
   active?: boolean
   /** A callback after the pending IDs have rendered in the visible table. */
   onDisplayedNewModels?: (ids: readonly string[]) => void
-  retired?: readonly string[]
   onSave: (revision: number, key: ProviderInput | null) => Promise<ProviderSnapshot | null>
   onSaveModels: (revision: number, models: CustomModel[], reason: ModelSaveReason) => Promise<CustomModel[] | null>
   testResult?: ProviderTestResult
@@ -1295,13 +1324,16 @@ export function ProviderRow({
   modelsAction?: ReactNode
 }) {
   const { t } = useTranslation()
+  const isOpenRouter = provider.id === "openrouter"
+  const [disabledOrder, setDisabledOrder] = useState(() => isOpenRouter ? readDisabledModelOrder() : [])
+  const catalogFacts = useSyncExternalStore(subscribeOpenRouterCatalog, getOpenRouterCatalogFacts)
   const unavailableIds = useSyncExternalStore(
     subscribeUnavailableModels,
     () => getUnavailableModels(provider.id),
     () => getUnavailableModels(provider.id)
   )
 
-  const retiredIds = useMemo(() => new Set([...retired, ...unavailableIds]), [retired, unavailableIds])
+  const retiredIds = useMemo(() => new Set(unavailableIds), [unavailableIds])
   const defaultChoice = useSyncExternalStore(subscribeDefaultModel, defaultModelSnapshot, defaultModelSnapshot)
   const [apiKey, setApiKey] = useState("")
   const [showKey, setShowKey] = useState(false)
@@ -1309,58 +1341,38 @@ export function ProviderRow({
   const [region, setRegion] = useState(providerRegion(provider, saved?.region)?.id)
   const [baseUrl, setBaseUrl] = useState(saved?.base_url ?? "")
   const [protocol, setProtocol] = useState<"responses" | "chatCompletions">(saved?.protocol ?? "responses")
-  const [modelRows, setModelRows] = useState<ModelRow[]>(() => models.map(toModelRow))
-  const [modelBase, setModelBase] = useState({ models, revision })
+  const [modelRows, setModelRows] = useState<ModelRow[]>(() => models.map((model) => toModelRow(model)))
+  const modelBase = useRef(modelRows)
+  const currentModelRows = useRef(modelRows)
+  currentModelRows.current = modelRows
+  const [modelRevision, setModelRevision] = useState(revision)
   const [modelsDirty, setModelsDirty] = useState(false)
   const [modelsError, setModelsError] = useState<string | null>(null)
   // Bulk editing a catalog with hundreds of OpenRouter rows: filter first, then act on the
   // visible subset. Selection only exists in bulk mode so the drag handle and the narrow grid stay
   // exactly as they were for day-to-day editing.
   const [modelFilter, setModelFilter] = useState("")
-  const [freeOnly, setFreeOnly] = useState(provider.id === "openrouter")
+  const freeOnly = useSyncExternalStore(subscribeSettings, readFreeOnly)
+  const [changingFreeOnly, setChangingFreeOnly] = useState(false)
+  const changeFreeOnly = async (): Promise<void> => {
+    setChangingFreeOnly(true)
+    try {
+      await updateSettings({ [OPENROUTER_FREE_ONLY]: !freeOnly })
+    } catch (error) {
+      toast.error(describe(error))
+    } finally {
+      setChangingFreeOnly(false)
+    }
+  }
   const [selectionMode, setSelectionMode] = useState(false)
-  const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set())
+  const [selection, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set())
+  const [disabledOpen, setDisabledOpen] = useState(false)
   // The manual 保存模型 action needs to know whether the pending edit was an add/remove, so the
   // toast says “模型已删除” instead of the old, always-wrong “已加入模型选择器”.
   const lastChange = useRef<ModelSaveReason>("save")
   // A closed provider keeps its metadata (and its key) but is not configured: the switch is off.
   const configured = saved !== null && saved.disabled !== true
 
-  // A free model that disappeared from the public catalog is removed from the saved list, not
-  // kept as a badge. Only the free-watch retirement list is authoritative here; a one-off catalog
-  // gap recorded in `unavailableIds` stays manual so a partial fetch cannot delete paid config.
-  const freeModelIdSet = useMemo(() => new Set(freeModelIds), [freeModelIds])
-  const autoWithdrawnIds = useMemo(() => {
-    const ids = new Set<string>()
-    for (const id of [...retired, ...unavailableIds]) {
-      if (isFreeModelId(id) || freeModelIdSet.has(id)) ids.add(id)
-    }
-    return ids
-  }, [freeModelIdSet, retired, unavailableIds])
-  const autoRemoved = useRef(new Set<string>())
-  useEffect(() => {
-    const removed = [...autoWithdrawnIds].filter(
-      (id) => !autoRemoved.current.has(id) && modelRows.some((row) => row.api_id === id)
-    )
-    if (removed.length === 0) return
-    const next = modelRows.filter((row) => !removed.includes(row.api_id))
-    if (next.length === 0) return
-    for (const id of removed) autoRemoved.current.add(id)
-    setModelRows(next)
-    setModelsDirty(true)
-    setModelsError(null)
-    if (busy) return
-    let payload: CustomModel[]
-    try {
-      payload = parseModelRows(next, t)
-    } catch {
-      // Keep the removal pending in the table; the reader can resolve the row by hand.
-      return
-    }
-    void onSaveModels(revision, payload, "remove").catch(() => {
-      // Leave the rows removed locally and saving manual; the next catalog check retries.
-    })
-  }, [autoWithdrawnIds, busy, modelRows, onSaveModels, revision, t])
   const keyTrimmed = apiKey.trim()
   const keyUrl = providerKeyUrl(provider, region)
   const regionChanged = region !== providerRegion(provider, base.saved?.region)?.id
@@ -1390,38 +1402,34 @@ export function ProviderRow({
           ? { key: "provider.connectionSaved", tone: "bg-emerald-500" }
           : { key: "provider.connectionMissing", tone: "bg-muted-foreground" }
 
-  // `:free` is an OpenRouter tier. On other vendors the toggle can never match anything, so it
-  // stays hidden instead of adding a dead control to every catalog.
-  const showFreeFilter = provider.id === "openrouter"
   const newModelIdSet = useMemo(() => new Set(newModelIds), [newModelIds])
+  const withdrawnOpenRouterIds = useMemo(() => {
+    if (!isOpenRouter) return new Set<string>()
+    return new Set(models.filter((model) =>
+      catalogFacts === null ? retiredIds.has(model.api_id) : !catalogFacts.has(model.api_id)
+    ).map((model) => model.api_id))
+  }, [isOpenRouter, models, catalogFacts, retiredIds])
+  const visibleRows = useMemo(() => {
+    if (!isOpenRouter) return modelRows
+    return openRouterModelOrder(
+      modelRows.filter((row) => !withdrawnOpenRouterIds.has(row.api_id)),
+      (id) => catalogFacts?.get(id)?.created ?? 0,
+      disabledOrder
+    )
+  }, [isOpenRouter, modelRows, catalogFacts, withdrawnOpenRouterIds, disabledOrder])
   const filteredRows = useMemo(() => {
     const query = modelFilter.trim().toLowerCase()
-    const matched = modelRows.filter((row) => {
-      const id = row.api_id.toLowerCase()
-      // The suffix is authoritative even before the public catalog has been fetched; the
-      // catalog-confirmed set additionally covers zero-priced models without a `:free` suffix.
-      if (showFreeFilter && freeOnly && !freeModelIdSet.has(row.api_id) && !isFreeModelId(row.api_id)) return false
-      if (query === "") return true
-      return row.label.toLowerCase().includes(query) || id.includes(query)
-    })
-    // OpenRouter's default list pins the free models the reader has already checked. The saved
-    // order is a click history and buries them under hundreds of paid rows; checked free models
-    // are the ones a new conversation can actually use without spending credits.
-    if (showFreeFilter && !freeOnly) {
-      return pinCheckedFreeModels(matched, (id) => freeModelIdSet.has(id) || isFreeModelId(id))
-    }
-    // 「免费」视图按能力参考分排序，而不是按保存顺序：读者打开这个筛选就是想找「先用哪个」，
-    // 而保存顺序是历史上点选的次序，和模型好坏无关。推荐位（前三）因此总在顶部。
-    if (!showFreeFilter || !freeOnly || freeProfiles === undefined) return matched
-    return [...matched].sort((a, b) => {
-      const left = freeProfiles.get(a.api_id)?.score ?? -1
-      const right = freeProfiles.get(b.api_id)?.score ?? -1
-      return right - left || a.api_id.localeCompare(b.api_id)
-    })
-  }, [modelRows, modelFilter, freeOnly, showFreeFilter, freeModelIdSet, freeProfiles])
-  // Reordering a filtered view would reorder hidden rows too, so the drag handle is inert while
-  // a filter is active; the saved array is always what gets persisted.
-  const filtering = modelFilter.trim() !== "" || (showFreeFilter && freeOnly)
+    return visibleRows.filter((row) => row.label.toLowerCase().includes(query) || row.api_id.toLowerCase().includes(query))
+  }, [visibleRows, modelFilter])
+  const filtering = modelFilter.trim() !== ""
+  const displayedRows = useMemo(
+    () => disabledOpen || filtering ? filteredRows : filteredRows.filter((row) => row.enabled),
+    [disabledOpen, filtering, filteredRows]
+  )
+  const selectedKeys = new Set(displayedRows.filter((row) => selection.has(row.key)).map((row) => row.key))
+  const sortableRows = displayedRows
+  const enabledSortableRows = sortableRows.filter((row) => row.enabled)
+  const disabledSortableRows = sortableRows.filter((row) => !row.enabled)
 
   const toggleSelection = (key: string): void => {
     setSelectedKeys((current) => {
@@ -1431,7 +1439,7 @@ export function ProviderRow({
       return next
     })
   }
-  const selectAllFiltered = (): void => setSelectedKeys(new Set(filteredRows.map((row) => row.key)))
+  const selectAllFiltered = (): void => setSelectedKeys(new Set(displayedRows.map((row) => row.key)))
   const clearSelection = (): void => setSelectedKeys(new Set())
   const exitBulkMode = (): void => {
     setSelectionMode(false)
@@ -1439,14 +1447,16 @@ export function ProviderRow({
   }
   const bulkSetEnabled = (enabled: boolean): void => {
     if (selectedKeys.size === 0) return
-    setModelRows((rows) => rows.map((row) => (selectedKeys.has(row.key) ? { ...row, enabled } : row)))
+    setModelRows((rows) => (isOpenRouter ? openRouterModelOrder(rows) : rows)
+      .map((row) => (selectedKeys.has(row.key) ? { ...row, enabled } : row)))
     setModelsDirty(true)
     setModelsError(null)
+    if (!enabled && !disabledOpen && !filtering) clearSelection()
   }
   const bulkDelete = (): void => {
     if (selectedKeys.size === 0) return
     const next = modelRows.filter((row) => !selectedKeys.has(row.key))
-    if (next.length === 0) {
+    if (next.length === 0 && !isOpenRouter) {
       toast.error(t("provider.cannotRemoveLastModel"))
       return
     }
@@ -1455,18 +1465,13 @@ export function ProviderRow({
     setModelsDirty(true)
     setModelsError(null)
     clearSelection()
-    // A filtered view can be empty after the removal (e.g. deleting every `:free` row while
-    // `:free only` is on). Show the surviving rows instead of a blank "no matches" panel that
-    // reads as if the whole catalog had been wiped.
     setModelFilter("")
-    setFreeOnly(false)
-    toast.success(t("provider.bulkDeleteDone", { count: modelRows.length - next.length }))
+    if (isOpenRouter) void saveRows(next, "remove")
+    else toast.success(t("provider.bulkDeleteDone", { count: modelRows.length - next.length }))
   }
   /**
    * 反选删除: keep the checked rows, drop everything else. This is the fast path for reducing a
-   * 400-row OpenRouter catalog to just its free models — filter `:free`, select all shown, then
-   * delete the rest. It must act on the full saved array: deleting only visible rows would leave
-   * hidden paid models behind.
+   * shortlist: the operation applies to all saved rows, not just the visible search results.
    */
   const bulkDeleteInverted = (): void => {
     if (selectedKeys.size === 0 || selectedKeys.size >= modelRows.length) return
@@ -1479,8 +1484,8 @@ export function ProviderRow({
     clearSelection()
     // The survivors may not match the filter that was used to select them.
     setModelFilter("")
-    setFreeOnly(false)
-    toast.success(t("provider.bulkDeleteDone", { count: removed }))
+    if (isOpenRouter) void saveRows(next, "remove")
+    else toast.success(t("provider.bulkDeleteDone", { count: removed }))
   }
 
   /** Drop the rows the latest catalog no longer lists; the reader decides when to clean up. */
@@ -1500,38 +1505,33 @@ export function ProviderRow({
   }
 
   useEffect(() => {
-    if (revision <= modelBase.revision) return
-    setModelBase({ models, revision })
-    setModelRows(models.map(toModelRow))
+    if (revision <= modelRevision) return
+    setModelRevision(revision)
+    const previous = modelBase.current
+    const next = reconcileModelRows(models, previous)
+    modelBase.current = next
+    if (native && modelsDirty) {
+      setModelRows((rows) => rebaseNativeModelRows(rows, previous, next))
+      return
+    }
+    setModelRows(next)
     // A newer revision means a save has landed, so the table is clean again: leaving the flag
     // set kept "Save models" lit after a successful save.
     setModelsDirty(false)
-  }, [revision, models, modelBase.revision])
-
-  useEffect(() => {
-    if (provider.id !== "openrouter") return
-    setModelRows((rows) => {
-      const known = new Set(rows.map((row) => row.api_id))
-      // A model the free catalog retired must not be resurrected from the saved `models` prop
-      // after the auto-removal effect deleted it; that loop left the row in the table and kept
-      // marking the table dirty.
-      const additions = models.filter(
-        (model) => !known.has(model.api_id) && !autoWithdrawnIds.has(model.api_id)
-      )
-      return additions.length === 0 ? rows : [...rows, ...additions.map(toModelRow)]
-    })
-  }, [autoWithdrawnIds, provider.id, models])
+  }, [revision, models, modelRevision, native, modelsDirty])
 
   useEffect(() => {
     if (!active || pendingNewModelIds.length === 0) return
-    const rendered = new Set(modelRows.map((row) => row.api_id))
+    const rendered = new Set(displayedRows.map((row) => row.api_id))
     const displayed = pendingNewModelIds.filter((id) => rendered.has(id))
     if (displayed.length > 0) onDisplayedNewModels?.(displayed)
-  }, [active, modelRows, onDisplayedNewModels, pendingNewModelIds])
+  }, [active, displayedRows, onDisplayedNewModels, pendingNewModelIds])
 
   const editRow = (key: string, patch: Partial<ModelRow>): void => {
+    if (isOpenRouter && (busy || syncingModels)) return
     lastChange.current = "save"
-    setModelRows((rows) => rows.map((row) => (row.key === key ? { ...row, ...patch } : row)))
+    setModelRows((rows) => (isOpenRouter && patch.enabled !== undefined ? openRouterModelOrder(rows) : rows)
+      .map((row) => (row.key === key ? { ...row, ...patch } : row)))
     setModelsDirty(true)
     setModelsError(null)
   }
@@ -1575,8 +1575,8 @@ export function ProviderRow({
 
   /** Merges a `/models` answer into the table; both the inline and dialog fetches share this. */
   const applyDiscoveredModels = (found: CustomModel[]): void => {
-    const merged = mergeDiscoveredModels(parseModelRows(modelRows, t), found).models
-    setModelRows(merged.map(toModelRow))
+    const merged = mergeDiscoveredModels(parseModelRows(currentModelRows.current, t), found).models
+    setModelRows((rows) => reconcileModelRows(merged, rows))
     setModelsDirty(true)
     setModelsError(null)
   }
@@ -1614,6 +1614,18 @@ export function ProviderRow({
     }
   }
 
+  const refreshCodexModels = async (): Promise<void> => {
+    setSyncingModels(true)
+    try {
+      const count = await commands.providersRefreshNativeModels({ force: true })
+      if (count !== null) toast.success(t("provider.codexModelsRefreshed", { count }))
+    } catch (error) {
+      toast.error(`${t("provider.codexModelsRefreshFailed")}: ${describeError(error)}`)
+    } finally {
+      setSyncingModels(false)
+    }
+  }
+
   /** Lists the native provider's `/models` endpoint with a token and merges the ids in. */
   const syncNativeModels = async (): Promise<void> => {
     if (pastedKey === "" || keyFormatError !== null) return
@@ -1640,14 +1652,46 @@ export function ProviderRow({
     }
   }
 
-  /** Fetches the models the built-in endpoint currently offers and merges them into the table. */
+  /** OpenRouter replaces its shortlist; other providers keep their editable merge workflow. */
   const syncBuiltInModels = async (): Promise<void> => {
-    if (!configured) {
+    if (!configured && !isOpenRouter) {
       toast.info(t("provider.syncModelsKeyRequired"))
       return
     }
     setSyncingModels(true)
     try {
+      if (isOpenRouter) {
+        const current = parseModelRows(modelRows, t, true)
+        const found = await fetchOpenRouterCatalog()
+        const existing = new Map(current.map((model) => [model.api_id, model]))
+        const liveModels = found.filter((model) => !freeOnly || isOpenRouterFree(model)).map((model): CustomModel => ({
+          label: model.name?.trim() || model.id,
+          api_id: model.id,
+          ...(model.context_length === undefined ? {} : { contextWindow: model.context_length }),
+          ...(typeof model.description === "string" ? { description: model.description } : {}),
+          ...existing.get(model.id)
+        }))
+        const incoming = new Map(liveModels.map((model) => [model.api_id, model]))
+        const kept = current.flatMap((model) => {
+          if (model.enabled === false) return []
+          const stillLive = incoming.get(model.api_id)
+          if (!stillLive) return []
+          incoming.delete(model.api_id)
+          return [stillLive]
+        })
+        const created = new Map(found.map((model) => [model.id, model.created]))
+        const next = openRouterModelOrder([...kept, ...incoming.values()], (id) => created.get(id) ?? 0, disabledOrder)
+        const saved = await onSaveModels(revision, next, "sync")
+        if (saved === null) return
+        setModelRows((rows) => reconcileModelRows(saved, rows))
+        setModelsDirty(false)
+        setModelsError(null)
+        setModelFilter("")
+        exitBulkMode()
+        lastChange.current = "save"
+        toast.success(t("provider.openrouterModelsUpdated", { count: saved.length }))
+        return
+      }
       const effectiveBaseUrl =
         baseUrl.trim() !== ""
           ? baseUrl.trim()
@@ -1662,12 +1706,7 @@ export function ProviderRow({
         return
       }
       const current = parseModelRows(modelRows, t)
-      // OpenRouter's catalog is mostly paid models. A free-only view updates only the free slice;
-      // adding hundreds of paid rows would make the saved override enormous for no benefit.
-      const discovered = showFreeFilter
-        ? found.filter((model) => isFreeModelId(model.api_id) || freeModelIdSet.has(model.api_id))
-        : found
-      const merged = mergeDiscoveredModels(current, discovered).models
+      const merged = mergeDiscoveredModels(current, found).models
       // A configured id the live catalog no longer returns is kept (a temporary partial response
       // must not delete configuration) but marked 已下架 so it stops looking usable.
       const available = new Set(found.map((model) => model.api_id))
@@ -1675,14 +1714,10 @@ export function ProviderRow({
         provider.id,
         current.map((model) => model.api_id).filter((id) => !available.has(id))
       )
-      setModelRows(merged.map(toModelRow))
+      setModelRows((rows) => reconcileModelRows(merged, rows))
       setModelsDirty(true)
       setModelsError(null)
-      if (showFreeFilter) {
-        setModelFilter("")
-        setFreeOnly(true)
-      }
-      toast.success(t("provider.syncModelsFound", { count: discovered.length }))
+      toast.success(t("provider.syncModelsFound", { count: found.length }))
     } catch (error) {
       toast.error(`${t("provider.syncModelsFailed")}: ${describeError(error)}`)
     } finally {
@@ -1712,29 +1747,31 @@ export function ProviderRow({
   const removeRow = (key: string): void => {
     lastChange.current = "remove"
     // 强校验：不允许把模型列表删空，至少保留一个（内置模型本就无删除按钮，这里兜住用户自定义模型）。
-    if (modelRows.length <= 1) {
+    if (modelRows.length <= 1 && !isOpenRouter) {
       toast.error(t("provider.cannotRemoveLastModel"))
       return
     }
-    setModelRows((rows) => rows.filter((row) => row.key !== key))
+    const next = modelRows.filter((row) => row.key !== key)
+    setModelRows(next)
     setModelsDirty(true)
     setModelsError(null)
+    if (isOpenRouter) void saveRows(next, "remove")
   }
 
   /** Persists one order; a failed save keeps the rows visible and dirty for another attempt. */
   const saveRows = async (nextRows: ModelRow[], reason: ModelSaveReason = "save"): Promise<void> => {
     let parsed: CustomModel[]
     try {
-      parsed = parseModelRows(nextRows, t)
+      const eligible = nextRows.filter((row) => !withdrawnOpenRouterIds.has(row.api_id))
+      parsed = parseModelRows(isOpenRouter ? openRouterModelOrder(eligible) : eligible, t, isOpenRouter)
       setModelsError(null)
     } catch (error) {
       setModelsError(describe(error))
       return
     }
-    const savedModels = await onSaveModels(revision, parsed, reason)
+    const savedModels = await onSaveModels(native ? modelRevision : revision, parsed, reason)
     if (!savedModels) return
-    setModelBase({ models: savedModels, revision })
-    setModelRows(savedModels.map(toModelRow))
+    setModelRows((rows) => reconcileModelRows(savedModels, rows))
     setModelsDirty(false)
     lastChange.current = "save"
   }
@@ -1750,33 +1787,47 @@ export function ProviderRow({
    * second "保存模型" click; otherwise the chat menu keeps the old order and the drag looks broken.
    */
   const moveRow = (from: string, to: string): void => {
-    if (from === to) return
-    const fromIndex = modelRows.findIndex((row) => row.key === from)
-    const toIndex = modelRows.findIndex((row) => row.key === to)
+    if (from === to || busy || syncingModels || filtering || selectionMode) return
+    if (!sortableRows.some((row) => row.key === from) || !sortableRows.some((row) => row.key === to)) return
+    const order = isOpenRouter ? visibleRows : modelRows
+    const fromIndex = order.findIndex((row) => row.key === from)
+    const toIndex = order.findIndex((row) => row.key === to)
     if (fromIndex < 0 || toIndex < 0) return
-    const next = [...modelRows]
+    if (order[fromIndex]?.enabled !== order[toIndex]?.enabled) return
+    const next = [...order]
     const [moved] = next.splice(fromIndex, 1)
     if (moved === undefined) return
     next.splice(toIndex, 0, moved)
+    if (isOpenRouter && !moved.enabled) {
+      const ids = next.filter((row) => !row.enabled).map((row) => row.api_id)
+      setDisabledOrder(ids)
+      writeStored(OPENROUTER_DISABLED_ORDER_KEY, JSON.stringify(ids))
+    }
     setModelRows(next)
     setModelsDirty(true)
     setModelsError(null)
+    lastChange.current = "reorder"
     void saveRows(next, "reorder")
   }
 
   /** Captures the rows' original rects so the target is resolved even while one row follows the pointer. */
   const startPointerDrag = (event: ReactPointerEvent<HTMLElement>, key: string): void => {
-    if (busy) return
+    if (busy || syncingModels || filtering || dragPointer.current !== null || event.isPrimary === false || event.button !== 0) return
+    const table = event.currentTarget.closest("[data-provider-model-table]")
+    if (!table) return
+    const source = sortableRows.find((row) => row.key === key)
+    if (source === undefined) return
+    const keys = new Set(sortableRows.filter((row) => row.enabled === source.enabled).map((row) => row.key))
     event.preventDefault()
     event.stopPropagation()
     event.currentTarget.setPointerCapture(event.pointerId)
     dragPointer.current = { id: event.pointerId, key, startY: event.clientY }
-    dragRects.current = [...document.querySelectorAll<HTMLElement>("[data-model-row]")]
+    dragRects.current = [...table.querySelectorAll<HTMLElement>("[data-model-row]")]
+      .filter((element) => keys.has(element.dataset.modelRow ?? ""))
       .map((element) => {
         const rect = element.getBoundingClientRect()
         return { key: element.dataset.modelRow ?? "", top: rect.top, bottom: rect.bottom }
       })
-      .filter((row) => row.key !== "")
     setDraggingKey(key)
     setDragOverKey(key)
     setDragOffset(0)
@@ -1788,18 +1839,24 @@ export function ProviderRow({
     event.preventDefault()
     setDragOffset(event.clientY - drag.startY)
     const hit = dragRects.current.find((row) => event.clientY >= row.top && event.clientY <= row.bottom)
+    const first = dragRects.current[0]
+    const last = dragRects.current.at(-1)
     if (hit !== undefined) setDragOverKey(hit.key)
+    else if (!first || !last || event.clientY < first.top || event.clientY > last.bottom) setDragOverKey(null)
   }
 
-  const endPointerDrag = (event: ReactPointerEvent<HTMLElement>): void => {
+  const endPointerDrag = (event: ReactPointerEvent<HTMLElement>, cancelled = false): void => {
     const drag = dragPointer.current
     if (drag === null || drag.id !== event.pointerId) return
     dragPointer.current = null
     setDragOffset(0)
-    const hit =
-      dragRects.current.find((row) => event.clientY >= row.top && event.clientY <= row.bottom) ??
-      // Dropping in the gap between rows still uses the last highlighted row.
-      dragRects.current.find((row) => row.key === dragOverKey)
+    const first = dragRects.current[0]
+    const last = dragRects.current.at(-1)
+    const hit = !cancelled && first && last && event.clientY >= first.top && event.clientY <= last.bottom
+      ? dragRects.current.find((row) => event.clientY >= row.top && event.clientY <= row.bottom) ??
+        dragRects.current.find((row) => row.key === dragOverKey)
+      : undefined
+    dragRects.current = []
     setDraggingKey(null)
     setDragOverKey(null)
     if (hit !== undefined && hit.key !== drag.key) moveRow(drag.key, hit.key)
@@ -1887,7 +1944,7 @@ export function ProviderRow({
               (native
                 ? t("provider.nativeActive", { count: modelRows.length })
                 : configured
-                  ? t("provider.active", { name: provider.name, count: modelRows.length })
+                  ? t("provider.active", { name: provider.name, count: visibleRows.length })
                   : // A closed provider still holds its key, so "未配置" would send the user off to
                     // re-enter a key that is already on disk.
                     saved?.disabled === true
@@ -2066,75 +2123,90 @@ export function ProviderRow({
           {/* Mirrors a normal provider's connection settings: no save button, the token and
               endpoint are committed on blur, and the token is explicitly model-list-only. */}
           <section className="space-y-4" aria-labelledby={`${provider.id}-connection`}>
-            <h4 id={`${provider.id}-connection`} className="text-sm font-medium">
-              {t("provider.connectionSettings")}
-            </h4>
-            <Field className="gap-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <FieldLabel htmlFor={`${provider.id}-models-token`}>{t("provider.apiKey")}</FieldLabel>
-                {keyUrl !== null && (
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="sm"
-                    className="h-auto p-0 text-xs text-muted-foreground"
-                    onClick={() => void openExternal(keyUrl).catch((error: unknown) => toast.error(describe(error)))}
-                  >
-                    {t("provider.getKey", { name: provider.name })}
-                    <ExternalLinkIcon className="size-3" aria-hidden="true" />
-                  </Button>
-                )}
-              </div>
-              <InputGroup>
-                <InputGroupInput
-                  id={`${provider.id}-models-token`}
-                  type={nativeTokenVisible ? "text" : "password"}
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder={
-                    nativeToken.trim() === "" ? t("provider.openaiTokenPlaceholder") : t("provider.apiKeyKept")
-                  }
-                  value={nativeToken}
-                  onChange={(event) => setNativeToken(event.target.value)}
-                  onBlur={() => writeStored(OPENAI_MODELS_TOKEN_KEY, nativeToken.replace(/\s+/g, ""))}
-                />
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    aria-label={t(nativeTokenVisible ? "provider.hideKey" : "provider.showKey")}
-                    onClick={() => setNativeTokenVisible((value) => !value)}
-                  >
-                    {nativeTokenVisible ? <EyeIcon /> : <EyeOffIcon />}
-                  </InputGroupButton>
-                </InputGroupAddon>
-              </InputGroup>
-              <FieldDescription className="text-xs">{t("provider.openaiTokenNote")}</FieldDescription>
-            </Field>
-            <Collapsible className="space-y-2">
-              <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="group -ms-2" />}>
-                {t("provider.baseUrl")}
-                <ChevronDownIcon
-                  className="size-4 transition-transform group-aria-expanded:rotate-180"
-                  aria-hidden="true"
-                />
+            <Collapsible onOpenChange={(open) => { if (!open) setNativeTokenVisible(false) }}>
+              <CollapsibleTrigger
+                render={<button type="button" className="group flex w-full items-center justify-between gap-2 text-start" />}
+              >
+                <span id={`${provider.id}-connection`} className="text-sm font-medium">{t("provider.connectionSettings")}</span>
+                <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-180" aria-hidden="true" />
               </CollapsibleTrigger>
-              <CollapsibleContent>
+              <CollapsibleContent className="space-y-4 pt-4">
                 <Field className="gap-2">
-                  <FieldLabel htmlFor={`${provider.id}-models-base-url`} className="sr-only">
-                    {t("provider.baseUrl")}
-                  </FieldLabel>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <FieldLabel htmlFor={`${provider.id}-models-token`}>{t("provider.apiKey")}</FieldLabel>
+                    {keyUrl !== null && (
+                      <Button
+                        type="button"
+                        variant="link"
+                        size="sm"
+                        className="h-auto p-0 text-xs text-muted-foreground"
+                        onClick={() => void openExternal(keyUrl).catch((error: unknown) => toast.error(describe(error)))}
+                      >
+                        {t("provider.getKey", { name: provider.name })}
+                        <ExternalLinkIcon className="size-3" aria-hidden="true" />
+                      </Button>
+                    )}
+                  </div>
                   <InputGroup>
                     <InputGroupInput
-                      id={`${provider.id}-models-base-url`}
-                      type="url"
+                      id={`${provider.id}-models-token`}
+                      type={nativeTokenVisible ? "text" : "password"}
+                      autoComplete="off"
                       spellCheck={false}
-                      placeholder={OPENAI_MODELS_URL}
-                      value={nativeBaseUrl}
-                      onChange={(event) => setNativeBaseUrl(event.target.value)}
-                      onBlur={() => writeStored(OPENAI_MODELS_BASE_URL_KEY, nativeBaseUrl.trim() || OPENAI_MODELS_URL)}
+                      placeholder={
+                        nativeToken.trim() === "" ? t("provider.openaiTokenPlaceholder") : t("provider.apiKeyKept")
+                      }
+                      value={nativeToken}
+                      onChange={(event) => setNativeToken(event.target.value)}
+                      onBlur={() => writeStored(OPENAI_MODELS_TOKEN_KEY, nativeToken.replace(/\s+/g, ""))}
                     />
+                    <InputGroupAddon align="inline-end">
+                      <InputGroupButton
+                        aria-label={t(nativeTokenVisible ? "provider.hideKey" : "provider.showKey")}
+                        onClick={() => setNativeTokenVisible((value) => !value)}
+                      >
+                        {nativeTokenVisible ? <EyeIcon /> : <EyeOffIcon />}
+                      </InputGroupButton>
+                    </InputGroupAddon>
                   </InputGroup>
-                  <FieldDescription className="text-xs">{t("provider.baseUrlDescription")}</FieldDescription>
+                  <FieldDescription className="text-xs">{t("provider.openaiTokenNote")}</FieldDescription>
                 </Field>
+                <Collapsible className="space-y-2">
+                  <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="group -ms-2" />}>
+                    {t("provider.baseUrl")}
+                    <ChevronDownIcon
+                      className="size-4 transition-transform group-aria-expanded:rotate-180"
+                      aria-hidden="true"
+                    />
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <Field className="gap-2">
+                      <FieldLabel htmlFor={`${provider.id}-models-base-url`} className="sr-only">
+                        {t("provider.baseUrl")}
+                      </FieldLabel>
+                      <InputGroup>
+                        <InputGroupInput
+                          id={`${provider.id}-models-base-url`}
+                          type="url"
+                          spellCheck={false}
+                          placeholder={OPENAI_MODELS_URL}
+                          value={nativeBaseUrl}
+                          onChange={(event) => setNativeBaseUrl(event.target.value)}
+                          onBlur={() => writeStored(OPENAI_MODELS_BASE_URL_KEY, nativeBaseUrl.trim() || OPENAI_MODELS_URL)}
+                        />
+                      </InputGroup>
+                      <FieldDescription className="text-xs">{t("provider.baseUrlDescription")}</FieldDescription>
+                    </Field>
+                  </CollapsibleContent>
+                </Collapsible>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy || syncingModels || promptBusy}
+                  onClick={() => void syncNativeInline()}
+                >
+                  {t("provider.importApiModelList")}
+                </Button>
               </CollapsibleContent>
             </Collapsible>
           </section>
@@ -2150,23 +2222,21 @@ export function ProviderRow({
           <h4 id={`${provider.id}-models`} className="text-sm font-medium">
             {t("provider.models")}
             <span className="ms-2 rounded-full bg-muted px-2 py-0.5 text-xs font-normal text-muted-foreground tabular-nums">
-              {modelRows.length}
+              {visibleRows.length}
             </span>
           </h4>
           {/* Wraps instead of overflowing: the row now carries four controls and used to push
               "save models" past the panel edge on a narrow settings column. */}
           <div className="flex flex-wrap items-center gap-2">
             {modelsAction}
-            {/* Native (OpenAI) has no stored key of its own — it signs in through Codex — so its
-                list is refreshed with a key the user pastes into a dialog. An account-issued
-                catalog (Antigravity) has no endpoint to call, so both actions are hidden. */}
+            {/* Native refresh follows the signed-in account; API imports are a separate action. */}
             {!readOnlyCatalog && (
               <Button
                 variant="outline"
                 size="sm"
-                disabled={busy || syncingModels || promptBusy || (!native && !configured)}
-                title={!native && !configured ? t("provider.saveBeforeSync") : t("provider.syncModelsDescription")}
-                onClick={() => (native ? void syncNativeInline() : void syncBuiltInModels())}
+                disabled={busy || syncingModels || promptBusy || changingFreeOnly || (!native && !configured && !isOpenRouter)}
+                title={native ? t("provider.codexModelsRefreshDescription") : !configured && !isOpenRouter ? t("provider.saveBeforeSync") : t("provider.syncModelsDescription")}
+                onClick={() => (native ? void refreshCodexModels() : void syncBuiltInModels())}
               >
                 {syncingModels || promptBusy ? (
                   <Spinner data-icon="inline-start" />
@@ -2177,13 +2247,13 @@ export function ProviderRow({
               </Button>
             )}
             {!readOnlyCatalog && (
-              <Button variant="outline" size="sm" disabled={busy} onClick={addRow}>
+              <Button variant="outline" size="sm" disabled={busy || syncingModels} onClick={addRow}>
                 <PlusIcon className="size-4" />
                 {t("provider.addModel")}
               </Button>
             )}
             {modelsDirty && (
-              <Button size="sm" disabled={busy} onClick={() => void submitModels()}>
+              <Button size="sm" disabled={busy || syncingModels} onClick={() => void submitModels()}>
                 {busy && <Spinner data-icon="inline-start" />}
                 {t("provider.saveModels")}
               </Button>
@@ -2200,34 +2270,29 @@ export function ProviderRow({
             />
             <Input
               value={modelFilter}
-              onChange={(event) => setModelFilter(event.target.value)}
+              onChange={(event) => {
+                setModelFilter(event.target.value)
+                clearSelection()
+              }}
               placeholder={t("provider.filterPlaceholder")}
               aria-label={t("provider.filterPlaceholder")}
               spellCheck={false}
               className="h-8 ps-8 text-xs"
             />
           </div>
-          {showFreeFilter && (
-            <button
-              type="button"
-              aria-pressed={freeOnly}
-              onClick={() => setFreeOnly((value) => !value)}
-              className={cn(
-                "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[11px] transition-colors",
-                freeOnly
-                  ? "border-primary/40 bg-primary/10 text-primary"
-                  : "border-border/50 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-              )}
-            >
-              <span
-                className={cn("size-1.5 rounded-full", freeOnly ? "bg-primary" : "bg-muted-foreground/60")}
-                aria-hidden="true"
+          {isOpenRouter && (
+            <label className="inline-flex h-8 shrink-0 items-center gap-2 rounded-md border border-border/50 px-2.5 text-xs">
+              <Switch
+                aria-label={t("provider.freeOnly")}
+                checked={freeOnly}
+                disabled={busy || syncingModels || changingFreeOnly}
+                onCheckedChange={() => void changeFreeOnly()}
               />
               {t("provider.freeOnly")}
-            </button>
+            </label>
           )}
           <span className="shrink-0 text-[11px] whitespace-nowrap text-muted-foreground tabular-nums">
-            {t("provider.showCount", { shown: filteredRows.length, total: modelRows.length })}
+            {t("provider.showCount", { shown: displayedRows.length, total: visibleRows.length })}
           </span>
           <span className="h-4 w-px shrink-0 bg-border/50" aria-hidden="true" />
           <Button
@@ -2240,8 +2305,10 @@ export function ProviderRow({
             {t(selectionMode ? "provider.bulkModeExit" : "provider.bulkMode")}
           </Button>
         </div>
-        {freeOnly && freeProfiles !== undefined && (
-          <p className="text-[11px] leading-4 text-muted-foreground">{t("provider.freeRankNote")}</p>
+        {isOpenRouter && (
+          <p className="text-xs text-muted-foreground">
+            {t(freeOnly ? "provider.openrouterFreeOnlyHint" : "provider.openrouterAllModelsHint")}
+          </p>
         )}
         {selectionMode && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-2.5 py-2">
@@ -2259,7 +2326,7 @@ export function ProviderRow({
                 variant="outline"
                 size="sm"
                 className="h-7 px-2 text-[11px]"
-                disabled={selectedKeys.size === 0}
+                disabled={busy || syncingModels || selectedKeys.size === 0}
                 onClick={() => bulkSetEnabled(true)}
               >
                 {t("provider.bulkEnable")}
@@ -2268,7 +2335,7 @@ export function ProviderRow({
                 variant="outline"
                 size="sm"
                 className="h-7 px-2 text-[11px]"
-                disabled={selectedKeys.size === 0}
+                disabled={busy || syncingModels || selectedKeys.size === 0}
                 onClick={() => bulkSetEnabled(false)}
               >
                 {t("provider.bulkDisable")}
@@ -2279,7 +2346,7 @@ export function ProviderRow({
                     variant="outline"
                     size="sm"
                     className="h-7 px-2 text-[11px] text-destructive hover:text-destructive"
-                    disabled={selectedKeys.size === 0}
+                    disabled={busy || syncingModels || selectedKeys.size === 0}
                     onClick={bulkDelete}
                   >
                     {t("provider.bulkDelete")}
@@ -2288,7 +2355,7 @@ export function ProviderRow({
                     variant="outline"
                     size="sm"
                     className="h-7 px-2 text-[11px] text-destructive hover:text-destructive"
-                    disabled={selectedKeys.size === 0 || selectedKeys.size >= modelRows.length}
+                    disabled={busy || syncingModels || selectedKeys.size === 0 || selectedKeys.size >= modelRows.length}
                     title={t("provider.invertDeleteHint", { count: selectedKeys.size })}
                     onClick={bulkDeleteInverted}
                   >
@@ -2299,7 +2366,7 @@ export function ProviderRow({
             </div>
           </div>
         )}
-        {!hideConnection && !native && !configured && (
+        {!hideConnection && !native && !configured && !isOpenRouter && (
           <p className="text-xs leading-relaxed text-amber-600 dark:text-amber-400" role="status">
             {t("provider.saveBeforeSync")}
           </p>
@@ -2330,7 +2397,7 @@ export function ProviderRow({
         </p>
         {/* Quiet, one line: the rows are still in the table below, they just are not offered
             anywhere until the provider serves them again. */}
-        {retiredIds.size > 0 && (
+        {!isOpenRouter && retiredIds.size > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-xs text-muted-foreground">{t("provider.modelsRetired", { count: retiredIds.size })}</p>
             <Button variant="outline" size="sm" className="h-6 px-2 text-[10px]" onClick={removeRetired}>
@@ -2338,9 +2405,9 @@ export function ProviderRow({
             </Button>
           </div>
         )}
-        <div className="overflow-x-auto pb-1">
-          <div className={cn("space-y-2", MODEL_TABLE_MIN_WIDTH)}>
-            {modelRows.length > 0 && (
+        <div className={cn("pb-1", MODEL_TABLE_CONTAINER)} data-provider-model-table>
+          <div className="space-y-2">
+            {visibleRows.length > 0 && (
               <div
                 className={cn(
                   "border-b border-border/50 px-2.5 pb-2 text-[11px] font-medium text-muted-foreground",
@@ -2348,12 +2415,13 @@ export function ProviderRow({
                 )}
               >
                 {selectionMode ? (
-                  <Checkbox
-                    checked={filteredRows.length > 0 && filteredRows.every((row) => selectedKeys.has(row.key))}
-                    onCheckedChange={(checked) => (checked ? selectAllFiltered() : clearSelection())}
-                    aria-label={t("provider.selectAll")}
-                    className="justify-self-center"
-                  />
+                  <div className="justify-self-center">
+                    <Checkbox
+                      checked={displayedRows.length > 0 && displayedRows.every((row) => selectedKeys.has(row.key))}
+                      onCheckedChange={(checked) => (checked ? selectAllFiltered() : clearSelection())}
+                      aria-label={t("provider.selectAll")}
+                    />
+                  </div>
                 ) : (
                   <span aria-hidden="true" />
                 )}
@@ -2364,12 +2432,38 @@ export function ProviderRow({
                 <span className="text-center whitespace-nowrap">{t("provider.columnDelete")}</span>
               </div>
             )}
-            {filteredRows.length === 0 && modelRows.length > 0 && (
+            {filteredRows.length === 0 && visibleRows.length > 0 && (
               <p className="px-3 py-4 text-center text-xs text-muted-foreground" role="status">
                 {t("provider.noMatches")}
               </p>
             )}
-            {filteredRows.map((row, index) => (
+            {isOpenRouter && visibleRows.length === 0 && (
+              <p className="text-xs text-muted-foreground">{t("provider.openrouterNoModels")}</p>
+            )}
+            <ModelAvailabilityGroups
+              models={filteredRows}
+              searching={filtering}
+              disabledOpen={disabledOpen}
+              onDisabledOpenChange={(open) => {
+                setDisabledOpen(open)
+                if (!open) setSelectedKeys((keys) => new Set(modelRows.filter((row) => row.enabled && keys.has(row.key)).map((row) => row.key)))
+              }}
+              enabledHeading={isOpenRouter}
+              disabledByRelease={isOpenRouter && disabledOrder.length === 0}
+              enabledHint={isOpenRouter && enabledSortableRows.length > 1 && !filtering && !selectionMode && (
+                <span className="text-[11px]">{t("provider.openrouterReorderHint")}</span>
+              )}
+            >
+            {(row, index) => {
+              const release = isOpenRouter ? modelReleaseDate(catalogFacts?.get(row.api_id)?.created) : null
+              const isNew = newModelIdSet.has(row.api_id)
+              const profile = freeProfiles?.get(row.api_id)
+              const isWithdrawn = !isOpenRouter && retiredIds.has(row.api_id)
+              const hasMetadata = release !== null || isNew || profile?.recommended || profile?.multimodal
+              const peers = row.enabled ? enabledSortableRows : disabledSortableRows
+              const canDrag = !busy && !syncingModels && !filtering && peers.length > 1
+              const name = row.label.trim() || row.api_id.trim() || t("provider.modelNamePlaceholder")
+              return (
               <div
                 key={row.key}
                 data-model-row={row.key}
@@ -2386,7 +2480,7 @@ export function ProviderRow({
                 <Collapsible
                   className={cn(
                     "group rounded-lg border",
-                    row.enabled ? "" : "opacity-60",
+                    !isOpenRouter && !row.enabled && "opacity-60",
                     // The model a new chat starts on stands out from the rest of the list.
                     (native ? row.api_id : gatewayModelId(provider.id, row.api_id)) === defaultChoice?.model &&
                       "border-primary/40 bg-primary/5"
@@ -2399,120 +2493,142 @@ export function ProviderRow({
                     Pointer events, not HTML5 drag: WKWebView shows the drag image but never
                     delivers the drop, so the order never changed. */}
                     {selectionMode ? (
-                      <Checkbox
-                        checked={selectedKeys.has(row.key)}
-                        onCheckedChange={() => toggleSelection(row.key)}
-                        aria-label={t("provider.selectModel", {
-                          name: row.label.trim() || row.api_id.trim() || row.key
-                        })}
-                        className="shrink-0"
-                      />
+                      <div className="justify-self-center">
+                        <Checkbox
+                          checked={selectedKeys.has(row.key)}
+                          onCheckedChange={() => toggleSelection(row.key)}
+                          aria-label={t("provider.selectModel", {
+                            name: row.label.trim() || row.api_id.trim() || row.key
+                          })}
+                        />
+                      </div>
                     ) : (
-                      <span
-                        role="button"
-                        tabIndex={-1}
+                      <button
+                        type="button"
+                        tabIndex={canDrag ? 0 : -1}
                         aria-label={t("provider.dragModel")}
-                        aria-disabled={busy || filtering}
-                        title={t("provider.dragModel")}
+                        aria-disabled={!canDrag}
+                        aria-keyshortcuts={canDrag ? "ArrowUp ArrowDown" : undefined}
+                        title={t(isOpenRouter ? "provider.openrouterDragModel" : "provider.dragModel")}
                         className={cn(
-                          "model-drag-handle touch-none justify-self-center text-muted-foreground opacity-60 transition-opacity select-none group-hover:opacity-100 focus-visible:opacity-100",
-                          filtering ? "cursor-not-allowed opacity-30" : "cursor-grab active:cursor-grabbing"
+                          "model-drag-handle flex size-full min-h-8 items-center justify-center rounded-md text-muted-foreground select-none focus-visible:outline-2 focus-visible:outline-ring",
+                          canDrag ? "cursor-grab hover:bg-accent hover:text-foreground active:cursor-grabbing" : "cursor-not-allowed opacity-40"
                         )}
                         onPointerDown={(event) => {
-                          if (!filtering) startPointerDrag(event, row.key)
+                          if (canDrag) startPointerDrag(event, row.key)
                         }}
                         onPointerMove={movePointerDrag}
                         onPointerUp={endPointerDrag}
-                        onPointerCancel={endPointerDrag}
+                        onPointerCancel={(event) => endPointerDrag(event, true)}
+                        onLostPointerCapture={(event) => endPointerDrag(event, true)}
+                        onKeyDown={(event) => {
+                          if (!canDrag || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return
+                          event.preventDefault()
+                          const position = peers.findIndex((item) => item.key === row.key)
+                          const target = peers[position + (event.key === "ArrowUp" ? -1 : 1)]
+                          if (target) moveRow(row.key, target.key)
+                        }}
                         onClick={(event) => event.stopPropagation()}
                       >
                         <GripVerticalIcon className="size-3.5" aria-hidden="true" />
-                      </span>
+                      </button>
                     )}
                     <CollapsibleTrigger
                       render={
                         <button
                           type="button"
-                          className="flex w-full min-w-0 items-center gap-1.5 p-0 py-0.5 text-start"
+                          className={cn("flex w-full min-w-0 gap-1.5 p-0 py-0.5 text-start", hasMetadata ? "items-start" : "items-center")}
                         />
                       }
                     >
-                      <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-180" />
-                      {/* Name over id: one column, read top-down, so a long id never steals width
-                      from the name. */}
-                      <span className="flex min-w-0 flex-col">
+                      <ChevronDownIcon className={cn(
+                        "size-3.5 shrink-0 text-muted-foreground transition-transform group-aria-expanded:rotate-180",
+                        hasMetadata && "mt-0.5"
+                      )} />
+                      <span className="flex min-w-0 flex-1 flex-col gap-1">
                         <span className="flex min-w-0 items-center gap-1.5">
-                          <span className="min-w-0 truncate text-sm leading-4">
-                            {row.label.trim() || row.api_id.trim() || t("provider.modelNamePlaceholder")}
+                          <span
+                            className={cn("truncate text-sm leading-4", isOpenRouter && !row.enabled && "text-muted-foreground")}
+                            title={name}
+                            data-model-name
+                          >
+                            {name}
                           </span>
-                          {freeModelDates?.get(row.api_id) !== undefined && (
-                            <span
-                              className="shrink-0 text-[10px] text-muted-foreground tabular-nums"
-                              title={t("provider.freeModelReleased")}
-                            >
-                              {freeModelDates.get(row.api_id)}
-                            </span>
-                          )}
-                          {newModelIdSet.has(row.api_id) && (
-                            <span className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1.5 text-[10px] leading-4 text-primary">
-                              {t("provider.newModel")}
-                            </span>
-                          )}
-                          {/* 免费模型的两个标签，都来自公开目录字段：推荐=能力参考分前三，
-                          多模态=输入模态除文本外还有图片/音频/视频/文件。 */}
-                          {freeProfiles?.get(row.api_id)?.recommended === true && (
-                            <span
-                              className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 text-[10px] leading-4 text-emerald-600 dark:text-emerald-400"
-                              title={t("provider.freeRecommendedHint", {
-                                score: freeProfiles.get(row.api_id)?.score ?? 0
-                              })}
-                            >
-                              {t("provider.freeRecommended")}
-                            </span>
-                          )}
-                          {freeProfiles?.get(row.api_id)?.multimodal === true && (
-                            <span
-                              className="shrink-0 rounded-full border border-sky-500/30 bg-sky-500/10 px-1.5 text-[10px] leading-4 text-sky-600 dark:text-sky-400"
-                              title={t("provider.modelMultimodalHint")}
-                            >
-                              {t("provider.modelMultimodal")}
-                            </span>
-                          )}
-                          {retiredIds.has(row.api_id) && (
-                            <span className="shrink-0 rounded-full border border-border bg-muted/40 px-1.5 text-[10px] leading-4 text-muted-foreground">
+                          {isWithdrawn && (
+                            <span className="shrink-0 rounded-sm bg-muted px-1.5 text-[11px] leading-4 text-muted-foreground">
                               {t("provider.modelWithdrawn")}
                             </span>
                           )}
                         </span>
+                        {hasMetadata && (
+                          <span
+                            className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-4"
+                            data-model-metadata
+                          >
+                            {release !== null && (
+                              <time
+                                dateTime={release.iso}
+                                className="settings-model-tag tabular-nums"
+                                data-model-tag="release"
+                                title={`${t("provider.freeModelReleased")} · ${release.iso.slice(0, 10)}`}
+                              >
+                                {release.day}
+                              </time>
+                            )}
+                            {isNew && (
+                              <span className="settings-model-tag" data-model-tag="new">{t("provider.newModel")}</span>
+                            )}
+                            {profile?.recommended && (
+                              <span
+                                className="settings-model-tag"
+                                data-model-tag="recommended"
+                                title={t("provider.freeRecommendedHint", { score: profile.score })}
+                              >
+                                {t("provider.freeRecommended")}
+                              </span>
+                            )}
+                            {profile?.multimodal && (
+                              <span
+                                className="settings-model-tag"
+                                data-model-tag="multimodal"
+                                title={t("provider.modelMultimodalHint")}
+                              >
+                                {t("provider.modelMultimodal")}
+                              </span>
+                            )}
+                          </span>
+                        )}
                         <span className="sr-only">{row.api_id}</span>
                       </span>
                     </CollapsibleTrigger>
-                    <div className="contents">
+                    <>
                       {/* Default effort for this model: overrides the catalog default in new chats. */}
-                      <Select
-                        value={String(row.defaultReasoningLevel ?? "").trim() || "auto"}
-                        onValueChange={(value: string | null) => editDefaultEffort(row.key, value ?? "auto")}
-                      >
-                        <SelectTrigger
-                          className="h-8 w-full min-w-0 text-xs"
-                          aria-label={t("provider.modelDefaultEffort")}
-                          title={t("provider.modelDefaultEffortHint")}
+                      <div className="min-w-0">
+                        <Select
+                          value={String(row.defaultReasoningLevel ?? "").trim() || "auto"}
+                          onValueChange={(value: string | null) => editDefaultEffort(row.key, value ?? "auto")}
                         >
-                          <SelectValue placeholder={t("provider.modelEffortAuto")} />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="auto">{t("provider.modelEffortAuto")}</SelectItem>
-                          {row.reasoningLevels
-                            .split(",")
-                            .map((level) => level.trim())
-                            .filter((level) => level !== "")
-                            .map((level) => (
-                              <SelectItem key={level} value={level}>
-                                {level}
-                              </SelectItem>
-                            ))}
-                        </SelectContent>
-                      </Select>
+                          <SelectTrigger
+                            className="h-8 w-full min-w-0 text-xs"
+                            aria-label={t("provider.modelDefaultEffort")}
+                            title={t("provider.modelDefaultEffortHint")}
+                          >
+                            <SelectValue placeholder={t("provider.modelEffortAuto")} />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="auto">{t("provider.modelEffortAuto")}</SelectItem>
+                            {row.reasoningLevels
+                              .split(",")
+                              .map((level) => level.trim())
+                              .filter((level) => level !== "")
+                              .map((level) => (
+                                <SelectItem key={level} value={level}>
+                                  {level}
+                                </SelectItem>
+                              ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
                       {native && row.api_id.trim() !== "" ? (
                         <Button
                           variant="ghost"
@@ -2551,12 +2667,12 @@ export function ProviderRow({
                         className="justify-self-center text-muted-foreground transition-colors hover:text-destructive disabled:opacity-45"
                         aria-label={readOnlyCatalog ? t("provider.readOnlyModelManaged") : t("provider.removeModel")}
                         title={readOnlyCatalog ? t("provider.readOnlyModelManaged") : t("provider.removeModel")}
-                        disabled={busy || readOnlyCatalog}
+                        disabled={busy || syncingModels || readOnlyCatalog}
                         onClick={() => removeRow(row.key)}
                       >
                         <Trash2Icon className="size-4" />
                       </Button>
-                    </div>
+                    </>
                   </div>
                   <CollapsibleContent className="space-y-3 border-t px-3 py-3">
                     <div className="grid items-start gap-3 @min-[34rem]/provider:grid-cols-2">
@@ -2586,8 +2702,7 @@ export function ProviderRow({
                       </label>
                     </div>
                     {native ? (
-                      // Native GPT context is owned by the engine, so the context-window field (only
-                      // meaningful for custom gateway providers, per modelContextHint) is hidden here.
+                      // Native GPT context is owned by the engine, so only show effort controls here.
                       <div className="grid gap-2">
                         <span className="text-xs text-muted-foreground">{t("provider.modelEfforts")}</span>
                         {/* Effort levels are picked, not typed: a typo here silently dropped the whole
@@ -2630,12 +2745,18 @@ export function ProviderRow({
                             readOnly={readOnlyCatalog}
                             placeholder={t("provider.modelContextPlaceholder")}
                             aria-label={`${t("provider.modelContext")} ${index + 1}`}
+                            aria-describedby={readOnlyCatalog ? undefined : `${row.key}-context-help`}
                             aria-readonly={readOnlyCatalog || undefined}
                             className={readOnlyCatalog ? "opacity-60" : undefined}
                             onChange={(event) => {
                               if (!readOnlyCatalog) editRow(row.key, { contextWindow: event.target.value })
                             }}
                           />
+                          {!readOnlyCatalog && (
+                            <span id={`${row.key}-context-help`} className="text-[11px] leading-4 text-muted-foreground">
+                              {t("provider.modelContextHint")}
+                            </span>
+                          )}
                         </label>
                         <div className="grid gap-2">
                           <span className="text-xs text-muted-foreground">{t("provider.modelEfforts")}</span>
@@ -2684,12 +2805,11 @@ export function ProviderRow({
                   </CollapsibleContent>
                 </Collapsible>
               </div>
-            ))}
+              )
+            }}
+            </ModelAvailabilityGroups>
           </div>
-          {modelsFootnote ??
-            (!native ? (
-              <p className="text-xs leading-relaxed text-muted-foreground">{t("provider.modelContextHint")}</p>
-            ) : null)}
+          {modelsFootnote}
         </div>
         {modelsError !== null && (
           <p className="text-xs text-destructive" role="alert">
@@ -2941,12 +3061,14 @@ export function CustomProviderEditor({
   const customListRef = useRef<HTMLDivElement>(null)
   const moveDraggedModel = (clientY: number): void => {
     if (dragModelId === null) return
-    const rows = [...(customListRef.current?.children ?? [])] as HTMLElement[]
-    const over = rows.findIndex((row) => clientY < row.getBoundingClientRect().bottom)
     const from = previewModels.findIndex((model) => model.api_id === dragModelId)
     if (from === -1) return
-    const to = over === -1 ? previewModels.length - 1 : over
-    if (to === from) return
+    const over = [...(customListRef.current?.querySelectorAll<HTMLElement>("[data-custom-model]") ?? [])].find((row) => {
+      const rect = row.getBoundingClientRect()
+      return rect.height > 0 && clientY >= rect.top && clientY <= rect.bottom
+    })
+    const to = previewModels.findIndex((model) => model.api_id === over?.dataset.customModel)
+    if (to < 0 || to === from || (previewModels[from]?.enabled === false) !== (previewModels[to]?.enabled === false)) return
     const next = [...previewModels]
     const [moved] = next.splice(from, 1)
     if (moved === undefined) return
@@ -3092,8 +3214,8 @@ export function CustomProviderEditor({
           // One table for both lists: the built-in provider's rows and these share the column
           // rhythm, the card per row, the switch, the effort dropdown and the trash. A custom
           // model edits in place and writes back to the JSON, so the two surfaces cannot drift.
-          <div className="overflow-x-auto pb-1">
-            <div className={cn("space-y-2", MODEL_TABLE_MIN_WIDTH)}>
+          <div className={cn("pb-1", MODEL_TABLE_CONTAINER)}>
+            <div className="space-y-2">
               {previewModels.length > 0 && (
                 <div
                   className={cn(
@@ -3110,9 +3232,11 @@ export function CustomProviderEditor({
                 </div>
               )}
               <div ref={customListRef} className="space-y-2">
-                {previewModels.map((model) => (
+                <ModelAvailabilityGroups models={previewModels}>
+                {(model) => (
                   <div
                     key={model.api_id}
+                    data-custom-model={model.api_id}
                     className={cn(
                       "rounded-xl border px-2.5 py-2",
                       MODEL_TABLE_GRID,
@@ -3144,33 +3268,35 @@ export function CustomProviderEditor({
                       <GripVerticalIcon className="size-3.5" aria-hidden="true" />
                     </span>
                     <span className="flex min-w-0 flex-col">
-                      <span className="min-w-0 truncate text-sm leading-4">{model.label}</span>
+                      <span className="min-w-0 truncate text-sm leading-4" title={model.label}>{model.label}</span>
                       <span className="sr-only">{model.api_id}</span>
                     </span>
-                    <div className="contents">
-                      <Select
-                        value={model.defaultReasoningLevel ?? ""}
-                        onValueChange={(value: string | null) =>
-                          editPreviewModel(model.api_id, { defaultReasoningLevel: value ?? "" })
-                        }
-                      >
-                        <SelectTrigger
-                          className="h-8 w-full min-w-0 text-xs"
-                          aria-label={t("provider.modelDefaultEffort")}
-                          title={t("provider.modelDefaultEffortHint")}
-                          disabled={(model.reasoningLevels ?? []).length === 0}
+                    <>
+                      <div className="min-w-0">
+                        <Select
+                          value={model.defaultReasoningLevel ?? ""}
+                          onValueChange={(value: string | null) =>
+                            editPreviewModel(model.api_id, { defaultReasoningLevel: value ?? "" })
+                          }
                         >
-                          <SelectValue placeholder={t("provider.modelEffortAuto")} />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="">{t("provider.modelEffortAuto")}</SelectItem>
-                          {(model.reasoningLevels ?? []).map((level) => (
-                            <SelectItem key={level} value={level}>
-                              {level}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                          <SelectTrigger
+                            className="h-8 w-full min-w-0 text-xs"
+                            aria-label={t("provider.modelDefaultEffort")}
+                            title={t("provider.modelDefaultEffortHint")}
+                            disabled={(model.reasoningLevels ?? []).length === 0}
+                          >
+                            <SelectValue placeholder={t("provider.modelEffortAuto")} />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="">{t("provider.modelEffortAuto")}</SelectItem>
+                            {(model.reasoningLevels ?? []).map((level) => (
+                              <SelectItem key={level} value={level}>
+                                {level}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
                       <Button
                         type="button"
                         variant="ghost"
@@ -3217,9 +3343,10 @@ export function CustomProviderEditor({
                       >
                         <Trash2Icon className="size-4" />
                       </Button>
-                    </div>
+                    </>
                   </div>
-                ))}
+                )}
+                </ModelAvailabilityGroups>
               </div>
             </div>
           </div>

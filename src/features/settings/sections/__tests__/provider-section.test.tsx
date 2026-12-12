@@ -1,10 +1,12 @@
 import { act, fireEvent, render, waitFor, within } from "@testing-library/react"
 import { useState } from "react"
-import { beforeAll, beforeEach, expect, test, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest"
 
+import { commands } from "@/bindings"
 import { settingsFixture } from "@/lib/__tests__/settings-fixture"
 import { initI18n } from "@/lib/i18n"
-import { ALL_PROVIDERS, type ProviderSnapshot } from "@/lib/providers"
+import { fetchOpenRouterCatalog } from "@/lib/openrouter-catalog"
+import { ALL_PROVIDERS, type CustomModel, type ProviderSnapshot, pickerProviderGroups } from "@/lib/providers"
 import type { SettingsAccount } from "@/lib/settings-bridge"
 
 import { CodexAccountSummary } from "../codex-provider-section"
@@ -19,10 +21,12 @@ beforeEach(() => {
   // The native panel now remembers the model-list token; each test starts without one.
   localStorage.clear()
 })
+afterEach(() => vi.restoreAllMocks())
 const provider = ALL_PROVIDERS.find((item) => item.id === "qwen")
 if (!provider) throw new Error("Qwen provider fixture missing")
-const openrouter = ALL_PROVIDERS.find((item) => item.id === "openrouter")
-if (!openrouter) throw new Error("OpenRouter provider fixture missing")
+const openrouter = ALL_PROVIDERS.find((item) => item.id === "openrouter") ?? (() => {
+  throw new Error("OpenRouter provider fixture missing")
+})()
 const openai = ALL_PROVIDERS.find((item) => item.id === "openai")
 if (!openai) throw new Error("OpenAI provider fixture missing")
 function snapshot(revision: number, region = "intl"): ProviderSnapshot {
@@ -107,13 +111,19 @@ test("syncing with the live catalog marks configured models it no longer lists",
 
 test("the advanced switches live in the shared reliability card and stay live", async () => {
   const { setOverload429ReminderDisabled } = await import("@/lib/overload-429-settings")
+  const { setGatewayRetryEnabled } = await import("@/lib/gateway-retry-settings")
   setOverload429ReminderDisabled(false)
+  setGatewayRetryEnabled(true)
   const view = render(<ProviderReliabilitySettings />)
 
-  expect(view.getAllByText("Global")).toHaveLength(2)
-  expect(view.getAllByText("GPT")).toHaveLength(1)
-  expect(view.getAllByText("OpenRouter")).toHaveLength(2)
+  expect(view.getAllByRole("heading").map((heading) => heading.textContent)).toEqual(["Global", "GPT", "OpenRouter"])
+  expect(view.getAllByRole("list").map((list) => within(list).getAllByRole("listitem").length)).toEqual([1, 1, 2])
   expect(view.container.textContent).not.toContain("provider.scope.")
+  const gateway = within(view.getByRole("region", { name: "Global" })).getByRole("switch", { name: "Retry gateway connections" })
+  expect(gateway).toBeChecked()
+  fireEvent.click(gateway)
+  expect(gateway).not.toBeChecked()
+  expect(localStorage.getItem("chat.gateway-retry-enabled")).toBe("false")
 
   const overloadRetry = view.getByRole("switch", { name: "Automatic retry for GPT model overload" })
   expect(overloadRetry).not.toBeChecked()
@@ -121,13 +131,14 @@ test("the advanced switches live in the shared reliability card and stay live", 
   expect(overloadRetry).toBeChecked()
   expect(localStorage.getItem("chat.overload-notice-enabled")).toBe("false")
 
-  const alerts = view.getByRole("switch", { name: "Disable model error alerts" })
+  const alerts = within(view.getByRole("region", { name: "OpenRouter" })).getByRole("switch", { name: "Retry temporary rate limits" })
   expect(alerts).not.toBeChecked()
   await act(() => Promise.try(() => fireEvent.click(alerts)))
   expect(alerts).toBeChecked()
   expect(localStorage.getItem("chat.overload-429-reminder-enabled")).toBe("false")
 
   expect(view.getByRole("switch", { name: "New free model alerts" })).toBeInTheDocument()
+  expect(view.queryByRole("switch", { name: "Nudge a silent turn" })).toBeNull()
 })
 
 test("an untouched row follows loaded regions and submits the revision it displayed", async () => {
@@ -409,6 +420,53 @@ test("custom model previews reflect edits and keep the JSON draft when reopened"
   await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Save configuration" }))))
   expect(save.mock.calls).toEqual([[7, { ...customProvider, fastModels: [], models: JSON.parse(draft) as unknown }]])
   expect(saved.mock.calls).toEqual([[customProvider.id]])
+})
+
+test("custom gateways collapse disabled models and retain their status when saved", async () => {
+  const save = vi.fn(async () => true)
+  const view = render(<CustomProviderEditor
+    provider={{ ...customProvider, models: [...customProvider.models, { label: "Saved disabled", api_id: "model-off", enabled: false }] }}
+    revision={1}
+    busy={false}
+    active={false}
+    onSave={save}
+    onSaved={vi.fn()}
+  />)
+  const disclosure = view.getByRole("button", { name: /Not enabled/ })
+  expect(disclosure).toHaveAttribute("aria-expanded", "false")
+  expect(view.queryByText("Saved disabled")).toBeNull()
+  fireEvent.click(disclosure)
+  expect(view.getByText("Saved disabled")).toBeVisible()
+  const enabledModel = view.getByText("Model A").closest<HTMLElement>("[data-custom-model]")!
+  fireEvent.click(within(enabledModel).getByRole("switch", { name: "Offer this model in the picker" }))
+  await act(async () => { fireEvent.click(view.getByRole("button", { name: "Save configuration" })) })
+  expect(save).toHaveBeenCalledWith(1, expect.objectContaining({ models: [
+    { label: "Model A", api_id: "model-a", enabled: false },
+    { label: "Saved disabled", api_id: "model-off", enabled: false }
+  ] }))
+})
+
+test("a built-in vendor searches disabled rows without leaving them open after clearing the query", () => {
+  const view = render(<ProviderRow
+    provider={provider}
+    saved={null}
+    revision={1}
+    busy={false}
+    active={false}
+    models={[{ label: "Enabled Qwen", api_id: "qwen-on" }, { label: "Disabled Qwen", api_id: "qwen-off", enabled: false }]}
+    onSave={vi.fn()}
+    onSaveModels={vi.fn()}
+  />)
+  expect(view.getByRole("button", { name: /Not enabled/ })).toHaveAttribute("aria-expanded", "false")
+  expect(view.queryByText("Disabled Qwen")).toBeNull()
+  const search = view.getByPlaceholderText("Filter by name or id")
+  fireEvent.change(search, { target: { value: "Disabled Qwen" } })
+  expect(view.getByText("Disabled Qwen")).toBeVisible()
+  fireEvent.change(search, { target: { value: "" } })
+  expect(view.queryByText("Disabled Qwen")).toBeNull()
+  fireEvent.click(view.getByRole("button", { name: "Bulk select" }))
+  fireEvent.click(view.getByRole("button", { name: "Select all shown" }))
+  expect(view.getByText("1 selected")).toBeVisible()
 })
 
 test("invalid model JSON stays editable and cannot be saved or hidden by preview", async () => {
@@ -723,8 +781,13 @@ test("the OpenAI panel lists models with a pasted key", async () => {
     />
   )
 
-  // The native panel has no key of its own, so the button opens a prompt instead of fetching.
-  await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Update model list" }))))
+  // The separate API import opens a prompt instead of using a ChatGPT login as an API key.
+  const connection = view.getByRole("button", { name: "Connection settings" })
+  expect(connection).toHaveAttribute("aria-expanded", "false")
+  expect(view.queryByLabelText("API key")).toBeNull()
+  fireEvent.click(connection)
+  expect(connection).toHaveAttribute("aria-expanded", "true")
+  await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Import models from API" }))))
   expect(discover).not.toHaveBeenCalled()
   const dialog = view.getByRole("dialog")
   const field = within(dialog).getByLabelText("API key") as HTMLInputElement
@@ -740,6 +803,41 @@ test("the OpenAI panel lists models with a pasted key", async () => {
   // Discovered models join the table; saving them stays a separate, explicit step.
   expect(view.getByText("GPT-6 Luna")).toBeTruthy()
   expect(saveModels).not.toHaveBeenCalled()
+})
+
+test("Codex account refresh uses no API key and rebases unsaved native edits", async () => {
+  if (!openai) throw new Error("native provider fixture missing")
+  const provider = openai
+  const refresh = vi.spyOn(commands, "providersRefreshNativeModels").mockResolvedValue(3)
+  const api = vi.fn(async () => [])
+  const save = vi.fn(async (_revision: number, models: CustomModel[]) => models)
+  const initial = [{ label: "Second", api_id: "gpt-6-sol" }, { label: "First", api_id: "gpt-6-astra" }]
+  const renderRow = (models: CustomModel[], revision: number) => (
+    <ProviderRow provider={provider} native saved={null} revision={revision} busy={false} models={models}
+      onSave={vi.fn()} onSaveModels={save} onDiscover={api} />
+  )
+  const view = render(renderRow(initial, 1))
+  fireEvent.click(view.getByText("First"))
+  fireEvent.input(view.getByLabelText("Display name 2"), { target: { value: "My Astra" } })
+  fireEvent.click(within(view.getByText("Second").closest<HTMLElement>("[data-model-row]")!)
+    .getByRole("switch", { name: "Offer this model in the picker" }))
+  await act(async () => { fireEvent.click(view.getByRole("button", { name: "Update model list" })) })
+  expect(refresh).toHaveBeenCalledWith({ force: true })
+  expect(api).not.toHaveBeenCalled()
+  expect(view.queryByRole("dialog")).toBeNull()
+  view.rerender(renderRow([
+    ...initial,
+    { label: "New model", api_id: "gpt-new", reasoningLevels: ["low", "high"], defaultReasoningLevel: "high" }
+  ], 2))
+  expect(view.getByText("My Astra")).toBeTruthy()
+  expect(view.getByText("New model")).toBeTruthy()
+  await act(async () => { fireEvent.click(view.getByRole("button", { name: "Save models" })) })
+  const [revision, models] = save.mock.calls[0]!
+  expect(revision).toBe(2)
+  expect(models.map((model) => model.api_id)).toEqual(["gpt-6-sol", "gpt-6-astra", "gpt-new"])
+  expect(models[0]?.enabled).toBe(false)
+  expect(models[1]?.label).toBe("My Astra")
+  expect(models[2]?.defaultReasoningLevel).toBe("high")
 })
 
 test("a rejected key reports inside the dialog, not as a toast", async () => {
@@ -761,7 +859,8 @@ test("a rejected key reports inside the dialog, not as a toast", async () => {
       onDiscover={discover}
     />
   )
-  await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Update model list" }))))
+  fireEvent.click(view.getByRole("button", { name: "Connection settings" }))
+  await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Import models from API" }))))
   const dialog = view.getByRole("dialog")
   await enterText(within(dialog).getByLabelText("API key"), "sk-wrong")
   await act(() => Promise.try(() => fireEvent.click(within(dialog).getByRole("button", { name: "Fetch models" }))))
@@ -791,7 +890,8 @@ test("a key with non-ASCII characters never reaches the endpoint", async () => {
       onDiscover={discover}
     />
   )
-  await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Update model list" }))))
+  fireEvent.click(view.getByRole("button", { name: "Connection settings" }))
+  await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Import models from API" }))))
   const dialog = view.getByRole("dialog")
   await enterText(within(dialog).getByLabelText("API key"), "sk-abc，def")
 
@@ -883,81 +983,234 @@ test("a fresh read still says when the numbers were captured", () => {
   expect(view.queryByText("No usage data")).toBeNull()
 })
 
-test("the model table filters :free rows and bulk-deletes only the visible selection", async () => {
-  const save = vi.fn((_revision: number, _models: unknown[]) => Promise.try(() => catalogModels))
-  const models = [
-    { label: "Free Alpha", api_id: "vendor/alpha:free" },
-    { label: "Free Beta", api_id: "vendor/beta:free" },
-    { label: "Paid Gamma", api_id: "vendor/gamma" }
+const openRouterKey = { configured: true, disabled: false, region: "intl", base_url: null, protocol: "responses" } as const
+const openRouterReply = JSON.stringify({
+  total_count: 3,
+  links: { next: null },
+  data: [
+    { id: "vendor/old:free", name: "Old Free", created: 100, pricing: { prompt: "0", completion: "0" } },
+    { id: "vendor/paid:free", name: "Paid Gamma", created: 300, pricing: { prompt: "1", completion: "0" } },
+    { id: "vendor/new", name: "New Free", created: 200, pricing: { prompt: "0", completion: "0" } }
   ]
-  const view = render(
+})
+
+function openRouterRow(
+  models: CustomModel[],
+  save: (revision: number, rows: CustomModel[]) => Promise<CustomModel[] | null>,
+  revision = 1,
+  metadata?: Pick<Parameters<typeof ProviderRow>[0], "newModelIds" | "freeProfiles">
+) {
+  return (
     <ProviderRow
       provider={openrouter}
-      saved={{ configured: true, disabled: false, region: "intl", base_url: null, protocol: "responses" }}
-      revision={1}
+      saved={openRouterKey}
+      revision={revision}
       busy={false}
+      active={false}
       models={models}
       onSave={vi.fn()}
       onSaveModels={save}
+      {...metadata}
     />
   )
-  // Free-only is the OpenRouter default now.
-  expect(view.getByText("Showing 2 / 3")).toBeTruthy()
-  expect(view.queryByText("Paid Gamma")).toBeNull()
-  expect(view.getByText("Free Alpha")).toBeTruthy()
-  expect(view.getByText("Showing 2 / 3")).toBeTruthy()
+}
 
-  await act(() => {
-    return Promise.try(() => {
-      fireEvent.click(view.getByRole("button", { name: "Bulk select" }))
-    })
-  })
-  await act(() => {
-    return Promise.try(() => {
-      fireEvent.click(view.getByRole("button", { name: "Select all shown" }))
-    })
-  })
-  expect(view.getByText("2 selected")).toBeTruthy()
-  await act(() => {
-    return Promise.try(() => {
-      fireEvent.click(view.getByRole("button", { name: "Delete selected" }))
-    })
-  })
-  // Clearing the filter after a bulk delete keeps the surviving rows visible.
-  expect(view.queryByText("Free Alpha")).toBeNull()
-  expect(view.getByText("Paid Gamma")).toBeTruthy()
+function modelNames(host: HTMLElement): string[] {
+  return [...host.querySelectorAll("[data-model-name]")].map((name) => name.textContent ?? "")
+}
 
-  await act(() => {
-    return Promise.try(() => {
-      fireEvent.click(view.getAllByRole("button", { name: "Save models" })[0])
-    })
-  })
-  const submitted = save.mock.calls[0]?.[1] as { api_id: string }[]
-  expect(submitted.map((row) => row.api_id)).toEqual(["vendor/gamma"])
+test("OpenRouter puts enabled models first and shows launch metadata below the name", async () => {
+  vi.spyOn(commands, "fetchText").mockResolvedValue(openRouterReply)
+  await fetchOpenRouterCatalog()
+  const save = vi.fn(async (_revision: number, models: CustomModel[]) => models)
+  const view = render(openRouterRow([
+    { label: "Old Free", api_id: "vendor/old:free", enabled: false },
+    { label: "Paid Gamma", api_id: "vendor/paid:free", enabled: false },
+    { label: "New Free", api_id: "vendor/new" }
+  ], save, 1, {
+    newModelIds: ["vendor/new"],
+    freeProfiles: new Map([["vendor/new", { id: "vendor/new", score: 75, recommended: true, multimodal: true }]])
+  }))
+  expect(modelNames(view.container)).toEqual(["New Free"])
+  fireEvent.click(view.getByRole("button", { name: /Not enabled/ }))
+  expect(modelNames(view.container)).toEqual(["New Free", "Paid Gamma", "Old Free"])
+  const row = view.getByText("New Free").closest<HTMLElement>("[data-model-row]")!
+  const metadata = row.querySelector("[data-model-metadata]")!
+  expect(metadata.querySelector("time")).toHaveAttribute("datetime", new Date(200_000).toISOString())
+  expect(metadata).toHaveTextContent("NewRecommendedMultimodal")
+  expect(view.getByText("New Free").closest("[data-model-metadata]")).toBeNull()
+  expect(view.queryByText(/Measured in tokens/)).toBeNull()
+  fireEvent.click(within(row).getByRole("button", { name: /New Free/ }))
+  expect(within(row).getByRole("spinbutton", { name: "Context window 1" })).toHaveAccessibleDescription(/Measured in tokens/)
+
+  const disabled = view.getByText("Old Free").closest<HTMLElement>("[data-model-row]")!
+  expect(within(disabled).getByRole("button", { name: "Drag to reorder" })).toHaveAttribute("aria-disabled", "false")
+  fireEvent.click(within(disabled).getByRole("switch", { name: "Offer this model in the picker" }))
+  expect(modelNames(view.container)).toEqual(["New Free", "Old Free", "Paid Gamma"])
 })
 
-test("a retired free model is removed and the surviving list is saved automatically", async () => {
-  const save = vi.fn((_revision: number, models: unknown[]) => Promise.resolve(models))
-  const view = render(
-    <ProviderRow
-      provider={openrouter}
-      saved={{ configured: true, disabled: false, region: "intl", base_url: null, protocol: "responses" }}
-      revision={1}
-      busy={false}
-      models={[
-        { label: "Tinsel Alpha", api_id: "stealth/tinsel-alpha" },
-        { label: "Free Alpha", api_id: "vendor/alpha:free" }
-      ]}
-      freeModelIds={["stealth/tinsel-alpha", "vendor/alpha:free"]}
-      retired={["stealth/tinsel-alpha"]}
-      onSave={vi.fn()}
-      onSaveModels={save as never}
-    />
-  )
-  await waitFor(() => expect(save).toHaveBeenCalled())
-  const submitted = save.mock.calls[0]?.[1] as Array<{ api_id: string }>
-  expect(submitted.map((model) => model.api_id)).toEqual(["vendor/alpha:free"])
-  expect(view.queryByText("Tinsel Alpha")).toBeNull()
+test("OpenRouter drag stays within its availability group and saves the picker order", async () => {
+  settingsFixture({ "providers.openrouterFreeOnly": false })
+  const fetcher = vi.spyOn(commands, "fetchText").mockResolvedValue(openRouterReply)
+  await fetchOpenRouterCatalog()
+  const save = vi.fn(async (_revision: number, models: CustomModel[]) => models)
+  const view = render(openRouterRow([
+    { label: "New Free", api_id: "vendor/new" },
+    { label: "Old Free", api_id: "vendor/old:free" },
+    { label: "Paid Gamma", api_id: "vendor/paid:free", enabled: false }
+  ], save))
+  fireEvent.click(view.getByRole("button", { name: /Not enabled/ }))
+  const rows = [...view.container.querySelectorAll<HTMLElement>("[data-model-row]")]
+  rows.forEach((row, index) => vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, index * 50, 400, 40)))
+  const grip = within(rows[0]!).getByRole("button", { name: "Drag to reorder" })
+  Object.defineProperty(grip, "setPointerCapture", { value: vi.fn() })
+  const pointer = { pointerId: 7, button: 0, isPrimary: true, clientY: 20 }
+  fireEvent.pointerDown(grip, pointer)
+  fireEvent.pointerMove(grip, { ...pointer, clientY: 70 })
+  fireEvent.pointerCancel(grip, { ...pointer, clientY: 70 })
+  expect(save).not.toHaveBeenCalled()
+  fireEvent.pointerDown(grip, pointer)
+  fireEvent.pointerUp(grip, { ...pointer, clientY: 120 })
+  expect(save).not.toHaveBeenCalled()
+  fireEvent.pointerDown(grip, pointer)
+  fireEvent.pointerMove(grip, { ...pointer, clientY: 70 })
+  await act(async () => { fireEvent.pointerUp(grip, { ...pointer, clientY: 70 }) })
+  expect(save).toHaveBeenCalledOnce()
+  expect(save.mock.calls[0]?.[1].map((model) => model.api_id)).toEqual(["vendor/old:free", "vendor/new", "vendor/paid:free"])
+  expect(modelNames(view.container)).toEqual(["Old Free", "New Free", "Paid Gamma"])
+
+  const response = JSON.parse(openRouterReply)
+  response.data.push({ id: "vendor/added", name: "Latest Free", created: 400, pricing: { prompt: "0", completion: "0" } })
+  response.total_count += 1
+  fetcher.mockResolvedValue(JSON.stringify(response))
+  fireEvent.click(view.getByRole("button", { name: "Update model list" }))
+  await view.findByText("Latest Free")
+  const persisted = save.mock.calls[1]![1]
+  expect(modelNames(view.container)).toEqual(["Old Free", "New Free", "Latest Free", "Paid Gamma"])
+  const picker = pickerProviderGroups({ ...snapshot(2), providers: { openrouter: openRouterKey }, builtInModels: { openrouter: persisted } })
+  expect(picker[0]?.models.map((model) => model.id)).toEqual(["vendor/old:free", "vendor/new", "vendor/added"])
+  view.unmount()
+  expect(modelNames(render(openRouterRow(persisted, save, 2)).container)).toEqual(["Old Free", "New Free", "Latest Free"])
+})
+
+test("OpenRouter keeps manually reordered disabled models ahead of the date fallback after refreshing and reopening", async () => {
+  settingsFixture({ "providers.openrouterFreeOnly": false })
+  const fetcher = vi.spyOn(commands, "fetchText").mockResolvedValue(openRouterReply)
+  await fetchOpenRouterCatalog()
+  const save = vi.fn(async (_revision: number, models: CustomModel[]) => models)
+  const view = render(openRouterRow([
+    { label: "New Free", api_id: "vendor/new" },
+    { label: "Old Free", api_id: "vendor/old:free", enabled: false },
+    { label: "Paid Gamma", api_id: "vendor/paid:free", enabled: false }
+  ], save))
+  fireEvent.click(view.getByRole("button", { name: /Not enabled/ }))
+  expect(modelNames(view.container)).toEqual(["New Free", "Paid Gamma", "Old Free"])
+  const rows = [...view.container.querySelectorAll<HTMLElement>("[data-model-row]")]
+  rows.forEach((row, index) => vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, index * 50, 400, 40)))
+  const grip = within(rows[2]!).getByRole("button", { name: "Drag to reorder" })
+  Object.defineProperty(grip, "setPointerCapture", { value: vi.fn() })
+  const pointer = { pointerId: 7, button: 0, isPrimary: true, clientY: 120 }
+  fireEvent.pointerDown(grip, pointer)
+  fireEvent.pointerMove(grip, { ...pointer, clientY: 70 })
+  await act(async () => { fireEvent.pointerUp(grip, { ...pointer, clientY: 70 }) })
+  expect(modelNames(view.container)).toEqual(["New Free", "Old Free", "Paid Gamma"])
+  expect(save.mock.calls[0]![1].filter((model) => model.enabled === false).map((model) => model.api_id)).toEqual([
+    "vendor/old:free", "vendor/paid:free"
+  ])
+  fireEvent.click(view.getByRole("button", { name: "Update model list" }))
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+  const persisted = save.mock.calls[1]![1]
+  const refreshed = JSON.parse(openRouterReply)
+  refreshed.data.find((model: { id: string }) => model.id === "vendor/paid:free").created = 450
+  fetcher.mockResolvedValue(JSON.stringify(refreshed))
+  await act(async () => { await fetchOpenRouterCatalog() })
+  expect(modelNames(view.container)).toEqual(["New Free", "Old Free", "Paid Gamma"])
+  view.unmount()
+  const reopened = render(openRouterRow(persisted, save, 2))
+  fireEvent.click(reopened.getByRole("button", { name: /Not enabled/ }))
+  expect(modelNames(reopened.container)).toEqual(["New Free", "Old Free", "Paid Gamma"])
+})
+
+test("OpenRouter update saves only officially free live models, ordered newest first", async () => {
+  settingsFixture({ "providers.openrouterFreeOnly": true })
+  vi.spyOn(commands, "fetchText").mockResolvedValue(openRouterReply)
+  const save = vi.fn(async (_revision: number, models: CustomModel[]) => models)
+  const view = render(openRouterRow([
+    { label: "My name", api_id: "vendor/old:free", enabled: false },
+    { label: "Withdrawn", api_id: "vendor/gone:free" },
+    { label: "Paid Gamma", api_id: "vendor/paid:free" }
+  ], save))
+  expect(view.getByRole("switch", { name: "Free only" })).toBeChecked()
+  expect(view.getByText("Paid Gamma")).toBeTruthy() // Policy, not an instant table filter.
+  fireEvent.click(view.getByRole("button", { name: "Update model list" }))
+  await waitFor(() => expect(view.getByText("New Free")).toBeTruthy())
+  expect(save.mock.calls[0]?.[1]).toEqual([
+    { label: "New Free", api_id: "vendor/new" },
+    { label: "My name", api_id: "vendor/old:free", enabled: false }
+  ])
+  expect(view.queryByText("Withdrawn")).toBeNull()
+  expect(view.queryByText("Paid Gamma")).toBeNull()
+})
+
+test("OpenRouter update policy survives reopening, and off saves paid models too", async () => {
+  const fixture = settingsFixture({ "providers.openrouterFreeOnly": true })
+  vi.spyOn(commands, "fetchText").mockResolvedValue(openRouterReply)
+  const save = vi.fn(async (_revision: number, models: CustomModel[]) => models)
+  const initial = render(openRouterRow([], save))
+  await act(async () => { fireEvent.click(initial.getByRole("switch", { name: "Free only" })) })
+  expect(fixture.values.get("providers.openrouterFreeOnly")).toBe(false)
+  expect(save).not.toHaveBeenCalled()
+  initial.unmount()
+  const view = render(openRouterRow([], save))
+  expect(view.getByRole("switch", { name: "Free only" })).not.toBeChecked()
+  fireEvent.click(view.getByRole("button", { name: "Update model list" }))
+  await waitFor(() => expect(view.getByText("Paid Gamma")).toBeTruthy())
+  expect(save.mock.calls[0]?.[1].map((model) => model.api_id)).toEqual(["vendor/paid:free", "vendor/new", "vendor/old:free"])
+})
+
+test("deleting the last OpenRouter model persists empty and background discovery never restores it", async () => {
+  settingsFixture({ "providers.openrouterFreeOnly": true })
+  vi.spyOn(commands, "fetchText").mockResolvedValue(openRouterReply)
+  const save = vi.fn(async (_revision: number, models: CustomModel[]) => models)
+  const view = render(openRouterRow([{ label: "Old Free", api_id: "vendor/old:free" }], save))
+  await act(async () => { fireEvent.click(view.getByRole("button", { name: "Remove model" })) })
+  expect(save.mock.calls[0]?.[1]).toEqual([])
+  const persisted = save.mock.calls[0]?.[1] ?? []
+  await act(async () => { await fetchOpenRouterCatalog() })
+  expect(view.queryByText("Old Free")).toBeNull()
+  view.unmount()
+  const reopened = render(openRouterRow(persisted, save, 2))
+  expect(reopened.queryByText("Old Free")).toBeNull()
+  expect(pickerProviderGroups({ ...snapshot(2), providers: { openrouter: openRouterKey }, builtInModels: { openrouter: persisted } })[0]?.models).toEqual([])
+  expect(save).toHaveBeenCalledTimes(1)
+  fireEvent.click(reopened.getByRole("button", { name: "Update model list" }))
+  await waitFor(() => expect(reopened.getByText("Old Free")).toBeTruthy())
+})
+
+test("OpenRouter rejects a partial catalog without saving or hiding existing rows", async () => {
+  vi.spyOn(commands, "fetchText").mockResolvedValue(openRouterReply.replace('"total_count":3', '"total_count":9'))
+  const save = vi.fn(async (_revision: number, models: CustomModel[]) => models)
+  const view = render(openRouterRow([{ label: "Previous", api_id: "vendor/previous:free" }], save))
+  await act(async () => { fireEvent.click(view.getByRole("button", { name: "Update model list" })) })
+  expect(save).not.toHaveBeenCalled()
+  expect(view.getByText("Previous")).toBeTruthy()
+})
+
+test("an OpenRouter update cannot undo a deletion committed during the fetch", async () => {
+  const response = Promise.withResolvers<string>()
+  vi.spyOn(commands, "fetchText").mockReturnValue(response.promise)
+  let savedRevision = 1
+  const save = vi.fn(async (revision: number, models: CustomModel[]) => revision === savedRevision ? models : null)
+  const view = render(openRouterRow([{ label: "Old Free", api_id: "vendor/old:free" }], save))
+  fireEvent.click(view.getByRole("button", { name: "Update model list" }))
+  expect(view.getByRole("button", { name: "Remove model" })).toBeDisabled()
+  savedRevision = 2
+  view.rerender(openRouterRow([], save, savedRevision))
+  await act(async () => { response.resolve(openRouterReply) })
+  expect(save).toHaveBeenCalledOnce()
+  expect(save.mock.calls[0]?.[0]).toBe(1)
+  expect(view.queryByText("Old Free")).toBeNull()
+  expect(view.queryByText("New Free")).toBeNull()
 })
 
 test("the free-model toggle only appears on OpenRouter", () => {
@@ -972,12 +1225,12 @@ test("the free-model toggle only appears on OpenRouter", () => {
       onSaveModels={saveModels}
     />
   )
-  expect(view.queryByRole("button", { name: "Free only" })).toBeNull()
+  expect(view.queryByRole("switch", { name: "Free only" })).toBeNull()
   expect(view.getByRole("button", { name: "Bulk select" })).toBeTruthy()
 })
 
-test("inverted delete keeps the selected models and drops every other row", async () => {
-  const save = vi.fn((_revision: number, _models: unknown[]) => Promise.try(() => catalogModels))
+test("OpenRouter inverted delete saves only the models selected by search", async () => {
+  const save = vi.fn(async (_revision: number, models: CustomModel[]) => models)
   const models = [
     { label: "Free Alpha", api_id: "vendor/alpha:free" },
     { label: "Free Beta", api_id: "vendor/beta:free" },
@@ -994,6 +1247,7 @@ test("inverted delete keeps the selected models and drops every other row", asyn
       onSaveModels={save}
     />
   )
+  fireEvent.change(view.getByRole("textbox", { name: "Filter by name or id" }), { target: { value: "Free" } })
   await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Bulk select" }))))
   await act(() => Promise.try(() => fireEvent.click(view.getByRole("button", { name: "Select all shown" }))))
   expect(view.getByText("2 selected")).toBeTruthy()
@@ -1004,11 +1258,6 @@ test("inverted delete keeps the selected models and drops every other row", asyn
   expect(view.getByText("Free Beta")).toBeTruthy()
   expect(view.queryByText("Paid Gamma")).toBeNull()
 
-  await act(() => {
-    return Promise.try(() => {
-      fireEvent.click(view.getAllByRole("button", { name: "Save models" })[0])
-    })
-  })
   const submitted = save.mock.calls[0]?.[1] as { api_id: string }[]
   expect(submitted.map((row) => row.api_id)).toEqual(["vendor/alpha:free", "vendor/beta:free"])
 })

@@ -910,8 +910,7 @@ html {
 [data-sidebar-mode="hidden"] .main-sidebar-viewport {
   transform: translateX(-100%);
 }
-/* The rail owns a static 58px slot (52px column + 6px seam) in both collapsed and peeking
-   states, so opening or dismissing the floating card never moves the chat frame. */
+/* The rail reserves the same width in collapsed and peeking modes; the chat frame stays put. */
 [data-sidebar-mode="hidden"] .main-screen-content > .main-chat-surface,
 [data-sidebar-mode="floating"] .main-screen-content > .main-chat-surface {
   margin-inline-start: var(--canvas-rail-space);
@@ -957,98 +956,86 @@ html {
     transform 180ms cubic-bezier(0.32, 0.72, 0, 1),
     visibility 0s;
 }
-/* When the sidebar is unpinned, a one-column icon rail stays on the leading edge: the header
-   menu rows become icon buttons so every destination remains one click away. The sidebar
-   portals its rail content in through SidebarRailContext. The rail is a rounded column with a
-   hairline divider on its chat-facing edge; it stays visible while the peek card floats beside
-   it and fades out only when the sidebar docks. */
+/* Collapsed navigation shares its width with the canvas budget. Fade it as a unit so users
+   never have to wait for an individual icon to arrive. */
 .main-sidebar-rail {
-  /* Always mounted, faded with opacity only. Visibility is driven by data-rail-show (set by
-     the layout whenever the sidebar is unpinned) — the frame itself never animates, so
-     collapse/expand is an instant layout change plus this one visual crossfade. */
-  display: flex;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transform: translateX(-8px);
-  transition:
-    opacity 170ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
-    visibility 0s;
-  /* Promote to its own layer so the crossfade composites on the GPU instead of repainting the
-     whole surface — this is what keeps the collapse smooth on lower-end machines. */
-  will-change: opacity, transform;
   position: absolute;
   inset-block: 0;
   inset-inline-start: 0;
-  /* The rail owns the complete reserved canvas width. Starting it at the old 12px surface gutter
-     left an exposed strip of chat background beside the icons in collapsed mode. */
   z-index: 20;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
   width: var(--canvas-rail-space);
-  padding-block: calc(var(--main-titlebar-height) + 10px) calc(var(--main-statusbar-height) + 10px);
-  padding-inline: 5px;
+  padding-block: calc(var(--main-titlebar-height) + 6px) 8px;
   overflow: hidden;
-  /* Square column: the divider runs full height without following the surface radius. */
-  background-color: var(--main-sidebar-surface);
+  background: color-mix(in oklab, var(--main-sidebar-surface) 70%, var(--chat-surface));
+  border-inline-end: 1px solid color-mix(in oklab, var(--sidebar-foreground) 9%, transparent);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 140ms ease-out, visibility 0s 140ms;
 }
 [data-rail-show] .main-sidebar-rail {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
-  transform: none;
-  /* 等侧栏先退场再出现：两者同时淡入淡出会叠出一帧「两套侧栏」。 */
-  transition:
-    opacity 160ms cubic-bezier(0.32, 0.72, 0, 1) 130ms,
-    transform 180ms cubic-bezier(0.32, 0.72, 0, 1) 130ms,
-    visibility 0s 130ms;
+  transition-delay: 0s;
 }
-/* Each icon starts tucked left and transparent; the visible state releases them one after
-   another (40ms apart) for a cascade. The footer pair lands last, mirroring the panel's
-   bottom-anchored footer. */
-.main-sidebar-rail button {
-  opacity: 0;
-  transform: translateX(-10px);
-  transition:
-    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+.sidebar-rail-navigation {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  /* Balance the trailing hairline so the buttons stay on the rail's actual centreline. */
+  padding-inline-start: 1px;
 }
-[data-rail-show] .main-sidebar-rail button {
-  opacity: 1;
-  transform: none;
+.sidebar-rail-scroll {
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
 }
-[data-rail-show] .main-sidebar-rail > :first-child > button:nth-child(1) {
-  transition-delay: 60ms;
+.sidebar-rail-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
 }
-[data-rail-show] .main-sidebar-rail > :first-child > button:nth-child(2) {
-  transition-delay: 100ms;
+.sidebar-rail-section::before,
+.sidebar-rail-footer::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 1px;
+  margin-block: 4px 2px;
+  background: color-mix(in oklab, var(--sidebar-foreground) 12%, transparent);
 }
-[data-rail-show] .main-sidebar-rail > :first-child > button:nth-child(3) {
-  transition-delay: 140ms;
+.sidebar-rail-footer {
+  margin-block-start: auto;
 }
-[data-rail-show] .main-sidebar-rail > :first-child > button:nth-child(4) {
-  transition-delay: 180ms;
+.main-sidebar-rail .sidebar-rail-button {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 9px;
+  color: color-mix(in oklab, var(--sidebar-foreground) 86%, transparent);
+  transition: background-color 120ms ease-out, color 120ms ease-out;
 }
-[data-rail-show] .main-sidebar-rail > :first-child > button:nth-child(5) {
-  transition-delay: 220ms;
+.sidebar-rail-button[data-rail-action="rail-expand-sidebar"] svg:dir(rtl) {
+  transform: scaleX(-1);
 }
-[data-rail-show] .main-sidebar-rail > :first-child > button:nth-child(6) {
-  transition-delay: 260ms;
+.main-sidebar-rail .sidebar-rail-button[data-rail-emphasis] {
+  color: var(--sidebar-foreground);
+  background-color: color-mix(in oklab, var(--sidebar-foreground) 7%, transparent);
 }
-[data-rail-show] .main-sidebar-rail > :first-child > button:nth-child(7) {
-  transition-delay: 300ms;
+.main-sidebar-rail .sidebar-rail-button:is(:hover, :focus-visible, [data-popup-open]) {
+  color: var(--sidebar-accent-foreground);
+  background-color: var(--sidebar-accent);
 }
-[data-rail-show] .main-sidebar-rail > :first-child > button:nth-child(8) {
-  transition-delay: 340ms;
+.main-sidebar-rail .sidebar-rail-button[aria-current="page"] {
+  color: var(--sidebar-primary);
+  background-color: color-mix(in oklab, var(--sidebar-primary) 18%, transparent);
 }
-[data-rail-show] .main-sidebar-rail > .mt-auto > button:nth-child(1) {
-  transition-delay: 400ms;
-}
-[data-rail-show] .main-sidebar-rail > .mt-auto > button:nth-child(2) {
-  transition-delay: 440ms;
+.main-sidebar-rail .sidebar-rail-button[aria-disabled="true"]:not(:hover, :focus-visible) {
+  color: color-mix(in oklab, var(--sidebar-foreground) 66%, transparent);
 }
 @keyframes activity-notification-pulse {
   0%,
@@ -1261,13 +1248,6 @@ body > div:has(> [data-slot="dialog-overlay"]) > * {
 [data-tauri-drag-region] {
   -webkit-user-select: none;
   user-select: none;
-}
-
-/* The session list labels its sections in order. Every project group carries the "项目" label so
-   the first one always has it (the list re-renders on its own, so first-call state cannot be
-   trusted); only the first labelled group may show it. */
-.session-list-scroll div:has(> [data-project-label]) ~ div [data-project-label] {
-  display: none;
 }
 
 /* Keep native scrollers compact, including containers supplied by shared modules. */

@@ -21,7 +21,6 @@ import { initPlatformAuth } from "@/features/auth/store"
 import { hydrateNavigationSound } from "@/features/chat/codex/navigation-sound-store"
 import { predictionPreference } from "@/features/chat/composer/prediction-preference"
 import { startModelOverloadAlerts } from "@/features/chat/model-overload-alert"
-import { startModelRetryingAlerts } from "@/features/chat/model-retrying-alert"
 import { requestDefaultScreenCapture, restoreComputer } from "@/features/computer/operations"
 import { reportExtensionError } from "@/features/extensions/runtime"
 import { startStartupImports } from "@/features/extensions/startup-import-control"
@@ -283,7 +282,6 @@ async function bootstrap(): Promise<void> {
     void requestDefaultScreenCapture().catch((error: unknown) => surfaceGlobalError(describe(error)))
     void startStartupImports().catch(reportExtensionError)
     void startModelOverloadAlerts().catch((error: unknown) => surfaceGlobalError(describe(error)))
-    void startModelRetryingAlerts().catch((error: unknown) => surfaceGlobalError(describe(error)))
     // Fresh install / account switch: learn which Antigravity models this account really has, so
     // the picker cannot offer a Claude model the account will refuse. Cached replies skip this.
     void syncAntigravityModels()

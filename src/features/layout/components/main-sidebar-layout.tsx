@@ -8,6 +8,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState
 } from "react"
@@ -54,6 +55,9 @@ export const SidebarToggleContext = createContext<{
  */
 export const SidebarRailContext = createContext<HTMLDivElement | null>(null)
 
+// AppKit keeps the traffic lights at the physical left and at native size when content zooms.
+const MAC_TITLEBAR_CONTROLS = "calc(80px * var(--window-zoom-correction))"
+
 export function MainSidebarLayout({
   initialPinned,
   screen,
@@ -90,7 +94,7 @@ export function MainSidebarLayout({
   /** The leading/tool pages own the whole window and must not leave the conversation sidebar behind. */
   sidebarHidden?: boolean
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const layout = useWorkspaceLayout()
   const chatLayout = useChatLayout()
   const zoom = useStore(zoomStore, (state) => state.level)
@@ -119,6 +123,22 @@ export function MainSidebarLayout({
   const titlebar = useContext(WindowsTitleBarContext)
   const workspaceControls = useContext(WindowsWorkspaceControlsContext)
   const fullscreen = useWindowFullscreen()
+  const macTitlebar = isMac() && !fullscreen
+  const alignRailToTitlebar = macTitlebar && i18n.dir() === "ltr"
+  // The portal needs a mounted node; the canvas needs this same element's rendered width.
+  const [railNode, setRailNode] = useState<HTMLDivElement | null>(null)
+  const [measuredRailWidth, setMeasuredRailWidth] = useState(CANVAS_RAIL_SPACE)
+  useLayoutEffect(() => {
+    if (!railNode || !alignRailToTitlebar) return
+    const measure = (): void => {
+      const width = railNode.getBoundingClientRect().width
+      if (width > 0) setMeasuredRailWidth(width)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(railNode, { box: "border-box" })
+    return () => observer.disconnect()
+  }, [railNode, alignRailToTitlebar])
   const [pinned, setPinned] = useState(initialPinned)
   const [presentation, setPresentation] = useState<"docked" | "floating">(initialPinned ? "docked" : "floating")
   // 设置页的「显示侧边栏」写的是同一个 `appearance.sidebarPinned`：订阅它，开关才能即时生效，
@@ -134,7 +154,13 @@ export function MainSidebarLayout({
     return settingsStore.subscribe(syncPinned)
   }, [pinned])
 
-  const canvas = useMainCanvas(screen, pinned, onScreenChange, trailing !== undefined)
+  const canvas = useMainCanvas(
+    screen,
+    pinned,
+    onScreenChange,
+    trailing !== undefined,
+    alignRailToTitlebar ? measuredRailWidth : CANVAS_RAIL_SPACE
+  )
   const navigate = canvas.context.navigate
   const mainActive = screen === "main"
   // The canvas parks on one region at a time, but the title-bar controls must stay offered on
@@ -148,8 +174,6 @@ export function MainSidebarLayout({
   const visible = docked || canvas.navigationPeeking
   const panelId = useId()
   const panel = useRef<HTMLDivElement>(null)
-  // The rail node is state, not a ref: portals need the element in the tree before they mount.
-  const [railNode, setRailNode] = useState<HTMLDivElement | null>(null)
   const railVisible = !docked && !canvas.navigationPeeking
   const toggle = useRef<HTMLButtonElement>(null)
   const overlays = useRef(0)
@@ -264,13 +288,13 @@ export function MainSidebarLayout({
         data-sidebar-presentation={docked || canvas.moving ? "docked" : presentation}
         style={
           {
-            "--canvas-rail-space": `${CANVAS_RAIL_SPACE}px`,
+            "--canvas-rail-space": alignRailToTitlebar ? MAC_TITLEBAR_CONTROLS : `${CANVAS_RAIL_SPACE}px`,
             "--sidebar-width": `${sidebarHidden ? 0 : effectiveSidebarPx}px`,
             "--leading-sidebar-width": "var(--sidebar-width)",
             "--canvas-sidebar-offset": `${Math.max(0, (canvas.geometry.stops[canvas.selected] ?? 0) - canvas.geometry.leading)}px`,
             "--active-sidebar-width": docked ? "var(--sidebar-width)" : "0px",
             // Native window controls keep their size when page content zooms.
-            "--sidebar-toggle-left": isMac() && !fullscreen ? "calc(80px * var(--window-zoom-correction))" : "8px"
+            "--sidebar-toggle-left": macTitlebar ? MAC_TITLEBAR_CONTROLS : "8px"
           } as CSSProperties
         }
       >

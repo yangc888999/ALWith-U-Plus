@@ -31,18 +31,29 @@ export type ToolbarItem =
 export function Toolbar({
   ariaLabel,
   items,
-  editing
+  editing,
+  trailingActions
 }: {
   ariaLabel: string
   items: ToolbarItem[]
   /** Drives the preview-only CSS that removes disabled format actions from layout. */
   editing?: boolean
+  trailingActions?: ReactNode
 }): ReactNode {
   // HTML preview mode portals its mode action into the document header. Once that slot exists,
   // the integration has no in-surface actions; do not leave a 44px empty chrome bar above the
   // iframe. Markdown always supplies its own persistent formatting items.
   if (items.length === 0) return null
 
+  const controls = items.map((item) => {
+    const { key, separator, ...control } = item
+    return (
+      <Fragment key={key}>
+        {separator === true && <span className="alwith-wysiwyg-separator" aria-hidden="true" />}
+        {"node" in control ? control.node : <ToolbarButton {...control} />}
+      </Fragment>
+    )
+  })
   return (
     <div
       role="toolbar"
@@ -50,16 +61,14 @@ export function Toolbar({
       aria-orientation="horizontal"
       className="alwith-wysiwyg-toolbar"
       data-editing={editing === undefined ? undefined : editing ? "true" : "false"}
+      data-trailing-actions={trailingActions ? "true" : undefined}
     >
-      {items.map((item) => {
-        const { key, separator } = item
-        return (
-          <Fragment key={key}>
-            {separator === true && <span className="alwith-wysiwyg-separator" aria-hidden="true" />}
-            {"node" in item ? item.node : <ToolbarButton {...item} />}
-          </Fragment>
-        )
-      })}
+      {trailingActions ? (
+        <>
+          <div className="alwith-wysiwyg-format-actions">{controls}</div>
+          <div className="alwith-wysiwyg-end-actions">{trailingActions}</div>
+        </>
+      ) : controls}
     </div>
   )
 }

@@ -39,7 +39,7 @@ export function ToolbarButton({
   ariaLabel,
   label,
   variant = "icon",
-  pressed = false,
+  pressed,
   disabled = false,
   dirty = false,
   keepSelection = true,

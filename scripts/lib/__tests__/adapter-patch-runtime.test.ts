@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { patchRuntimeRouting } from "../adapter-patch-runtime"
 import { patchVendorAdapter } from "../adapter-patch-vendor"
 
-const source = readFileSync(join(import.meta.dir, "../../../vendor/codex-acp-v2-0.7.103.mjs"), "utf8")
+const source = readFileSync(join(import.meta.dir, "../../../vendor/codex-acp-v2-0.7.105.mjs"), "utf8")
 const patched = patchVendorAdapter(patchRuntimeRouting(source))
 
 test("every gateway is registered under one shared runtime provider", () => {

@@ -97,11 +97,11 @@ test("a real model timeout still keeps the retry hint", async () => {
   expect(describeError(new Error("operation timed out"))).toBe("请求超时，请重试。")
 })
 
-test("a silent gateway handshake is reported as a connection timeout, not a bad gateway", async () => {
+test("a missing response header does not claim a bad gateway or known network disconnect", async () => {
   await chinese()
 
   expect(describeError(new Error('unexpected status 504: {"error":{"type":"header_timeout"}}'))).toContain(
-    "连接模型服务超时"
+    "未在等待上限内返回响应头"
   )
 })
 
@@ -403,6 +403,13 @@ test("a message that is already localized is not formatted a second time", async
   expect(describeError(new Error(led))).toBe(led)
 })
 
+test("a model HTTP 403 is a refusal rather than a disconnect or a model-list error", async () => {
+  await chinese()
+  const message = describeError(new Error("stream disconnected before completion: unexpected status 403 Forbidden"))
+  expect(message).toContain("拒绝了本次请求（HTTP 403）")
+  expect(message).not.toMatch(/断开|中断|读取模型/)
+})
+
 test("a Gemini region refusal names the region limit instead of a stream retry", async () => {
   await chinese()
   const message = describeError(
@@ -411,6 +418,13 @@ test("a Gemini region refusal names the region limit instead of a stream retry",
   expect(message).toContain("当前地区不支持")
   expect(message).toContain("Antigravity")
   expect(message).not.toContain("连接中断")
+})
+
+test("Antigravity's local wait limit, bridge exit and tool continuation failure stay distinct", async () => {
+  await chinese()
+  expect(describeError(new Error("antigravity_error: antigravity_wait_deadline: Local wait limit"))).toContain("等待新进度")
+  expect(describeError(new Error("antigravity_error: antigravity_bridge_exited: Local ACP bridge closed"))).toContain("本机")
+  expect(describeError(new Error("antigravity_error: The Gemini tool result no longer matches every pending call"))).toContain("避免重复执行")
 })
 
 test("an Antigravity account eligibility refusal names the region limit", async () => {
@@ -472,7 +486,8 @@ test("the bridge's own stream timeout names the real cause", async () => {
   await chinese()
 
   const message = describeError(new Error("bridge_stream_timeout: 上游超过 20 分钟没有输出"))
-  expect(message).toContain("长时间没有输出")
+  expect(message).toContain("等待上游数据超过 20 分钟")
+  expect(message).toContain("不代表远端主动断开")
   expect(message).not.toMatch(/bridge_stream_timeout/)
   // The three other ways the bridge ends a stream used to read exactly like the idle clock, so a
   // half-hour turn and a dropped socket both looked like a stalled model.

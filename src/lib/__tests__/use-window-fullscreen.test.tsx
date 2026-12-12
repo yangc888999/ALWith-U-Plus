@@ -2,7 +2,7 @@ import { act, cleanup, render } from "@testing-library/react"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
 import { MainSidebarLayout } from "@/features/layout/components/main-sidebar-layout"
-import { initI18n } from "@/lib/i18n"
+import i18n, { initI18n } from "@/lib/i18n"
 import { zoomStore } from "@/lib/zoom"
 
 const { native, fullscreen, stop, resized } = vi.hoisted(() => ({
@@ -46,6 +46,7 @@ test("macOS chrome moves left in fullscreen on both screens and restores its zoo
   await act(async () => {})
   const root = view.container.querySelector<HTMLElement>("[data-main-screen]")
   expect(root?.style.getPropertyValue("--sidebar-toggle-left")).toBe("calc(80px * var(--window-zoom-correction))")
+  expect(root?.style.getPropertyValue("--canvas-rail-space")).toBe(root?.style.getPropertyValue("--sidebar-toggle-left"))
   fullscreen.mockResolvedValue(true)
   await act(() => {
     return Promise.try(() => {
@@ -53,6 +54,7 @@ test("macOS chrome moves left in fullscreen on both screens and restores its zoo
     })
   })
   expect(root?.style.getPropertyValue("--sidebar-toggle-left")).toBe("8px")
+  expect(root?.style.getPropertyValue("--canvas-rail-space")).toBe("48px")
   view.rerender(layout("leading"))
   act(() => zoomStore.setState({ level: 2 }))
   expect(root?.style.getPropertyValue("--sidebar-toggle-left")).toBe("8px")
@@ -63,9 +65,26 @@ test("macOS chrome moves left in fullscreen on both screens and restores its zoo
     })
   })
   expect(root?.style.getPropertyValue("--sidebar-toggle-left")).toBe("calc(80px * var(--window-zoom-correction))")
+  expect(root?.style.getPropertyValue("--canvas-rail-space")).toBe(root?.style.getPropertyValue("--sidebar-toggle-left"))
   view.unmount()
   await act(async () => {})
   expect(stop).toHaveBeenCalledOnce()
+})
+
+test("a left-side macOS titlebar does not widen the right-side RTL rail or Windows rail", async () => {
+  await i18n.changeLanguage("ar")
+  try {
+    const view = render(<MainSidebarLayout initialPinned={false} screen="main" sidebar={null} leading={null} main={null} />)
+    await act(async () => {})
+    const root = view.container.querySelector<HTMLElement>("[data-main-screen]")
+    expect(root?.style.getPropertyValue("--canvas-rail-space")).toBe("48px")
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32")
+    await act(() => i18n.changeLanguage("en"))
+    expect(root?.style.getPropertyValue("--canvas-rail-space")).toBe("48px")
+  } finally {
+    cleanup()
+    await i18n.changeLanguage("en")
+  }
 })
 
 test("an older fullscreen response cannot overwrite a later transition", async () => {

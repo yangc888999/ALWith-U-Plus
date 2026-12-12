@@ -1,10 +1,9 @@
 // Public catalog cache only: never mutates configured providers or model selections.
-import { commands } from "@/bindings"
 import i18n from "@/lib/i18n"
 import { notifyConversation, notifyFreeModels } from "@/lib/notify"
+import { fetchOpenRouterCatalog, isOpenRouterFree, parseOpenRouterCatalog } from "@/lib/openrouter-catalog"
 import { settingsStore } from "@/lib/settings-store"
 
-const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 export const FREE_MODEL_WATCH_SETTING = "providers.freeModelWatch"
 const KNOWN_KEY = "alwith:free-model-watch/known"
 const CACHE_KEY = "alwith:free-model-watch/cache-v1"
@@ -19,8 +18,6 @@ export type CachedFreeModel = {
 type Cache = {
   rows: CachedFreeModel[]
   seen: string[]
-  /** Previously free rows that the current catalogue no longer lists. */
-  retiredRows: CachedFreeModel[]
   /** Newly discovered catalogue rows remain marked New after their notification is acknowledged. */
   newIds: string[]
   /** Notification queue; acknowledgement affects this only, never the persistent New marker. */
@@ -29,45 +26,9 @@ type Cache = {
 }
 const listeners = new Set<() => void>()
 const inFlight = new WeakMap<Store, Promise<string[]>>()
-const emptyCache = (): Cache => ({ rows: [], seen: [], retiredRows: [], newIds: [], pending: [], successDate: null })
+const emptyCache = (): Cache => ({ rows: [], seen: [], newIds: [], pending: [], successDate: null })
 const strings = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((id) => typeof id === "string")
-
-export function isFreeModelId(id: string): boolean {
-  return id.trim().toLowerCase().endsWith(":free")
-}
-
-function validZero(value: unknown): boolean {
-  return (
-    (typeof value === "number" && value === 0) ||
-    (typeof value === "string" && /^(?:0+(?:\.0*)?|\.0+)$/.test(value.trim()))
-  )
-}
-
-/** Missing, empty, negative, nonnumeric and partially zero prices are not free. */
-function parseFreeModels(text: string): CachedFreeModel[] {
-  const parsed: unknown = JSON.parse(text)
-  const data = typeof parsed === "object" && parsed !== null && "data" in parsed ? parsed.data : undefined
-  if (!Array.isArray(data)) throw new Error("OpenRouter model catalog has no data array")
-  const rows = new Map<string, CachedFreeModel>()
-  for (const row of data) {
-    if (typeof row !== "object" || row === null || typeof row.id !== "string" || !row.id.trim()) continue
-    const pricing = row.pricing
-    const zero =
-      pricing &&
-      typeof pricing === "object" &&
-      validZero(pricing.prompt) &&
-      validZero(pricing.completion) &&
-      Object.values(pricing).every(validZero)
-    if (isFreeModelId(row.id) || zero) rows.set(row.id, { ...row })
-  }
-  if (!rows.size) throw new Error("OpenRouter model catalog has no free models")
-  return [...rows.values()].sort((a, b) => a.id.localeCompare(b.id))
-}
-
-export function parseFreeModelIds(text: string): string[] {
-  return parseFreeModels(text).map((row) => row.id)
-}
 
 export function newFreeModels(known: readonly string[], current: readonly string[]): string[] {
   const seen = new Set(known)
@@ -86,11 +47,10 @@ function parseCache(raw: string | null, rawKnown: string | null): Cache | null {
         (cache.successDate === null || typeof cache.successDate === "string")
       ) {
         return {
-          ...cache,
-          retiredRows:
-            Array.isArray(cache.retiredRows) && cache.retiredRows.every((row) => row && typeof row.id === "string")
-              ? cache.retiredRows
-              : [],
+          rows: cache.rows,
+          seen: cache.seen,
+          pending: cache.pending,
+          successDate: cache.successDate,
           newIds: strings(cache.newIds) ? cache.newIds : cache.pending
         }
       }
@@ -153,11 +113,6 @@ const NO_IDS: readonly string[] = Object.freeze([])
 /** Metadata from the last successful public catalog fetch; safe to render without a key. */
 export function getCachedFreeModels(storage: Store = localStorage): readonly CachedFreeModel[] {
   return readCache(storage)?.rows ?? NO_MODELS
-}
-
-/** Metadata for free models that disappeared from a later catalogue fetch. */
-export function getRetiredFreeModels(storage: Store = localStorage): readonly CachedFreeModel[] {
-  return readCache(storage)?.retiredRows ?? NO_MODELS
 }
 
 export function getPendingNewFreeModelIds(storage: Store = localStorage): readonly string[] {
@@ -224,24 +179,18 @@ export function checkFreeModels(options: FreeModelCheckOptions = {}): Promise<st
   const previous = readCache(store)
   if (previous?.successDate === today) return Promise.resolve([])
   const task = (async () => {
-    const rows = parseFreeModels(
-      await (options.fetcher ?? (() => commands.fetchText({ url: OPENROUTER_MODELS_URL })))()
-    )
+    const rows = (options.fetcher
+      ? parseOpenRouterCatalog(await options.fetcher())
+      : await fetchOpenRouterCatalog()).filter(isOpenRouterFree)
     // Re-read to preserve acknowledgements made while the request was in flight.
     const cache = readCache(store) ?? previous
     const ids = rows.map((row) => row.id)
     const current = new Set(ids)
     const fresh = cache === null ? [] : newFreeModels(cache.seen, ids)
-    // A free model that disappeared is no longer usable, but its metadata is still useful for the
-    // settings row: preserve it as retired until it either reappears or the user removes the row.
-    const retired = new Map((cache?.retiredRows ?? []).map((row) => [row.id, row]))
-    for (const row of cache?.rows ?? []) if (!current.has(row.id)) retired.set(row.id, row)
-    for (const id of ids) retired.delete(id)
     writeCache(
       {
         rows,
         seen: [...new Set([...(cache?.seen ?? []), ...ids])],
-        retiredRows: [...retired.values()].sort((a, b) => a.id.localeCompare(b.id)),
         newIds: [...new Set([...(cache?.newIds ?? []).filter((id) => current.has(id)), ...fresh])],
         pending: [...new Set([...(cache?.pending ?? []).filter((id) => current.has(id)), ...fresh])],
         successDate: today

@@ -348,6 +348,7 @@ fn setting_validity(key: &str, value: &Value) -> Option<bool> {
         | "general.performanceMode"
         // Poll OpenRouter's public model catalog for newly published `:free` models.
         | "providers.freeModelWatch"
+        | "providers.openrouterFreeOnly"
         // A short chime when a scheduled automation finishes (off by default).
         | "automation.completionSound"
         | "computer.screenCaptureRequested"

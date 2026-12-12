@@ -8,10 +8,8 @@ use tauri::AppHandle;
 use tiny_http::{Header, Request, Response, StatusCode};
 
 use super::{Turn, TurnEvent, catalog, start_turn};
-use crate::bridge::{ChatResponsesStream, chat_to_responses};
+use crate::bridge::{ChatResponsesStream, STREAM_HARD_TIMEOUT, STREAM_IDLE_TIMEOUT, chat_to_responses};
 
-const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
-const TURN_TIMEOUT: Duration = Duration::from_secs(900);
 const KEEP_ALIVE: Duration = Duration::from_secs(2);
 static ACTIVE_TURNS: AtomicUsize = AtomicUsize::new(0);
 
@@ -362,16 +360,15 @@ struct TurnUpdates {
 impl TurnUpdates {
     fn new(turn: Turn) -> Self {
         let now = Instant::now();
-        Self { turn, deadline: now + TURN_TIMEOUT, last_update: now }
+        Self { turn, deadline: now + STREAM_HARD_TIMEOUT, last_update: now }
     }
 
     fn wait_for_event(&mut self) -> Option<TurnEvent> {
         let now = Instant::now();
-        let deadline = self.deadline.min(self.last_update + IDLE_TIMEOUT);
-        if now >= deadline {
-            return Some(TurnEvent::Error {
-                message: "Antigravity timed out. Check the Google sign-in and network, then try again.".into(),
-            });
+        let idle_deadline = self.last_update + STREAM_IDLE_TIMEOUT;
+        let deadline = self.deadline.min(idle_deadline);
+        if let Some(message) = wait_failure(now, idle_deadline, self.deadline) {
+            return Some(TurnEvent::Error { message: message.into() });
         }
         match self.turn.events.recv_timeout(KEEP_ALIVE.min(deadline - now)) {
             Ok(event) => {
@@ -379,10 +376,20 @@ impl TurnUpdates {
                 Some(event)
             }
             Err(RecvTimeoutError::Timeout) => None,
-            Err(RecvTimeoutError::Disconnected) => {
-                Some(TurnEvent::Error { message: "Antigravity stopped before replying.".into() })
-            }
+            Err(RecvTimeoutError::Disconnected) => Some(TurnEvent::Error {
+                message: "antigravity_bridge_exited: Local ACP bridge closed before completion.".into(),
+            }),
         }
+    }
+}
+
+fn wait_failure(now: Instant, idle: Instant, hard: Instant) -> Option<&'static str> {
+    if now >= hard {
+        Some("antigravity_run_deadline: Local Antigravity request run limit reached.")
+    } else if now >= idle {
+        Some("antigravity_wait_deadline: Local Antigravity bridge wait limit reached.")
+    } else {
+        None
     }
 }
 
@@ -649,6 +656,16 @@ pub(crate) fn respond_to_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_antigravity_output_is_neither_a_disconnect_nor_a_sign_in_failure() {
+        let start = Instant::now();
+        let idle = start + STREAM_IDLE_TIMEOUT;
+        let hard = start + STREAM_HARD_TIMEOUT;
+        assert_eq!(wait_failure(start + Duration::from_secs(180), idle, hard), None);
+        assert!(wait_failure(idle, idle, hard).unwrap().starts_with("antigravity_wait_deadline"));
+        assert!(wait_failure(hard, idle, hard).unwrap().starts_with("antigravity_run_deadline"));
+    }
 
     #[test]
     fn replays_visible_history_and_keeps_only_the_pending_tool_output_out_of_the_prompt() {

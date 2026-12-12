@@ -10158,8 +10158,8 @@ class LoopbackMcp {
     response.flushHeaders();
     const waitingSince = Date.now();
     const timer = setInterval(() => {
-      if (Date.now() - waitingSince >= 15 * 60 * 1000) {
-        reportError(new Error("Gemini tool continuation timed out"), turn.requestId);
+      if (Date.now() - waitingSince >= 60 * 60 * 1000) {
+        reportError(new Error("antigravity_tool_wait_deadline: Codex did not return the tool result before the bridge retention limit."), turn.requestId);
         turn.abort.abort();
         return;
       }

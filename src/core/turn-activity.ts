@@ -10,7 +10,7 @@ import type { Session } from "@alwith/api"
 
 const RUNNING_TOOL = new Set(["in_progress", "pending"])
 
-/** The tool this turn is still executing locally, or null when nothing is running on this machine. */
+/** A pending or executing tool in the current turn, local or remote. */
 export function activeTool(session: Session): { name: string } | null {
   // Only the turn in flight counts: a finished turn's last tool must not shadow the next one.
   let index = session.items.length - 1

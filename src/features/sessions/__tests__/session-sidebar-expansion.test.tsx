@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, within } from "@testing-library/react"
 import { useState } from "react"
 import { afterEach, expect, test } from "vitest"
 
@@ -24,7 +24,7 @@ afterEach(async () => {
   })
 })
 
-function Harness() {
+function Harness({ selectedId = null }: { selectedId?: string | null }) {
   const [screen, setScreen] = useState<MainScreen>("main")
   return (
     <MainSidebarLayout
@@ -36,7 +36,7 @@ function Harness() {
         <SessionSidebar
           screen={screen}
           leadingPage="plugins"
-          selectedId={null}
+          selectedId={selectedId}
           onSelect={() => {}}
           onNewChat={() => {}}
           onNewProjectChat={() => {}}
@@ -129,7 +129,7 @@ test("scheduled runs live in their own section instead of the project groups", a
   const view = render(<Harness />)
   await settle()
 
-  // Its own section, open to the five newest monitors: a scheduled task is a peer of 聊天/项目,
+  // Its own section, open to the newest monitors: a scheduled task is a peer of chats/projects,
   // not a folder inside 项目, so the row is visible without a click. The heading is 定时任务 now
   // that one task maps to one persistent monitor conversation instead of daily run rows.
   const header = view.getByRole("button", { name: "定时任务 (1)" })
@@ -141,6 +141,49 @@ test("scheduled runs live in their own section instead of the project groups", a
   fireEvent.click(header)
   await settle()
   expect(view.queryByText("提额监控表盘每日更新任务")).toBeNull()
+})
+
+test("projects and scheduled tasks show ten recent entries each and expand independently", async () => {
+  const projects = Array.from({ length: 12 }, (_, index) => ({
+    sessionId: `project-${index}`,
+    title: `Conversation ${index}`,
+    cwd: `/tmp/Project ${index}`,
+    updatedAt: new Date(Date.UTC(2026, 11, index + 1)).toISOString(),
+    archived: false
+  }))
+  client.store.setState({ sessionListLoaded: true, connection: "ready", agent: null, sessionList: projects })
+  replaceAutomationSessionRows(projects.map((row, index) => ({
+    ...row, sessionId: `task-${index}`, title: `Monitor ${index}`
+  })))
+  const view = render(<Harness />)
+  await settle()
+  const content = view.container.querySelector(".session-list-scroll")!
+  const header = view.container.querySelector('[data-slot="sidebar-header"]')!
+  expect(header).toContainElement(view.getByRole("button", { name: "项目 (12)" }))
+  expect(header).toContainElement(view.getByRole("button", { name: "定时任务 (12)" }))
+  expect(content).not.toContainElement(view.getByRole("button", { name: "项目 (12)" }))
+  expect(view.getByText("Project 2")).toBeInTheDocument()
+  expect(view.getByText("Monitor 2")).toBeInTheDocument()
+  expect(view.queryByText("Project 1")).toBeNull()
+  expect(view.queryByText("Monitor 1")).toBeNull()
+  expect(client.state.sessionList).toHaveLength(12)
+
+  const taskList = view.container.querySelector<HTMLElement>("[data-automation-runs]")!
+  fireEvent.click(within(taskList).getByRole("button", { name: "显示其余 2 条" }))
+  expect(view.getByText("Monitor 1")).toBeInTheDocument()
+  expect(view.queryByText("Project 1")).toBeNull()
+  fireEvent.click(view.getByRole("button", { name: "显示其余 2 条" }))
+  expect(view.getByText("Project 1")).toBeInTheDocument()
+  const collapseProject = view.getAllByRole("button", { name: "收起" }).find((button) => !taskList.contains(button))!
+  fireEvent.click(collapseProject)
+  expect(view.queryByText("Project 1")).toBeNull()
+  expect(view.getByText("Monitor 1")).toBeInTheDocument()
+  fireEvent.click(within(taskList).getByRole("button", { name: "收起" }))
+  expect(view.queryByText("Monitor 1")).toBeNull()
+
+  view.rerender(<Harness selectedId="task-0" />)
+  expect(view.getByText("Monitor 0")).toBeInTheDocument()
+  expect(view.queryByText("Monitor 2")).toBeNull()
 })
 
 test("scheduled runs declare the sidebar typography surface", async () => {

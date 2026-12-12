@@ -1,9 +1,7 @@
 //! The macOS permission center behind Settings → 操作电脑.
 //!
-//! macOS exposes different TCC APIs for different privacy panes. The six permissions backed by
-//! the `macos-privacy` crate have real status checks; the remaining panes have no supported query
-//! API, so the UI links to System Settings and labels them as needing confirmation instead of
-//! inventing a granted/denied state.
+//! The center checks four TCC permissions and notifications. Automation is granted per target
+//! application, so its row links to System Settings without reporting a global grant.
 
 use serde::Serialize;
 
@@ -12,22 +10,21 @@ use serde::Serialize;
 pub struct OperationPermissionStatus {
     pub id: String,
     pub granted: bool,
-    /// `authorized`, `notDetermined`, `denied`, `restricted`, `notAuthorized`, or `unavailable`.
+    /// `authorized`, `notDetermined`, `denied`, `restricted`, `notAuthorized`, `settingsOnly`, or `unavailable`.
     pub state: String,
 }
 
 #[cfg(target_os = "macos")]
+const DIRECT_PERMISSIONS: [(&str, macos_privacy::Permission); 4] = [
+    ("fullDiskAccess", macos_privacy::Permission::FullDiskAccess),
+    ("screenRecording", macos_privacy::Permission::ScreenRecording),
+    ("accessibility", macos_privacy::Permission::Accessibility),
+    ("microphone", macos_privacy::Permission::Microphone),
+];
+
+#[cfg(target_os = "macos")]
 fn permission_for(id: &str) -> Option<macos_privacy::Permission> {
-    use macos_privacy::Permission;
-    match id {
-        "accessibility" => Some(Permission::Accessibility),
-        "screenRecording" => Some(Permission::ScreenRecording),
-        "inputMonitoring" => Some(Permission::InputMonitoring),
-        "fullDiskAccess" => Some(Permission::FullDiskAccess),
-        "camera" => Some(Permission::Camera),
-        "microphone" => Some(Permission::Microphone),
-        _ => None,
-    }
+    DIRECT_PERMISSIONS.into_iter().find_map(|(name, permission)| (name == id).then_some(permission))
 }
 
 #[cfg(target_os = "macos")]
@@ -43,24 +40,59 @@ fn state_of(status: macos_privacy::Status) -> (&'static str, bool) {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn permission_status(id: &str, state: &str) -> OperationPermissionStatus {
+    OperationPermissionStatus { id: id.into(), granted: state == "authorized", state: state.into() }
+}
+
+#[cfg(target_os = "macos")]
+async fn notification_status() -> OperationPermissionStatus {
+    use objc2_user_notifications::{UNAuthorizationStatus as Status, UNNotificationSettings, UNUserNotificationCenter};
+    use std::{ptr::NonNull, sync::Mutex, time::Duration};
+
+    if objc2_foundation::NSBundle::mainBundle().bundleIdentifier().is_none() {
+        return permission_status("notifications", "unavailable");
+    }
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    {
+        let sender = Mutex::new(Some(sender));
+        let callback = block2::RcBlock::new(move |settings: NonNull<UNNotificationSettings>| {
+            let state = match unsafe { settings.as_ref() }.authorizationStatus() {
+                Status::Authorized | Status::Provisional | Status::Ephemeral => "authorized",
+                Status::Denied => "denied",
+                Status::NotDetermined => "notDetermined",
+                _ => "unavailable",
+            };
+            if let Some(sender) = sender.lock().ok().and_then(|mut guard| guard.take()) {
+                let _ = sender.send(state);
+            }
+        });
+        UNUserNotificationCenter::currentNotificationCenter().getNotificationSettingsWithCompletionHandler(&callback);
+    }
+    let state = tokio::time::timeout(Duration::from_secs(3), receiver).await.ok().and_then(Result::ok);
+    permission_status("notifications", state.unwrap_or("unavailable"))
+}
+
 #[tauri3_specta::command]
 pub async fn permissions_center_status() -> Vec<OperationPermissionStatus> {
     #[cfg(not(target_os = "macos"))]
     return Vec::new();
     #[cfg(target_os = "macos")]
     {
-        tauri::async_runtime::spawn_blocking(|| {
-            ["accessibility", "screenRecording", "inputMonitoring", "fullDiskAccess", "camera", "microphone"]
+        let mut statuses = tauri::async_runtime::spawn_blocking(|| {
+            DIRECT_PERMISSIONS
                 .into_iter()
-                .filter_map(|id| {
-                    let permission = permission_for(id)?;
+                .map(|(id, permission)| {
                     let (state, granted) = state_of(macos_privacy::status(permission));
-                    Some(OperationPermissionStatus { id: id.to_string(), granted, state: state.to_string() })
+                    OperationPermissionStatus { id: id.into(), granted, state: state.into() }
                 })
-                .collect()
+                .collect::<Vec<_>>()
         })
         .await
-        .unwrap_or_default()
+        .unwrap_or_default();
+        statuses.push(permission_status("automation", "settingsOnly"));
+        statuses.push(notification_status().await);
+        statuses
     }
 }
 
@@ -97,17 +129,14 @@ pub async fn permissions_center_open_settings(permission: String) -> Result<(), 
     }
 }
 
-/// Opens a System Settings privacy pane that macOS does not expose through a TCC query API.
-///
-/// The webview must not use the generic opener plugin for `x-apple.systempreferences:` URLs: its
-/// URL scope rejects the scheme, which produced "Not allowed to open url …" for Files and Folders,
-/// App Management, Media, Contacts and the other settings-only rows. Validate the small URL family
-/// here, then launch System Settings through the system `open` binary; this is the same route the
-/// macOS privacy crate uses for the supported TCC panes.
+/// Opens the two retained panes that are not handled by the TCC permission crate.
+#[cfg(any(target_os = "macos", test))]
 fn allowed_settings_url(url: &str) -> bool {
-    url.starts_with("x-apple.systempreferences:com.apple.preference.security?")
-        || url == "x-apple.systempreferences:com.apple.preference.notifications"
-        || url.starts_with("x-apple.systempreferences:com.apple.settings.")
+    matches!(
+        url,
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
+            | "x-apple.systempreferences:com.apple.preference.notifications"
+    )
 }
 
 #[tauri3_specta::command]
@@ -138,24 +167,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_real_tcc_permissions_are_accepted() {
-        #[cfg(target_os = "macos")]
-        {
-            assert!(permission_for("accessibility").is_some());
-            assert!(permission_for("screenRecording").is_some());
-            assert!(permission_for("fullDiskAccess").is_some());
-            assert!(permission_for("camera").is_some());
-            assert!(permission_for("filesAndFolders").is_none());
+    #[cfg(target_os = "macos")]
+    fn only_retained_tcc_permissions_are_checked_or_requested() {
+        assert_eq!(
+            DIRECT_PERMISSIONS.map(|(id, _)| id),
+            ["fullDiskAccess", "screenRecording", "accessibility", "microphone"]
+        );
+        for id in ["camera", "filesAndFolders", "inputMonitoring", "location"] {
+            assert!(permission_for(id).is_none());
         }
     }
 
     #[test]
-    fn only_privacy_settings_deep_links_are_allowed() {
-        assert!(allowed_settings_url(
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"
-        ));
-        assert!(allowed_settings_url(
-            "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Contacts"
+    fn only_automation_and_notifications_deep_links_are_allowed() {
+        assert!(allowed_settings_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"));
+        assert!(!allowed_settings_url(
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices"
         ));
         assert!(!allowed_settings_url("https://example.com"));
         assert!(!allowed_settings_url("file:///Applications"));

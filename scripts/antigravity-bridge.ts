@@ -310,8 +310,10 @@ class LoopbackMcp {
     response.flushHeaders()
     const waitingSince = Date.now()
     const timer = setInterval(() => {
-      if (Date.now() - waitingSince >= 15 * 60 * 1000) {
-        reportError(new Error("Gemini tool continuation timed out"), turn.requestId)
+      // The model is suspended while Codex runs the tool. This is only an orphan cleanup limit,
+      // not a model-response timeout, and should not cut off a routine long-running tool.
+      if (Date.now() - waitingSince >= 60 * 60 * 1000) {
+        reportError(new Error("antigravity_tool_wait_deadline: Codex did not return the tool result before the bridge retention limit."), turn.requestId)
         turn.abort.abort()
         return
       }

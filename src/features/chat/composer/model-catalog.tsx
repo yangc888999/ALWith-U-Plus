@@ -21,6 +21,7 @@ import type { ModelMenuGroup, ModelMenuOption, ModelMenuProps } from "@alwith/mo
 
 import { NATIVE_MODEL_GROUP } from "@/agent/client"
 import { ModelOptionIcon } from "@/components/model-options/model-option-icon"
+import { isEnterpriseModel } from "@/features/auth/enterprise-providers"
 import {
   cleanModelLabel,
   compactModelLabel,
@@ -40,6 +41,7 @@ import {
   type ProviderSnapshot
 } from "@/lib/providers"
 import { modelDisplayId } from "@/lib/model-identity"
+import { isModelRetired } from "@/lib/retired-models"
 
 import { ModelSettingsAction } from "./model-settings-action"
 
@@ -69,7 +71,9 @@ function stripGatewayPrefix(label: string): string {
  */
 function withSnapshotModels(groups: ModelGroup[], snapshot: ProviderSnapshot | null): ModelGroup[] {
   const next = groups.map((group) => ({ ...group, models: group.models.map((model) => ({ ...model })) }))
-  if (snapshot === null) return next
+  // A restored session may still advertise rows the reader removed before restarting.
+  // Wait for the saved OpenRouter list instead of offering those session-only rows on cold boot.
+  if (snapshot === null) return next.filter((group) => group.id !== "openrouter")
   const snapshotProviders = pickerProviderGroups(snapshot)
   for (const provider of snapshotProviders) {
     // The snapshot keeps the public ID; session catalogs use the gateway's encoded runtime ID.
@@ -91,10 +95,14 @@ function withSnapshotModels(groups: ModelGroup[], snapshot: ProviderSnapshot | n
       target.models = [...byId.values()]
     }
     if (provider.id === "openrouter") {
-      const offered = new Set(provider.models.map((model) => gatewayModelId(provider.id, model.id)))
-      target.models = target.models.filter(
-        (model) => !model.api_id.startsWith(`gateway:${encodeURIComponent(runtimeId)}:`) || offered.has(model.api_id)
-      )
+      // Keep any session metadata, but use only the saved shortlist, including its order.
+      const previous = new Map(target.models.map((model) => [model.api_id, model]))
+      target.models = provider.models.map((model) => {
+        const apiId = gatewayModelId(provider.id, model.id)
+        const label = model.label ?? model.id
+        return { ...previous.get(apiId), api_id: apiId, label: displayModelLabel(apiId, label) ?? label }
+      })
+      continue
     }
     for (const model of provider.models) {
       const apiId = gatewayModelId(provider.id, model.id)
@@ -107,7 +115,9 @@ function withSnapshotModels(groups: ModelGroup[], snapshot: ProviderSnapshot | n
   // Once a provider snapshot has real groups, it is authoritative. Keep a session-only group
   // only during the empty/first-run state; otherwise old gateway rows can resurrect withdrawn
   // models after reopening a conversation.
-  if (snapshotProviders.length === 0) return next
+  if (snapshotProviders.length === 0) {
+    return snapshot.builtInModels?.openrouter !== undefined ? next.filter((group) => group.id !== "openrouter") : next
+  }
   const ids = new Set(snapshotProviders.flatMap((provider) => [provider.id, gatewayRuntimeId(provider.id)]))
   return next.filter((group) => ids.has(group.id))
 }
@@ -184,6 +194,7 @@ function decorateCatalog(ordered: ModelGroup[]): ModelGroup[] {
           ...model,
           label,
           shortLabel,
+          disabled: isEnterpriseModel(model.api_id) ? isModelRetired(model.api_id) : model.disabled,
           icon: rowIcon(group.id, model.api_id, index === 0 ? groupName : undefined)
         }
       })

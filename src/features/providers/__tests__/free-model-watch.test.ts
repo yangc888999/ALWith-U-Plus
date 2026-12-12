@@ -1,17 +1,18 @@
 import { afterEach, expect, test, vi } from "vitest"
 
+import * as notifications from "@/lib/notify"
+import { settingsStore } from "@/lib/settings-store"
+
 afterEach(() => vi.restoreAllMocks())
 
 import {
   acknowledgeFreeModels,
   checkFreeModels,
+  FREE_MODEL_WATCH_SETTING,
   formatNewFreeModels,
   getCachedFreeModels,
   getPendingNewFreeModelIds,
-  getRetiredFreeModels,
-  isFreeModelId,
   newFreeModels,
-  parseFreeModelIds,
   startFreeModelWatch,
   subscribeFreeModels
 } from "../free-model-watch"
@@ -29,22 +30,8 @@ function memoryStorage(initial: Record<string, string> = {}) {
 }
 
 function catalog(...ids: string[]): string {
-  return JSON.stringify({ data: ids.map((id) => ({ id })) })
+  return JSON.stringify({ data: ids.map((id) => ({ id, pricing: { prompt: id.endsWith(":free") ? "0" : "1", completion: "0" } })) })
 }
-
-test("only the :free suffix marks a free model, case and whitespace aside", () => {
-  expect(isFreeModelId("meta-llama/llama-3.3-70b-instruct:free")).toBe(true)
-  expect(isFreeModelId("  Vendor/Model:FREE  ")).toBe(true)
-  expect(isFreeModelId("vendor/model")).toBe(false)
-  expect(isFreeModelId("vendor/model:free-preview")).toBe(false)
-})
-
-test("the catalog parser keeps just free ids, de-duplicates and sorts them", () => {
-  const text = catalog("vendor/b:free", "vendor/a:free", "vendor/paid", "vendor/b:free")
-  expect(parseFreeModelIds(text)).toEqual(["vendor/a:free", "vendor/b:free"])
-  expect(() => parseFreeModelIds("{}")).toThrow(/no data array/)
-  expect(() => parseFreeModelIds(catalog("vendor/paid"))).toThrow(/no free models/)
-})
 
 test("only ids absent from the previous check are new", () => {
   expect(newFreeModels(["a:free", "b:free"], ["b:free", "c:free"])).toEqual(["c:free"])
@@ -97,6 +84,29 @@ test("the first check establishes a silent baseline, later checks report only ad
   expect(onNew).toHaveBeenCalledWith(["c:free"])
 })
 
+test("the free-model alert switch suppresses notifications without suppressing catalog checks", async () => {
+  const storage = memoryStorage()
+  const setting = vi.spyOn(settingsStore, "get").mockImplementation((key) =>
+    key === FREE_MODEL_WATCH_SETTING ? enabled : undefined
+  )
+  let enabled = false
+  const notify = vi.spyOn(notifications, "notifyFreeModels").mockImplementation(() => {})
+  const nativeNotify = vi.spyOn(notifications, "notifyConversation").mockResolvedValue(undefined)
+  const update = (day: number, ...ids: string[]) => checkFreeModels({
+    storage, now: () => new Date(2026, 11, day), fetcher: async () => catalog(...ids)
+  })
+  await update(1, "a:free")
+  expect(await update(2, "a:free", "b:free")).toEqual(["b:free"])
+  expect(notify).not.toHaveBeenCalled()
+  expect(nativeNotify).not.toHaveBeenCalled()
+  expect(getCachedFreeModels(storage).map((row) => row.id)).toContain("b:free")
+  enabled = true
+  expect(await update(3, "a:free", "b:free", "c:free")).toEqual(["c:free"])
+  expect(setting).toHaveBeenCalledWith(FREE_MODEL_WATCH_SETTING)
+  expect(notify).toHaveBeenCalledTimes(1)
+  expect(nativeNotify).toHaveBeenCalledTimes(1)
+})
+
 test("a malformed baseline re-baselines instead of reporting every model as new", async () => {
   const store = memoryStorage({ "alwith:free-model-watch/known": "{not json" })
   const onNew = vi.fn()
@@ -105,7 +115,7 @@ test("a malformed baseline re-baselines instead of reporting every model as new"
   expect(onNew).not.toHaveBeenCalled()
 })
 
-test("a free model removed from the catalogue becomes retired and clears when it returns", async () => {
+test("a free model removed from the catalogue stops being cached until it returns", async () => {
   const store = memoryStorage()
   const update = (ids: string[], day: number) =>
     checkFreeModels({
@@ -115,28 +125,15 @@ test("a free model removed from the catalogue becomes retired and clears when it
     })
   await update(["a:free", "b:free"], 12)
   await update(["a:free"], 13)
-  expect(getRetiredFreeModels(store).map((row) => row.id)).toEqual(["b:free"])
+  expect(getCachedFreeModels(store).map((row) => row.id)).toEqual(["a:free"])
   await update(["a:free", "b:free"], 14)
-  expect(getRetiredFreeModels(store)).toEqual([])
+  expect(getCachedFreeModels(store).map((row) => row.id)).toEqual(["a:free", "b:free"])
 })
 
 test("a failed fetch leaves the previous baseline untouched", async () => {
   const store = memoryStorage({ "alwith:free-model-watch/known": JSON.stringify(["a:free"]) })
   await expect(checkFreeModels({ fetcher: () => Promise.resolve("not json"), storage: store })).rejects.toThrow()
   expect(store.data.get("alwith:free-model-watch/known")).toBe(JSON.stringify(["a:free"]))
-})
-
-test("explicit valid zero prices qualify, but absent and coercible prices do not", () => {
-  const data = [
-    { id: "zero", name: "Zero", pricing: { prompt: "0.00", completion: 0 } },
-    ...[undefined, null, "", false, "no", -1, "-0", "1"].map((price, index) => ({
-      id: `invalid-${index}`,
-      pricing: { prompt: price, completion: "0" }
-    })),
-    { id: "partial", pricing: { prompt: "0" } },
-    { id: "extra-cost", pricing: { prompt: "0", completion: "0", request: "1" } }
-  ]
-  expect(parseFreeModelIds(JSON.stringify({ data }))).toEqual(["zero"])
 })
 
 test("same date and concurrent checks deduplicate; failures can retry", async () => {
@@ -157,7 +154,7 @@ test("migrates known history, preserves metadata and pending until displayed, an
       storage,
       onNew,
       now: () => new Date(2026, 10, day),
-      fetcher: async () => JSON.stringify({ data: ids.map((id) => ({ id, name: id, context_length: 8192 })) })
+      fetcher: async () => JSON.stringify({ data: ids.map((id) => ({ id, name: id, context_length: 8192, pricing: { prompt: "0", completion: "0" } })) })
     })
   expect(await update(12, ["a:free", "b:free"])).toEqual(["b:free"])
   expect(getCachedFreeModels(storage)[1]).toMatchObject({ name: "b:free", context_length: 8192 })

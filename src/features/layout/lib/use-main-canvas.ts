@@ -66,7 +66,8 @@ export function useMainCanvas(
   screen: "main" | "leading",
   pinned: boolean,
   onScreenChange?: (screen: "main" | "leading") => void,
-  trailing = false
+  trailing = false,
+  railSpace = CANVAS_RAIL_SPACE
 ): {
   ref: RefCallback<HTMLDivElement>
   navigationRef: RefCallback<HTMLDivElement>
@@ -107,10 +108,10 @@ export function useMainCanvas(
   const geometry = useMemo(
     () =>
       resolveMainCanvasGeometry(
-        { ...size, pinned, railSpace: CANVAS_RAIL_SPACE, chat: workspace.chat, preview: workspace.preview },
+        { ...size, pinned, railSpace, chat: workspace.chat, preview: workspace.preview },
         trailing
       ),
-    [size, pinned, workspace.chat, workspace.preview, trailing]
+    [size, pinned, railSpace, workspace.chat, workspace.preview, trailing]
   )
   const regions = geometry.regions
   const requestedIndex = regions.indexOf(requestedRegion)
@@ -162,11 +163,11 @@ export function useMainCanvas(
         parent = parent.offsetParent
       }
       const logicalStart = rtlRef.current ? node.clientWidth - position - (slide?.offsetWidth ?? 0) : position
-      const inset = region === "preview" && node.closest("[data-rail-show]") ? CANVAS_RAIL_SPACE : 0
+      const inset = region === "preview" && node.closest("[data-rail-show]") ? railSpace : 0
       anchors.push(slide ? logicalStart - inset : (stopsRef.current[anchors.length] ?? 0))
     }
     snapRef.current = anchors
-  }, [])
+  }, [railSpace])
 
   // The app changed the view (a sidebar destination, a palette action). Follow it, never argue.
   useEffect(() => {
@@ -465,8 +466,8 @@ export function useMainCanvas(
 
   const context = useMemo(
     () => ({
-      viewportWidth: Math.max(0, size.viewport - CANVAS_RAIL_SPACE),
-      budget: Math.max(0, size.viewport - (pinned ? size.navigation : CANVAS_RAIL_SPACE)),
+      viewportWidth: Math.max(0, size.viewport - railSpace),
+      budget: Math.max(0, size.viewport - (pinned ? size.navigation : railSpace)),
       selected,
       trailingActive: regions[selected] === "trailing",
       split: geometry.split,
@@ -475,7 +476,7 @@ export function useMainCanvas(
       navigate,
       setDividerDragging
     }),
-    [size, pinned, selected, regions, geometry.split, panning, navigate, setDividerDragging]
+    [size, pinned, railSpace, selected, regions, geometry.split, panning, navigate, setDividerDragging]
   )
 
   return {

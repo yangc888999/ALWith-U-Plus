@@ -43,6 +43,7 @@ import { defaultModelChoice } from "./default-model"
 // call sites and delegate to it, so no surface can drift back to its own copy of the rule.
 import { catalogStatusOf, type NativeCatalog, resolveModelConfig } from "./model-config"
 import { getUnavailableModels } from "./provider-availability"
+import { getOpenRouterCatalogFacts } from "./openrouter-catalog"
 import { modelDisplayId, modelSelectionId, parseModelIdentity } from "./model-identity"
 import catalog from "./provider-catalog.json"
 
@@ -176,6 +177,8 @@ export function parseCustomModels(source: string): CustomModel[] {
       throw new Error("Model contextWindow must be a positive integer")
     if (model.description !== undefined && typeof model.description !== "string")
       throw new Error("Model description must be a string")
+    if (model.enabled != null && typeof model.enabled !== "boolean")
+      throw new Error("Model enabled must be a boolean")
     let reasoningLevels: string[] | undefined
     if (model.reasoningLevels !== undefined) {
       if (!Array.isArray(model.reasoningLevels) || model.reasoningLevels.length === 0)
@@ -208,7 +211,8 @@ export function parseCustomModels(source: string): CustomModel[] {
       ...(model.description === undefined ? {} : { description: model.description }),
       ...(reasoningLevels === undefined ? {} : { reasoningLevels }),
       ...(defaultReasoningLevel === undefined ? {} : { defaultReasoningLevel }),
-      ...(model.defaultReasoningLevelExplicit === true ? { defaultReasoningLevelExplicit: true } : {})
+      ...(model.defaultReasoningLevelExplicit === true ? { defaultReasoningLevelExplicit: true } : {}),
+      ...(typeof model.enabled === "boolean" ? { enabled: model.enabled } : {})
     }
   })
 }
@@ -242,21 +246,24 @@ export function providerGroups(
   })
   const builtInGroup = (provider: (typeof PROVIDERS)[number]) => {
     const overridden = snapshot.builtInModels?.[provider.id]
-    // The latest catalog fetch proved these ids are gone; keep them in Settings with a 已下架
-    // badge for recovery, but never offer them to a picker or a saved-default resolver again.
+    const live = provider.id === "openrouter" ? getOpenRouterCatalogFacts() : null
     const unavailable = new Set(getUnavailableModels(provider.id))
+    const available = (id: string): boolean => live === null ? !unavailable.has(id) : live.has(id)
+    const models = overridden
+      ? overridden.filter((model) => model.enabled !== false && available(model.api_id)).map((model) => ({
+          id: model.api_id,
+          label: model.label,
+          ...(model.description == null ? {} : { description: model.description })
+        }))
+      : provider.models.filter((model) => available(model.id))
+    // A saved OpenRouter shortlist is ordered by the user, not by the public catalog.
+    if (live !== null && overridden === undefined) {
+      models.sort((a, b) => (live.get(b.id)?.created ?? 0) - (live.get(a.id)?.created ?? 0))
+    }
     return {
       id: provider.id,
       name: provider.name,
-      models: overridden
-        ? overridden
-            .filter((model) => model.enabled !== false && !unavailable.has(model.api_id))
-            .map((model) => ({
-              id: model.api_id,
-              label: model.label,
-              ...(model.description == null ? {} : { description: model.description })
-            }))
-        : provider.models.filter((model) => !unavailable.has(model.id))
+      models
     }
   }
   return [

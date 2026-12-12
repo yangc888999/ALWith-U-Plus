@@ -12,7 +12,7 @@
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
@@ -1457,19 +1457,9 @@ fn drop_reasoning_items(body: &[u8]) -> Option<Vec<u8>> {
 /// bytes as they pass through costs nothing and lets the UI offer a switch.
 ///
 /// This code belongs to that backend alone. Only a complete JSON `data:` event with that
-/// `error.code` counts, and both stall watches are armed only on the native ChatGPT route — see
+/// `error.code` counts, and the observer is armed only on the native ChatGPT route — see
 /// `overload_error_line` and `relay`'s `watch_stall` argument.
 const OVERLOAD_MARKER: &[u8] = b"server_is_overloaded";
-
-/// How long an upstream turn may accept the request without emitting **one byte** before the UI
-/// is told the upstream never acknowledged it.
-///
-/// This is the only signal that justifies "the model is not answering". Everything else that looks
-/// like silence is not silence: a tool call ends the upstream response, so while Codex runs a shell
-/// command (a query, a build, a download) there is *no request in flight at all* — and during a long
-/// reasoning pass the stream still starts with `response.created` within a second or two. So the
-/// test is "accepted, then quiet" vs "never accepted", and only the latter is a stall.
-const NO_ACK_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The one SSE data line that actually is a backend capacity error, if any.
 ///
@@ -1537,13 +1527,8 @@ fn retry_after_seconds(event_line: &[u8]) -> Option<u64> {
     }
 }
 
-/// Why a turn is producing nothing, as far as the upstream is concerned.
-///
-/// `Overloaded` is the backend saying so explicitly; `NoAck` is it saying nothing at all. The UI
-/// treats them the same way (offer another model) but words them differently, and **neither** can
-/// fire while the turn is running a local tool — that window has no upstream request in flight.
+/// Only an explicit upstream capacity response is a stall. A quiet open stream is not one.
 const REASON_OVERLOADED: &str = "overloaded";
-const REASON_NO_ACK: &str = "no_ack";
 
 /// The bridge used to arm `reqwest`'s request timeout at 600s. That clock runs from the first
 /// connect byte until the **response body ends**, so on an SSE turn it was a ten-minute wall-clock
@@ -1553,8 +1538,8 @@ const REASON_NO_ACK: &str = "no_ack";
 /// `respond: request or response body error` and dropped the socket — the engine then reported
 /// `stream disconnected`. These two limits are the bridge's half of the UI's own contract in
 /// `client.ts#promptWithTimeout`: silence, not elapsed wall time, ends a stream.
-const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(20 * 60);
-const STREAM_HARD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+pub(crate) const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+pub(crate) const STREAM_HARD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// Marker the UI localizes when the bridge ends a stream on its own clocks.
 const STREAM_TIMEOUT_CODE: &str = "bridge_stream_timeout";
 
@@ -1571,9 +1556,7 @@ const GATEWAY_HEADER_TIMEOUT: Duration = Duration::from_secs(25);
 /// Short, increasing id the frontend uses as a dedup key for `model:stalled` events of one
 /// upstream request. Generated once per relay below.
 static STALL_REQUEST_SEQ: AtomicU32 = AtomicU32::new(0);
-/// Process-wide diagnostic count of *real* `server_is_overloaded` events. The no-ack timer never
-/// increments it. This is NOT a per-turn index: the frontend owns turn identity and counts real
-/// events per turn, using `requestId` to dedupe; `attempt` is only a log/telemetry field.
+/// Process-wide diagnostic count of structured `server_is_overloaded` events, not a per-turn index.
 static OVERLOAD_ATTEMPT_SEQ: AtomicU32 = AtomicU32::new(0);
 
 fn next_request_id() -> String {
@@ -1586,44 +1569,25 @@ fn next_overload_attempt() -> u32 {
 
 /// Builds the `model:stalled` payload. Kept pure so the new `attempt`/`requestId` fields are
 /// unit-testable without a Tauri app handle.
-fn stall_payload(model: &str, reason: &str, retry_after: Option<u64>, attempt: u32, request_id: &str) -> Value {
+fn stall_payload(model: &str, session_id: &str, retry_after: Option<u64>, attempt: u32, request_id: &str) -> Value {
     serde_json::json!({
         "model": model,
-        "reason": reason,
+        "reason": REASON_OVERLOADED,
+        "sessionId": session_id,
         "retryAfter": retry_after,
         "attempt": attempt,
         "requestId": request_id,
     })
 }
 
-/// How many silent retries one request absorbs before the reader is told.
-///
-/// A transient handshake retry is normal for third-party gateways. Tell the reader only after two
-/// retries, while the final attempt is still pending; a single short reconnect stays invisible.
+/// Log repeated retries without projecting a model-only diagnostic onto a conversation.
 const RETRY_ALERT_AFTER: u32 = 2;
 
-/// Tells the UI that this request has now been retried `RETRY_ALERT_AFTER` times.
-///
-/// Emitted once per request, on the retry that crosses the line — not on every retry after it, or
-/// the reader would get a fresh toast every ten seconds for the rest of the window. The payload
-/// carries the model (the only handle the bridge has on a conversation) and the request id so the
-/// frontend can attach the notice to one turn and dedupe a repeat of the same request.
 fn publish_retrying(model: &str, retries: u32, request_id: &str) {
     log::warn!("bridge: still retrying model={model} retries={retries} request={request_id}");
-    if let Some(app) = APP_HANDLE.get() {
-        let payload = serde_json::json!({
-            "model": model,
-            "retries": retries,
-            "requestId": request_id,
-        });
-        let _ = app.emit("model:retrying", payload);
-    }
 }
 
-/// Increments the running silent-retry tally and, the first time it crosses `RETRY_ALERT_AFTER`,
-/// tells the UI a turn has been retrying silently for a while. `alerted` makes it one notice per
-/// request: afterwards it stays true and no further event is emitted, so a dead upstream produces a
-/// single toast instead of one every few seconds for the rest of the retry window.
+/// Log once per request; terminal upstream errors are delivered in the turn itself.
 fn note_retry(silent_retries: &mut u32, alerted: &mut bool, model: &str, request_id: &str) {
     *silent_retries += 1;
     if !*alerted && *silent_retries >= RETRY_ALERT_AFTER {
@@ -1632,12 +1596,12 @@ fn note_retry(silent_retries: &mut u32, alerted: &mut bool, model: &str, request
     }
 }
 
-fn publish_stall(model: &str, reason: &str, retry_after: Option<u64>, attempt: u32, request_id: &str) {
+fn publish_stall(model: &str, session_id: &str, retry_after: Option<u64>, attempt: u32, request_id: &str) {
     log::warn!(
-        "bridge: turn stalled model={model} reason={reason} retry-after={retry_after:?}s attempt={attempt} request={request_id}"
+        "bridge: upstream capacity model={model} retry-after={retry_after:?}s attempt={attempt} request={request_id}"
     );
     if let Some(app) = APP_HANDLE.get() {
-        let _ = app.emit("model:stalled", stall_payload(model, reason, retry_after, attempt, request_id));
+        let _ = app.emit("model:stalled", stall_payload(model, session_id, retry_after, attempt, request_id));
     }
 }
 
@@ -1645,6 +1609,7 @@ fn publish_stall(model: &str, reason: &str, retry_after: Option<u64>, attempt: u
 enum StreamChunk {
     Data(Vec<u8>),
     End,
+    Disconnected,
     Failed(String),
 }
 
@@ -1667,6 +1632,19 @@ fn stream_io_kind(error: &std::io::Error) -> Option<std::io::ErrorKind> {
         }
     }
     None
+}
+
+fn stream_read_failure(error: &std::io::Error) -> StreamChunk {
+    use std::io::ErrorKind;
+    match stream_io_kind(error) {
+        Some(
+            ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+            | ErrorKind::BrokenPipe
+            | ErrorKind::UnexpectedEof,
+        ) => StreamChunk::Disconnected,
+        _ => StreamChunk::Failed(error.to_string()),
+    }
 }
 
 /// Feeds `tiny_http` from a dedicated upstream reader thread.
@@ -1769,12 +1747,19 @@ impl Read for StreamReader {
                     self.finished = true;
                     return Ok(0);
                 }
-                Ok(StreamChunk::Failed(reason)) => self.fail(&format!("上游读取失败：{reason}")),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => self.fail("上游超过 20 分钟没有输出"),
+                Ok(StreamChunk::Disconnected) => {
+                    self.fail("上游连接被关闭，没有收到结束标记");
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    // The reader thread went away without even an `End` marker: the socket was
-                    // lost underneath us. A silent EOF here reads as a truncated answer; name it.
-                    self.fail("上游连接被关闭，没有收到结束标记")
+                    self.fail("本地桥接读取器提前退出，没有收到结束标记");
+                }
+                Ok(StreamChunk::Failed(reason)) => self.fail(&format!("上游读取失败：{reason}")),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if Instant::now() >= self.deadline {
+                        self.fail("本次请求已达到 60 分钟总上限");
+                    } else {
+                        self.fail("上游超过 20 分钟没有输出");
+                    }
                 }
             }
         }
@@ -1786,155 +1771,21 @@ impl Read for StreamReader {
 struct OverloadWatch<R> {
     inner: R,
     model: String,
-    /// Shared with the no-ack watcher; the frontend uses it as the dedup key for this request.
+    /// The frontend uses this as the dedup key for this request.
     request_id: String,
+    /// Codex carries its thread id as `prompt_cache_key` on the native Responses request.
+    session_id: Option<String>,
     tail: Vec<u8>,
     fired: bool,
     /// `server_is_overloaded` belongs to the ChatGPT backend. Gateway turns (DeepSeek, Qwen,
     /// Kimi, …) have their own error vocabularies, and a gateway response merely containing that
     /// phrase is never a capacity report — so the watch is only armed on the native route.
     enabled: bool,
-    /// Set on the first byte the upstream emits. `NoAckWatch` reads it to tell "accepted, then
-    /// thinking" apart from "never accepted at all".
-    acked: Arc<AtomicBool>,
-    /// Set when the upstream stream ends, so the no-ack timer stops caring about a finished turn.
-    closed: Arc<AtomicBool>,
-    /// Armed only on a gateway route: every byte that passes updates it, and the idle watchdog
-    /// names a stream that stopped mid-flight. `None` keeps every other route untouched.
-    activity: Option<Arc<GatewayActivity>>,
-}
-
-/// The one condition that may be reported as "the upstream is not answering": the request is still
-/// open and not a single byte has come back. Kept pure so it can be tested without waiting 120s.
-fn no_ack_expired(acked: bool, closed: bool, elapsed: Duration) -> bool {
-    !acked && !closed && elapsed >= NO_ACK_TIMEOUT
-}
-
-/// Fires once if a request is accepted by the transport but the upstream never emits a byte.
-///
-/// Deliberately separate from `OverloadWatch`: that one needs bytes to notice an error, and an
-/// upstream that sends nothing can never hand it any. Checking `acked` from a timer thread is the
-/// only way to observe an absence.
-fn watch_no_ack(model: &str, acked: Arc<AtomicBool>, closed: Arc<AtomicBool>, request_id: String) {
-    let model = model.to_string();
-    std::thread::spawn(move || {
-        let start = Instant::now();
-        loop {
-            let ack = acked.load(Ordering::Relaxed);
-            let done = closed.load(Ordering::Relaxed);
-            if no_ack_expired(ack, done, start.elapsed()) {
-                // No real overload event fired, so `attempt` stays 0; `requestId` still tags the
-                // upstream request. The frontend counts attempts from real overload events only.
-                publish_stall(&model, REASON_NO_ACK, None, 0, &request_id);
-                return;
-            }
-            // Acknowledged or finished: this turn is accounted for, stop looking at it.
-            if ack || done {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(250));
-        }
-    });
-}
-
-/// How long a **gateway** response may stop producing bytes before the UI is told it went quiet.
-///
-/// Shorter than the native `NO_ACK_TIMEOUT` because it measures something else: not "the request
-/// was never accepted" but "bytes were flowing and then stopped". A gateway that sends its first
-/// event and then nothing is a real, observable silence, and two minutes of it is worth naming —
-/// the local tool-execution caveat does not apply mid-stream, because a tool call ends the upstream
-/// response outright.
-const GATEWAY_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
-
-/// Byte-flow bookkeeping shared between the streaming reader and the gateway idle watchdog.
-///
-/// One atomic millisecond stamp, so the hot read path never takes a lock and the watchdog can read
-/// the same value from its own thread.
-struct GatewayActivity {
-    start: Instant,
-    /// Milliseconds since `start` when the last byte arrived; 0 before the first one.
-    last_ms: AtomicU64,
-}
-
-impl GatewayActivity {
-    fn new() -> Self {
-        Self { start: Instant::now(), last_ms: AtomicU64::new(0) }
-    }
-
-    /// Records that a byte just arrived.
-    fn touch(&self) {
-        let elapsed = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX);
-        self.last_ms.store(elapsed, Ordering::Relaxed);
-    }
-
-    /// Time since the last observed byte (or since the request started, before the first one).
-    fn idle(&self) -> Duration {
-        let last = Duration::from_millis(self.last_ms.load(Ordering::Relaxed));
-        self.start.elapsed().saturating_sub(last)
-    }
-}
-
-/// Pure test seam: "the gateway has been silent for two minutes and the stream is still open".
-fn gateway_idle_expired(acked: bool, idle: Duration, closed: bool) -> bool {
-    acked && !closed && idle >= GATEWAY_IDLE_TIMEOUT
-}
-
-/// The `model:stalled` payload for a gateway that went quiet mid-stream.
-///
-/// The reason is `no_ack` — the same one the native route uses when nothing ever came back. That is
-/// deliberate: it is the only "the upstream has stopped answering" vocabulary the notice layer
-/// accepts (`model-overload-alert.ts` ignores reasons it does not know), and an OpenRouter free
-/// model that trails off after a few tokens is exactly the case the user wants to be told about
-/// instead of watching a silent screen. The gateway-specific detail lives in the log line.
-fn gateway_idle_payload(model: &str, request_id: &str) -> Value {
-    stall_payload(model, REASON_NO_ACK, None, 0, request_id)
-}
-
-/// Reports a gateway that stopped mid-stream, once, without touching the stream itself.
-///
-/// Deliberately separate from `watch_no_ack`: that one watches the *absence* of a first byte on the
-/// native route, this one watches a stream that went quiet after it started. Neither aborts
-/// anything — the 20-minute idle clock in `StreamReader` still owns ending a dead stream, and a
-/// gateway that resumes after the report keeps streaming into the same turn.
-fn watch_gateway_idle(
-    model: &str, activity: Arc<GatewayActivity>, acked: Arc<AtomicBool>, closed: Arc<AtomicBool>, request_id: String,
-) {
-    let model = model.to_string();
-    std::thread::spawn(move || {
-        loop {
-            if closed.load(Ordering::Relaxed) {
-                return;
-            }
-            // A gateway may spend several minutes reasoning before its first SSE byte. That is
-            // not a mid-stream stall; do not start the idle clock until the reader has observed
-            // an actual byte from the provider.
-            if gateway_idle_expired(acked.load(Ordering::Relaxed), activity.idle(), false) {
-                log::warn!(
-                    "bridge: gateway stream went quiet for {}s model={model} request={request_id}",
-                    GATEWAY_IDLE_TIMEOUT.as_secs()
-                );
-                if let Some(app) = APP_HANDLE.get() {
-                    let _ = app.emit("model:stalled", gateway_idle_payload(&model, &request_id));
-                }
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(500));
-        }
-    });
 }
 
 impl<R: Read> Read for OverloadWatch<R> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let count = self.inner.read(buf)?;
-        if count == 0 {
-            self.closed.store(true, Ordering::Relaxed);
-        } else {
-            self.acked.store(true, Ordering::Relaxed);
-            // Feed the gateway idle watchdog: silence is only meaningful after a byte arrived.
-            if let Some(activity) = self.activity.as_ref() {
-                activity.touch();
-            }
-        }
         if self.fired || !self.enabled {
             return Ok(count);
         }
@@ -1951,24 +1802,13 @@ impl<R: Read> Read for OverloadWatch<R> {
         }
         if let Some(line) = overload_error_line(&self.tail) {
             self.fired = true;
-            // Count only real, structured overload events (deduped by `fired`), never the no-ack
-            // timer. The number is process-wide telemetry; the frontend keeps the per-turn budget.
             let attempt = next_overload_attempt();
-            publish_stall(&self.model, REASON_OVERLOADED, retry_after_seconds(line), attempt, &self.request_id);
+            if let Some(session_id) = self.session_id.as_deref() {
+                publish_stall(&self.model, session_id, retry_after_seconds(line), attempt, &self.request_id);
+            }
         }
         Ok(count)
     }
-}
-
-/// Both stall observers are armed together, and only for the native ChatGPT route.
-///
-/// `server_is_overloaded` is a ChatGPT error code and the two-minute no-ack clock describes
-/// ChatGPT's own retry behaviour. Gateway vendors have their own error vocabulary and retry
-/// policy; watching half of a gateway request used to publish `model:stalled` for a vendor that
-/// had said nothing of the kind, and the UI then attached that notice to whichever turn happened
-/// to be running. Keeping the decision in one place makes a half-watched route impossible.
-fn stall_observers(native_route: bool) -> (bool, bool) {
-    (native_route, native_route)
 }
 
 /// Result of waiting for upstream response headers on a detached `.send()` thread.
@@ -2221,6 +2061,26 @@ fn name_upstream(body: &[u8], url: &str) -> Vec<u8> {
     serde_json::to_vec(&parsed).unwrap_or_else(|_| body.to_vec())
 }
 
+fn confirmed_enterprise_model_refusal(model: &str, status: u16, body: &[u8]) -> Option<Vec<u8>> {
+    if !crate::enterprise::catalog::is_model(model) || !matches!(status, 400 | 403 | 404 | 422) {
+        return None;
+    }
+    let mut payload: Value = serde_json::from_slice(body).ok()?;
+    let error = payload.get_mut("error")?.as_object_mut()?;
+    let refused = ["code", "type"].into_iter().any(|field| {
+        matches!(
+            error.get(field).and_then(Value::as_str),
+            Some("model_not_found" | "model_not_supported" | "unsupported_model" | "model_access_denied")
+        )
+    });
+    if !refused {
+        return None;
+    }
+    let message = error.get("message")?.as_str()?;
+    error.insert("message".into(), json!(format!("{message} [alwith_enterprise_model_rejected]")));
+    serde_json::to_vec(&payload).ok()
+}
+
 /// How the spent-quota refusal says when the budget comes back.
 ///
 /// Returns a whole clause that already ends in `。`, so the message never has to guess punctuation
@@ -2303,20 +2163,26 @@ fn replay_upstream(
     Ok(response)
 }
 
-/// `watch_stall` is true only for `forward_chatgpt`. It gates **both** the structured overload
-/// reader and the no-ack timer; see `stall_observers`. When the user has muted overload notices,
+/// `watch_stall` is true only for `forward_chatgpt` and gates structured capacity notices.
+/// When the user has muted overload notices,
 /// `relay` may hide a structured `server_is_overloaded` first event and replay a small finite
 /// number of times before returning the server's actual refusal.
 ///
 /// `gateway` marks the shared router's path (`forward_routed`). It enables the wider transport
-/// retry budget, the OpenRouter quota accounting and the gateway idle watchdog; every other caller
-/// passes false and keeps the behaviour it always had.
+/// retry budget and OpenRouter quota accounting.
 #[allow(clippy::too_many_arguments)]
 fn relay(
     request: tiny_http::Request, model: &str, url: &str, authorization: Option<&str>, headers: &[(&str, &str)],
     payload: Vec<u8>, watch_stall: bool, watch_openrouter_errors: bool, chat_protocol: bool, portable_fallback: bool,
     gateway: bool,
 ) -> Result<(), String> {
+    let session_id = if watch_stall {
+        serde_json::from_slice::<Value>(&payload).ok().and_then(|request| {
+            request.get("prompt_cache_key").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_owned)
+        })
+    } else {
+        None
+    };
     // Proactively remove vendor-owned reasoning/ids when this conversation changed vendors. The
     // existing retry ladder still handles an upstream that refuses the first request for another
     // reason; this branch is the normal switch path, not an error path.
@@ -2364,7 +2230,7 @@ fn relay(
     let mut transport_retries = 0u32;
     let mut replays_429 = 0u32;
     let mut replays_gateway = 0u32;
-    // Total silent retries across every category (transport / 429 / 5xx). One alert per request,
+    // Total silent retries across every category (transport / 429 / 5xx). One log per request,
     // fired the first time this crosses `RETRY_ALERT_AFTER`, so a turn stuck behind a dead upstream
     // is reported without a fresh toast every few seconds for the rest of the retry window.
     let mut silent_retries = 0u32;
@@ -2468,6 +2334,9 @@ fn relay(
             crate::provider_quota::record_openrouter_headers(&header_pairs(&response));
         }
         let body = response.bytes().map_err(|error| format!("upstream body: {error}"))?;
+        if gateway && let Some(refusal) = confirmed_enterprise_model_refusal(model, status, &body) {
+            return respond(request, status, "application/json", &refusal);
+        }
         let text = String::from_utf8_lossy(&body);
         // ── 一次拒绝怎么补救 ────────────────────────────────────────────────────
         //
@@ -2867,47 +2736,22 @@ fn relay(
                         stream_started.elapsed().as_millis(),
                         stream_io_kind(&error)
                     );
-                    let _ = tx.send(StreamChunk::Failed(error.to_string()));
+                    let _ = tx.send(stream_read_failure(&error));
                     break;
                 }
             }
         }
     });
-    let acked = Arc::new(AtomicBool::new(false));
-    let closed = Arc::new(AtomicBool::new(false));
-    let (watch_overload, watch_no_ack_enabled) = stall_observers(watch_stall);
-    // `request_id` is generated up front (before the retry loop) so the stall observers and the
-    // retry alert share one id and the UI can tie a `model:stalled` to its `model:retrying`.
-    // Start the no-ack clock with the request, not with the UI: only the bridge knows whether a turn
-    // is waiting on the upstream or on this machine's own tool execution. Gateway routes are not
-    // watched — a vendor that never answers is that vendor's business, not a ChatGPT capacity
-    // report, and an unmatched event would be attached to some other model's turn.
-    if watch_no_ack_enabled {
-        watch_no_ack(model, acked.clone(), closed.clone(), request_id.clone());
-    }
-    // A gateway route gets the quieter watchdog instead: not "never acknowledged" but "started,
-    // then went silent". It only reports; the stream keeps running under its own clocks.
-    let activity = if gateway {
-        let activity = Arc::new(GatewayActivity::new());
-        watch_gateway_idle(model, Arc::clone(&activity), acked.clone(), closed.clone(), request_id.clone());
-        Some(activity)
-    } else {
-        None
-    };
-    // A gateway stream that has produced bytes and then goes silent must end the same turn the UI
-    // names as stalled. The native route keeps its longer idle clock because local tool execution
-    // can legitimately pause the upstream; the gateway path has no such local work.
-    let idle_timeout = if gateway { GATEWAY_IDLE_TIMEOUT } else { STREAM_IDLE_TIMEOUT };
+    // Both routes use the transport's actual safety deadlines. A quiet upstream can be reasoning
+    // or queued; the old gateway-only 120s deadline truncated a potentially healthy stream.
     let watched = OverloadWatch {
-        inner: StreamReader::new(rx, idle_timeout, STREAM_HARD_TIMEOUT, client_gone),
+        inner: StreamReader::new(rx, STREAM_IDLE_TIMEOUT, STREAM_HARD_TIMEOUT, client_gone),
         model: model.to_string(),
         request_id,
+        session_id,
         tail: Vec::new(),
         fired: false,
-        enabled: watch_overload,
-        acked,
-        closed,
-        activity,
+        enabled: watch_stall,
     };
     let response = tiny_http::Response::new(tiny_http::StatusCode(status), response_headers, watched, None, None);
     request.respond(response).map_err(|error| format!("respond: {error}"))
@@ -3012,6 +2856,27 @@ fn sanitize(body: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn enterprise_refusal_requires_a_model_specific_error_from_the_gateway() {
+        use super::*;
+        let enterprise = "gateway:finture-enterprise:company";
+        let refusal = br#"{"error":{"code":"model_not_found","message":"Unknown company model"}}"#;
+        let marked = confirmed_enterprise_model_refusal(enterprise, 404, refusal).unwrap();
+        let decoded: Value = serde_json::from_slice(&marked).unwrap();
+        assert_eq!(decoded["error"]["message"], "Unknown company model [alwith_enterprise_model_rejected]");
+        assert!(confirmed_enterprise_model_refusal("gateway:qwen:company", 404, refusal).is_none());
+        for status in [401, 429, 503, 504] {
+            assert!(confirmed_enterprise_model_refusal(enterprise, status, refusal).is_none());
+        }
+        for body in [
+            br#"{"error":{"code":"not_found","message":"Route not found"}}"#.as_slice(),
+            br#"{"error":{"code":"invalid_request_error","message":"Unsupported model: 'company'"}}"#,
+            b"",
+        ] {
+            assert!(confirmed_enterprise_model_refusal(enterprise, 404, body).is_none());
+        }
+    }
+
     #[test]
     fn enterprise_router_forwards_to_native_relay_and_revokes_shared_not_legacy_route() {
         use super::*;
@@ -3633,12 +3498,10 @@ data: [DONE]
             inner: std::io::Cursor::new(stream),
             model: "gpt-6.1-sol".to_string(),
             request_id: "r-test".to_string(),
+            session_id: Some("thread-test".to_string()),
             tail: Vec::new(),
             fired: false,
             enabled,
-            acked: Arc::new(AtomicBool::new(false)),
-            closed: Arc::new(AtomicBool::new(false)),
-            activity: None,
         }
     }
 
@@ -3725,7 +3588,8 @@ data: [DONE]
         drop(tx);
         let text = String::from_utf8(drain_stream(&mut reader)).unwrap();
         assert!(text.contains("event: response.failed"), "{}", text);
-        assert!(text.contains("上游连接被关闭"), "{}", text);
+        assert!(text.contains("本地桥接读取器提前退出"), "{}", text);
+        assert!(!text.contains("上游连接被关闭"));
     }
 
     #[test]
@@ -3735,6 +3599,8 @@ data: [DONE]
         let wrapped = Error::other(Error::from(ErrorKind::ConnectionReset));
         assert_eq!(super::stream_io_kind(&wrapped), Some(ErrorKind::ConnectionReset));
         assert_eq!(super::stream_io_kind(&Error::other("request or response body error")), None);
+        assert!(matches!(stream_read_failure(&wrapped), StreamChunk::Disconnected));
+        assert!(matches!(stream_read_failure(&Error::from(ErrorKind::TimedOut)), StreamChunk::Failed(_)));
     }
 
     #[test]
@@ -3811,41 +3677,12 @@ data: [DONE]
     }
 
     #[test]
-    fn both_stall_observers_are_armed_together_and_only_on_the_native_route() {
-        // The overload reader alone used to be gated while the no-ack timer still ran for every
-        // vendor. A slow gateway turn then published `model:stalled` with a ChatGPT reason and
-        // the UI attached it to whichever GPT turn was open.
-        assert_eq!(stall_observers(false), (false, false));
-        assert_eq!(stall_observers(true), (true, true));
-    }
-
-    #[test]
     fn overload_watch_passes_every_byte_through_and_fires_once() {
         let stream = b"data: {\"type\":\"error\",\"error\":{\"code\":\"server_is_overloaded\",\"headers\":{\"retry-after\":\"324\"}}}\n\n".to_vec();
         let mut watch = watched(stream.clone(), true);
         assert_eq!(drain(&mut watch), stream, "the engine must still see the untouched SSE bytes");
         assert!(watch.fired);
         assert_eq!(retry_after_seconds(overload_error_line(&watch.tail).unwrap()), Some(324));
-        // Bytes arrived, so the no-ack clock must have been cancelled for this request.
-        assert!(watch.acked.load(Ordering::Relaxed));
-        assert!(watch.closed.load(Ordering::Relaxed));
-    }
-
-    #[test]
-    fn an_acknowledged_stream_is_never_reported_as_a_stall() {
-        // A turn that has emitted `response.created` and then thinks for two minutes is a reasoning
-        // model doing its job, not an upstream that never answered.
-        assert!(!no_ack_expired(true, false, NO_ACK_TIMEOUT * 10));
-        assert!(no_ack_expired(false, false, NO_ACK_TIMEOUT + Duration::from_secs(1)));
-        // A finished request has nothing left to wait on, whatever the clock says.
-        assert!(!no_ack_expired(false, true, NO_ACK_TIMEOUT * 10));
-        assert!(!no_ack_expired(false, false, Duration::from_secs(30)));
-    }
-
-    #[test]
-    fn the_no_ack_threshold_leaves_room_for_a_slow_first_event() {
-        // Measured first-event latency against ChatGPT is 0.8–2s; two minutes cannot be reasoning.
-        assert!(NO_ACK_TIMEOUT >= Duration::from_secs(60));
     }
 
     #[test]
@@ -3939,16 +3776,13 @@ data: [DONE]
 
     #[test]
     fn stall_payload_carries_attempt_request_id_and_original_fields() {
-        let payload = stall_payload("gpt-6.1-sol", REASON_OVERLOADED, Some(316), 3, "r42");
+        let payload = stall_payload("gpt-6.1-sol", "thread-test", Some(316), 3, "r42");
+        assert_eq!(payload["sessionId"], "thread-test");
         assert_eq!(payload["model"], "gpt-6.1-sol");
         assert_eq!(payload["reason"], REASON_OVERLOADED);
         assert_eq!(payload["retryAfter"], 316);
         assert_eq!(payload["attempt"], 3);
         assert_eq!(payload["requestId"], "r42");
-        // A no-ack stall is not an overload event: attempt 0, requestId still present.
-        let no_ack = stall_payload("gpt-6.1-sol", REASON_NO_ACK, None, 0, "r43");
-        assert_eq!(no_ack["attempt"], 0);
-        assert!(no_ack["requestId"].is_string());
     }
 
     #[test]
@@ -5041,46 +4875,6 @@ data: [DONE]
         );
         assert_eq!(name_upstream(br#"{"message":"nope"}"#, "https://x.test/v1"), br#"{"message":"nope"}"#);
         assert_eq!(name_upstream(spent.as_bytes(), ""), spent.as_bytes(), "no host means nothing to name");
-    }
-
-    #[test]
-    fn a_gateway_stream_that_goes_quiet_is_reported_after_two_minutes() {
-        assert!(!gateway_idle_expired(true, Duration::from_secs(119), false));
-        assert!(gateway_idle_expired(true, GATEWAY_IDLE_TIMEOUT, false));
-        assert!(gateway_idle_expired(true, Duration::from_secs(600), false));
-        // A finished stream is not a stall, however long it has been quiet.
-        assert!(!gateway_idle_expired(true, Duration::from_secs(600), true));
-    }
-
-    #[test]
-    fn a_quiet_gateway_reports_the_reason_the_notice_layer_understands() {
-        // `model-overload-alert.ts` drops any reason other than these two, so a gateway that stops
-        // mid-stream has to speak `no_ack` to reach the user at all.
-        let payload = gateway_idle_payload("custom-abc/claude/opus", "r7");
-        assert_eq!(payload["reason"], REASON_NO_ACK);
-        assert_eq!(payload["model"], "custom-abc/claude/opus");
-        assert_eq!(payload["requestId"], "r7");
-        assert!(payload["retryAfter"].is_null());
-        // Not a capacity report: the frontend's per-turn overload budget must not move.
-        assert_eq!(payload["attempt"], 0);
-    }
-
-    #[test]
-    fn the_gateway_activity_clock_only_runs_forward() {
-        let activity = GatewayActivity::new();
-        let before = activity.idle();
-        activity.touch();
-        // Touching cannot make the observed silence longer than the request itself.
-        assert!(activity.idle() <= before + Duration::from_millis(50));
-    }
-
-    #[test]
-    fn a_gateway_idle_watch_does_not_treat_pre_first_byte_reasoning_as_a_stall() {
-        // The watchdog is armed when headers arrive, but a provider may legitimately spend a
-        // long time reasoning before sending its first SSE event. Only silence after that first
-        // byte is a mid-stream stall.
-        assert!(!gateway_idle_expired(false, Duration::from_secs(900), false));
-        assert!(gateway_idle_expired(true, GATEWAY_IDLE_TIMEOUT, false));
     }
 
     #[test]

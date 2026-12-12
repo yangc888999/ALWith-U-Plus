@@ -13,6 +13,8 @@ use std::{
 use tauri::{AppHandle, Manager, State};
 use tauri3_specta::Event;
 
+use crate::native_model_discovery::{self, NativeModel};
+
 // Account-managed ALwith models, restored from upstream commit 8f7f701e (2026-10-28), which sits
 // seven commits after this checkout's baseline `a587d228`. It has no private-crate dependency —
 // only `super::*` and std — so it ports as-is.
@@ -130,6 +132,8 @@ struct Saved {
     /// bundled catalog is used unchanged. Each override fully replaces that provider's model set.
     #[serde(default)]
     built_in_model_overrides: BTreeMap<String, Vec<CustomModel>>,
+    #[serde(default)]
+    native_model_sync: NativeModelSync,
     /// Account-managed ALwith models (restored from upstream 8f7f701e). Absent until the reader
     /// signs in to an ALwith account; the provider id inside is `litellm`, not the router's
     /// `alwith`, so the two never contend for the same config table.
@@ -139,6 +143,15 @@ struct Saved {
     /// closed by default once. Recorded after the flip so a later deliberate re-enable sticks.
     #[serde(default)]
     deepseek_default_closed: bool,
+}
+
+#[derive(Clone, Default, Debug, Deserialize, Serialize)]
+struct NativeModelSync {
+    /// Catalog metadata, not user preferences or proof that a model can be called.
+    #[serde(default)]
+    catalog: Vec<NativeModel>,
+    #[serde(default)]
+    removed: BTreeSet<String>,
 }
 #[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -203,6 +216,7 @@ pub struct Providers {
     catalog_dir: PathBuf,
     profile_mtime: Mutex<Option<SystemTime>>,
     inner: tokio::sync::Mutex<Inner>,
+    native_refresh: tokio::sync::Mutex<Option<(Option<String>, Instant)>>,
     /// Account-managed state: the signed-in account, its cached provider, and the admission gate
     /// that pins sessions to it. Restored from upstream 8f7f701e.
     managed: managed::State,
@@ -400,6 +414,7 @@ impl Providers {
             path,
             catalog_dir: directory.join("provider-catalogs"),
             profile_mtime: Mutex::new(None),
+            native_refresh: tokio::sync::Mutex::new(None),
             inner: tokio::sync::Mutex::new(Inner {
                 saved,
                 applied: BTreeMap::new(),
@@ -738,6 +753,7 @@ fn update(saved: &Saved, id: String, input: Option<Input>, expected_revision: u6
         // must never sign the reader out of their ALwith account.
         managed: saved.managed.clone(),
         deepseek_default_closed: saved.deepseek_default_closed,
+        native_model_sync: saved.native_model_sync.clone(),
     })
 }
 
@@ -935,6 +951,7 @@ fn update_custom(saved: &Saved, input: CustomInput, expected_revision: u64) -> R
         built_in_model_overrides: saved.built_in_model_overrides.clone(),
         managed: saved.managed.clone(),
         deepseek_default_closed: saved.deepseek_default_closed,
+        native_model_sync: saved.native_model_sync.clone(),
     })
 }
 
@@ -1071,6 +1088,7 @@ fn import_profile_file(saved: &Saved, path: &Path) -> Result<Option<Saved>, Stri
         built_in_model_overrides: saved.built_in_model_overrides.clone(),
         managed: saved.managed.clone(),
         deepseek_default_closed: saved.deepseek_default_closed,
+        native_model_sync: saved.native_model_sync.clone(),
     }))
 }
 
@@ -1089,6 +1107,7 @@ fn remove_custom(saved: &Saved, id: &str, expected_revision: u64) -> Result<Save
         built_in_model_overrides: saved.built_in_model_overrides.clone(),
         managed: saved.managed.clone(),
         deepseek_default_closed: saved.deepseek_default_closed,
+        native_model_sync: saved.native_model_sync.clone(),
     })
 }
 
@@ -1155,6 +1174,14 @@ fn update_built_in_models(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut overrides = saved.built_in_model_overrides.clone();
+    let mut native_model_sync = saved.native_model_sync.clone();
+    if id == "openai" {
+        let keep: BTreeSet<_> = models.iter().map(|model| model.api_id.as_str()).collect();
+        native_model_sync.removed.extend(overrides.get(id).into_iter().flatten()
+            .filter(|model| !keep.contains(model.api_id.as_str())).map(|model| model.api_id.clone()));
+        // Only a deliberate save can restore removed models. A refresh never touches this set.
+        native_model_sync.removed.retain(|id| !keep.contains(id.as_str()));
+    }
     overrides.insert(id.to_string(), models);
     Ok(Saved {
         revision: saved.revision.checked_add(1).ok_or("Provider revision exhausted")?,
@@ -1163,6 +1190,7 @@ fn update_built_in_models(
         built_in_model_overrides: overrides,
         managed: saved.managed.clone(),
         deepseek_default_closed: saved.deepseek_default_closed,
+        native_model_sync,
     })
 }
 
@@ -1209,7 +1237,7 @@ fn classify_success_response(status: u16, body: &str, latency_ms: u128) -> TestR
         latency_ms: Some(latency_ms),
     }
 }
-fn persist(path: &std::path::Path, saved: &Saved) -> Result<(), String> {
+fn persist_saved(path: &Path, saved: &Saved) -> Result<(), String> {
     let directory = path.parent().ok_or("Provider path has no directory")?;
     std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
     // NamedTempFile is private (0600 on Unix); replacement never exposes a partially written key.
@@ -1217,6 +1245,11 @@ fn persist(path: &std::path::Path, saved: &Saved) -> Result<(), String> {
     file.write_all(&serde_json::to_vec(saved).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     file.as_file().sync_all().map_err(|e| e.to_string())?;
     file.persist(path).map_err(|e| e.error.to_string())?;
+    Ok(())
+}
+
+fn persist(path: &Path, saved: &Saved) -> Result<(), String> {
+    persist_saved(path, saved)?;
     // The window is a top-level Codex key, independent of gateway registration. Sync it as soon
     // as settings are saved; a failure here must not roll back the settings that were just written.
     if let Err(error) = sync_managed_config(saved) {
@@ -1224,7 +1257,9 @@ fn persist(path: &std::path::Path, saved: &Saved) -> Result<(), String> {
     }
     // Keep the launch catalog in step with what was just saved: the engine reads it at boot, so a
     // provider added or edited now has to be in the file before the next launch.
-    let _ = merged_catalog_path(directory);
+    if let Some(directory) = path.parent() {
+        let _ = merged_catalog_path(directory);
+    }
     Ok(())
 }
 /// Remove a saved credential because another credential mode (a Claude subscription login) took
@@ -1449,6 +1484,50 @@ pub async fn providers_discover_models(
     };
     discover_models(&base_url, &api_key).await
 }
+
+/// Refresh native options from the signed-in Codex workspace, not the API-key model list.
+#[tauri3_specta::command]
+pub async fn providers_refresh_native_models(
+    app: AppHandle, state: State<'_, Providers>, force: bool,
+) -> Result<Option<usize>, String> {
+    let mut refresh = state.native_refresh.lock().await;
+    let workspace = || crate::chatgpt_auth::read().map(|credentials| credentials.account_id);
+    let account = workspace();
+    // Polling is local and cheap; start a new app-server only when due or the account changed.
+    if !force && refresh.as_ref().is_some_and(|(previous, checked)| {
+        previous == &account && checked.elapsed() < Duration::from_secs(300)
+    }) {
+        return Ok(None);
+    }
+    *refresh = Some((account.clone(), Instant::now()));
+    let directory = state.path.parent().ok_or("Provider path has no directory")?;
+    let discovered = native_model_discovery::discover(directory, account.as_deref()).await?;
+    let count = discovered.len();
+    let snapshot = {
+        let mut inner = state.inner.lock().await;
+        if workspace() != account {
+            return Err("The Codex account changed while refreshing models".into());
+        }
+        // Take the latest saved preferences after the network read; never replace them with a
+        // captured pre-refresh revision, which would undo a save from Settings during discovery.
+        let mut next = inner.saved.clone();
+        if !sync_account_models(&mut next, discovered) {
+            return Ok(Some(count));
+        }
+        next.revision = next.revision.checked_add(1).ok_or("Provider revision exhausted")?;
+        persist_saved(&state.path, &next)?;
+        let _ = merged_catalog_path(&inner.data_dir);
+        // This only changed native metadata and preferences; no gateway registration is pending.
+        if inner.applied_revision == Some(inner.saved.revision) {
+            inner.applied_revision = Some(next.revision);
+        }
+        inner.saved = next;
+        inner.snapshot()
+    };
+    let _ = snapshot.emit(&app);
+    Ok(Some(count))
+}
+
 #[tauri3_specta::command]
 pub async fn providers_apply(app: AppHandle) -> Result<Snapshot, String> {
     let runtime = app.state::<crate::runtime::RuntimeState>();
@@ -1501,6 +1580,11 @@ fn desired_providers(saved: &Saved, data_dir: &Path) -> BTreeMap<String, Applied
         // disk so re-adding the provider restores it, but leave it out of the applied catalog.
         .filter(|(id, key)| {
             !key.disabled && (saved.custom_providers.contains_key(*id) || definition(id).is_ok())
+        })
+        // Deleting all OpenRouter rows is an explicit empty shortlist, not a default catalog.
+        .filter(|(id, _)| {
+            id.as_str() != "openrouter"
+                || saved.built_in_model_overrides.get(*id).is_none_or(|rows| rows.iter().any(CustomModel::is_enabled))
         })
         .map(|(id, key)| {
             (id.clone(), AppliedProvider::BuiltIn(key.clone(), saved.built_in_model_overrides.get(id).cloned()))
@@ -2347,10 +2431,16 @@ fn engine_catalog_path(directory: &Path) -> PathBuf {
 
 /// 读上一次落盘的引擎目录；缺失或不可解析时返回空表（调用方按「不知道」处理）。
 fn engine_catalog(directory: &Path) -> Vec<EngineModel> {
+    engine_catalog_rows(directory).iter().filter_map(engine_model_from).collect()
+}
+
+fn engine_catalog_rows(directory: &Path) -> Vec<Value> {
     let Ok(bytes) = std::fs::read(engine_catalog_path(directory)) else { return Vec::new() };
-    let Ok(parsed) = serde_json::from_slice::<Value>(&bytes) else { return Vec::new() };
-    let Some(models) = parsed.get("models").and_then(Value::as_array) else { return Vec::new() };
-    models.iter().filter_map(engine_model_from).collect()
+    let Ok(mut parsed) = serde_json::from_slice::<Value>(&bytes) else { return Vec::new() };
+    match parsed.get_mut("models").map(Value::take) {
+        Some(Value::Array(models)) => models,
+        _ => Vec::new(),
+    }
 }
 
 fn engine_model_from(model: &Value) -> Option<EngineModel> {
@@ -2436,10 +2526,7 @@ const ENGINE_CATALOG_LABEL: &str = "codex debug models";
 ///   * 没有 `upgrade` —— 引擎用它标出「已被某型号取代」，例如 5.6 Sol/5.5 都指向 `gpt-6-sol`。
 ///     已被取代的型号还列在选择器里，读的人只会困惑该选哪个。
 fn engine_listed_models(directory: &Path) -> Vec<EngineModel> {
-    let Ok(bytes) = std::fs::read(engine_catalog_path(directory)) else { return Vec::new() };
-    let Ok(parsed) = serde_json::from_slice::<Value>(&bytes) else { return Vec::new() };
-    let Some(models) = parsed.get("models").and_then(Value::as_array) else { return Vec::new() };
-    models
+    engine_catalog_rows(directory)
         .iter()
         .filter(|model| model.get("visibility").and_then(Value::as_str) == Some("list"))
         .filter(|model| model.get("upgrade").is_none_or(Value::is_null))
@@ -2454,12 +2541,16 @@ fn engine_listed_models(directory: &Path) -> Vec<EngineModel> {
 /// 于是出现「选择器里没有、但会话能跑」的分裂——正是要避免的东西。
 ///
 /// 规则：
-///   * 引擎有、清单没有 → 追加（引擎顺序，最新的在前）；
+///   * 引擎有、清单没有 → 按引擎顺序追加在现有清单末尾；
 ///   * 两边都有 → 用引擎的 effort 档位与默认档覆盖，label 与上下文窗口保留用户的值；
 ///   * 清单有、引擎没有 → 保留（bridge-only 条目和用户自建条目都靠这条活着）。
 fn sync_engine_models(directory: &Path, saved: &mut Saved) -> bool {
     // 刷新缓存是副作用：`merged_catalog` 与 adapter 的 per-thread 目录都从这份快照取元数据。
     refresh_engine_catalog(directory);
+    if !saved.native_model_sync.catalog.is_empty() {
+        // Once discovered, account metadata and the last known good shortlist outrank bundled data.
+        return false;
+    }
     let listed = engine_listed_models(directory);
     if listed.is_empty() {
         // 引擎没答话：不要凭空删掉或重排用户的清单。
@@ -2495,6 +2586,9 @@ fn sync_engine_models(directory: &Path, saved: &mut Saved) -> bool {
                 }
             }
             None => {
+                if saved.native_model_sync.removed.contains(&model.slug) {
+                    continue;
+                }
                 log::info!("engine catalog: adding {} to the GPT shortlist", model.slug);
                 added.push(CustomModel {
                     label: model.label.clone(),
@@ -2510,8 +2604,55 @@ fn sync_engine_models(directory: &Path, saved: &mut Saved) -> bool {
             }
         }
     }
-    if !added.is_empty() {
-        rows.splice(0..0, added);
+    rows.extend(added);
+    changed
+}
+
+fn sync_account_models(saved: &mut Saved, mut discovered: Vec<NativeModel>) -> bool {
+    if discovered.is_empty() {
+        return false;
+    }
+    let prefs = &mut saved.native_model_sync;
+    let rows = saved.built_in_model_overrides.entry("openai".into()).or_default();
+    let mut changed = false;
+    for model in &discovered {
+        if prefs.removed.contains(&model.id) {
+            continue;
+        }
+        if let Some(row) = rows.iter_mut().find(|row| row.api_id == model.id) {
+            if row.reasoning_levels.as_ref() != Some(&model.efforts) {
+                row.reasoning_levels = Some(model.efforts.clone());
+                changed = true;
+            }
+            let valid_override = row.default_reasoning_level_explicit
+                && row.default_reasoning_level.as_ref().is_some_and(|effort| model.efforts.contains(effort));
+            if !valid_override
+                && (row.default_reasoning_level.as_ref() != Some(&model.default_effort)
+                    || row.default_reasoning_level_explicit)
+            {
+                row.default_reasoning_level = Some(model.default_effort.clone());
+                row.default_reasoning_level_explicit = false;
+                changed = true;
+            }
+        } else {
+            rows.push(CustomModel {
+                api_id: model.id.clone(),
+                label: engine_display_label(&model.label),
+                context_window: None,
+                description: None,
+                reasoning_levels: Some(model.efforts.clone()),
+                default_reasoning_level: Some(model.default_effort.clone()),
+                default_reasoning_level_explicit: false,
+                enabled: None,
+            });
+            changed = true;
+        }
+    }
+    // Provider ordering is local. A reorder from upstream alone is not a settings change.
+    discovered.sort_by(|left, right| left.id.cmp(&right.id));
+    if prefs.catalog != discovered {
+        prefs.catalog = discovered;
+        changed = true;
     }
     changed
 }
@@ -2806,8 +2947,17 @@ pub(crate) fn merged_catalog_path(app_data: &std::path::Path) -> Option<std::pat
     let bytes = serde_json::to_vec(&catalog).ok()?;
     let path = app_data.join("model-catalogs").join("merged.json");
     if std::fs::read(&path).ok().as_deref() != Some(bytes.as_slice()) {
-        std::fs::create_dir_all(path.parent()?).ok()?;
-        if let Err(error) = std::fs::write(&path, &bytes) {
+        let directory = path.parent()?;
+        let write = || -> std::io::Result<()> {
+            std::fs::create_dir_all(directory)?;
+            let mut file = tempfile::NamedTempFile::new_in(directory)?;
+            file.write_all(&bytes)?;
+            // Automatic refresh can race a Codex app-server startup. It must never read a
+            // half-written catalog, even though we don't restart any sessions ourselves.
+            file.persist(&path)?;
+            Ok(())
+        };
+        if let Err(error) = write() {
             log::warn!("merged catalog: could not write {}: {error}", path.display());
             return None;
         }
@@ -2929,10 +3079,56 @@ fn merged_catalog(app_data: &std::path::Path) -> Option<Value> {
     // 是 `builtin-openai-*.json`，而它只在 provider apply 时才生成——首次启动的这一刻还没有。
     // 两边都做，谁先到都能得到同一份清单。
     append_engine_models(&mut entries, &engine_listed_models(app_data), &mut seen);
+    apply_account_model_metadata(app_data, &mut entries, &explicit_defaults);
     if entries.is_empty() {
         return None;
     }
     Some(json!({ "models": entries }))
+}
+
+fn apply_account_model_metadata(app_data: &Path, entries: &mut Vec<Value>, explicit_defaults: &BTreeSet<String>) {
+    let Ok(bytes) = std::fs::read(app_data.join("runtime-providers.json")) else { return };
+    let Ok(saved) = serde_json::from_slice::<Saved>(&bytes) else { return };
+    let Some(rows) = saved.built_in_model_overrides.get("openai") else { return };
+    if saved.native_model_sync.catalog.is_empty() {
+        return;
+    }
+    let bundled = engine_catalog_rows(app_data);
+    for model in &saved.native_model_sync.catalog {
+        let Some(row) = rows.iter().find(|row| row.api_id == model.id) else { continue };
+        let index = entries.iter().position(|entry| entry["slug"].as_str() == Some(&model.id));
+        let entry = if let Some(index) = index {
+            &mut entries[index]
+        } else {
+            // Use Codex's native default shape, not a gateway's template. Model-specific
+            // capabilities not present in model/list must not leak from a different slug.
+            let template = bundled.iter().find(|entry| entry["slug"].as_str() == Some(&model.id)).or_else(|| {
+                bundled.iter().find(|entry| entry["visibility"] == "list" && entry["slug"].as_str().is_some_and(|id| id.starts_with("gpt-")))
+            });
+            let Some(mut entry) = template.cloned() else { continue };
+            if entry["slug"] != model.id && let Some(object) = entry.as_object_mut() {
+                for key in ["comp_hash", "upgrade", "multi_agent_reasoning_effort", "multi_agent_version"] {
+                    object.remove(key);
+                }
+                object.insert("description".into(), json!(""));
+                object.insert("additional_speed_tiers".into(), json!([]));
+                object.insert("service_tiers".into(), json!([]));
+            }
+            entry["slug"] = json!(model.id);
+            entry["display_name"] = json!(model.label);
+            entry["visibility"] = json!("list");
+            retarget_identity(&mut entry);
+            entries.push(entry);
+            entries.last_mut().expect("the new account model was appended")
+        };
+        entry["supported_reasoning_levels"] = json!(model.efforts.iter().map(|effort| {
+            json!({"effort": effort, "description": ""})
+        }).collect::<Vec<_>>());
+        let default = row.default_reasoning_level.as_ref().filter(|effort| {
+            explicit_defaults.contains(&model.id) && model.efforts.contains(effort)
+        }).unwrap_or(&model.default_effort);
+        entry["default_reasoning_level"] = json!(default);
+    }
 }
 
 /// GPT model ids whose default effort the reader changed explicitly.
@@ -5118,6 +5314,33 @@ mod tests {
     }
 
     #[test]
+    fn empty_openrouter_override_survives_reload_and_rejects_stale_updates() {
+        let resources = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources");
+        let mut saved = Saved::default();
+        saved.credentials.insert(
+            "openrouter".into(),
+            Credential {
+                api_key: "test-key".into(),
+                protocol: Protocol::Responses,
+                region: None,
+                base_url: None,
+                disabled: false,
+            },
+        );
+        assert!(desired_providers(&saved, &resources).contains_key("openrouter"));
+        let original = built_in_models(&resources, &saved.built_in_model_overrides);
+        assert!(!original["openrouter"].is_empty());
+        let deleted = update_built_in_models(&saved, "openrouter", vec![], 0).unwrap();
+        let reloaded: Saved = serde_json::from_slice(&serde_json::to_vec(&deleted).unwrap()).unwrap();
+        assert!(built_in_models(&resources, &reloaded.built_in_model_overrides)["openrouter"].is_empty());
+        assert!(!desired_providers(&reloaded, &resources).contains_key("openrouter"));
+        let incoming = vec![original["openrouter"][0].clone()];
+        assert!(update_built_in_models(&reloaded, "openrouter", incoming.clone(), 0).is_err());
+        let refreshed = update_built_in_models(&reloaded, "openrouter", incoming, 1).unwrap();
+        assert!(desired_providers(&refreshed, &resources).contains_key("openrouter"));
+    }
+
+    #[test]
     fn native_provider_overrides_reach_the_snapshot() {
         // OpenAI has no bundled catalog file; a trimmed list must still surface in the snapshot,
         // otherwise the settings row falls back to the engine's full model set ("deleted models
@@ -5187,7 +5410,7 @@ mod tests {
     #[test]
     fn a_new_engine_model_joins_the_shortlist_and_keeps_the_old_rows() {
         // 引擎发了 6.2，用户清单里还是 6.1 / 6 —— 用户既不能去设置里手写一个 id，也不该被要求
-        // 知道引擎换过型号。同步要做的：把新的按引擎顺序放到最前，effort 跟着引擎走，用户自己
+        // 知道引擎换过型号。同步要做的：把新的按引擎顺序加到末尾，effort 跟着引擎走，用户自己
         // 加的行和已选默认档一个都不能动。
         let root = tempfile::tempdir().unwrap();
         write_engine_catalog(
@@ -5242,10 +5465,11 @@ mod tests {
         assert!(sync_engine_models(root.path(), &mut saved));
 
         let rows = &saved.built_in_model_overrides["openai"];
-        assert_eq!(rows[0].api_id, "gpt-6.2-sol", "the newest engine model comes first");
-        assert_eq!(rows[0].label, "6.2 Sol", "GPT- prefix and dashes are folded into the app's short label");
+        let added = rows.last().unwrap();
+        assert_eq!(added.api_id, "gpt-6.2-sol", "new entries do not move the user's rows");
+        assert_eq!(added.label, "6.2 Sol", "GPT- prefix and dashes are folded into the app's short label");
         assert_eq!(
-            rows[0].reasoning_levels.as_deref(),
+            added.reasoning_levels.as_deref(),
             Some(["low", "medium", "high", "xhigh", "max", "ultra"].map(str::to_string).as_slice())
         );
 
@@ -5266,6 +5490,58 @@ mod tests {
 
         // 第二次同步没有新信息，就不能再改 revision —— 否则每次启动都重写一遍 provider。
         assert!(!sync_engine_models(root.path(), &mut saved));
+    }
+
+    #[test]
+    fn account_refresh_appends_and_keeps_user_order_disabled_rows_and_deletions() {
+        fn official(id: &str) -> NativeModel {
+            NativeModel {
+                id: id.into(), label: id.into(), efforts: vec!["low".into(), "high".into()], default_effort: "low".into()
+            }
+        }
+        let initial = vec![official("gpt-b"), official("gpt-a"), official("gpt-deleted")];
+        let mut saved = Saved::default();
+        assert!(sync_account_models(&mut saved, initial.clone()));
+        let mut rows = saved.built_in_model_overrides["openai"].clone();
+        rows.pop();
+        rows.swap(0, 1);
+        rows[0].enabled = Some(false);
+        rows[1].label = "My model name".into();
+        rows[1].default_reasoning_level = Some("high".into());
+        rows[1].default_reasoning_level_explicit = true;
+        saved = update_built_in_models(&saved, "openai", rows, saved.revision).unwrap();
+        // Reload from the persisted schema before receiving the next account catalog.
+        saved = serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        let mut next = initial;
+        next.insert(0, official("gpt-new"));
+        next[1].efforts.push("xhigh".into());
+        assert!(sync_account_models(&mut saved, next.clone()));
+        let rows = &saved.built_in_model_overrides["openai"];
+        assert_eq!(rows.iter().map(|row| row.api_id.as_str()).collect::<Vec<_>>(), ["gpt-a", "gpt-b", "gpt-new"]);
+        assert_eq!(rows[0].enabled, Some(false));
+        assert_eq!(rows[1].label, "My model name");
+        assert_eq!(rows[1].default_reasoning_level.as_deref(), Some("high"));
+        assert_eq!(rows[1].reasoning_levels.as_ref().unwrap(), &["low", "high", "xhigh"]);
+        next.reverse();
+        assert!(!sync_account_models(&mut saved, next));
+        assert!(!sync_account_models(&mut saved, vec![]));
+        assert!(saved.native_model_sync.removed.contains("gpt-deleted"));
+    }
+
+    #[test]
+    fn a_new_account_model_reaches_the_engine_catalog_without_copying_the_other_models_ladder() {
+        let root = tempfile::tempdir().unwrap();
+        write_engine_catalog(root.path(), json!([engine_row("gpt-old", "Old", &["medium"], "medium", "list")]));
+        let mut saved = Saved::default();
+        assert!(sync_account_models(&mut saved, vec![NativeModel {
+            id: "gpt-new".into(), label: "Native New".into(), efforts: vec!["low".into(), "high".into()], default_effort: "high".into()
+        }]));
+        persist_saved(&root.path().join("runtime-providers.json"), &saved).unwrap();
+        let merged = merged_catalog(root.path()).unwrap();
+        let fresh = merged["models"].as_array().unwrap().iter().find(|row| row["slug"] == "gpt-new").unwrap();
+        assert_eq!(fresh["default_reasoning_level"], "high");
+        assert_eq!(fresh["supported_reasoning_levels"][0]["effort"], "low");
+        assert_eq!(fresh["additional_speed_tiers"], json!([]));
     }
 
     #[test]

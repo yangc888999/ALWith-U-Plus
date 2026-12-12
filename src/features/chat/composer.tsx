@@ -573,7 +573,7 @@ function ChatComposerImpl({
                   the composer starts at the placeholder instead of leaving an empty top strip. */}
               <div className="flex w-full min-w-0 items-center gap-2">
                 <div className="flex max-w-full min-w-0 items-center gap-2 overflow-hidden">
-                  <ActivePreviewChip />
+                  <ActivePreviewChip sessionId={sessionId === "draft" ? null : sessionId} />
                 </div>
               </div>
             </div>

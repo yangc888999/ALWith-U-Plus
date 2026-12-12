@@ -6,7 +6,7 @@ import { patchAdapter } from "../adapter-patch"
 import { patchRuntimeRouting } from "../adapter-patch-runtime"
 import { patchVendorAdapter } from "../adapter-patch-vendor"
 
-const vendor = readFileSync(join(import.meta.dir, "../../../vendor/codex-acp-v2-0.7.103.mjs"), "utf8")
+const vendor = readFileSync(join(import.meta.dir, "../../../vendor/codex-acp-v2-0.7.105.mjs"), "utf8")
 
 test("the compatibility adapter entry point stages the exact vendor patch set", () => {
   const expected = patchVendorAdapter(patchRuntimeRouting(vendor))

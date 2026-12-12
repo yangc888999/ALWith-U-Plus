@@ -1,5 +1,7 @@
 import { beforeEach, expect, test, vi } from "vitest"
 
+import { recordEnterpriseGatewayRejection } from "@/lib/retired-models"
+
 const state = vi.hoisted(() => ({
   snapshot: null as unknown,
   groups: [] as Array<{ id: string; name: string; models: Array<{ id: string; label: string }> }>
@@ -68,6 +70,19 @@ test("enterprise snapshot keeps its public group id and runtime model ids", () =
   ])
 })
 
+test("the enterprise picker ignores old refusals and disables only the model rejected by the gateway", () => {
+  state.snapshot = {}
+  state.groups = [{
+    id: enterpriseId,
+    name: "Enterprise",
+    models: [{ id: "DeepSeek-Flash", label: "Flash" }, { id: "DeepSeek-Pro", label: "Pro" }]
+  }]
+  localStorage.setItem("alwith:retired-models", JSON.stringify({ [firstApiId]: Date.now() }))
+  expect(presentModelCatalog([])[0]?.models.map((model) => model.disabled)).toEqual([false, false])
+  recordEnterpriseGatewayRejection(firstApiId, "Unknown company model [alwith_enterprise_model_rejected]")
+  expect(presentModelCatalog([])[0]?.models.map((model) => model.disabled)).toEqual([true, false])
+})
+
 test("openrouter snapshot is authoritative; session rows it no longer offers do not return", () => {
   state.snapshot = {}
   state.groups = [{ id: "openrouter", name: "OpenRouter", models: [{ id: "vendor/kept:free", label: "Kept" }] }]
@@ -87,6 +102,15 @@ test("openrouter snapshot is authoritative; session rows it no longer offers do 
   expect(result[0]?.models.map(({ api_id, label }) => ({ api_id, label }))).toEqual([
     { api_id: kept, label: "Kept" }
   ])
+})
+
+test("an old OpenRouter session cannot offer deleted models while the saved list loads", () => {
+  const groups = [{
+    id: "openrouter",
+    name: "OpenRouter",
+    models: [{ api_id: gatewayModelId("openrouter", "vendor/deleted:free"), label: "Deleted" }]
+  }]
+  expect(presentModelCatalog(groups, null)).toEqual([])
 })
 
 test("without a snapshot and no shortlist, session groups remain the first-run fallback", () => {

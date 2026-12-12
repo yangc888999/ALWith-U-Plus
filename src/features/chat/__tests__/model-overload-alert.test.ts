@@ -5,7 +5,7 @@ import { initI18n } from "@/lib/i18n"
 
 const host = vi.hoisted(() => ({
   listeners: [] as ((event: {
-    payload: { model: string; reason?: string; retryAfter: number | null; attempt?: number; requestId?: string }
+    payload: { model: string; reason?: string; sessionId?: string; retryAfter: number | null; attempt?: number; requestId?: string }
   }) => void)[],
   warning: vi.fn(),
   info: vi.fn(),
@@ -98,9 +98,9 @@ function emit(
   model: string,
   retryAfter: number | null = 324,
   reason: string = "overloaded",
-  extra: { attempt?: number; requestId?: string } = {}
+  extra: { attempt?: number; requestId?: string; sessionId?: string } = {}
 ) {
-  for (const listener of host.listeners) listener({ payload: { model, retryAfter, reason, ...extra } })
+  for (const listener of host.listeners) listener({ payload: { model, retryAfter, reason, sessionId: "chat-1", ...extra } })
 }
 
 /** A tool still running locally: the upstream request is over, so a stall must not be claimed. */
@@ -143,7 +143,7 @@ test("an overload event publishes a notice for the running session, not a floati
   host.sessions["chat-1"] = session("gpt-6.1-sol")
   const mod = await subscribe()
   emit("gpt-6.1-sol", 324)
-  const notice = mod.overloadNotice()
+  const notice = mod.overloadNotice("chat-1")
   expect(notice?.sessionId).toBe("chat-1")
   expect(notice?.modelName).toBe("6.1 Sol")
   expect(notice?.minutes).toBe(5)
@@ -164,18 +164,18 @@ test("a gateway route id resolves to the picker display name", async () => {
   host.sessions["chat-1"] = routed
   const mod = await subscribe()
   emit("deepseek/deepseek-flash", 324)
-  expect(mod.overloadNotice()?.modelName).toBe("DeepSeek V4 Flash")
+  expect(mod.overloadNotice("chat-1")?.modelName).toBe("DeepSeek V4 Flash")
 })
 
 test("the notice fades after the per-request throttle window", async () => {
   host.sessions["chat-1"] = session("gpt-6.1-sol")
   const mod = await subscribe()
   emit("gpt-6.1-sol", 324, "overloaded", { requestId: "req-1" })
-  expect(mod.overloadNotice()?.sessionId).toBe("chat-1")
+  expect(mod.overloadNotice("chat-1")?.sessionId).toBe("chat-1")
   mod.dismissOverload("chat-1")
   // A different upstream request within the same turn is a fresh stall, not a republish.
   emit("gpt-6.1-sol", 324, "overloaded", { requestId: "req-2" })
-  expect(mod.overloadNotice()?.sessionId).toBe("chat-1")
+  expect(mod.overloadNotice("chat-1")?.sessionId).toBe("chat-1")
 })
 
 test("repeated events from the same upstream request do not republish the notice", async () => {
@@ -192,135 +192,54 @@ test("no running session on that model means no notice", async () => {
   host.sessions["chat-1"] = session("gpt-6.1-terra")
   const mod = await subscribe()
   emit("gpt-6.1-sol")
-  expect(mod.overloadNotice()).toBeNull()
+  expect(mod.overloadNotice("chat-1")).toBeNull()
 })
-
 test("the close button only dismisses its own session's notice", async () => {
   host.sessions["chat-1"] = session("gpt-6.1-sol")
   const mod = await subscribe()
   emit("gpt-6.1-sol")
   mod.dismissOverload("another-chat")
-  expect(mod.overloadNotice()).not.toBeNull()
+  expect(mod.overloadNotice("chat-1")).not.toBeNull()
   mod.dismissOverload("chat-1")
-  expect(mod.overloadNotice()).toBeNull()
+  expect(mod.overloadNotice("chat-1")).toBeNull()
 })
 
-test("an upstream that never acknowledged is reported with its own reason", async () => {
+test("elapsed silence, unknown reasons and unidentified events never become capacity notices", async () => {
   host.sessions["chat-1"] = session("gpt-6.1-sol")
   const mod = await subscribe()
   emit("gpt-6.1-sol", null, "no_ack")
-  const notice = mod.overloadNotice()
-  expect(notice?.reason).toBe("no_ack")
-  expect(notice?.retryAfter).toBeNull()
+  emit("gpt-6.1-sol", 324, "unknown")
+  emit("gpt-6.1-sol", 324, "overloaded", { sessionId: "another-chat" })
+  emit("gpt-6.1-sol", 324, "overloaded", { sessionId: undefined })
+  expect(mod.overloadNotice("chat-1")).toBeNull()
 })
 
-test("a stall event is ignored once the turn is running a tool locally", async () => {
-  // The bridge watches one request; by the time the event lands the turn may have moved on to a
-  // local command, which means the request it described is already finished.
-  const running = session("gpt-6.1-sol")
-  running.items = runningTool()
-  host.sessions["chat-1"] = running
+test("a capacity event can't interrupt a running tool or a request for confirmation", async () => {
+  host.sessions["chat-1"] = { ...session("gpt-6.1-sol"), items: runningTool() }
   const mod = await subscribe()
-  emit("gpt-6.1-sol", null, "no_ack")
-  expect(mod.overloadNotice()).toBeNull()
+  emit("gpt-6.1-sol")
+  expect(mod.overloadNotice("chat-1")).toBeNull()
+  host.sessions["chat-1"] = { ...session("gpt-6.1-sol"), state: "requires_action" }
+  emit("gpt-6.1-sol")
+  expect(mod.overloadNotice("chat-1")).toBeNull()
 })
 
-test("a stall event is ignored while the turn waits for the user's confirmation", async () => {
-  // A permission or elicitation prompt is an intentional pause owned by the user, not a network
-  // failure. An old watchdog event must not turn it into a misleading gateway warning.
-  const waiting = session("gpt-6.1-sol")
-  waiting.state = "requires_action"
-  host.sessions["chat-1"] = waiting
-  const mod = await subscribe()
-  emit("gpt-6.1-sol", null, "no_ack")
-  expect(mod.overloadNotice()).toBeNull()
-})
-
-test("an unknown reason is never reported as an overload", async () => {
+test("two conversations using the same model keep independent capacity notices", async () => {
   host.sessions["chat-1"] = session("gpt-6.1-sol")
+  host.sessions["chat-2"] = { ...session("gpt-6.1-sol"), id: "chat-2" }
   const mod = await subscribe()
-  emit("gpt-6.1-sol", 324, "something_else")
-  expect(mod.overloadNotice()).toBeNull()
+  emit("gpt-6.1-sol", 324, "overloaded", { sessionId: "chat-2", requestId: "r2" })
+  expect(mod.overloadNotice("chat-1")).toBeNull()
+  expect(mod.overloadNotice("chat-2")?.sessionId).toBe("chat-2")
+  emit("gpt-6.1-sol", 180, "overloaded", { requestId: "r1" })
+  expect(mod.overloadNotice("chat-1")?.retryAfter).toBe(180)
+  expect(mod.overloadNotice("chat-2")?.retryAfter).toBe(324)
 })
 
-test("a gateway model is recognized under the bridge's <gateway>/<model> name", async () => {
-  host.sessions["chat-1"] = session("gateway:deepseek:deepseek-flash")
-  const mod = await subscribe()
-  emit("deepseek/deepseek-flash", 324)
-  expect(mod.overloadNotice()?.sessionId).toBe("chat-1")
-})
-
-test("a turn that is still producing output is not reported as stalled", async () => {
-  // Tokens are being billed and the store just applied an update: a retry notice from an older
-  // request must not stick to this turn and then to every turn after it.
-  host.sessions["chat-1"] = session("gpt-6.1-sol", Date.now())
-  const mod = await subscribe()
-  emit("gpt-6.1-sol", 324)
-  expect(mod.overloadNotice()).toBeNull()
-})
-
-test("a request id does not bypass the fresh-output check", async () => {
-  // The bridge's gateway idle timer can fire after the stream has resumed. A request identity
-  // separates upstream attempts, but it must not turn a live turn into a false "no output" row.
-  host.sessions["chat-1"] = session("gpt-6.1-sol", Date.now())
-  const mod = await subscribe()
-  emit("gpt-6.1-sol", null, "no_ack", { requestId: "req-while-streaming" })
-  expect(mod.overloadNotice()).toBeNull()
-})
-
-test("a notice is bound to one model id, not to every turn in the window", async () => {
-  const mod = await subscribe()
-  expect(mod.matchesReportedModel("gpt-6.1-sol", "gpt-6.1-sol")).toBe(true)
-  expect(mod.matchesReportedModel("gpt-6.1-terra", "gpt-6.1-sol")).toBe(false)
-  expect(mod.matchesReportedModel("gateway:deepseek:deepseek-flash", "deepseek/deepseek-flash")).toBe(true)
-  expect(mod.matchesReportedModel("gateway:kimi:kimi-k3", "deepseek/deepseek-flash")).toBe(false)
-})
-
-test("the notice keeps the model id it was raised for", async () => {
-  host.sessions["chat-1"] = session("gpt-6.1-sol")
-  const mod = await subscribe()
-  emit("gpt-6.1-sol", 324)
-  // The progress row needs this to prove A's capacity is not B's.
-  expect(mod.overloadNotice()?.model).toBe("gpt-6.1-sol")
-})
-
-test("multiple active sessions on one model suppress the notice rather than guessing", async () => {
-  // Two chats running the same model cannot be told apart from the payload; a notice on the wrong
-  // one is worse than no notice at all.
-  const older = session("gpt-6.1-sol", Date.now() - 120_000)
-  older.id = "older"
-  const newer = session("gpt-6.1-sol", Date.now() - 90_000)
-  newer.id = "newer"
-  host.sessions = { older, newer }
-  const mod = await subscribe()
-  emit("gpt-6.1-sol", 324)
-  expect(mod.overloadNotice()).toBeNull()
-})
-
-test("only the session matching the reported model is considered", async () => {
-  // An unrelated running chat must not make the single real candidate ambiguous.
-  const other = session("gpt-6.1-terra", Date.now() - 120_000)
-  other.id = "chat-other"
-  const active = session("gpt-6.1-sol", Date.now() - 90_000)
-  active.id = "chat-active"
-  host.sessions = { other, active }
-  const mod = await subscribe()
-  emit("gpt-6.1-sol", 324)
-  expect(mod.overloadNotice()?.sessionId).toBe("chat-active")
-})
-
-test("with the reminder switched off an overload never becomes a notice", async () => {
+test("the mute switch still silences an explicit overload", async () => {
   host.noticeEnabled = false
   host.sessions["chat-1"] = session("gpt-6.1-sol")
   const mod = await subscribe()
-  emit("gpt-6.1-sol", 324, "overloaded", { requestId: "req-muted" })
-  expect(mod.overloadNotice()).toBeNull()
-})
-
-test("the mute switch only silences overloads, not a silent upstream", async () => {
-  host.noticeEnabled = false
-  host.sessions["chat-1"] = session("gpt-6.1-sol")
-  const mod = await subscribe()
-  emit("gpt-6.1-sol", null, "no_ack")
-  expect(mod.overloadNotice()?.reason).toBe("no_ack")
+  emit("gpt-6.1-sol")
+  expect(mod.overloadNotice("chat-1")).toBeNull()
 })

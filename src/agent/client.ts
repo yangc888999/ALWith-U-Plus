@@ -2,6 +2,7 @@ import type * as acp from "@agentclientprotocol/sdk/experimental/v2/unstable"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { toast } from "sonner"
 
+import { activeTool, awaitingUser } from "@/core/turn-activity"
 import { isEnterpriseModel } from "@/features/auth/enterprise-providers"
 import { CitationStreamFilter, withoutCitationMarkers } from "@/lib/citation-markers"
 import { isCrossProviderSwitch } from "@/agent/context-packet"
@@ -83,6 +84,7 @@ import {
 import {
   CodexClient as CodexAcpClient,
   type CodexClientState,
+  codexTurnId,
   type ForkOptions,
   type ForkOrigin
 } from "@nyssance/codex-acp-v2/client"
@@ -96,7 +98,7 @@ import {
   type GroupTurn,
   groupTurnPrompt
 } from "@/agent/group-turns"
-import { getActivePreview, setActivePreview } from "@/lib/active-preview"
+import { clearActivePreview, getActivePreview } from "@/lib/active-preview"
 import { isThreadNotLoadedError } from "@/lib/agent-errors"
 import { rememberAutomationSessionRow, replaceAutomationSessionRows } from "@/lib/automation-sessions"
 import { getQueueSendMode } from "@/lib/chat-display-preferences"
@@ -130,7 +132,7 @@ import {
   resumeQueuedPrompts,
   setQueuedPromptDispatching
 } from "@/lib/queued-prompt"
-import { isModelRetired, retireModel, reviveModel } from "@/lib/retired-models"
+import { isModelRetired, recordEnterpriseGatewayRejection, retireModel, reviveModel } from "@/lib/retired-models"
 import { sandboxAllows, sandboxCapabilities, sandboxMode, sandboxSettings } from "@/lib/sandbox-preference"
 import {
   orchestrationAllowedFor,
@@ -140,6 +142,7 @@ import {
 } from "@/lib/session-orchestration"
 
 import { forkTitle } from "./fork-title"
+import { modelReconnectTurn } from "./model-connection"
 import { ModelSelectionError } from "./model-selection-error"
 import {
   hasUsableEffortCatalog,
@@ -196,6 +199,8 @@ export type DraftOwner = "main" | "chat"
 export type AppState = CodexClientState & {
   /** Account revocation is independent of transient turn errors and mirrored to auxiliary windows. */
   accountModelRecovery: Record<string, boolean>
+  /** A network retry explicitly reported by ACP, scoped to a single live conversation. */
+  modelReconnects: Record<string, string>
   pendingModels: Record<string, string>
   /** Effort chosen for the next turn, keyed by the model it belongs to. */
   pendingEfforts: Record<string, { model: string; effort: string }>
@@ -264,15 +269,6 @@ const STALE_IDLE_RUNTIME_STATE_MS = 10_000
 const RUNTIME_IDLE_SETTLE_MS = 750
 
 /**
- * A prompt normally enters ACP's running state almost immediately. Past this point the reader gets
- * an explicit "still connecting" notice, but the request is not cancelled: the bridge may still be
- * retrying a connection that ACP has already accepted. Treating this as a failed start used to race
- * the bridge's retry and was why one turn could look dead, then start answering after the UI had
- * already freed or switched the session.
- */
-const UNSTARTED_PROMPT_NOTICE_MS = 10_000
-
-/**
  * A gateway can start its last permitted 60-second header wait just before its two-minute retry
  * window closes; native ChatGPT uses a shorter two-attempt path. Keep the prompt heartbeat through
  * the longest bounded recovery window so a model write never cuts across a request that is still
@@ -333,6 +329,7 @@ const ROLE_SWITCH_IDLE_MS = 3_000
  *   them`. This one used to be invisible here, so a retired row left the switch dead.
  */
 function unsupportedModel(error: unknown, selection: string | null): string | null {
+  if (isEnterpriseModel(selection)) return null
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : ""
   const quoted = /Unsupported model:\s*'([^']+)'/.exec(message)
   const listed = /is not one of them/.test(message) ? /["“]([^"”]+)["”]\s*is not one of them/.exec(message) : null
@@ -577,6 +574,12 @@ export class CodexClient extends CodexAcpClient<AppState> {
   protected override publishSession(session: Session): void {
     session.configOptions = normalizeSessionConfigOptions(session.configOptions)
     super.publishSession(session)
+    if (session.state === "idle") this.clearModelReconnect(session.id)
+  }
+
+  protected override onDisconnected(): void {
+    super.onDisconnected()
+    if (Object.keys(this.state.modelReconnects).length > 0) this.setApp({ modelReconnects: {} })
   }
 
   private readonly retractingSessions = new Set<string>()
@@ -769,6 +772,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
         activeChatSession: null,
         draftSessions: {},
         accountModelRecovery: {},
+        modelReconnects: {},
         pendingModels: {},
         pendingEfforts: {}
       }
@@ -1559,13 +1563,9 @@ export class CodexClient extends CodexAcpClient<AppState> {
       // reader is left on 「正在恢复聊天」 with no way out. Bound it: past this the session is
       // published as not-restoring and the error explains itself. A large thread replays in a few
       // seconds, so two minutes only ever fires on a genuine stall.
-      const deadline = () =>
-        new Promise<never>((_, reject) => {
-          setTimeout(() => reject(new Error("replay timed out")), 120_000)
-        })
       for (let attempt = 0; ; attempt += 1) {
         try {
-          await Promise.race([this.replay(id, cwd, options), deadline()])
+          await this.withTimeout(this.replay(id, cwd, options), 120_000, "replay")
           break
         } catch (error) {
           const text = error instanceof Error ? error.message : String(error)
@@ -1915,6 +1915,9 @@ export class CodexClient extends CodexAcpClient<AppState> {
     if (this.promptInFlight.has(id)) return false
     const session = this.state.sessions[id]
     if (session === undefined || session.state === "idle") return false
+    const run = this.state.runStates[id]?.state
+    if (run === "running" || run === "requires_action" || awaitingUser(session) || activeTool(session) !== null)
+      return false
     return !this.sessionClockFresh(id, session.clock) && !this.runtimeRunningFresh(id)
   }
 
@@ -1923,6 +1926,8 @@ export class CodexClient extends CodexAcpClient<AppState> {
     const run = this.state.runStates[id]
     if (run === undefined) return false
     if (run.state !== "running" && run.state !== "requires_action") return false
+    const session = this.state.sessions[id]
+    if (session?.state === "running" || session?.state === "requires_action") return true
     // Freshness is measured from the last time this row actually *changed*, not from the Runtime's
     // own `lastActivityAt`: that stamp is refreshed on every republish, so a row left behind by a
     // turn that died with the engine keeps looking alive forever. A parked model switch then waits
@@ -1934,7 +1939,6 @@ export class CodexClient extends CodexAcpClient<AppState> {
     // kept busy by `promptInFlight`; this clock only decides whether a leftover row has gone
     // quiet once its prompt has settled.
     const changed = this.runChanges.get(id)?.at ?? 0
-    const session = this.state.sessions[id]
     // A live ACP session needs the full stale window because long tool calls can legitimately be
     // quiet. Once ACP has already reported idle and there is no unsettled prompt heartbeat, this
     // is only a delayed Runtime row from a failed/settled turn; keeping it for a minute made the
@@ -1955,6 +1959,33 @@ export class CodexClient extends CodexAcpClient<AppState> {
           } as acp.SessionUpdate)
         : update
     super.onUpdate(sessionId, this.segmentSteerUpdate(sessionId, this.sanitizeCitationUpdate(sessionId, normalized)))
+    this.updateModelReconnect(sessionId, update)
+  }
+
+  private updateModelReconnect(id: string, update: acp.SessionUpdate): void {
+    const retryTurn = modelReconnectTurn(update)
+    // The SDK batches its public store; the realtime projection already applied this ACP event.
+    const session = this.holds(id) ? this.session(id) : undefined
+    const current = this.state.modelReconnects[id]
+    if (retryTurn !== null && session?.state === "running" && !session.restoring) {
+      const user = session.items.findLast((item) => item.kind === "user")
+      const activeTurn = codexTurnId(user?._meta)
+      if (activeTurn !== null && activeTurn !== retryTurn) return
+      if (retryTurn !== current && activeTool(session) === null) {
+        this.setApp({ modelReconnects: { ...this.state.modelReconnects, [id]: retryTurn } })
+      }
+    } else if (current !== undefined && (session?.state !== "running" || [
+      "state_update", "user_message", "user_message_chunk", "agent_message", "agent_message_chunk",
+      "agent_thought", "agent_thought_chunk", "tool_call_update", "tool_call_content_chunk", "plan_update"
+    ].includes(update.sessionUpdate))) {
+      this.clearModelReconnect(id)
+    }
+  }
+
+  private clearModelReconnect(id: string): void {
+    if (this.state.modelReconnects[id] === undefined) return
+    const { [id]: _ended, ...modelReconnects } = this.state.modelReconnects
+    this.setApp({ modelReconnects })
   }
 
   /** Citation tokens are display metadata, never part of the stored answer/copy/export text. */
@@ -2483,7 +2514,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
       throw new ModelSelectionError(i18n.t("chat.modelSwitchNotApplied", { model: value }))
     this.logInfo?.(`[model-write] setConfig ok id=${id} model=${value} requested=${requested}`)
     // The provider serves it after all (re-added, or the tombstone aged out): stop avoiding it.
-    reviveModel(value)
+    if (!isEnterpriseModel(value)) reviveModel(value)
     if (options.clearPending) {
       // Clear the parked entry only when it is still this choice: a newer pick made while the write
       // was in flight must survive it.
@@ -3508,9 +3539,9 @@ export class CodexClient extends CodexAcpClient<AppState> {
       }
     }
     const doc = getActivePreview()
-    if (doc === null) return this.sendPrompt(id, prompt, options)
+    if (doc === null || doc.sessionId !== id || session === undefined) return this.sendPrompt(id, prompt, options)
     const trim = (path: string): string => path.replace(/[\\/]+$/, "")
-    if (session !== undefined && doc.root !== "" && trim(session.cwd) !== trim(doc.root))
+    if (trim(session.cwd) !== trim(doc.root))
       return this.sendPrompt(id, prompt, options)
     if (!prompt.some((block) => block.type === "text" && typeof block.text === "string" && block.text.trim() !== ""))
       return this.sendPrompt(id, prompt, options)
@@ -3519,10 +3550,11 @@ export class CodexClient extends CodexAcpClient<AppState> {
         // The preview pointed at a file that has since moved/was deleted. Attaching its path makes
         // Antigravity try to resolve a dead entity and answer `Requested entity was not found`;
         // clear the chip and send the reader's own text instead.
-        setActivePreview(null)
+        clearActivePreview(doc)
         return this.sendPrompt(id, prompt, options)
       }
-      const vendor = session === undefined ? null : selectedModel(session.configOptions)
+      if (getActivePreview() !== doc) return this.sendPrompt(id, prompt, options)
+      const vendor = selectedModel(session.configOptions)
       // Antigravity resolves this preview block as a resource entity; a quoted document selection
       // then fails with `Requested entity was not found` even when the file exists. The selected
       // text already carries the passage, so no document reference is attached for this vendor.
@@ -3708,6 +3740,10 @@ export class CodexClient extends CodexAcpClient<AppState> {
         }
       }
       const session = this.holds(id) ? this.session(id) : undefined
+      if (dispatchedModel !== null && isEnterpriseModel(dispatchedModel)) {
+        recordEnterpriseGatewayRejection(dispatchedModel, error)
+        throw error
+      }
       const unsupported = unsupportedModel(error, dispatchedModel)
       if (
         unsupported === null ||
@@ -4687,8 +4723,6 @@ export class CodexClient extends CodexAcpClient<AppState> {
     if (this.retractingSessions.has(id)) return Promise.reject(new Error(i18n.t("chat.recallBusy")))
     const IDLE_MS = 20 * 60_000
     const HARD_MS = 60 * 60_000
-    const signature = (session: Session | undefined): string =>
-      session === undefined ? "none" : `${session.state}:${session.items.length}:${session.clock}`
     this.beginPrompt(id)
     return new Promise<string>((resolve, reject) => {
       let settled = false
@@ -4698,7 +4732,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
       let hardTimer: ReturnType<typeof setTimeout> | null = null
       let unstartedTimer: ReturnType<typeof setTimeout> | null = null
       let unsubscribe: (() => void) | null = null
-      let last = signature(this.state.sessions[id])
+      let last = this.state.sessions[id]
       let quotaRecoveryStarted = false
       const recoverQuota = (cause: unknown): void => {
         if (quotaRecoveryStarted) return
@@ -4733,34 +4767,38 @@ export class CodexClient extends CodexAcpClient<AppState> {
           toast.error(message)
         }
       }
-      const armIdle = (): void => {
+      const armWatchdogs = (session: Session | undefined): void => {
         if (cleared) return
         if (idleTimer !== null) clearTimeout(idleTimer)
-        idleTimer = setTimeout(
-          () => fail("已 20 分钟没有任何输出，按超时停止本次请求。多为上游过载持续重试，可换模型或稍后重试。"),
-          IDLE_MS
-        )
+        // Neither waiting for user input nor an advertised tool call is an upstream wait.
+        if (session !== undefined && session.state !== "idle" && (awaitingUser(session) || activeTool(session) !== null)) {
+          idleTimer = null
+          if (hardTimer !== null) clearTimeout(hardTimer)
+          hardTimer = null
+          return
+        }
+        idleTimer = setTimeout(() => fail(i18n.t("chat.promptActivityDeadline")), IDLE_MS)
+        hardTimer ??= setTimeout(() => fail(i18n.t("chat.promptHardDeadline")), HARD_MS)
       }
       const armUnstarted = (): void => {
         if (unstartedTimer !== null) clearTimeout(unstartedTimer)
         unstartedTimer = setTimeout(() => {
           const session = this.state.sessions[id]
           if (sawActive || session?.state !== "idle") return
-          // A prompt receipt is only ACP's transport acceptance. The bridge may be retrying its
-          // own upstream connection, so do not cancel or release this turn here: either action can
-          // make a delayed successful retry appear as an answer from the wrong model. Tell the
-          // reader what is happening, keep exactly one request in flight, then wait out the bridge's
-          // bounded header-recovery window before declaring it failed.
-          toast.info(i18n.t("chat.promptStarting"))
-          unstartedTimer = setTimeout(() => {
-            const pending = this.state.sessions[id]
-            if (!sawActive && pending?.state === "idle") fail(i18n.t("chat.promptStartTimedOut"))
-          }, UNSTARTED_PROMPT_TIMEOUT_MS - UNSTARTED_PROMPT_NOTICE_MS)
-        }, UNSTARTED_PROMPT_NOTICE_MS)
+          fail(i18n.t("chat.promptStartTimedOut"))
+        }, UNSTARTED_PROMPT_TIMEOUT_MS)
       }
       unsubscribe = this.store.subscribe(() => {
         const session = this.state.sessions[id]
-        if (session !== undefined && session.state !== "idle") {
+        if (session === undefined || this.state.connection === "disconnected" || this.state.connection === "failed") {
+          clear()
+          if (!settled) {
+            settled = true
+            reject(new Error(this.state.connectionError ?? i18n.t("connection.disconnected")))
+          }
+          return
+        }
+        if (session.state !== "idle") {
           sawActive = true
           if (unstartedTimer !== null) {
             clearTimeout(unstartedTimer)
@@ -4768,7 +4806,7 @@ export class CodexClient extends CodexAcpClient<AppState> {
           }
         }
         // The precise protocol signal, keyed by the accepted message id (what `waitForTurn` uses).
-        if (receiptId !== null && session?.turnEndedAt[receiptId] !== undefined) {
+        if (receiptId !== null && session.turnEndedAt[receiptId] !== undefined) {
           if (session.error !== null) recoverQuota(session.error.error?.message ?? session.error.stopReason)
           clear()
           return
@@ -4776,19 +4814,19 @@ export class CodexClient extends CodexAcpClient<AppState> {
         // A steered prompt's own id is never ended; the turn reaching idle still settles it.
         // Only after the receipt: an idle seen during the pre-dispatch tool refresh is not this
         // turn ending, and clearing there would drop the heartbeat before the turn even starts.
-        if (receiptId !== null && sawActive && session?.state === "idle") {
+        if (receiptId !== null && sawActive && session.state === "idle") {
           if (session.error !== null) recoverQuota(session.error.error?.message ?? session.error.stopReason)
           clear()
           return
         }
-        const next = signature(session)
-        if (next !== last) {
-          last = next
-          armIdle()
+        // The SDK immutably updates items on chunks, including appends to an existing message
+        // which do not advance the session clock. Ignore config/title-only changes.
+        if (last?.state !== session.state || last.items !== session.items) {
+          last = session
+          armWatchdogs(session)
         }
       })
-      armIdle()
-      hardTimer = setTimeout(() => fail("请求超时，已自动取消。"), HARD_MS)
+      armWatchdogs(this.state.sessions[id])
       super.prompt(id, prompt, options).then(
         (receipt) => {
           if (cleared) return
@@ -5155,6 +5193,10 @@ export class CodexClient extends CodexAcpClient<AppState> {
   }
 
   transferDraft(id: string, owner: DraftOwner): Promise<void> {
+    // History has nothing to transfer. Do not wait for an unrelated
+    // draft's directory/provider setup before reopening a conversation in another project.
+    const current = this.state.draftSessions[id]
+    if (current === undefined) return Promise.resolve()
     return this.changeDraft(["main", "chat"], async () => {
       if (!this.state.draftSessions[id] || this.state.draftSessions[id] === owner) return
       for (const [other, current] of Object.entries(this.state.draftSessions))
@@ -5232,7 +5274,8 @@ export class CodexClient extends CodexAcpClient<AppState> {
       const { [id]: _draft, ...draftSessions } = state.draftSessions
       const { [id]: _window, ...sessionWindows } = state.sessionWindows
       const { [id]: _revoked, ...accountModelRecovery } = state.accountModelRecovery
-      return { draftSessions, sessionWindows, accountModelRecovery }
+      const { [id]: _retrying, ...modelReconnects } = state.modelReconnects
+      return { draftSessions, sessionWindows, accountModelRecovery, modelReconnects }
     })
   }
 

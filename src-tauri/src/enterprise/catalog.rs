@@ -81,7 +81,7 @@ pub(super) fn model_id(provider: &str, model: &str) -> String {
         .collect::<String>();
     format!("gateway:{}:{encoded}", runtime_id(provider))
 }
-pub(super) fn is_model(model: &str) -> bool {
+pub(crate) fn is_model(model: &str) -> bool {
     model.starts_with(&format!("gateway:custom-{}", hex::encode(PROVIDER_PREFIX)))
         || model.starts_with("gateway:finture-enterprise:")
 }

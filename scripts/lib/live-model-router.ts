@@ -3,6 +3,7 @@ export function startModelProbe() {
   const seen = new Map<string, WireTurn[]>()
   const held = new Map<string, Promise<void>>()
   const failures = new Map<string, { code: string; message: string }>()
+  const truncated = new Map<string, string>()
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -23,6 +24,13 @@ export function startModelProbe() {
       const content = { type: "output_text", text: marker, annotations: [] }
       const answer = { ...item, status: "completed", content: [content] }
       const response = { id: `resp_${marker}`, object: "response", model: payload.model, output: [] }
+      const truncatedModel = truncated.get(marker)
+      if (truncatedModel && [truncatedModel, `native:${truncatedModel}`].includes(payload.model)) {
+        const created = { type: "response.created", response: { ...response, status: "in_progress" } }
+        return new Response(`event: response.created\ndata: ${JSON.stringify(created)}\n\n`, {
+          headers: { "Content-Type": "text/event-stream" }
+        })
+      }
       const failure = failures.get(marker)
       const events = failure ? [
         { type: "response.created", response: { ...response, status: "in_progress" } },
@@ -43,6 +51,7 @@ export function startModelProbe() {
   return {
     url: new URL("v1", server.url).href,
     fail: (marker: string, code: string, message: string) => failures.set(marker, { code, message }),
+    truncate: (marker: string, model: string) => truncated.set(marker, model),
     hold(marker: string) {
       const gate = Promise.withResolvers<void>()
       held.set(marker, gate.promise)

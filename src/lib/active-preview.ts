@@ -14,6 +14,7 @@ export interface ActivePreviewDocument {
   title: string
   /** Project root the preview belongs to; context is only attached to sessions in that project. */
   root: string
+  sessionId: string | null
 }
 
 let current: ActivePreviewDocument | null = null
@@ -27,7 +28,8 @@ export function setActivePreview(next: ActivePreviewDocument | null): void {
       next !== null &&
       current.path === next.path &&
       current.title === next.title &&
-      current.root === next.root)
+      current.root === next.root &&
+      current.sessionId === next.sessionId)
   )
     return
   current = next
@@ -37,6 +39,10 @@ export function setActivePreview(next: ActivePreviewDocument | null): void {
 /** Snapshot for non-React consumers (the agent client). */
 export function getActivePreview(): ActivePreviewDocument | null {
   return current
+}
+
+export function clearActivePreview(document: ActivePreviewDocument): void {
+  if (current === document) setActivePreview(null)
 }
 
 /** Subscription for `useSyncExternalStore`. */
