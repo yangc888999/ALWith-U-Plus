@@ -14,13 +14,27 @@ import { commands } from "@/bindings"
  * correct for the folders that existed before subfolders.
  */
 let root: string | null = null
+const rootListeners = new Set<() => void>()
+
+export function quickChatRoot(): string | null {
+  return root
+}
+
+export function subscribeQuickChatRoot(listener: () => void): () => void {
+  rootListeners.add(listener)
+  return () => rootListeners.delete(listener)
+}
 
 export async function primeQuickChatRoot(): Promise<void> {
+  let next: string | null = null
   try {
-    root = await commands.quickChatDirectory()
+    next = await commands.quickChatDirectory()
   } catch {
-    root = null
+    // Keep the module's built-in folder detection when the configured root is unknown.
   }
+  if (root === next) return
+  root = next
+  for (const listener of rootListeners) listener()
 }
 
 function normalizedPath(path: string): string {

@@ -344,7 +344,7 @@ test("the quick-chat group carries its count while project rows stay uncounted",
   // 聊天 keeps its count inline, exactly like 项目; the project groups below show only their names,
   // because a second number next to every folder read as two different measurements.
   const chatHeader = sidebarButton(view, { name: "Chats (0)" })
-  expect(chatHeader).toHaveAttribute("aria-expanded", "true")
+  expect(chatHeader).toHaveAttribute("aria-expanded", "false")
   fireEvent.pointerEnter(chatHeader)
   expect(view.queryByRole("dialog")).toBeNull()
   const plus = view.container.querySelector<HTMLButtonElement>("[data-quick-chat-new]")

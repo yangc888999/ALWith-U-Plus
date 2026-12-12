@@ -1,11 +1,13 @@
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react"
 import { useState } from "react"
-import { afterEach, expect, test } from "vitest"
+import { afterEach, expect, test, vi } from "vitest"
 
+import { commands } from "@/bindings"
 import { type MainScreen, MainSidebarLayout } from "@/features/layout/components/main-sidebar-layout"
 import { client } from "@/lib/client"
 import { initI18n } from "@/lib/i18n"
 import { replaceAutomationSessionRows } from "@/lib/automation-sessions"
+import { primeQuickChatRoot } from "@/lib/quick-chat"
 
 import { SessionSidebar } from "../session-sidebar"
 import { useSessionsUiStore } from "../store"
@@ -143,6 +145,61 @@ test("scheduled runs live in their own section instead of the project groups", a
   expect(view.queryByText("提额监控表盘每日更新任务")).toBeNull()
 })
 
+test("each section owns its heading, matching rows and disclosure", async () => {
+  const project = { sessionId: "project-chat", title: "Project conversation", cwd: "/tmp/Example Project", updatedAt: null, archived: false }
+  const chat = { ...project, sessionId: "quick-chat", title: "Quick conversation", cwd: "/Chat/26-12-02-16-00-00" }
+  const task = { ...project, sessionId: "scheduled-chat", title: "Scheduled conversation" }
+  client.store.setState({ sessionListLoaded: true, connection: "ready", agent: null, sessionList: [project, chat, task] })
+  useSessionsUiStore.setState({ projectOpen: new Map([[project.cwd, true]]) })
+  replaceAutomationSessionRows([task])
+
+  const view = render(<Harness />)
+  await settle()
+  const names = ["聊天 (1)", "项目 (1)", "定时任务 (1)"]
+  const sections = names.map((name) => view.getByRole("region", { name }))
+  const expectedRows = [chat, project, task]
+  for (const [index, section] of sections.entries()) {
+    const heading = within(section).getByRole("button", { name: names[index] })
+    const content = document.getElementById(heading.getAttribute("aria-controls")!)!
+    expect(section.firstElementChild).toContainElement(heading)
+    expect(section.lastElementChild).toBe(content)
+    expect([...content.querySelectorAll("[data-session-id]")].map((row) => row.getAttribute("data-session-id")))
+      .toEqual([expectedRows[index].sessionId])
+    fireEvent.click(heading)
+    expect(heading).toHaveAttribute("aria-expanded", "false")
+    expect(content).not.toBeVisible()
+    fireEvent.click(heading)
+    expect(content).toBeVisible()
+  }
+  expect(sections[0].nextElementSibling).toBe(sections[1])
+  expect(sections[1].nextElementSibling).toBe(sections[2])
+})
+
+test("a restored chat root is regrouped when the native preference finishes loading", async () => {
+  const cwd = "/tmp/configured-chat-root"
+  const readRoot = vi.spyOn(commands, "quickChatDirectory").mockRejectedValue(new Error("Not loaded"))
+  try {
+    await primeQuickChatRoot()
+    client.store.setState({
+      sessionListLoaded: true,
+      connection: "ready",
+      agent: null,
+      sessionList: [{ sessionId: "restored-quick", cwd, title: "Restored quick chat", updatedAt: null, archived: false }]
+    })
+    const view = render(<Harness />)
+    await settle()
+    expect(within(view.getByRole("region", { name: "项目 (1)" })).getByRole("button", { name: "configured-chat-root" })).toBeVisible()
+    readRoot.mockResolvedValue(cwd)
+    await act(primeQuickChatRoot)
+    expect(within(view.getByRole("region", { name: "聊天 (1)" })).getByText("Restored quick chat")).toBeVisible()
+    expect(view.getByRole("region", { name: "项目 (0)" })).toBeVisible()
+  } finally {
+    readRoot.mockRejectedValue(new Error("Not loaded"))
+    await act(primeQuickChatRoot)
+    readRoot.mockRestore()
+  }
+})
+
 test("projects and scheduled tasks show ten recent entries each and expand independently", async () => {
   const projects = Array.from({ length: 12 }, (_, index) => ({
     sessionId: `project-${index}`,
@@ -157,28 +214,23 @@ test("projects and scheduled tasks show ten recent entries each and expand indep
   })))
   const view = render(<Harness />)
   await settle()
-  const content = view.container.querySelector(".session-list-scroll")!
-  const header = view.container.querySelector('[data-slot="sidebar-header"]')!
-  expect(header).toContainElement(view.getByRole("button", { name: "项目 (12)" }))
-  expect(header).toContainElement(view.getByRole("button", { name: "定时任务 (12)" }))
-  expect(content).not.toContainElement(view.getByRole("button", { name: "项目 (12)" }))
+  const projectSection = view.getByRole("region", { name: "项目 (12)" })
+  const taskSection = view.getByRole("region", { name: "定时任务 (12)" })
   expect(view.getByText("Project 2")).toBeInTheDocument()
   expect(view.getByText("Monitor 2")).toBeInTheDocument()
   expect(view.queryByText("Project 1")).toBeNull()
   expect(view.queryByText("Monitor 1")).toBeNull()
   expect(client.state.sessionList).toHaveLength(12)
 
-  const taskList = view.container.querySelector<HTMLElement>("[data-automation-runs]")!
-  fireEvent.click(within(taskList).getByRole("button", { name: "显示其余 2 条" }))
+  fireEvent.click(within(taskSection).getByRole("button", { name: "显示其余 2 条" }))
   expect(view.getByText("Monitor 1")).toBeInTheDocument()
   expect(view.queryByText("Project 1")).toBeNull()
-  fireEvent.click(view.getByRole("button", { name: "显示其余 2 条" }))
+  fireEvent.click(within(projectSection).getByRole("button", { name: "显示其余 2 条" }))
   expect(view.getByText("Project 1")).toBeInTheDocument()
-  const collapseProject = view.getAllByRole("button", { name: "收起" }).find((button) => !taskList.contains(button))!
-  fireEvent.click(collapseProject)
+  fireEvent.click(within(projectSection).getByRole("button", { name: "收起" }))
   expect(view.queryByText("Project 1")).toBeNull()
   expect(view.getByText("Monitor 1")).toBeInTheDocument()
-  fireEvent.click(within(taskList).getByRole("button", { name: "收起" }))
+  fireEvent.click(within(taskSection).getByRole("button", { name: "收起" }))
   expect(view.queryByText("Monitor 1")).toBeNull()
 
   view.rerender(<Harness selectedId="task-0" />)

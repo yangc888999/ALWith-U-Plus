@@ -1566,11 +1566,56 @@ pre::-webkit-scrollbar-thumb {
   font-size: max(11px, calc(var(--sidebar-font-size, 13px) - 1px));
   line-height: calc(var(--sidebar-font-size, 13px) + 3px);
 }
-/* module-chat's collapsible group label is `text-sm opacity-70`; keep 聊天/项目 headers one
-   step below their session rows even when the sidebar size changes. */
-.main-sidebar-panel .text-sm.opacity-70 {
-  font-size: max(11px, calc(var(--sidebar-font-size, 13px) - 1px));
-  line-height: calc(var(--sidebar-font-size, 13px) + 3px);
+.sidebar-session-sections {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+  overflow-y: auto;
+  gap: 4px;
+}
+.sidebar-session-section {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
+  min-inline-size: 0;
+  --sidebar-session-line-height: calc(var(--sidebar-font-size, 13px) + 5px);
+  --text-sm: var(--sidebar-font-size, 13px);
+  --text-sm--line-height: var(--sidebar-session-line-height);
+}
+.sidebar-session-section:has(> .sidebar-session-section-body:not([hidden])) {
+  min-block-size: calc(2 * var(--navigation-row-height));
+}
+.sidebar-session-heading {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 8px 4px;
+}
+.sidebar-session-section-body:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  min-block-size: var(--navigation-row-height);
+}
+.sidebar-session-pane.session-list-scroll {
+  flex: 0 1 auto;
+  min-block-size: var(--navigation-row-height);
+  margin-inline-end: 0;
+  padding-inline-end: 8px;
+}
+.sidebar-session-section[data-sidebar-section="projects"] [data-slot="virtual-session-rows"] {
+  margin-inline-start: 12px;
+  inline-size: calc(100% - 12px);
+}
+.sidebar-session-section :is([data-slot="navigation-session-item"], [data-sidebar-project-name], .text-sm) {
+  font-size: var(--sidebar-font-size, 13px);
+  line-height: var(--sidebar-session-line-height);
+}
+/* The shared session title uses leading-none on its inner marquee, not on the row. */
+.sidebar-session-section [data-slot="navigation-session-item"] .leading-none {
+  line-height: var(--sidebar-session-line-height);
 }
 /* Sidebar-owned portals: project hover cards, session hover cards and the account menu. They
    live under <body>, so the .main-sidebar-panel rules cannot reach them; this scope carries the
@@ -1583,20 +1628,6 @@ pre::-webkit-scrollbar-thumb {
   --text-sm: var(--sidebar-font-size, 13px);
   --text-sm--line-height: calc(var(--sidebar-font-size, 13px) + 5px);
   font-size: var(--sidebar-font-size, 13px);
-}
-
-/* Automation runs reuse the shared session row, but their section is rendered by this host. Keep
-   the row and its heading explicitly on the sidebar scale instead of relying on a descendant
-   `text-sm` utility to happen to inherit the right value. Completed rows may still use semibold to
-   communicate their state; this rule only fixes the type size and rhythm. */
-[data-automation-runs] [data-slot="navigation-session-item"] {
-  font-size: var(--sidebar-font-size, 13px);
-  line-height: calc(var(--sidebar-font-size, 13px) + 5px);
-}
-[data-automation-runs] > button:first-child,
-[data-automation-runs] > button:last-child {
-  font-size: max(11px, calc(var(--sidebar-font-size, 13px) - 1px));
-  line-height: calc(var(--sidebar-font-size, 13px) + 3px);
 }
 
 /* The session row already shows its title and age; repeating them above the action menu only
